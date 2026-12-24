@@ -119,6 +119,10 @@ or `null`), `createdAt` and, per type:
 others with the same address: they count as duplicates only if one of them is
 without it. It goes when the bookmark gets another address.
 
+Two addresses are the same without regard to `http` or `https`, a leading
+`www.`, a slash at the end, the part after `#` (unless it starts with `#/` or
+`#!`) and the parameters `utm_*`, `fbclid` and `gclid`.
+
 A tag belongs to one vault: entries of that vault name it by its ID in `tags`,
 and its `parentId` is `null`. Names are at most 40 characters long. Two names
 are the same if they match after trimming, NFC and lower case; devices which
@@ -197,6 +201,8 @@ Whoever knows the password can make such a file, so its content is untrusted:
 - A single entry is left out if its ID has another form or appeared before, its
   type or a field of it does not fit, `t` is no finite number, `createdAt` is no
   date, its address cannot be saved or the name of a folder or tag is blank.
+- An entry whose `t` is more than 30 days ago is left out.
+- Names of vaults are cut to 60 characters, those of tags to 40.
 - Unknown fields are dropped. A folder which is missing, in another vault or in
   a ring counts as none, and folders are nested at most 50 deep.
 

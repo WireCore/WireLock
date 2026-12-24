@@ -43,11 +43,26 @@ implemented in `packages/core`.
   derives from a password of its own (same values, a random salt per file). It
   holds no keys of your account. When it is restored, its content is checked like
   any foreign file and encrypted anew.
+- Entries in the trash stay encrypted in the storage until they are deleted for
+  good: after 30 days, also while WireLock is locked, or when you empty the
+  trash.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
 
 The design has **not been independently audited**.
+
+### Permissions
+
+There are no host permissions. [README.md](README.md#privacy) lists all
+permissions; two of them deserve a closer look:
+
+- `contextMenus` adds _Save to WireLock_ to the menu of pages and links. The
+  browser stores the texts of the menu, so they never name a vault or folder.
+  WireLock gets the address of the page or link only when you click, and keeps
+  it only in memory until you save it.
+- `bookmarks` is optional. The browser asks you when you import from it.
+  WireLock only reads the bookmarks and gives the permission back right after.
 
 ## Known limitations
 
@@ -67,12 +82,16 @@ These are known; a report that goes beyond them is welcome.
   once the devices have synced.
 - Someone who can write to the storage (in the browser cloud, for example) can
   delete, hide or bring back old versions of single records unnoticed, or move
-  a vault out of your account. Without your current or an earlier password or
-  recovery key they cannot read your entries or add readable vaults or entries
-  of their own.
+  a vault out of your account. The deletion time of an entry is neither
+  encrypted nor authenticated: they can also put entries into the trash, take
+  them out, or have WireLock delete them for good with a time long ago. Without
+  your current or an earlier password or recovery key they cannot read your
+  entries or add readable vaults or entries of their own.
 - Whoever can read the storage sees the number of accounts, vaults and entries,
-  the exact length of each encrypted entry and vault name, and which entry
-  belongs to which vault and account.
+  the exact length of each encrypted entry and vault name, which entry belongs
+  to which vault and account, and which entries are in the trash since when.
+  Settings are not encrypted either, among them the internal IDs, but not the
+  names, of the default vault and folder for quick save.
 - The browser cloud can hold several accounts side by side, for example of two
   devices which were set up separately. The password or recovery key you enter
   decides which one opens. If two accounts have the same password, WireLock

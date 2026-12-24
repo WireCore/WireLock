@@ -70,8 +70,8 @@ German.
   folder with something in it asks first and comes back as a whole. In the
   popup and on the full page you can restore it, delete it for good or empty
   the trash. After 30 days it is removed for good. An unreadable entry, and
-  what does not fit into a full browser cloud any more, is deleted for good
-  after a question.
+  what does not fit into the trash because the browser cloud is full or the
+  entry too large for it, is deleted for good after a question.
 - **Several vaults** – one master password opens all of them, and they are
   stored in the same place. Create, rename and delete them on the full page,
   and move entries and folders between them. Every vault has its own key;
@@ -120,9 +120,10 @@ German.
   open the others, change the password of the open ones in the settings, lock
   and enter the old password, or use the recovery key of the others. The
   settings say when there are other vaults.
-  The browser limits sync storage tightly: 100 KB in all, which is about 200
-  bookmarks (206 with a title of 40 and an address of 80 characters each), fewer
-  with long notes, and 8 KB per entry. WireLock keeps 1 KB of it free, so that
+  The browser limits sync storage tightly: 100 KB in all and 8 KB per entry.
+  That is about 200 bookmarks: 206 with a title of 40 and an address of 80
+  characters each, 172 if each of them also has two of ten tags, fewer with long
+  notes. What is in the trash counts too. WireLock keeps 1 KB of it free, so that
   you can still recover or change your password when it is full. The settings
   show how much is used, including that 1 KB. A save which does not fit shows a
   message, and your input stays.

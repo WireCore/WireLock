@@ -26,7 +26,11 @@ All notable changes to WireLock. The format follows
   minutes, 1 hour and until the browser closes can be chosen. _Ask every time_
   and free numbers of minutes are gone: a stored value outside these choices
   counts as 15 minutes.
-- Deleting asks first.
+- Deleting moves entries and folders to the trash and offers an undo, instead of
+  removing them at once. A folder with something in it asks first.
+- Lists show 100 entries at a time, so that thousands of them stay usable.
+- New permission `contextMenus`, and the optional `bookmarks`, which the browser
+  asks for when you import from it.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different version of your vaults there.
 - Each device keeps its own choice of the storage location. It used to be
@@ -43,6 +47,18 @@ All notable changes to WireLock. The format follows
 - Entries which cannot be decrypted are shown as unreadable and can be deleted.
 - English user interface, and settings for language and colours.
 - Printing the recovery key.
+- A trash: deleted entries can be restored for 30 days, then they are removed.
+- Tags in ten colours for bookmarks and notes, with a view to manage them.
+- Search in titles, addresses, notes and tag names, and a filter by tags, in the
+  popup and on the full page.
+- Quick save from the context menu of a page or link and with Alt+Shift+L, with
+  a default folder and a question when the address is saved already.
+- Import of bookmarks from an HTML file or from the browser, with a preview.
+- Export of the bookmarks as an HTML file, which is **not encrypted**.
+- Encrypted backup of all unlocked vaults in one file with a password of its
+  own, and restoring it.
+- Finding bookmarks which are saved twice, to merge or keep them.
+- _Create a new vault_ on the lock screen, beside vaults which are there already.
 - Firefox build that starts (Firefox 153 or newer).
 
 ### Removed
