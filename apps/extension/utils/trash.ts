@@ -1,4 +1,5 @@
 // Deleted entries: they keep their record, with the time `t` of docs/format.md
+import { isDate } from '@wirelock/core';
 import type { Trashed } from '../types/items';
 import { childrenOf, descendantIds, readable, unreadableOf } from './items';
 import { ITEM, bytesOf, readRecords, writeRecords } from './records';
@@ -11,27 +12,24 @@ const DAY_MS = 86_400_000;
 // Anything may have written `t`: what is not a time is not in the trash
 export const isTrashed = (t: unknown): t is number => Number.isFinite(t);
 
+// Nothing is deleted for a time which cannot be one
 export const isExpired = (t: unknown, now = Date.now()): boolean =>
-	isTrashed(t) && t <= now - TRASH_DAYS * DAY_MS;
+	isDate(t) && t <= now - TRASH_DAYS * DAY_MS;
 
 export const daysLeft = (t: number, now = Date.now()): number =>
-	Math.min(
-		TRASH_DAYS,
-		Math.max(1, Math.ceil(TRASH_DAYS - (now - t) / DAY_MS))
-	);
-
-const deletedAt = (items: Trashed[], time: number) =>
-	items.filter((i) => i.deletedAt === time);
+	isDate(t)
+		? Math.min(
+				TRASH_DAYS,
+				Math.max(1, Math.ceil(TRASH_DAYS - (now - t) / DAY_MS))
+			)
+		: TRASH_DAYS;
 
 // What was deleted itself, not along with its folder
 export const trashRoots = (items: Trashed[]): Trashed[] =>
-	[...new Set(items.map((i) => i.deletedAt))].flatMap((time) => {
-		const together = deletedAt(items, time);
-		return [
-			...childrenOf(readable(together), null),
-			...unreadableOf(together),
-		];
-	});
+	[...Map.groupBy(items, (i) => i.deletedAt).values()].flatMap((together) => [
+		...childrenOf(readable(together), null),
+		...unreadableOf(together),
+	]);
 
 // With what was deleted along with it
 export function trashGroup(items: Trashed[], id: string): Trashed[] {
@@ -39,7 +37,9 @@ export function trashGroup(items: Trashed[], id: string): Trashed[] {
 	if (!root) return [];
 	// What does not open takes nothing along, which would go unseen
 	if (root.type === 'unreadable') return [root];
-	const together = readable(deletedAt(items, root.deletedAt));
+	const together = readable(
+		items.filter((i) => i.deletedAt === root.deletedAt)
+	);
 	const ids = new Set(descendantIds(together, id));
 	return together.filter((i) => ids.has(i.id));
 }

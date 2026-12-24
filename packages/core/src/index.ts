@@ -20,6 +20,7 @@ export {
 	type BackupItem,
 } from './backup.ts';
 export { randomId } from './bytes.ts';
+export { isDate, MAX_TIME } from './check.ts';
 export type { UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';
 export {

@@ -39,6 +39,10 @@ describe('the 30 days', () => {
 		[null, false],
 		[NaN, false],
 		[-Infinity, false],
+		// Finite, but no date
+		[-9e15, false],
+		[1e300, false],
+		[-8.64e15, true],
 	])('%s is expired: %s', (t, expected) => {
 		expect(isExpired(t, now)).toBe(expected);
 	});
@@ -50,6 +54,9 @@ describe('the 30 days', () => {
 		expect(daysLeft(now - 40 * DAY, now)).toBe(1);
 		// By a clock which is ahead
 		expect(daysLeft(now + 5 * DAY, now)).toBe(30);
+		// No date
+		expect(daysLeft(1e300, now)).toBe(30);
+		expect(daysLeft(-9e15, now)).toBe(30);
 	});
 });
 
@@ -107,6 +114,7 @@ const KEPT = {
 	'wl1:item:recent': item('own', now - 29 * DAY),
 	'wl1:item:future': item('own', now + DAY),
 	'wl1:item:text': item('own', String(old)),
+	'wl1:item:noDate': item('own', -9e15),
 	'wl1:item:foreign': item('foreign', old),
 	// Its vault may still arrive through sync
 	'wl1:item:early': item('missing', old),
@@ -165,6 +173,7 @@ describe('trashBytes', () => {
 		const gone = {
 			'wl1:item:recent': KEPT['wl1:item:recent'],
 			'wl1:item:future': KEPT['wl1:item:future'],
+			'wl1:item:noDate': KEPT['wl1:item:noDate'],
 		};
 		const size = Object.entries(gone).reduce(
 			(sum, [key, value]) =>

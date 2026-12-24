@@ -23,3 +23,9 @@ export function checkRecord(
 ): void {
 	if (!hasShape(record, shape)) throw new CoreError('format');
 }
+
+// The last time a `Date` can hold
+export const MAX_TIME = 8.64e15;
+
+export const isDate = (value: unknown): value is number =>
+	Number.isFinite(value) && Math.abs(value as number) <= MAX_TIME;

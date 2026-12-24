@@ -943,6 +943,171 @@ describe('planRestore', () => {
 		]);
 	});
 
+	it('makes a folder again which is inside another one by now', () => {
+		const [work, archive, newer] = ['work', 'archive', 'newer'].map(id);
+		const content = one(
+			dir(work, null, undefined, 'Work'),
+			dir(archive, null, undefined, 'Archive'),
+			link(B, 'https://b.example/', { parentId: archive })
+		);
+		const current = holding(
+			one(
+				dir(work, null, undefined, 'Work'),
+				dir(newer, work, undefined, 'Archive')
+			)
+		);
+		expect(run(content, current, 'replace').items).toMatchObject([
+			{ id: archive, name: 'Archive', parentId: null },
+			{ id: B, parentId: archive },
+		]);
+	});
+
+	it('moves no folder into one inside it', () => {
+		const [docs, newer] = ['docs', 'newer'].map(id);
+		const content = one(
+			dir(docs, null, undefined, 'Docs'),
+			dir(F, docs, undefined, 'F')
+		);
+		const current = holding(
+			one(dir(F, null, undefined, 'F'), dir(newer, F, undefined, 'Docs'))
+		);
+		expect(run(content, current, 'replace').items).toMatchObject([
+			{ id: docs, name: 'Docs', parentId: null },
+			{ id: F, parentId: docs },
+		]);
+	});
+
+	it('finds a folder by name inside one which has the same id', () => {
+		const there = id('there');
+		const current = holding(one(dir(F), dir(there, F, undefined, 'Tief')));
+		const content = one(
+			dir(F),
+			dir(G, F, undefined, 'Tief'),
+			text(N, { parentId: G })
+		);
+		expect(run(content, current, 'replace').items).toMatchObject([
+			{ id: N, parentId: there },
+		]);
+	});
+
+	it.each(MODES)(
+		'makes no ring with a folder which was missing: %s',
+		(mode) => {
+			// Still names the folder it was in, which is not there
+			const lost = id('lost');
+			const current = holding(one(dir(F, lost)));
+			const [made, ...rest] = run(
+				one(dir(F), dir(lost, F)),
+				current,
+				mode
+			).items;
+			expect(made).toMatchObject({ name: lost, parentId: F });
+			expect(made.id).not.toBe(lost);
+			expect(rest).toEqual([]);
+		}
+	);
+
+	it('opens a ring of the store instead of moving a folder into it', () => {
+		const [a, b] = ['a', 'b'].map(id);
+		const current = holding(one(dir(a, b), dir(b, a)));
+		const content = one(dir(F, null, undefined, a), dir(b, F));
+		expect(run(content, current, 'replace').items).toMatchObject([
+			{ id: b, parentId: null },
+		]);
+	});
+
+	it('keeps the tree whole, whatever is there: random pairs', () => {
+		let seed = 1;
+		const random = (n: number) => {
+			seed = (seed * 48_271) % 2_147_483_647;
+			return seed % n;
+		};
+		const pick = <T>(all: T[]) => all[random(all.length)];
+		const W = id('work');
+		const folders = ['a', 'b', 'c', 'd', 'e'].map(id);
+		const notes = ['x', 'y', 'z'].map(id);
+		const isRing = (parents: Map<string, string | null>, from: string) => {
+			let next: string | null | undefined = from;
+			for (let steps = 0; next; steps++) {
+				if (steps > parents.size) return true;
+				next = parents.get(next);
+			}
+			return false;
+		};
+		// `whole`: one without rings, and no parent in another vault
+		function side(vaults: string[], whole: boolean): BackupContent {
+			const items = new Map(vaults.map((v) => [v, [] as BackupItem[]]));
+			const vaultOf = new Map(folders.map((f) => [f, pick(vaults)]));
+			const parents = new Map<string, string | null>();
+			for (const name of [...folders, ...notes]) {
+				if (random(4) === 0) continue;
+				const vault = vaultOf.get(name) ?? pick(vaults);
+				let parent = random(3) ? pick(folders) : null;
+				parents.set(name, parent);
+				if (
+					whole &&
+					((parent && vaultOf.get(parent) !== vault) ||
+						isRing(parents, name))
+				)
+					parents.set(name, (parent = null));
+				const t = random(5) ? undefined : NOW - DAY;
+				items
+					.get(vault)!
+					.push(
+						folders.includes(name)
+							? dir(name, parent, t, pick(['P', 'Q', 'R']))
+							: text(name, { parentId: parent }, t)
+					);
+			}
+			return {
+				vaults: vaults.map((v) => ({
+					id: v,
+					name: v,
+					items: items.get(v)!,
+				})),
+			};
+		}
+
+		for (let round = 0; round < 500; round++) {
+			const vaults = round % 2 ? [V] : [V, W];
+			const current = holding(side(vaults, true));
+			const content = side(vaults, round % 3 > 0);
+			const saved = content.vaults.flatMap((vault) => vault.items);
+			for (const mode of MODES) {
+				const plan = run(content, current, mode);
+				const where = `round ${round}, ${mode}`;
+				const written = [...plan.items, ...plan.trash].map((i) => i.id);
+				expect(new Set(written).size, where).toBe(written.length);
+				expect(plan.added + plan.replaced + plan.kept, where).toBe(
+					saved.filter((i) => i.content.type === 'note').length
+				);
+				for (const item of current.trash)
+					expect(written, where).not.toContain(item.id);
+
+				const before = new Map(current.items.map((i) => [i.id, i]));
+				const after = new Map(before);
+				for (const item of plan.items) after.set(item.id, item);
+				const parents = new Map(
+					[...after].map(([i, item]) => [i, item.parentId])
+				);
+				for (const [i, item] of after) {
+					expect(isRing(parents, i), where).toBe(false);
+					const { type, vaultId, parentId } = item;
+					const old = before.get(i);
+					if (old) {
+						expect(old, where).toMatchObject({ type, vaultId });
+						continue;
+					}
+					if (parentId !== null)
+						expect(after.get(parentId), where).toMatchObject({
+							type: 'folder',
+							vaultId,
+						});
+				}
+			}
+		}
+	});
+
 	it('nests folders only so deep', () => {
 		const chain = Array.from({ length: 60 }, (_, i) =>
 			dir(id(`d${i}`), i ? id(`d${i - 1}`) : null)
@@ -962,6 +1127,8 @@ describe('planRestore', () => {
 			{ id: 'short', content: text(N).content },
 			{ id: id('type'), content: { ...text(N).content, type: 'x' } },
 			{ ...text(id('time')), t: 'now' },
+			text(id('late'), {}, 1e300),
+			text(id('early'), {}, -9e15),
 			text(id('date'), { createdAt: 1e300 }),
 			link(id('script'), 'javascript:alert(1)'),
 			link(id('empty'), ' '),

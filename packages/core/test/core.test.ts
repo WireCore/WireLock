@@ -693,6 +693,7 @@ describe('backup', () => {
 		const item = { id: randomId(), content: bookmark };
 		expect(isBackupItem(item)).toBe(true);
 		expect(isBackupItem({ ...item, t: 1.5 })).toBe(true);
+		expect(isBackupItem({ ...item, t: 8.64e15 })).toBe(true);
 		for (const bad of [
 			null,
 			5,
@@ -708,6 +709,9 @@ describe('backup', () => {
 			{ ...item, t: '5' },
 			{ ...item, t: null },
 			{ ...item, t: Infinity },
+			// No date
+			{ ...item, t: 8.64e15 + 1 },
+			{ ...item, t: -1e300 },
 		])
 			expect(isBackupItem(bad)).toBe(false);
 	});

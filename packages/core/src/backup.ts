@@ -7,7 +7,7 @@ import {
 	toBase64Url,
 	utf8,
 } from './bytes.ts';
-import { checkRecord, hasShape, isString } from './check.ts';
+import { checkRecord, hasShape, isDate, isString } from './check.ts';
 import { importAesKey, open, seal } from './envelope.ts';
 import { CoreError } from './errors.ts';
 import { isContent, type ItemContent } from './item.ts';
@@ -31,9 +31,6 @@ export interface BackupItem {
 export interface BackupContent {
 	vaults: { id: string; name: string; items: BackupItem[] }[];
 }
-
-// The last time a `Date` can hold
-const MAX_TIME = 8.64e15;
 
 const backupAad = (createdAt: number) =>
 	aad('wirelock/backup/v1', 1, String(createdAt));
@@ -75,9 +72,7 @@ export function parseBackup(text: string): BackupFile {
 		wirelock: (value) => value === 'backup',
 		version: (value) => value === 1,
 		createdAt: (value) =>
-			Number.isInteger(value) &&
-			Number(value) >= 0 &&
-			Number(value) <= MAX_TIME,
+			Number.isInteger(value) && Number(value) >= 0 && isDate(value),
 		// The values are checkKdf's business
 		kdf: (value) => hasShape(value, {}),
 		salt: isString,
@@ -124,5 +119,5 @@ export const isBackupItem = (value: unknown): value is BackupItem =>
 	hasShape(value, {
 		id: isId,
 		content: isContent,
-		t: (t) => t === undefined || Number.isFinite(t),
+		t: (t) => t === undefined || isDate(t),
 	});

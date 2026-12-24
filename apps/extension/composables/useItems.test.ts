@@ -1810,6 +1810,23 @@ describe('useItems', () => {
 			);
 		});
 
+		it('brings back what has no date in the trash', async () => {
+			const { page } = await filled();
+			const key = `wl1:item:${GONE}`;
+			const [record] = Object.values(
+				await local().get<Record<string, object>>(key)
+			);
+			await local().set({ [key]: { ...record, t: -9e15 } });
+			const { content } = await page.store.backupContent();
+			await page.auth.resetVault();
+			await page.app.completeSetup('local', PASSWORD, 'Private');
+			await expect(
+				page.store.restoreBackup(content, 'keep')
+			).resolves.toMatchObject({ added: 3, skipped: 0 });
+			await page.store.load();
+			expect(page.store.trash.value).toMatchObject([{ id: GONE }]);
+		});
+
 		it('comes back in one write, with new keys', async () => {
 			const { page } = await filled();
 			const { content } = await page.store.backupContent();

@@ -329,6 +329,64 @@ test('shows a long trash in steps', async () => {
 	}
 });
 
+test('shows what has no date in the trash, restores and deletes it', async () => {
+	await setUp();
+	const note = (id: string) => ({
+		id,
+		type: 'note',
+		content: `Notiz ${id}`,
+		parentId: null,
+		createdAt: 1,
+	});
+	await seed(page, ['a', 'b', 'c', 'd', 'e'].map(note));
+	// Anything can write the time. What is no number is not in the trash.
+	await page.evaluate(async () => {
+		const all = await chrome.storage.local.get<Record<string, object>>();
+		const times = { a: 1e300, b: 8.64e15 + 1, c: -9e15, d: -1e300, e: 'x' };
+		await chrome.storage.local.set(
+			Object.fromEntries(
+				Object.entries(times).map(([id, t]) => {
+					const key = `wl1:item:${id}`;
+					const record = Object.entries(all).find(
+						([k]) => k === key
+					)!;
+					return [key, { ...record[1], t }];
+				})
+			)
+		);
+	});
+	const popup = await openPopup(context, extensionId);
+	await popup.locator('[data-row="trash"]').click();
+	await showTrash();
+	let left = 4;
+	for (const [root, back, gone] of [
+		[page, 'a', 'b'],
+		[popup, 'c', 'd'],
+	] as const) {
+		await expect(root.locator('[data-restore]')).toHaveCount(left);
+		await expect(trashed(`Notiz ${back}`, root)).toContainText(
+			'noch 30 Tage'
+		);
+		await expect(trashed(`Notiz ${back}`, root)).not.toContainText(
+			'gelöscht am'
+		);
+		await button(`Notiz ${back} wiederherstellen`, root).click();
+		await expect(trashed(`Notiz ${back}`, root)).toHaveCount(0);
+		await button(`Notiz ${gone} endgültig löschen`, root).click();
+		await button('Endgültig löschen', dialog(root)).click();
+		await expect(trashed(`Notiz ${gone}`, root)).toHaveCount(0);
+		left -= 2;
+	}
+	await expect(text(EMPTY)).toBeVisible();
+	await expect(text(EMPTY, popup)).toBeVisible();
+	const keys = await page.evaluate(async () =>
+		Object.keys(await chrome.storage.local.get(null)).filter((key) =>
+			key.startsWith('wl1:item:')
+		)
+	);
+	expect(keys.sort()).toEqual(['a', 'c', 'e'].map((id) => `wl1:item:${id}`));
+});
+
 test('shows what does not open in the trash', async () => {
 	await setUp();
 	await addBookmark('First');

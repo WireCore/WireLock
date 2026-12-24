@@ -1,6 +1,7 @@
 // What an import or a backup adds to the store
 import {
 	isBackupItem,
+	isDate,
 	randomId,
 	type BackupContent,
 	type ItemContent,
@@ -45,8 +46,13 @@ export const countBookmarks = (node: ImportNode): number =>
 		? 1
 		: (node.children ?? []).reduce((n, c) => n + countBookmarks(c), 0);
 
-// The folders of a vault by parent and name, the first one of several
-function folderNames(items: ReadableItem[], vaultId: string) {
+// The folders of a vault by parent and name, the first one of several.
+// `without`: ids of those which are not to be found, but hold others
+function folderNames(
+	items: ReadableItem[],
+	vaultId: string,
+	without = new Set<string>()
+) {
 	const folders = new Map<string | null, Map<string, string>>();
 	const foldersAt = (parentId: string | null) => {
 		let names = folders.get(parentId);
@@ -59,7 +65,11 @@ function folderNames(items: ReadableItem[], vaultId: string) {
 	for (const [parentId, children] of there)
 		for (const child of children) {
 			const names = foldersAt(parentId);
-			if (child.type === 'folder' && !names.has(child.name.trim()))
+			if (
+				child.type === 'folder' &&
+				!without.has(child.id) &&
+				!names.has(child.name.trim())
+			)
 				names.set(child.name.trim(), child.id);
 		}
 	return foldersAt;
@@ -212,7 +222,7 @@ const cut = (name: string, max: number) => name.trim().slice(0, max).trim();
 // it: the backup may be made by anyone.
 function fitting(content: ItemContent): ItemContent | null {
 	const { type, parentId, createdAt } = content;
-	if (Number.isNaN(new Date(createdAt).getTime())) return null;
+	if (!isDate(createdAt)) return null;
 	const base = { parentId, createdAt };
 	if (type === 'folder' || type === 'tag') {
 		const { name } = content;
@@ -434,6 +444,24 @@ export function planRestore(
 		)
 	);
 
+	// Where everything is after the restore. An entry of the store may name a
+	// folder which is missing there, and which the backup brings back.
+	const parents = new Map(
+		[...current.items, ...current.trash].map((i) => [i.id, i.parentId])
+	);
+	function isInside(start: string | null, id: string): boolean {
+		const seen = new Set<string>();
+		for (
+			let at = start;
+			at && !seen.has(at);
+			at = parents.get(at) ?? null
+		) {
+			if (at === id) return true;
+			seen.add(at);
+		}
+		return false;
+	}
+
 	for (const { vaultId, all } of parts) {
 		const folders = all.filter(isSaved('folder'));
 		const byId = new Map<string | null, Saved>(
@@ -447,10 +475,9 @@ export function planRestore(
 				: folder;
 		};
 		const namesAt = folderNames(
-			mode === 'replace'
-				? current.items.filter((i) => !claimed.has(i.id))
-				: current.items,
-			vaultId
+			current.items,
+			vaultId,
+			mode === 'replace' ? claimed : undefined
 		);
 		const byUrl = Map.groupBy(
 			current.items.filter(
@@ -480,6 +507,7 @@ export function planRestore(
 			else {
 				if (stored) plan.replaced += entry;
 				else plan.added += entry;
+				parents.set(item.id, item.parentId);
 				if (t === undefined) plan.items.push(item);
 				else plan.trash.push({ ...item, deletedAt: t });
 			}
@@ -514,10 +542,18 @@ export function planRestore(
 			const there =
 				same?.id ??
 				(isActive ? namesAt(parentId).get(name) : undefined);
-			const id = there ?? freeId(folder.id);
+			// Under its own id it could close a ring
+			const id =
+				there ??
+				freeId(isInside(parentId, folder.id) ? randomId() : folder.id);
 			if (!there) put(folder, { id, vaultId, parentId });
 			else if (same && isActive && mode === 'replace')
-				replace(folder, same, parentId);
+				replace(
+					folder,
+					same,
+					// Only where the store has a ring: this opens it
+					isInside(parentId, same.id) ? null : parentId
+				);
 			places.set(folder, {
 				id,
 				vaultId: same?.vaultId ?? vaultId,

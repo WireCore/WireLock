@@ -1,6 +1,8 @@
 import { shallowRef, watch } from 'vue';
 import {
+	MAX_TIME,
 	createVault as newVault,
+	isDate,
 	randomId,
 	sealItem,
 	withVaultName,
@@ -382,10 +384,13 @@ async function backupContent(): Promise<{
 					return;
 				const content = await openContent(id, record, vaults);
 				if (!content) return void unreadable++;
-				const { t } = record;
-				items
-					.get(record.v)
-					?.push({ id, content, ...(isTrashed(t) && { t }) });
+				// Restoring leaves out what has no date: this one never expires
+				const t = isDate(record.t) ? record.t : MAX_TIME;
+				items.get(record.v)?.push({
+					id,
+					content,
+					...(isTrashed(record.t) && { t }),
+				});
 			})
 		);
 		const all = [...vaults].map(([id, { name }]) => ({

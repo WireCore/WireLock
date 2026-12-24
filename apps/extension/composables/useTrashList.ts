@@ -1,5 +1,6 @@
 import { computed, nextTick, ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { isDate } from '@wirelock/core';
 import type { Item, SavingMethod, Trashed } from '../types/items';
 import { folderLabel, readable, titleOf, vaultLabel } from '../utils/items';
 import { daysLeft, trashGroup, trashRoots } from '../utils/trash';
@@ -72,9 +73,12 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 					item.type === 'unreadable' && item.noVault
 						? ''
 						: t('trash.days', { n: days }, days),
-				deleted: t('trash.deletedOn', {
-					date: date.format(item.deletedAt),
-				}),
+				// Anything may have written the time
+				deleted:
+					isDate(item.deletedAt) &&
+					t('trash.deletedOn', {
+						date: date.format(item.deletedAt),
+					}),
 			};
 		});
 	});
