@@ -31,8 +31,9 @@ implemented in `packages/core`.
 - The result opens your user key, an X25519 key pair. Its private half is
   stored only encrypted, once for the password and once for the recovery key.
 - Every vault has its own random 256-bit key, sealed to your user key in a way
-  which also proves that it came from your user key. So nobody can plant a
-  vault whose key they know. Vault names are encrypted with the vault key.
+  which also proves that it came from your user key. So nobody without your user
+  key can plant a vault whose key they know. Vault names are encrypted with the
+  vault key.
 - Every entry is encrypted on its own with AES-256-GCM and its own key, a new
   one on every save, which is stored encrypted with the vault key. Entries are
   cryptographically bound to their ID and vault.
@@ -54,20 +55,35 @@ These are known; a report that goes beyond them is welcome.
   not renew the user key or the vault keys. Someone who has an old copy of the
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
-  write access, add entries which look like yours.
+  write access, add vaults and entries which look like yours.
+- Account changes made on two devices before they have synced can undo each
+  other, for example a new recovery key on one and a new password on the other:
+  the account is one record, and the browser keeps only one version of it. After
+  such changes, check that your recovery key still works, or create a new one
+  once the devices have synced.
 - Someone who can write to the storage (in the browser cloud, for example) can
   delete, hide or bring back old versions of single records unnoticed, or move
-  a vault out of your account. Without your password or recovery key they
-  cannot read your entries or add readable vaults or entries of their own.
-- Not everything is hidden: the number of vaults and entries, their approximate
-  size, and which entry belongs to which vault are visible.
+  a vault out of your account. Without your current or an earlier password or
+  recovery key they cannot read your entries or add readable vaults or entries
+  of their own.
+- Whoever can read the storage sees the number of accounts, vaults and entries,
+  the exact length of each encrypted entry and vault name, and which entry
+  belongs to which vault and account.
 - The browser cloud can hold several accounts side by side, for example of two
   devices which were set up separately. The password or recovery key you enter
-  decides which one opens. Resetting an open WireLock deletes only that
-  account; a reset without the password deletes everything in the `wl1` format
-  in that place.
+  decides which one opens. If two accounts have the same password, WireLock
+  opens the one this device opened last. To open the other one, use its recovery
+  key, or change the password of the open one, lock and enter the old password.
+  The settings say when there are other accounts, without telling how many.
+- A reset while WireLock is unlocked deletes only your account with its vaults
+  and their entries. Entries whose vault is not known stay, for example damaged
+  ones. A reset from the lock screen deletes every account there, in the browser
+  cloud also those of other devices. Both act only on the storage location which
+  this device uses.
 - The recovery key file that you can download is plain text.
-- Data written by versions up to 0.2.0 is neither read nor deleted, also not by
-  a reset. It stays in the browser with its weaker protection (PBKDF2-SHA256,
-  100,000 iterations) until you reset in the old version or remove the
-  extension.
+- Vaults of versions up to 0.2.0 are not read, and there is no migration and no
+  export. Their data is not deleted either, also not by a reset in the new
+  version: it stays with its weaker protection (PBKDF2-SHA256, 100,000
+  iterations), and in the browser cloud it takes up part of the 100 KB. Before
+  you replace the old version, copy what you need out of it and reset it there;
+  then set up the new version from scratch.

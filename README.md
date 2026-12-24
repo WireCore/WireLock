@@ -81,13 +81,20 @@ German.
   move all your vaults later in the settings. Each device keeps its own choice:
   to use your vaults on a second device, choose the browser cloud there too.
   Devices which were set up separately do not merge: their vaults lie side by
-  side, and the password decides which ones open.
+  side and share the space, and the password decides which ones open. If both
+  have the same password, WireLock opens the ones this device opened last. To
+  open the others, change the password of the open ones in the settings, lock
+  and enter the old password, or use the recovery key of the others. The
+  settings say when there are other vaults.
   The browser limits sync storage tightly: 100 KB in all, which is about 200
-  bookmarks (208 with a title of 40 and an address of 80 characters each), fewer
-  with long notes, and 8 KB per entry; the settings show how much is used. A
-  save which the browser refuses shows a message, and your input stays.
+  bookmarks (206 with a title of 40 and an address of 80 characters each), fewer
+  with long notes, and 8 KB per entry. WireLock keeps 1 KB of it free, so that
+  you can still recover or change your password when it is full. The settings
+  show how much is used, including that 1 KB. A save which does not fit shows a
+  message, and your input stays.
 - **Damaged data** – an entry which cannot be decrypted is listed as unreadable
-  and kept until you delete it.
+  and kept until you delete it or its vault. A vault which cannot be opened is
+  not listed.
 - **Recovery key** – shown when you set WireLock up, to set a new master
   password if you forget yours; you can copy, save or print it and create a new
   one in the settings. Without password and recovery key the data is lost.

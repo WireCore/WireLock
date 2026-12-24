@@ -33,7 +33,7 @@ tests for what you change.
   `en.json`.
 - Cryptography lives in `packages/core` only. A change to the storage format
   ([docs/format.md](docs/format.md)) needs new test vectors
-  (`node packages/core/test/vectors/generate.mjs`).
+  (`docker compose exec wirelock_dev sh -c 'cd /workspace && node packages/core/test/vectors/generate.mjs'`).
 - Vaults written by earlier versions must stay readable, from the `wl1` format
   on.
 - A lint warning which cannot be fixed is disabled where it occurs, with the

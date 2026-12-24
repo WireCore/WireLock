@@ -12,9 +12,12 @@ All notable changes to WireLock. The format follows
   `apps/extension` of a monorepo with a dev container, lint, type check, unit
   and browser tests and CI.
 - New encryption format `wl1` ([docs/format.md](docs/format.md)): Argon2id
-  instead of PBKDF2, a key per vault and per entry. Vaults of versions up to
-  0.2.0 are not read: their data stays where it is until you reset in the old
-  version or remove the extension.
+  instead of PBKDF2, a key per vault and per entry.
+- **Vaults of versions up to 0.2.0 are not read.** There is no migration and no
+  export. Before you replace the old version, copy what you need out of it and
+  reset it there; then set up the new version from scratch. Without that reset
+  the old data stays where it is, and in the browser cloud it takes up part of
+  the 100 KB.
 - Chrome 133 or newer is needed.
 - New WireLock icon in the browser toolbar, on the unlock screen and in the
   README.
