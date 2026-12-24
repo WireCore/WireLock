@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
+	import {
+		computed,
+		nextTick,
+		onMounted,
+		onUnmounted,
+		ref,
+		useTemplateRef,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Cloud, KeyRound, LockKeyhole, Monitor } from '@lucide/vue';
 	import {
@@ -12,7 +19,7 @@
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
-	import { useApp } from '@@/composables/useApp';
+	import { report, useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import {
 		colorMode,
@@ -26,6 +33,7 @@
 		normalizeTimeout,
 		sessionTimeout,
 	} from '@@/utils/session';
+	import { isVaultData } from '@@/utils/vault';
 	import type { SavingMethod } from '@@/types/items';
 
 	const SYNC_QUOTA = 102_400;
@@ -37,7 +45,7 @@
 
 	const { t, locale } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
-	const { area } = useApp();
+	const { area, vaultElsewhere } = useApp();
 
 	const local = computed(() => props.savingMethod === 'local');
 
@@ -55,8 +63,27 @@
 			}).format((used.value ?? 0) / 1024),
 		})
 	);
-	function onChanged(_: unknown, changedArea: string) {
+	// A vault in the area not in use: an old copy after a move, for example
+	const leftover = ref<SavingMethod | null>(null);
+	const deleteOpen = ref(false);
+	async function findLeftover() {
+		const before = leftover.value;
+		leftover.value = await vaultElsewhere();
+		if (!before || leftover.value) return;
+		// The notice left, and its button with the focus
+		await nextTick();
+		if (document.activeElement === document.body) heading.value?.focus();
+	}
+	const checkLeftover = () => void findLeftover().catch(report);
+	checkLeftover();
+
+	function onChanged(changes: object, changedArea: string) {
 		if (changedArea === 'sync') void readUsage();
+		if (
+			changedArea === (local.value ? 'sync' : 'local') &&
+			Object.keys(changes).some(isVaultData)
+		)
+			checkLeftover();
 	}
 	browser.storage.onChanged.addListener(onChanged);
 	onUnmounted(() => browser.storage.onChanged.removeListener(onChanged));
@@ -228,6 +255,23 @@
 				/>
 				<p :class="hint">{{ t('settings.itemLimit') }}</p>
 			</div>
+			<Alert v-if="leftover" status="warn">
+				<div class="flex flex-col items-start gap-2">
+					<span class="font-semibold">{{ t('move.left') }}</span>
+					<span>
+						{{
+							t(
+								leftover === 'local'
+									? 'move.aboutLocal'
+									: 'move.aboutCloud'
+							)
+						}}
+					</span>
+					<Button variant="link" @click="deleteOpen = true">
+						{{ t('move.deleteOccupied') }}
+					</Button>
+				</div>
+			</Alert>
 		</section>
 
 		<section :class="section">
@@ -304,7 +348,12 @@
 			<div :class="row">
 				<div :class="rowText">
 					<h2 :class="title">{{ t('settings.resetTitle') }}</h2>
-					<p :class="hint">{{ t('settings.resetText') }}</p>
+					<p :class="hint">
+						{{ t('settings.resetText') }}
+						<template v-if="!local">
+							{{ t('reset.allDevices') }}
+						</template>
+					</p>
 				</div>
 				<Button
 					variant="text"
@@ -322,6 +371,13 @@
 			v-model:open="moveOpen"
 			:saving-method="savingMethod"
 			:entries="entries"
+		/>
+		<MoveStorageDialog
+			v-if="deleteOpen"
+			v-model:open="deleteOpen"
+			:saving-method="savingMethod"
+			:entries="entries"
+			delete-only
 		/>
 		<ChangePasswordDialog
 			v-if="passwordOpen"

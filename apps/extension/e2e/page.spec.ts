@@ -868,3 +868,27 @@ test('has the browser ask before closing over changed input', async () => {
 	await expect(page.getByText('WireLock ist gesperrt')).toBeVisible();
 	expect(await asksBeforeClosing()).toBe(false);
 });
+
+test('keeps a changed form while another window moves the vault', async () => {
+	await addBookmark('Example', 'example.com');
+	await editTitle('Typed');
+	const other = await openPage();
+
+	await button('Einstellungen', nav(other)).click();
+	await button('Umziehen', other).click();
+	await button('Umziehen', dialog(other)).click();
+	await expect(dialog(other)).toHaveCount(0);
+
+	await expect(page.getByText('Browsercloud')).toBeVisible();
+	await expect(field('Titel', detail())).toHaveValue('Typed');
+	await button('Speichern', detail()).click();
+	await expect(heading('Typed', detail())).toBeVisible();
+	await expect(row('Typed')).toBeVisible();
+	expect(
+		await page.evaluate(async () =>
+			Object.keys(await chrome.storage.local.get(null)).filter((k) =>
+				/^(auth:|items:|item:)/.test(k)
+			)
+		)
+	).toEqual([]);
+});

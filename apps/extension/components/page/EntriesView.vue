@@ -53,7 +53,7 @@
 
 	type Entry = Bookmark | Note;
 
-	defineProps<{ savingMethod: SavingMethod }>();
+	const props = defineProps<{ savingMethod: SavingMethod }>();
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
@@ -72,6 +72,8 @@
 		}
 	}
 	onMounted(start);
+	// Moved: the view and its input stay, the entries are read from the new area
+	watch(() => props.savingMethod, start);
 	// The toasts name entries and folders; none may follow after locking.
 	// Not `dismiss`: without its Toaster a toast would stay in the store.
 	onUnmounted(() => toaster.remove());
@@ -254,7 +256,8 @@
 	function followHash() {
 		const wanted = location.hash === SETTINGS;
 		if (wanted === settings.value) return;
-		// Until the change is allowed, the address says what shows
+		// Until the change is allowed, the address says what shows. Keeping the
+		// input after "back" can so leave an extra history entry.
 		history.replaceState(
 			null,
 			'',
@@ -415,6 +418,7 @@
 
 			<SettingsView
 				v-if="settings"
+				:key="savingMethod"
 				:saving-method="savingMethod"
 				:entries="items.filter((i) => i.type !== 'folder').length"
 			/>

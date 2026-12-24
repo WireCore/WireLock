@@ -55,7 +55,11 @@
 			settingUp.value = exists.value = false;
 		// A key shown after unlocking is resumed, not the one of this setup
 		if (value === 'locked') settingUp.value = false;
-		if (recovering.value && value !== 'loading' && value !== 'locked')
+		// A new vault starts with its entries, not with the settings of the old
+		if (
+			(value === 'setup' && location.hash) ||
+			(recovering.value && value !== 'loading' && value !== 'locked')
+		)
 			showRecover(false);
 	});
 
@@ -73,7 +77,6 @@
 <template>
 	<EntriesView
 		v-if="state === 'open'"
-		:key="savingMethod!"
 		:saving-method="savingMethod!"
 		@lock="lock().catch(report)"
 	/>

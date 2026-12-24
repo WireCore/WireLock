@@ -41,6 +41,29 @@ async function vaultData(method: SavingMethod | null) {
 	);
 }
 
+// What marks vault data as a vault
+const vaultMark = (data: Record<string, unknown>) =>
+	data['auth:vaultKey:password'] ??
+	data['auth:verification'] ??
+	data['auth:vaultKey:recovery'];
+
+// The keys which the area still holds exactly as `data` has them
+async function asWritten(
+	method: SavingMethod,
+	data: Record<string, unknown>
+): Promise<string[]> {
+	const now = await areaOf(method).get<Record<string, unknown>>(
+		Object.keys(data)
+	);
+	const stored = new Map(Object.entries(now));
+	return Object.entries(data)
+		.filter(
+			([key, value]) =>
+				JSON.stringify(stored.get(key)) === JSON.stringify(value)
+		)
+		.map(([key]) => key);
+}
+
 export const report = (error: unknown) =>
 	// eslint-disable-next-line no-console -- only trace of a failed background update or lock; the page stays locked
 	console.error('[WireLock]', error);
@@ -180,38 +203,54 @@ export function useApp() {
 		if (method === current) return;
 		const source = await vaultData(current);
 		const target = await vaultData(method);
+		const keys = Object.keys(source);
+		let copied: Record<string, unknown> = {};
 
-		if (Object.keys(source).length === 0) {
+		if (keys.length === 0) {
 			// Nothing to move and nothing to switch to
 			if (!(await auth.hasVault(areaOf(method)))) return;
 		} else {
 			// A copy of this vault (interrupted move) has the same password wrap
 			const password = target['auth:vaultKey:password'];
 			const legacy = target['auth:verification'];
-			const occupied =
-				password ?? legacy ?? target['auth:vaultKey:recovery'];
 			const copy = password
 				? password === source['auth:vaultKey:password']
 				: legacy && legacy === source['auth:verification'];
-			if (occupied && !copy) throw new Error('TARGET_HAS_VAULT');
+			if (vaultMark(target) && !copy) throw new Error('TARGET_HAS_VAULT');
 
 			// Entries that only the target lists stay listed
 			const ids = [source, target].flatMap(
 				(data) => (data['items:index'] as string[] | undefined) ?? []
 			);
-			await areaOf(method).set({
+			copied = {
 				...source,
 				...(ids.length > 0 && { [INDEX_KEY]: [...new Set(ids)] }),
-			});
-			if (!(RECOVERY_PENDING_KEY in source))
-				await areaOf(method).remove(RECOVERY_PENDING_KEY);
+			};
 		}
 
-		// Other pages switch over before the source disappears
-		await savingMethodItem.setValue(method);
+		try {
+			if (keys.length > 0) {
+				await areaOf(method).set(copied);
+				if (!(RECOVERY_PENDING_KEY in source))
+					await areaOf(method).remove(RECOVERY_PENDING_KEY);
+				const written = await asWritten(method, copied);
+				if (written.length !== Object.keys(copied).length)
+					throw new Error('COPY_DIFFERS');
+			}
+			// Other pages switch over before the source disappears
+			await savingMethodItem.setValue(method);
+		} catch (error) {
+			// Without a vault there before, the copy must not stay. Only what is
+			// still as written: anything else may come from another device.
+			if (!vaultMark(target))
+				await asWritten(method, copied)
+					.then((written) => areaOf(method).remove(written))
+					.catch(report);
+			throw error;
+		}
 		_method.value = method;
-		const keys = Object.keys(source);
-		if (keys.length > 0) await areaOf(current).remove(keys);
+		// The move is done; what stays behind shows in the settings
+		if (keys.length > 0) await areaOf(current).remove(keys).catch(report);
 		await checkVaultLocked();
 	}
 
@@ -230,6 +269,15 @@ export function useApp() {
 		});
 	}
 
+	// The area not in use, if it holds a vault. Waits for a running move.
+	function vaultElsewhere(): Promise<SavingMethod | null> {
+		return withVaultLock(async () => {
+			const other =
+				(await storedMethod()) === 'local' ? 'browsercloud' : 'local';
+			return vaultMark(await vaultData(other)) ? other : null;
+		});
+	}
+
 	async function lock(): Promise<void> {
 		await auth.lock();
 	}
@@ -242,6 +290,7 @@ export function useApp() {
 		completeSetup,
 		changeMethod,
 		deleteVaultAt,
+		vaultElsewhere,
 		lock,
 	};
 }

@@ -16,7 +16,7 @@
 
 	const { t } = useI18n();
 	const { resetVault } = useAuth();
-	const { area } = useApp();
+	const { area, savingMethod } = useApp();
 
 	const typed = ref('');
 	const failed = ref(false);
@@ -44,7 +44,11 @@
 	<Dialog v-model:open="open">
 		<DialogContent
 			:title="t('reset.title')"
-			:description="t('reset.text')"
+			:description="
+				savingMethod === 'browsercloud'
+					? `${t('reset.text')} ${t('reset.allDevices')}`
+					: t('reset.text')
+			"
 			:close-label="t('reset.close')"
 			size="lg"
 			title-position="header"

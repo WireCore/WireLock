@@ -101,7 +101,8 @@
 		"close": "Close",
 		"cancel": "Cancel",
 		"submit": "Reset permanently",
-		"failed": "The reset did not work. Try again."
+		"failed": "The reset did not work. Try again.",
+		"allDevices": "This applies on all devices."
 	},
 	"common": {
 		"lock": "Lock",
@@ -227,9 +228,12 @@
 		"occupied": "There is already a vault at the new location.",
 		"deleteOccupied": "Delete the existing vault",
 		"deleteTitle": "Delete the existing vault?",
-		"deleteText": "The vault at the new location is deleted with all its entries and keys. It can be an old copy left by an interrupted move, but also a different vault from another device. Your open vault is kept. Nobody can undo this.",
-		"deleteCloud": "In the browser cloud it disappears on all devices.",
+		"deleteText": "It is deleted with all its entries and keys. Your open vault is kept. Nobody can undo this.",
 		"word": "delete",
-		"deleted": "The vault was deleted. You can move now."
+		"deleted": "The vault was deleted. You can move now.",
+		"left": "There is still a vault in the other storage location.",
+		"leaves": "The vault then disappears from your other devices.",
+		"aboutCloud": "It can be an old copy left by an interrupted move, or a vault from another device. Deleting it removes it on all devices.",
+		"aboutLocal": "It can be an old copy left by an interrupted move, or an earlier vault of this browser whose entries may exist nowhere else."
 	}
 }

@@ -365,6 +365,92 @@ test('deletes a vault at the target only after its own confirmation', async () =
 	await expect(row('Example')).toBeVisible();
 });
 
+const LEFT = 'Am anderen Speicherort liegt noch ein Tresor.';
+const EARLIER = 'ein früherer Tresor dieses Browsers';
+const DEVICES = 'auf allen Geräten';
+
+const failRemoval = () =>
+	page.evaluate(() => {
+		chrome.storage.local.remove = () => Promise.reject(new Error('gone'));
+	});
+
+test('shows a vault which a move left behind and can delete it', async () => {
+	await vault();
+	await addBookmark('Example');
+	await toSettings();
+	await expect(text(LEFT)).toHaveCount(0);
+	await failRemoval();
+
+	await move();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.getByText(MOVE_FAILED)).toHaveCount(0);
+	await expect(text(LEFT)).toBeVisible();
+	await expect(page.locator('main')).toContainText(EARLIER);
+	// Also for whoever comes back later
+	// The reload also ends the failing removal
+	await page.reload();
+	await expect(text(LEFT)).toBeVisible();
+	await button('Vorhandenen Tresor löschen').click();
+	await expect(dialog()).toContainText(EARLIER);
+	await expect(dialog()).not.toContainText(DEVICES);
+	await field('Tippe zur Bestätigung: löschen').fill('löschen');
+	await button('Endgültig löschen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(text(LEFT)).toHaveCount(0);
+	await expect(settings()).toBeFocused();
+	expect(await vaultKeys('local')).toEqual([]);
+	expect(await vaultKeys('sync')).not.toEqual([]);
+});
+
+test('notices a vault which appears in or leaves the other place', async () => {
+	await vault();
+	await toSettings();
+
+	await page.evaluate(() =>
+		chrome.storage.sync.set({ 'auth:vaultKey:password': 'another' })
+	);
+	await expect(text(LEFT)).toBeVisible();
+	await expect(page.locator('main')).toContainText(DEVICES);
+	await expect(page.locator('main')).not.toContainText(EARLIER);
+	await button('Vorhandenen Tresor löschen').click();
+	await expect(dialog()).toContainText(DEVICES);
+	await expect(field('Tippe zur Bestätigung: löschen')).toBeFocused();
+	await button('Abbrechen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Vorhandenen Tresor löschen')).toBeFocused();
+
+	await page.evaluate(() =>
+		chrome.storage.sync.remove('auth:vaultKey:password')
+	);
+	await expect(text(LEFT)).toHaveCount(0);
+});
+
+test('says when a move or a reset reaches other devices', async () => {
+	await vault();
+	await toSettings();
+	const gone = 'Der Tresor verschwindet dann von deinen anderen Geräten.';
+	await button('Umziehen').click();
+	await expect(dialog()).not.toContainText(gone);
+	await button('Umziehen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.locator('main')).toContainText(
+		'unwiderruflich. Das gilt auf allen Geräten.'
+	);
+	await button('Zurücksetzen').click();
+	await expect(dialog()).toContainText('Das gilt auf allen Geräten.');
+	await button('Abbrechen', dialog()).click();
+
+	await button('Umziehen').click();
+	await expect(dialog()).toContainText(gone);
+	await button('Umziehen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.locator('main')).not.toContainText(DEVICES);
+	await button('Zurücksetzen').click();
+	await expect(dialog()).not.toContainText(DEVICES);
+});
+
 async function fillChange(old: string, next: string, repeat = next) {
 	await field('Bisheriges Master-Passwort').fill(old);
 	await field('Neues Master-Passwort').fill(next);
@@ -557,6 +643,9 @@ test('resets the vault and leads to the setup', async () => {
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 	expect(await vaultKeys('local')).toEqual([]);
+	await expect(page).toHaveURL(/app\.html$/);
+	await createVault(page);
+	await expect(heading('Alle Einträge')).toBeVisible();
 });
 
 test('fits a small window', async () => {

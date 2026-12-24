@@ -101,7 +101,8 @@
 		"close": "Schließen",
 		"cancel": "Abbrechen",
 		"submit": "Endgültig zurücksetzen",
-		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal."
+		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal.",
+		"allDevices": "Das gilt auf allen Geräten."
 	},
 	"common": {
 		"lock": "Sperren",
@@ -227,9 +228,12 @@
 		"occupied": "Am neuen Ort liegt schon ein Tresor.",
 		"deleteOccupied": "Vorhandenen Tresor löschen",
 		"deleteTitle": "Vorhandenen Tresor löschen?",
-		"deleteText": "Der Tresor am neuen Ort wird mit allen Einträgen und Schlüsseln gelöscht. Das kann eine alte Kopie von einem abgebrochenen Umzug sein, aber auch ein anderer Tresor von einem anderen Gerät. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
-		"deleteCloud": "In der Browsercloud verschwindet er auf allen Geräten.",
+		"deleteText": "Er wird mit allen Einträgen und Schlüsseln gelöscht. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
 		"word": "löschen",
-		"deleted": "Der Tresor wurde gelöscht. Du kannst jetzt umziehen."
+		"deleted": "Der Tresor wurde gelöscht. Du kannst jetzt umziehen.",
+		"left": "Am anderen Speicherort liegt noch ein Tresor.",
+		"leaves": "Der Tresor verschwindet dann von deinen anderen Geräten.",
+		"aboutCloud": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein Tresor von einem anderen Gerät. Beim Löschen verschwindet er auf allen Geräten.",
+		"aboutLocal": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein früherer Tresor dieses Browsers, dessen Einträge es vielleicht sonst nirgends mehr gibt."
 	}
 }

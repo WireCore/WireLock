@@ -314,6 +314,62 @@ describe('useApp', () => {
 		).not.toEqual({});
 	});
 
+	it('removes the copy again when the method cannot be stored', async () => {
+		const page = await openVault();
+		const { savingMethodItem } = await import('../utils/vault');
+		const source = await browser.storage.local.get(null);
+		vi.spyOn(savingMethodItem, 'setValue').mockRejectedValue(
+			new Error('QUOTA')
+		);
+
+		await expect(page.app.changeMethod('browsercloud')).rejects.toThrow(
+			'QUOTA'
+		);
+
+		expect(await browser.storage.local.get(null)).toEqual(source);
+		expect(await browser.storage.sync.get(null)).toEqual({
+			savingMethod: 'local',
+		});
+	});
+
+	it('does not switch when the copy does not read back as written', async () => {
+		const page = await openVault();
+		const source = await browser.storage.local.get(null);
+		const set = browser.storage.sync.set.bind(browser.storage.sync);
+		const area = browser.storage.sync as {
+			set(values: object): Promise<void>;
+		};
+		vi.spyOn(area, 'set').mockImplementationOnce((values) =>
+			set({ ...values, 'auth:vaultKey:recovery': 'garbled' })
+		);
+
+		await expect(page.app.changeMethod('browsercloud')).rejects.toThrow(
+			'COPY_DIFFERS'
+		);
+
+		expect(await savedMethod()).toBe('local');
+		expect(await browser.storage.local.get(null)).toEqual(source);
+		// What is no longer as written may be someone else's: it stays
+		expect(await browser.storage.sync.get(null)).toEqual({
+			savingMethod: 'local',
+			'auth:vaultKey:recovery': 'garbled',
+		});
+	});
+
+	it('counts a move as done when the old copy cannot be removed', async () => {
+		const page = await openVault();
+		expect(await page.app.vaultElsewhere()).toBeNull();
+		vi.spyOn(browser.storage.local, 'remove').mockRejectedValue(
+			new Error('gone')
+		);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await page.app.changeMethod('browsercloud');
+
+		expect(page.app.savingMethod.value).toBe('browsercloud');
+		expect(await page.app.vaultElsewhere()).toBe('local');
+	});
+
 	it('does not overwrite a different vault in the target', async () => {
 		const page = await openVault();
 		await browser.storage.sync.set({
@@ -337,9 +393,8 @@ describe('useApp', () => {
 		const remove = vi
 			.spyOn(browser.storage.local, 'remove')
 			.mockRejectedValueOnce(new Error('GONE'));
-		await expect(page.app.changeMethod('browsercloud')).rejects.toThrow(
-			'GONE'
-		);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await page.app.changeMethod('browsercloud');
 		remove.mockRestore();
 		// Saved in the new place, then moved back onto the stale copy
 		await page.useItems().save(bookmark);

@@ -100,6 +100,19 @@ describe('useItems', () => {
 		expect(await browser.storage.local.get(null)).toEqual(before);
 	});
 
+	it('resolves a superseded load only once the items are there', async () => {
+		const { useItems } = await openPage();
+		await useItems().save(bookmark('a'));
+		const store = useItems();
+
+		const first = store.load();
+		const second = store.load();
+		await first;
+
+		expect(store.items.value).toEqual([bookmark('a')]);
+		await second;
+	});
+
 	it('stops listening when the scope ends', async () => {
 		const { useItems } = await openPage();
 		const scope = effectScope();

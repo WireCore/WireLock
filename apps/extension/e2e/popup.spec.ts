@@ -710,6 +710,30 @@ test('does not show an entry which was deleted while it was edited', async () =>
 	await expect(text('Noch nichts gespeichert')).toBeVisible();
 });
 
+test('keeps an open note while the full page moves the vault', async () => {
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Typed');
+	const app = await openApp(context, extensionId, 'settings');
+
+	await button('Umziehen', app).click();
+	await app
+		.getByRole('dialog')
+		.getByRole('button', { name: 'Umziehen' })
+		.click();
+	await expect(app.getByRole('dialog')).toHaveCount(0);
+
+	await expect(field('Notiz')).toHaveValue('Typed');
+	await button('Speichern').click();
+	await expect(row('Typed')).toBeVisible();
+	await expect
+		.poll(async () =>
+			Object.keys(
+				await popup.evaluate(() => chrome.storage.sync.get(null))
+			).filter((k) => k.startsWith('item:'))
+		)
+		.toHaveLength(1);
+});
+
 const link = (id: string, title: string, url: string, createdAt: number) => ({
 	id,
 	type: 'bookmark',

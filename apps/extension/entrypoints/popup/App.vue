@@ -26,7 +26,6 @@
 
 		<EntriesView
 			v-else-if="state === 'open'"
-			:key="savingMethod!"
 			:saving-method="savingMethod!"
 			@lock="lock().catch(report)"
 		/>

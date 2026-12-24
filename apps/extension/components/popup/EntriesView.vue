@@ -60,7 +60,7 @@
 		SavingMethod,
 	} from '@@/types/items';
 
-	defineProps<{ savingMethod: SavingMethod }>();
+	const props = defineProps<{ savingMethod: SavingMethod }>();
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
@@ -134,6 +134,8 @@
 		void start();
 		void findCurrentPage().catch(() => {});
 	});
+	// Moved: the view and its input stay, the entries are read from the new area
+	watch(() => props.savingMethod, start);
 	// The toasts name entries and folders; none may follow after locking
 	let gone = false;
 	onUnmounted(() => {

@@ -14,9 +14,11 @@
 	import { vFocus } from '@@/utils/focus';
 	import type { SavingMethod } from '@@/types/items';
 
+	// `deleteOnly`: opened to delete the vault in the other area, not to move
 	const props = defineProps<{
 		savingMethod: SavingMethod;
 		entries: number;
+		deleteOnly?: boolean;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 
@@ -35,7 +37,7 @@
 	);
 
 	// `deleting`: the separate step which removes the vault at the target
-	const deleting = ref(false);
+	const deleting = ref(props.deleteOnly);
 	// Back from that step: its buttons are gone, so this one takes the focus
 	const returned = ref(false);
 	const occupied = ref(false);
@@ -66,6 +68,7 @@
 		deleting.value = true;
 	}
 	function back() {
+		if (props.deleteOnly) return (open.value = false);
 		failed.value = false;
 		deleting.value = false;
 		returned.value = true;
@@ -105,12 +108,23 @@
 				class="flex flex-col gap-4"
 				@submit.prevent="remove"
 			>
-				<p class="text-pretty">{{ t('move.deleteText') }}</p>
-				<p v-if="target === 'browsercloud'" class="font-semibold">
-					{{ t('move.deleteCloud') }}
+				<p class="text-pretty">
+					{{
+						t(
+							target === 'local'
+								? 'move.aboutLocal'
+								: 'move.aboutCloud'
+						)
+					}}
 				</p>
+				<p class="text-pretty">{{ t('move.deleteText') }}</p>
 				<Field :label="t('reset.confirm', { word: t('move.word') })">
-					<Input v-model="typed" v-focus autocomplete="off" />
+					<Input
+						v-model="typed"
+						v-focus="!deleteOnly"
+						data-autofocus
+						autocomplete="off"
+					/>
 				</Field>
 				<Alert v-if="failed" status="danger">
 					{{ t('delete.failed') }}
@@ -155,6 +169,9 @@
 				</div>
 				<p class="text-muted text-pretty">
 					{{ t('move.text', { n: entries }, entries) }}
+					<template v-if="target === 'local'">
+						{{ t('move.leaves') }}
+					</template>
 				</p>
 				<Alert v-if="failed" status="danger">
 					{{ t('move.failed') }}

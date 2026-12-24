@@ -56,21 +56,33 @@ export function useItems() {
 	const { vaultKey, confirmVault } = useAuth();
 	const { savingMethod } = useApp();
 	let generation = 0;
+	let newest: Promise<void>;
 
 	function requireKey(): CryptoKey {
 		if (!vaultKey.value) throw new Error('Not unlocked');
 		return vaultKey.value;
 	}
 
-	async function load() {
+	async function read(call: number) {
 		const key = requireKey();
-		const call = ++generation;
 		const stored = await withItemsLock(async () =>
 			readStored((await currentArea()).area)
 		);
 		const loaded = await decryptItems(stored, key);
 		// A newer call has read newer data
 		if (call === generation) items.value = loaded;
+	}
+
+	// A superseded call ends as the newest one does: only then are the items there
+	function load(): Promise<void> {
+		const call = ++generation;
+		return (newest = read(call).then(
+			() => (call === generation ? undefined : newest),
+			(error: unknown) => {
+				if (call === generation) throw error;
+				return newest;
+			}
+		));
 	}
 
 	// Call inside the items lock. The area to write to, but never with the key
