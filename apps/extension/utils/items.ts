@@ -115,7 +115,10 @@ export function canMove(
 
 // Root first, as `childrenOf` nests them
 export function folderPath(items: ReadableItem[], id: string | null): Folder[] {
-	const folders = foldersOf(items);
+	return pathIn(foldersOf(items), id);
+}
+
+function pathIn(folders: Map<string, Folder>, id: string | null): Folder[] {
 	const path: Folder[] = [];
 	let folder = folders.get(id ?? '');
 	while (folder) {
@@ -175,17 +178,19 @@ export function folderOptions(
 		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+const labelOf = (path: Folder[]) => path.map((f) => f.name).join(' / ');
+
 export function folderLabel(items: ReadableItem[], id: string | null): string {
-	return folderPath(items, id)
-		.map((f) => f.name)
-		.join(' / ');
+	return labelOf(folderPath(items, id));
 }
 
 // `folderLabel` of every folder, by id
-export const labelsOf = (items: ReadableItem[]) =>
-	new Map(
-		[...foldersOf(items).keys()].map((id) => [id, folderLabel(items, id)])
+export const labelsOf = (items: ReadableItem[]) => {
+	const folders = foldersOf(items);
+	return new Map(
+		[...folders.keys()].map((id) => [id, labelOf(pathIn(folders, id))])
 	);
+};
 
 // Shown only where there are several
 export const vaultLabel = (vaults: Vault[], id: string) =>

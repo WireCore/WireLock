@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed } from 'vue';
+	import { computed, nextTick, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Button, Chip } from '@wirecore/wirelayer-vue';
 	import { tagCss } from '@@/utils/tags';
@@ -9,6 +9,23 @@
 		choices: { key: string; name: string; color: string }[];
 	}>();
 	const chosen = defineModel<string[]>({ required: true });
+	// Where the focus goes when the button which had it is gone
+	const emit = defineEmits<{ cleared: []; emptied: [] }>();
+
+	const root = useTemplateRef<HTMLElement>('root');
+	async function remove(key: string, at: number) {
+		chosen.value = chosen.value.filter((k) => k !== key);
+		await nextTick();
+		const next = root.value
+			?.querySelectorAll<HTMLElement>(':scope > span button')
+			.item(at);
+		if (next) next.focus();
+		else emit('emptied');
+	}
+	function clearAll() {
+		chosen.value = [];
+		emit('cleared');
+	}
 
 	const { t } = useI18n();
 	const active = computed(() =>
@@ -17,17 +34,21 @@
 </script>
 
 <template>
-	<div v-if="active.length > 0" class="flex flex-wrap items-center gap-1.5">
+	<div
+		v-if="active.length > 0"
+		ref="root"
+		class="flex flex-wrap items-center gap-1.5"
+	>
 		<span class="text-muted text-xs">{{ t('search.withAll') }}</span>
 		<Chip
-			v-for="{ key, name, color } in active"
+			v-for="({ key, name, color }, at) in active"
 			:key="key"
 			size="sm"
 			removable
 			:label="name"
 			:remove-label="t('search.removeTag', { name })"
 			class="max-w-full"
-			@remove="chosen = chosen.filter((k) => k !== key)"
+			@remove="remove(key, at)"
 		>
 			<span
 				class="mr-1.5 inline-block size-2 shrink-0 rounded-full"
@@ -36,7 +57,7 @@
 			/>
 			<span class="truncate">{{ name }}</span>
 		</Chip>
-		<Button variant="text" size="sm" @click="chosen = []">
+		<Button variant="text" size="sm" @click="clearAll">
 			{{ t('search.clearFilter') }}
 		</Button>
 	</div>

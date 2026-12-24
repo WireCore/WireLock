@@ -39,7 +39,8 @@
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import VaultDialog from '@@/components/page/VaultDialog.vue';
 	import { useDragMove } from '@@/composables/useDragMove';
-	import { useSearch } from '@@/composables/useSearch';
+	import { useRowLimit } from '@@/composables/useRowLimit';
+	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { useItems } from '@@/composables/useItems';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { useMedia } from '@@/utils/media';
@@ -126,8 +127,17 @@
 			? undefined
 			: vaults.value.find((v) => v.id === vaultId.value)
 	);
-	const { query, tagKeys, choices, searching, results, limit, more, clear } =
-		useSearch(items, tags);
+	const { query, tagKeys, choices, searching, results, clear } = useSearch(
+		items,
+		tags
+	);
+	const { limit, more, reach } = useRowLimit([
+		query,
+		tagKeys,
+		kind,
+		vaultId,
+		() => folder.value?.id,
+	]);
 	// Every vault and folder is searched: the chosen place gives way
 	watch(searching, (on) => {
 		if (!on) return;
@@ -214,11 +224,19 @@
 			) ?? list.value[0]
 	);
 	const indexOf = (id: string) => list.value.findIndex((i) => i.id === id);
-	// Where the edited or deleted result was, and what is there now: the store
-	// changes before the view hears of it
-	let actedAt = -1;
-	const nextRow = () =>
-		list.value[Math.min(actedAt, list.value.length - 1)]?.id ?? '';
+	// The row which takes the place of the edited or deleted entry, noted before
+	// the store changes
+	let neighbour: string | undefined;
+	const neighbourOf = (id: string) => {
+		const at = indexOf(id);
+		if (at < 0) return undefined;
+		return (list.value[at + 1] ?? list.value[at - 1])?.id ?? '';
+	};
+	const counted = useAnnounced(query, () =>
+		searching.value
+			? t('search.count', { n: list.value.length }, list.value.length)
+			: ''
+	);
 	// The entry as it was when editing began: the form outlives a deletion
 	// by another window
 	const editing = ref<Entry>();
@@ -242,8 +260,19 @@
 		if (!narrow.value) detailOpen.value = false;
 		// The column left with the end of editing: on to its row
 		else if (wasColumn && before && selectedId.value && !detailOpen.value)
-			void focus(rowOf(selectedId.value));
+			void focusRow(selectedId.value);
 	});
+	// Searched for something else while editing: the detail follows as well
+	watch(
+		() => !!editing.value,
+		(on) => {
+			const id = selectedId.value;
+			if (on || !id || !searching.value || detailOpen.value) return;
+			if (indexOf(id) >= 0) return;
+			selectedId.value = null;
+			void focusRow(selected.value?.id ?? '');
+		}
+	);
 	watch(detailOpen, (open) => {
 		if (!open) editing.value = undefined;
 	});
@@ -267,6 +296,22 @@
 		)?.focus();
 	}
 	const rowOf = (id: string) => `[data-row="${CSS.escape(id)}"]`;
+	function focusRow(id: string) {
+		reach(indexOf(id));
+		return focus(rowOf(id));
+	}
+	// Its button may be gone with the last step: on to the first new row
+	function showMore() {
+		const first = list.value[limit.value]?.id ?? '';
+		more();
+		void focus(rowOf(first));
+	}
+	const focusSearch = () => focus('[role="search"] input');
+	function clearSearch() {
+		clear();
+		kind.value = 'all';
+		void focusSearch();
+	}
 
 	const drawer = ref(false);
 
@@ -408,6 +453,8 @@
 		);
 	}
 	function closeDetail() {
+		// The dialog returns the focus to its row
+		reach(indexOf(shown.value?.id ?? ''));
 		void guard(
 			unsaved(),
 			() => (detailOpen.value = false),
@@ -419,7 +466,7 @@
 		set: (value: boolean) => {
 			const id = shown.value?.id ?? null;
 			selectedId.value = id;
-			if (value) actedAt = indexOf(id ?? '');
+			if (value) neighbour = neighbourOf(id ?? '');
 			editing.value = value ? (shown.value as Entry) : undefined;
 			// Deleted meanwhile: the dialog must not move on to another entry
 			if (
@@ -439,11 +486,14 @@
 		selectedId.value = item.id;
 		// It does not match the search any more
 		if (searching.value && indexOf(item.id) < 0) {
-			const next = nextRow();
+			const next =
+				neighbour && indexOf(neighbour) >= 0
+					? neighbour
+					: (list.value[0]?.id ?? '');
 			selectedId.value = next;
 			detailOpen.value = false;
-			await focus(rowOf(next));
-		}
+			await focusRow(next);
+		} else reach(indexOf(item.id));
 	}
 	async function created(item: ReadableItem) {
 		await load().catch(() => {});
@@ -456,7 +506,7 @@
 			trail.value = [];
 		}
 		selectedId.value = item.id;
-		await focus(rowOf(item.id));
+		await focusRow(item.id);
 	}
 
 	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
@@ -516,7 +566,7 @@
 	const deleteDialog = ref(false);
 	const deleting = ref<Item>();
 	function askDelete(item: Item) {
-		actedAt = indexOf(item.id);
+		neighbour = neighbourOf(item.id);
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
@@ -527,13 +577,19 @@
 			!!editing.value ||
 			newDialog.value ||
 			(!!id && detailOpen.value && selectedId.value !== id);
-		if (!elsewhere()) detailOpen.value = false;
-		const next = searching.value && !!id && actedAt >= 0;
+		const next = id ? neighbour : undefined;
+		if (!elsewhere()) {
+			detailOpen.value = false;
+			// Not the first entry: a second "delete" would take that one
+			const chosen = selectedId.value;
+			if (next !== undefined && (chosen === id || chosen === null))
+				selectedId.value = next;
+		}
 		await load().catch(() => {});
 		await nextTick();
 		// Not left without the focus either, if what had it is gone
 		if (!elsewhere() || document.activeElement === document.body)
-			await focus(next ? rowOf(nextRow()) : 'h1');
+			await (searching.value && next ? focusRow(next) : focus('h1'));
 		if (id && title !== undefined && !gone)
 			notifyTrashed(t, title, () => void undo(id));
 	}
@@ -541,7 +597,8 @@
 		try {
 			await restore(id);
 			await load();
-			await focus(rowOf(id));
+			if (!editing.value) selectedId.value = id;
+			await focusRow(id);
 		} catch {
 			if (!gone) notify({ title: t('settings.failed'), type: 'error' });
 		}
@@ -600,13 +657,7 @@
 					:placeholder="t('search.placeholder')"
 					:clear-label="t('search.empty')"
 				/>
-				<p role="status" class="sr-only">
-					{{
-						searching
-							? t('search.count', { n: list.length }, list.length)
-							: ''
-					}}
-				</p>
+				<p role="status" class="sr-only">{{ counted }}</p>
 			</template>
 			<template #sidebar>
 				<Sidebar
@@ -627,6 +678,8 @@
 					@trash="showTrash"
 					@tags="showTags"
 				/>
+				<!-- The drawer is modal: the one of the header is not heard -->
+				<p v-if="drawer" role="status" class="sr-only">{{ counted }}</p>
 			</template>
 
 			<SettingsView
@@ -673,6 +726,8 @@
 					v-model="tagKeys"
 					:choices="choices"
 					class="px-6 pb-3"
+					@cleared="focusSearch"
+					@emptied="focus('h1')"
 				/>
 
 				<Alert v-if="failed" status="danger" class="mx-6">
@@ -696,7 +751,8 @@
 				</EmptyState>
 				<NothingFound
 					v-else-if="loaded && searching && list.length === 0"
-					@clear="clear"
+					:kind="kind"
+					@clear="clearSearch"
 				/>
 				<p
 					v-else-if="loaded && list.length === 0"
@@ -706,7 +762,7 @@
 				</p>
 				<ul v-else class="flex flex-col gap-0.5 px-3 pb-4">
 					<EntryRow
-						v-for="item in searching ? list.slice(0, limit) : list"
+						v-for="item in list.slice(0, limit)"
 						:key="item.id"
 						:item="item"
 						:items="items"
@@ -733,8 +789,8 @@
 						</template>
 					</EntryRow>
 				</ul>
-				<div v-if="searching && list.length > limit" class="px-6 pb-4">
-					<Button variant="soft" size="sm" @click="more">
+				<div v-if="list.length > limit" class="px-6 pb-4">
+					<Button variant="soft" size="sm" @click="showMore">
 						{{ t('search.more', { n: list.length - limit }) }}
 					</Button>
 				</div>

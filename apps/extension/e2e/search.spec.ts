@@ -203,11 +203,20 @@ test('filters by all chosen tags on the full page', async () => {
 	await expect(without('Doku')).toBeVisible();
 	await expect(without('Krypto')).toBeVisible();
 
+	// The chip after the one which left, else the heading
+	await without('Doku').press('Enter');
+	await expect(without('Krypto')).toBeFocused();
 	await without('Krypto').press('Enter');
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await toggle('Doku').click();
+	await toggle('Krypto').click();
+	await without('Krypto').press('Enter');
+	await expect(heading('Alle Einträge')).toBeFocused();
 	await expect(rows()).toHaveCount(2);
 	await expect(toggle('Krypto')).toHaveAttribute('aria-pressed', 'false');
 	await button('Filter aufheben').press('Enter');
 	await expect(text('Mit allen Tags:')).toHaveCount(0);
+	await expect(search()).toBeFocused();
 	await expect(rows()).toHaveCount(4);
 
 	// A tag which is gone leaves the filter
@@ -229,7 +238,18 @@ test('says when nothing is found and empties search and filter', async () => {
 	await button('Suche und Filter leeren').press('Enter');
 
 	await expect(search()).toHaveValue('');
+	await expect(search()).toBeFocused();
 	await expect(toggle('Doku')).toHaveAttribute('aria-pressed', 'false');
+	await expect(rows()).toHaveCount(4);
+
+	// A chosen kind is named, and left along with search and filter
+	await side('Notizen').click();
+	await search().fill('müller');
+	await expect(
+		text(`${LOCAL_ONLY} Gerade wird nur in Notizen gesucht.`)
+	).toBeVisible();
+	await button('Suche und Filter leeren').press('Enter');
+	await expect(heading('Alle Einträge')).toBeVisible();
 	await expect(rows()).toHaveCount(4);
 });
 
@@ -255,22 +275,125 @@ test('keeps the search while results are changed and deleted', async () => {
 	await expect(search()).toHaveValue('web');
 });
 
-test('renders many results in steps', async () => {
+const many = async (count: number) => {
 	await seed(
 		page,
-		Array.from({ length: 150 }, (_, i) =>
+		Array.from({ length: count }, (_, i) =>
 			bookmark(`n${i}`, `Seite ${i}`, { createdAt: 10 + i })
 		)
 	);
 	await page.reload();
+	await expect(rows()).toHaveCount(100);
+};
+
+test('renders every list in steps', async () => {
+	await many(250);
+	// Without a search as well; the count keeps all
+	await expect(side('Alle Einträge')).toHaveText(/254$/);
+	await button('Weitere anzeigen (154)').press('Enter');
+	await expect(rows()).toHaveCount(200);
+	await expect(rows().nth(100)).toBeFocused();
+	await button('Weitere anzeigen (54)').press('Enter');
+	await expect(rows()).toHaveCount(254);
+	await expect(rows().nth(200)).toBeFocused();
+
+	// Another list starts at the top again
+	await side('Lesezeichen').click();
+	await expect(rows()).toHaveCount(100);
 	await search().fill('seite');
 	await expect(rows()).toHaveCount(100);
-	await expect(count('150 Treffer')).toHaveCount(1);
-	await button('Weitere anzeigen (50)').press('Enter');
-	await expect(rows()).toHaveCount(150);
-	await search().fill('seite 1');
-	await search().fill('seite');
+	await expect(count('250 Treffer')).toHaveCount(1);
+	await button('Weitere anzeigen (150)').click();
+	await expect(rows()).toHaveCount(200);
+	await search().fill('');
 	await expect(rows()).toHaveCount(100);
+});
+
+test('shows a row beyond the limit which gets the focus', async () => {
+	await many(150);
+	await button('Weitere anzeigen (54)').click();
+	await row('Seite 120').click();
+	const detail = page.getByRole('complementary');
+	await button('Löschen', detail).click();
+	await expect(heading('Seite 121')).toBeVisible();
+	// Back to the start of the list, then undone
+	await side('Notizen').click();
+	await side('Alle Einträge').click();
+	await expect(rows()).toHaveCount(100);
+	await button('Rückgängig').click();
+	await expect(row('Seite 120')).toBeFocused();
+	await expect(heading('Seite 120')).toBeVisible();
+});
+
+test('selects the neighbour of a deleted entry', async () => {
+	const detail = page.getByRole('complementary');
+	for (const word of ['', 'web']) {
+		await search().fill(word);
+		await row('Worker').click();
+		await button('Löschen', detail).click();
+		await expect(row('Worker')).toHaveCount(0);
+		await expect(heading('Umzug')).toBeVisible();
+		await button('Rückgängig').click();
+		await expect(heading('Worker')).toBeVisible();
+	}
+});
+
+test('selects the neighbour also after deleting for good', async () => {
+	await page.evaluate(async () => {
+		const key = 'wl1:item:worker';
+		const [[, record]] = Object.entries(
+			await chrome.storage.local.get<Record<string, object>>(key)
+		);
+		await chrome.storage.local.set({
+			'wl1:item:broken': { ...record, d: 'broken' },
+		});
+	});
+	// The unreadable one is last: its neighbour is the one before
+	await row('Unlesbarer Eintrag').click();
+	const detail = page.getByRole('complementary');
+	await button('Löschen', detail).click();
+	await button('Endgültig löschen', dialog()).click();
+	await expect(row('Unlesbarer Eintrag')).toHaveCount(0);
+	await expect(
+		detail.getByRole('heading', { name: 'Umzug', exact: true })
+	).toBeVisible();
+});
+
+test('keeps the focus in the narrow dialog when a result goes', async () => {
+	await page.setViewportSize({ width: 900, height: 800 });
+	await search().fill('web');
+	await row('Web Crypto').click();
+	await button('Bearbeiten', dialog()).click();
+	await field('Titel', dialog()).fill('Anders');
+	await field('Adresse', dialog()).fill('https://other.example/');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(row('Worker')).toBeFocused();
+	await row('Worker').click();
+	await button('Löschen', dialog()).click();
+	await expect(row('Umzug')).toBeFocused();
+});
+
+test('drops a non-result from the detail when editing ends', async () => {
+	const detail = page.getByRole('complementary');
+	await row('Müller').click();
+	await button('Bearbeiten', detail).click();
+	await search().fill('web');
+	await button('Abbrechen', detail).click();
+	await expect(heading('Web Crypto')).toBeVisible();
+	await expect(row('Web Crypto')).toBeFocused();
+});
+
+test('says the count inside the drawer and marks the tags view', async () => {
+	await button('Verwalten', nav()).click();
+	await expect(button('Verwalten', nav())).toHaveCSS(
+		'text-decoration-line',
+		'underline'
+	);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await button('Menü').click();
+	await toggle('Doku', dialog()).click();
+	await expect(dialog().getByRole('status')).toHaveText('2 Treffer');
 });
 
 test('shows a result next to the results', async () => {
@@ -324,6 +447,7 @@ test('searches and filters in the popup', async () => {
 	await expect(button('2 Einträge anzeigen', popup)).toHaveCount(0);
 	await toggle('Doku', popup).press('Enter');
 	await expect(button('2 Einträge anzeigen', popup)).toBeVisible();
+	await expect(count('2 Treffer', popup)).toHaveCount(1);
 	await toggle('Krypto', popup).press('Enter');
 	await expect(
 		text('Gezeigt wird, was alle gewählten Tags trägt.', popup)
@@ -341,11 +465,45 @@ test('searches and filters in the popup', async () => {
 	await expect(text(LOCAL_ONLY, popup)).toBeVisible();
 	await button('Suche und Filter leeren', popup).press('Enter');
 	await expect(search(popup)).toHaveValue('');
+	await expect(search(popup)).toBeFocused();
 	await expect(button('Papierkorb 1', popup)).toBeVisible();
+
+	// A new note which does not match leaves no row to go to
+	await search(popup).fill('web');
+	await row('Umzug', popup).press('Enter');
+	await button('Zurück', popup).press('Enter');
+	await button('Neue Notiz', popup).click();
+	await popup.getByRole('textbox', { name: 'Notiz' }).fill('anders');
+	await button('Speichern', popup).click();
+	await expect(rows(popup)).toHaveCount(3);
+	await expect(heading('WireLock', popup)).toBeFocused();
 
 	await search(popup).fill('web');
 	await button('Sperren', popup).click();
 	await field('Master-Passwort', popup).fill('correct horse battery');
 	await field('Master-Passwort', popup).press('Enter');
 	await expect(search(popup)).toHaveValue('');
+});
+
+test('steps through long lists and empty filters in the popup', async () => {
+	await seed(page, [tag('d', 'Leer')]);
+	await many(150);
+	const popup = await openPopup(context, extensionId);
+	await popup.setViewportSize({ width: 380, height: 600 });
+	await expect(rows(popup)).toHaveCount(100);
+	await button('Weitere anzeigen (54)', popup).press('Enter');
+	await expect(rows(popup)).toHaveCount(154);
+	await expect(rows(popup).nth(100)).toBeFocused();
+
+	// Anew: the limit stays as long as the list does not change
+	await popup.reload();
+	await button('Nach Tags filtern', popup).click();
+	await expect(rows(popup)).toHaveCount(100);
+	await button('Weitere anzeigen (54)', popup).press('Enter');
+	await expect(rows(popup).nth(100)).toBeFocused();
+	await toggle('Leer', popup).click();
+	await expect(heading('Nichts gefunden', popup)).toBeVisible();
+	await button('Suche und Filter leeren', popup).press('Enter');
+	await expect(heading('Nach Tags filtern', popup)).toBeFocused();
+	await expect(rows(popup)).toHaveCount(100);
 });

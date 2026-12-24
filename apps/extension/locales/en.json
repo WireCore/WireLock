@@ -366,6 +366,8 @@
 		"reset": "Clear",
 		"filterText": "Shown is what has all chosen tags.",
 		"show": "Show {n} entry | Show {n} entries",
-		"more": "Show more ({n})"
+		"more": "Show more ({n})",
+		"onlyBookmarks": "Only bookmarks are being searched.",
+		"onlyNotes": "Only notes are being searched."
 	}
 }

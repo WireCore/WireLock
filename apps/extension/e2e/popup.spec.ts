@@ -729,6 +729,9 @@ test('fits a long title and many entries without sideways scrolling', async () =
 		),
 	]);
 	await expect(row(long)).toBeVisible();
+	await expect(popup.locator('li')).toHaveCount(100);
+	await button('Weitere anzeigen (101)').click();
+	await button('Weitere anzeigen (1)').click();
 	await expect(popup.locator('li')).toHaveCount(201);
 	const overflow = () =>
 		popup.evaluate(() =>

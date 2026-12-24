@@ -1,10 +1,27 @@
-import { computed, ref, watch, type Ref } from 'vue';
+import {
+	computed,
+	onScopeDispose,
+	ref,
+	watch,
+	type Ref,
+	type WatchSource,
+} from 'vue';
 import type { ReadableItem, Tag } from '../types/items';
 import { byOrder } from '../utils/items';
 import { searchIndex, tagChoices } from '../utils/search';
 
-// Rows are costly: with thousands of results each key press would stall
-const PAGE = 100;
+// The count as it is to be announced: after a pause in typing, not per key
+export function useAnnounced(query: WatchSource, count: () => string) {
+	const said = ref('');
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	watch([query, count], ([, text]) => {
+		clearTimeout(timer);
+		if (text) timer = setTimeout(() => (said.value = text), 500);
+		else said.value = '';
+	});
+	onScopeDispose(() => clearTimeout(timer));
+	return said;
+}
 
 // Search and tag filter of one view: gone with it, so also on locking
 export function useSearch(items: Ref<ReadableItem[]>, tags: Ref<Tag[]>) {
@@ -29,15 +46,10 @@ export function useSearch(items: Ref<ReadableItem[]>, tags: Ref<Tag[]>) {
 		index.value({ query: query.value, tagKeys: tagKeys.value })
 	);
 
-	// How many of the results are rendered
-	const limit = ref(PAGE);
-	watch([query, tagKeys], () => (limit.value = PAGE));
-	const more = () => (limit.value += PAGE);
-
 	function clear() {
 		query.value = '';
 		tagKeys.value = [];
 	}
 
-	return { query, tagKeys, choices, searching, results, limit, more, clear };
+	return { query, tagKeys, choices, searching, results, clear };
 }

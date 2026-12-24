@@ -33,9 +33,10 @@ function punycode(word: string): string | undefined {
 	// eslint-disable-next-line no-control-regex
 	if (!/[^\x00-\x7f]/.test(word)) return;
 	try {
+		// Lower case also for the escapes of a path, as the folded text has them
 		return shortUrl(
 			new URL(`https://${shortUrl(word.toLowerCase())}`).href
-		);
+		).toLowerCase();
 	} catch {
 		return;
 	}

@@ -242,7 +242,9 @@
 			<Button
 				variant="text"
 				size="sm"
-				:class="current === 'tags' && 'bg-line'"
+				:class="
+					current === 'tags' && 'bg-line underline underline-offset-4'
+				"
 				:aria-current="current === 'tags' || undefined"
 				@click="emit('tags')"
 			>

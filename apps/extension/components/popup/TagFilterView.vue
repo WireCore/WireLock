@@ -3,6 +3,7 @@
 	import { ArrowLeft, Copy } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import EntryRow from '@@/components/EntryRow.vue';
+	import NothingFound from '@@/components/NothingFound.vue';
 	import TagToggles from '@@/components/TagToggles.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { vFocus } from '@@/utils/focus';
@@ -24,6 +25,7 @@
 		pick: [item: ReadableItem];
 		copy: [url: string];
 		more: [];
+		clear: [];
 	}>();
 
 	const { t } = useI18n();
@@ -58,7 +60,8 @@
 			class="shrink-0 px-1.5"
 		/>
 		<p class="text-muted px-1.5 text-xs">{{ t('search.filterText') }}</p>
-		<ul>
+		<NothingFound v-if="results.length === 0" @clear="emit('clear')" />
+		<ul v-else>
 			<EntryRow
 				v-for="item in results.slice(0, limit)"
 				:key="item.id"

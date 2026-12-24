@@ -49,7 +49,8 @@
 	import TrashView from '@@/components/popup/TrashView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
-	import { useSearch } from '@@/composables/useSearch';
+	import { useRowLimit } from '@@/composables/useRowLimit';
+	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
@@ -87,8 +88,10 @@
 	const { t } = useI18n();
 	const { items: stored, trash, tags, vaults, load, restore } = useItems();
 	const items = computed(() => readable(stored.value));
-	const { query, tagKeys, choices, searching, results, limit, more, clear } =
-		useSearch(items, tags);
+	const { query, tagKeys, choices, searching, results, clear } = useSearch(
+		items,
+		tags
+	);
 
 	type View =
 		| { name: 'list' }
@@ -156,6 +159,17 @@
 						...childrenOf(inVault(items.value), null),
 						...inVault(unreadableOf(stored.value)),
 					]
+	);
+	const { limit, more, reach } = useRowLimit([
+		query,
+		tagKeys,
+		vaultId,
+		folderId,
+	]);
+	const counted = useAnnounced(query, () =>
+		searching.value
+			? t('search.count', { n: rows.value.length }, rows.value.length)
+			: ''
 	);
 	// The rows name the vault only where they are of several
 	const rowVault = (item: Item) =>
@@ -243,9 +257,6 @@
 		toaster.remove();
 	});
 
-	const savePage = () =>
-		current.value && (view.value = { name: 'save', preset: current.value });
-
 	// What was opened or saved; on the way back the focus returns to its row
 	let left = '';
 	// Its place among the results, for the case that it is not one any more
@@ -258,24 +269,61 @@
 		const id = left;
 		left = '';
 		await nextTick();
-		focusRow(id);
+		await focusRow(id);
 	});
+
+	// A new entry has no place among the results yet
+	function savePage() {
+		if (!current.value) return;
+		leftAt = -1;
+		view.value = { name: 'save', preset: current.value };
+	}
+	function newNote() {
+		leftAt = -1;
+		view.value = { name: 'note' };
+	}
 
 	const rowOf = (id: string) =>
 		root.value?.querySelector<HTMLElement>(
 			`[data-row="${CSS.escape(id)}"]`
 		);
-	const nextRow = () => {
-		const next = searching.value
-			? results.value[Math.min(leftAt, results.value.length - 1)]
-			: undefined;
-		return next && rowOf(next.id);
-	};
-	const focusRow = (id: string) =>
-		(
-			(id && (rowOf(id) || nextRow())) ||
-			root.value?.querySelector('h1')
-		)?.focus();
+	// Rendered first, should it lie beyond the limit
+	async function reveal(id: string) {
+		reach(rows.value.findIndex((i) => i.id === id));
+		await nextTick();
+		return rowOf(id);
+	}
+	async function focusRow(id: string) {
+		let row = id ? await reveal(id) : undefined;
+		// Not a result any more: the one which took its place
+		if (!row && id && searching.value && leftAt >= 0) {
+			const at = Math.min(leftAt, results.value.length - 1);
+			row = await reveal(results.value.at(at)?.id ?? '');
+		}
+		(row || root.value?.querySelector('h1'))?.focus();
+	}
+	// Its button may be gone with the last step: on to the first new row
+	async function showMore() {
+		const list = view.value.name === 'filter' ? results : rows;
+		const first = list.value[limit.value]?.id ?? '';
+		more();
+		await nextTick();
+		rowOf(first)?.focus();
+	}
+	const focusHeading = () => root.value?.querySelector('h1')?.focus();
+	// The search field, where there is none the heading
+	async function clearSearch() {
+		clear();
+		await focusSearch();
+	}
+	async function focusSearch() {
+		await nextTick();
+		const field = root.value?.querySelector<HTMLElement>(
+			'[role="search"] input'
+		);
+		if (field) field.focus();
+		else focusHeading();
+	}
 
 	function showTrash() {
 		left = 'trash';
@@ -421,7 +469,7 @@
 			await restore(id);
 			await load();
 			await nextTick();
-			focusRow(id);
+			await focusRow(id);
 		} catch {
 			if (!gone) notify({ title: t('settings.failed'), type: 'error' });
 		}
@@ -479,7 +527,8 @@
 			:items="items"
 			:drag="drag"
 			:place-name="placeName"
-			@more="more"
+			@more="showMore"
+			@clear="clearSearch"
 			@back="showList"
 			@pick="pick"
 			@copy="copyLink"
@@ -542,7 +591,7 @@
 					:label="t('popup.newNote')"
 					variant="text"
 					size="sm"
-					@click="view = { name: 'note' }"
+					@click="newNote"
 				/>
 				<IconButton
 					:icon="Lock"
@@ -635,15 +684,9 @@
 				v-model="tagKeys"
 				:choices="choices"
 				class="shrink-0 px-3.5 pb-1.5"
+				@cleared="focusSearch"
+				@emptied="focusHeading"
 			/>
-			<p role="status" class="sr-only">
-				{{
-					searching
-						? t('search.count', { n: rows.length }, rows.length)
-						: ''
-				}}
-			</p>
-
 			<main
 				class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1"
 			>
@@ -686,7 +729,7 @@
 
 				<NothingFound
 					v-else-if="loaded && searching && rows.length === 0"
-					@clear="clear"
+					@clear="clearSearch"
 				/>
 
 				<template v-else-if="loaded">
@@ -698,9 +741,7 @@
 					</p>
 					<ul>
 						<EntryRow
-							v-for="item in searching
-								? rows.slice(0, limit)
-								: rows"
+							v-for="item in rows.slice(0, limit)"
 							:key="item.id"
 							:item="item"
 							:items="items"
@@ -760,11 +801,11 @@
 						</EntryRow>
 					</ul>
 					<Button
-						v-if="searching && rows.length > limit"
+						v-if="rows.length > limit"
 						variant="soft"
 						size="sm"
 						class="mt-1 shrink-0 self-start"
-						@click="more"
+						@click="showMore"
 					>
 						{{ t('search.more', { n: rows.length - limit }) }}
 					</Button>
@@ -849,6 +890,8 @@
 			:count="links.length"
 			@confirm="open(links)"
 		/>
+		<!-- Outside the views: it must exist before the count changes -->
+		<p role="status" class="sr-only">{{ counted }}</p>
 		<Toaster :toaster="toaster" :close-label="t('common.close')" />
 	</div>
 </template>

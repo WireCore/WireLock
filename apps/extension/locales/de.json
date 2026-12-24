@@ -366,6 +366,8 @@
 		"reset": "Aufheben",
 		"filterText": "Gezeigt wird, was alle gewählten Tags trägt.",
 		"show": "{n} Eintrag anzeigen | {n} Einträge anzeigen",
-		"more": "Weitere anzeigen ({n})"
+		"more": "Weitere anzeigen ({n})",
+		"onlyBookmarks": "Gerade wird nur in Lesezeichen gesucht.",
+		"onlyNotes": "Gerade wird nur in Notizen gesucht."
 	}
 }

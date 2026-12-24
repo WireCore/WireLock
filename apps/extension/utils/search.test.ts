@@ -118,6 +118,10 @@ describe('searchEntries', () => {
 		expect(found(items, 'müller')).toEqual(['idn']);
 		expect(found(items, 'xn--mller')).toEqual(['idn']);
 		expect(found(items, 'küche')).toEqual(['path']);
+		const both = bookmark('both', {
+			url: 'https://xn--mller-kva.de/k%C3%BCche',
+		});
+		expect(found([both], 'müller.de/küche')).toEqual(['both']);
 		// A broken escape is searched as stored
 		expect(
 			found(

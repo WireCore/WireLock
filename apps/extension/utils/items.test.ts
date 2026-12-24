@@ -12,6 +12,7 @@ import {
 	folderOptions,
 	previewOf,
 	folderTree,
+	labelsOf,
 	readable,
 	tagsOf,
 } from './items';
@@ -302,5 +303,28 @@ describe('the tags of an entry', () => {
 		]);
 		expect(tagsOf(bookmark('a'), tags)).toEqual([]);
 		expect(tagsOf(folder('f'), tags)).toEqual([]);
+	});
+});
+
+describe('labelsOf', () => {
+	it('labels every folder as folderLabel does, also in a cycle', () => {
+		const folder = (id: string, parentId: string | null) => ({
+			id,
+			vaultId: 'v',
+			parentId,
+			createdAt: 1,
+			type: 'folder' as const,
+			name: id.toUpperCase(),
+		});
+		const items = [
+			folder('a', null),
+			folder('b', 'a'),
+			folder('c', 'd'),
+			folder('d', 'c'),
+		];
+		const labels = labelsOf(items);
+		expect(labels.get('b')).toBe('A / B');
+		for (const { id } of items)
+			expect(labels.get(id)).toBe(folderLabel(items, id));
 	});
 });
