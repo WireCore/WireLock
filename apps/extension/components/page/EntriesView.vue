@@ -508,9 +508,10 @@
 		selectedId.value = item.id;
 		if (indexOf(item.id) < limit.value) return focusRow(item.id);
 		// Its row stays out: every save would otherwise render the whole list.
-		// The detail beside the list shows it, without one a message says it.
+		// The detail beside the list shows it; without one, or while it edits
+		// another entry, a message says it.
 		await focus('h1');
-		if (narrow.value && !gone)
+		if ((narrow.value || editing.value) && !gone)
 			notify({
 				title: t('entry.saved'),
 				description: placeName(item as Entry),

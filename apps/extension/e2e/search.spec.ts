@@ -533,13 +533,25 @@ test('a new entry beyond the limit does not raise it', async () => {
 	await expect(rows()).toHaveCount(100);
 	await expect(text('Gespeichert', page.getByRole('status'))).toHaveCount(0);
 
+	// Nor does the detail show it while another entry is edited there
+	const detail = page.getByRole('complementary');
+	await button('Bearbeiten', detail).click();
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('editing.example');
+	await button('Speichern', dialog()).click();
+	const toast = page.getByRole('status').filter({ hasText: 'Gespeichert' });
+	await expect(toast).toContainText('Privat / Ohne Ordner');
+	await expect(field('Titel', detail)).toHaveValue('Ganz neu');
+	await button('Schließen', toast).click();
+	await expect(toast).toHaveCount(0);
+	await button('Abbrechen', detail).click();
+
 	// Without the detail beside the list a message says it
 	await page.setViewportSize({ width: 1000, height: 900 });
 	await expect(page.getByRole('complementary')).toHaveCount(0);
 	await button('Neu').click();
 	await field('Adresse', dialog()).fill('narrow.example');
 	await button('Speichern', dialog()).click();
-	const toast = page.getByRole('status').filter({ hasText: 'Gespeichert' });
 	await expect(toast).toContainText('Privat / Ohne Ordner');
 	await expect(dialog()).toHaveCount(0);
 	await expect(heading('Alle Einträge')).toBeFocused();
