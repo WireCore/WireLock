@@ -17,11 +17,13 @@
 WireLock is a browser extension that keeps bookmarks and short notes encrypted.
 You choose a master password; titles, addresses, folder names and notes are
 encrypted in the browser before they are stored. You decide whether they stay
-on this device or travel to your other devices through the browser's own sync
-storage.
+on this device or go into the browser's own sync storage. Syncing between
+devices is untested for self-built installs and not to be relied on; it is no
+backup. Keep the build folder where it is: loaded from another folder, the
+extension shows an empty vault.
 
-There is no WireLock server and no account today. The extension is not listed
-in a browser store; to use it, build it yourself (see
+There is no WireLock server and no account today. The extension is not publicly
+listed in a browser store; to use it, build it yourself (see
 [Development](#development)). Its user interface is in German only; English is
 planned.
 
@@ -31,10 +33,11 @@ website icons next to bookmarks are loaded from Google. Read
 
 ### Why WireLock
 
-- **Encrypted before it is stored.** Neither the browser's sync service nor
-  anyone reading the browser profile gets titles, addresses or note texts
-  without your password or recovery key.
-- **No account.** Install it, set a password, done.
+- **Encrypted before it is stored.** The vault data the extension stores does
+  not reveal titles, addresses or note texts without your password or recovery
+  key. Traces the browser keeps itself are not covered, see
+  [Privacy](#privacy).
+- **No account.** Once it is loaded, you only set a password.
 - **Small and open.** The extension asks for three permissions (`storage`,
   `tabs`, `alarms`) and its source is here.
 
@@ -58,7 +61,8 @@ website icons next to bookmarks are loaded from Google. Read
   needs the extension to be allowed there).
 - **Two places to store** – _Local_ (this device only) or _Browser cloud_, the
   browser's sync storage (`storage.sync`), where the browser vendor holds the
-  encrypted data. You can switch later in the settings. The browser limits sync
+  encrypted data. Syncing between devices is untested for self-built installs:
+  do not rely on it or treat it as a backup. You can switch later in the settings. The browser limits sync
   storage tightly: expect room for about 200 entries at most, fewer with long
   notes. The settings show a higher number (412), which is a known bug.
 - **Recovery key** – shown when the vault is created, to set a new master
@@ -77,6 +81,9 @@ website icons next to bookmarks are loaded from Google. Read
   `www.google.com/s2/favicons` for it. **This sends the domain of each
   displayed bookmark to Google**, also when you store locally. This is a known
   limitation and is planned to change.
+- **Traces in the browser:** the domains of your bookmarks can also remain in
+  the browser's cache in clear text, and opened bookmarks land in the browser
+  history.
 - WireCore receives nothing: there is no WireCore server, no analytics and no
   telemetry in the extension.
 
