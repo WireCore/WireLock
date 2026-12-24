@@ -15,6 +15,7 @@
 		"zip:firefox": "wxt zip -b firefox",
 		"typecheck": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
+		"e2e": "wxt build && playwright test",
 		"postinstall": "wxt prepare"
 	},
 	"dependencies": {
@@ -24,6 +25,7 @@
 		"vue": "^3.5.29"
 	},
 	"devDependencies": {
+		"@playwright/test": "1.66.1",
 		"@wxt-dev/module-vue": "^1.0.3",
 		"vitest": "^5.0.3",
 		"vue-tsc": "^3.2.5",

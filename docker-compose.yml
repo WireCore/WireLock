@@ -55,3 +55,17 @@ services:
             - '127.0.0.1:8103:8103' # WXT dev server
         volumes:
             - .:/workspace
+
+    # Browser test of the extension. Not started by `docker compose up`; never run
+    # it next to heavy jobs in wirelock_dev (little RAM). Deliberately without
+    # `ports`.
+    # docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
+    wirelock_e2e:
+        build:
+            context: .
+            dockerfile: ./.docker/e2e/Dockerfile
+        profiles: [e2e]
+        user: node
+        mem_limit: 2g
+        volumes:
+            - .:/workspace
