@@ -1,5 +1,6 @@
 import { contextMenu as de } from '@@/locales/de.json';
 import { contextMenu as en } from '@@/locales/en.json';
+import { dropBookmarks } from '@@/utils/browserBookmarks';
 import { language, resolveLanguage } from '@@/utils/preferences';
 import {
 	TAKE_QUICK_SAVE,
@@ -91,6 +92,7 @@ export default defineBackground(() => {
 	});
 	const start = () => void setTrashAlarm().catch(report);
 	start();
+	void dropBookmarks().catch(report);
 	// Firefox forgets alarms when it quits, and only this wakes the background
 	browser.runtime.onStartup.addListener(start);
 

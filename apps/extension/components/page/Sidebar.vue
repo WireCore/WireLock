@@ -35,6 +35,8 @@
 		// null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
+		// The filter would leave a view which must stay
+		busy: boolean;
 	}>();
 	const emit = defineEmits<{
 		kind: [kind: Kind];
@@ -256,6 +258,7 @@
 		<TagToggles
 			v-if="tags.length > 0"
 			v-model="filter"
+			:disabled="busy"
 			:choices="tags"
 			class="shrink-0 px-2.5 py-1"
 		/>

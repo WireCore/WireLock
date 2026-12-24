@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Folder, ReadableItem, Tag } from '../types/items';
 import { parseBookmarksHtml, type ImportNode } from './bookmarksHtml';
 import { folderLabel } from './items';
-import { MAX_TAG_NAME } from './tags';
+import { MAX_TAG_NAME, rarestColor } from './tags';
 import { countBookmarks, planImport } from './transfer';
 
 beforeAll(() => void vi.stubGlobal('DOMParser', DOMParser));
@@ -273,6 +273,34 @@ describe('planImport', () => {
 			folders: 0,
 			newTags: [],
 		});
+	});
+
+	it('gives new tags the colours of the form, 5,000 under 1 s', () => {
+		const tagged = (n: number) =>
+			Array.from({ length: n }, (_, i) =>
+				mark(`https://${i}.example/`, { tags: [`Tag ${i}`] })
+			);
+		const there = ['red', 'red', 'lime', 'mauve', 'pink'].map(
+			(color, i): Tag => ({
+				id: `t${i}`,
+				vaultId: i === 4 ? 'other' : 'v',
+				name: `There ${i}`,
+				color,
+				createdAt: 1,
+			})
+		);
+		const all = there.filter((tag) => tag.vaultId === 'v');
+		const { newTags } = plan(tagged(40), [], there);
+		expect(newTags).toHaveLength(40);
+		for (const tag of newTags) {
+			expect(tag.color).toBe(rarestColor(all));
+			all.push(tag);
+		}
+
+		const many = tagged(5_000);
+		const start = performance.now();
+		expect(plan(many).newTags).toHaveLength(5_000);
+		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 
 	it('counts the bookmarks of a folder with everything inside', () => {

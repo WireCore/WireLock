@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n';
 import type { ImportNode } from '../utils/bookmarksHtml';
 import { readable } from '../utils/items';
 import { StorageError } from '../utils/records';
-import { planImport } from '../utils/transfer';
+import { planImport, type ImportPlan } from '../utils/transfer';
 import { useItems } from './useItems';
 
 // What importing `nodes` into the chosen vault adds, and the import itself
@@ -19,20 +19,25 @@ export function useImport(nodes: () => ImportNode[]) {
 				?.id ?? '',
 		set: (id: string) => (chosen.value = id),
 	});
-	const plan = computed(() =>
-		planImport(
-			nodes(),
-			{
-				vaultId: vaultId.value,
-				items: readable(items.value),
-				tags: tags.value,
-			},
-			t('transfer.unnamed')
-		)
+	// Kept while it is written: what it adds would else be planned again
+	const fixed = shallowRef<ImportPlan>();
+	const plan = computed(
+		() =>
+			fixed.value ??
+			planImport(
+				nodes(),
+				{
+					vaultId: vaultId.value,
+					items: readable(items.value),
+					tags: tags.value,
+				},
+				t('transfer.unnamed')
+			)
 	);
 
 	const busy = ref(false);
 	const failed = shallowRef<unknown>(null);
+	// Ends this import: its view or dialog is left after it.
 	// How many bookmarks were added, unless it failed or runs already
 	async function submit(): Promise<number | undefined> {
 		if (busy.value) return;
@@ -43,10 +48,12 @@ export function useImport(nodes: () => ImportNode[]) {
 			// Another window may have saved some of them meanwhile
 			await load();
 			if (vaultId.value !== shown) throw new StorageError('noVault');
-			const { items: entries, newTags, added } = plan.value;
+			fixed.value = plan.value;
+			const { items: entries, newTags, added } = fixed.value;
 			if (entries.length > 0) await addAll(entries, newTags);
 			return added;
 		} catch (error) {
+			fixed.value = undefined;
 			failed.value = error;
 		} finally {
 			busy.value = false;

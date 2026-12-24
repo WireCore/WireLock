@@ -25,4 +25,5 @@ Object.assign(fakeBrowser.contextMenus, {
 	removeAll: async () => {},
 	onClicked: { ...noEvent },
 });
+Object.assign(fakeBrowser.permissions, { remove: async () => true });
 Object.assign(fakeBrowser.commands, { onCommand: { ...noEvent } });

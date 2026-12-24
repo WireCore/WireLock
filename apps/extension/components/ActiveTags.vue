@@ -7,6 +7,7 @@
 	// The tags of the filter, each to be taken out again
 	const props = defineProps<{
 		choices: { key: string; name: string; color: string }[];
+		disabled?: boolean;
 	}>();
 	const chosen = defineModel<string[]>({ required: true });
 	// Where the focus goes when the button which had it is gone
@@ -45,6 +46,7 @@
 			:key="key"
 			size="sm"
 			removable
+			:disabled="disabled"
 			:label="name"
 			:remove-label="t('search.removeTag', { name })"
 			class="max-w-full"
@@ -57,7 +59,7 @@
 			/>
 			<span class="truncate">{{ name }}</span>
 		</Chip>
-		<Button variant="text" size="sm" @click="clearAll">
+		<Button variant="text" size="sm" :disabled="disabled" @click="clearAll">
 			{{ t('search.clearFilter') }}
 		</Button>
 	</div>

@@ -3,7 +3,7 @@ import { randomId } from '@wirelock/core';
 import type { ReadableItem, Tag } from '../types/items';
 import type { ImportNode } from './bookmarksHtml';
 import { groupByParent, normalizeUrl, shortUrl } from './items';
-import { MAX_TAG_NAME, rarestColor, tagFinder, tagKey } from './tags';
+import { MAX_TAG_NAME, countColors, tagFinder, tagKey } from './tags';
 import { urlKey } from './url';
 
 // Deeper folders become neighbours of the one on this level
@@ -65,7 +65,7 @@ export function planImport(
 		}
 
 	const finder = tagFinder(tags, vaultId);
-	const own = tags.filter((tag) => tag.vaultId === vaultId);
+	const colors = countColors(tags.filter((tag) => tag.vaultId === vaultId));
 	const tagIds = new Map<string, string>();
 	const shortened = new Set<string>();
 	const tagId = (input: string) => {
@@ -73,13 +73,14 @@ export function planImport(
 		const name = full.slice(0, MAX_TAG_NAME).trim();
 		if (name !== full) shortened.add(tagKey(full));
 		const key = tagKey(name);
-		const id =
-			tagIds.get(key) ??
-			finder.named({
-				name,
-				color: rarestColor([...own, ...finder.created]),
-			});
-		tagIds.set(key, id);
+		let id = tagIds.get(key);
+		if (!id) {
+			const color = colors.rarest();
+			const before = finder.created.length;
+			id = finder.named({ name, color });
+			if (finder.created.length > before) colors.add(color);
+			tagIds.set(key, id);
+		}
 		return id;
 	};
 

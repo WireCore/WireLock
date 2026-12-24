@@ -44,7 +44,7 @@
 	import { useRowLimit } from '@@/composables/useRowLimit';
 	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { useItems } from '@@/composables/useItems';
-	import { requestBookmarks } from '@@/utils/browserBookmarks';
+	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { useMedia } from '@@/utils/media';
 	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
@@ -312,6 +312,7 @@
 	}
 	const focusSearch = () => focus('[role="search"] input');
 	function clearSearch() {
+		if (busy.value) return;
 		clear();
 		kind.value = 'all';
 		void focusSearch();
@@ -416,11 +417,11 @@
 	const showSettings = () => show(() => {}, 'settings');
 	const showTrash = () => show(() => {}, 'trash');
 	const showTags = () => show(() => {}, 'tags');
-	// The answer of the browser, if it was asked on the way there
-	const asked = shallowRef<Promise<boolean>>();
-	const showTransfer = (answer?: Promise<boolean>) =>
+	// The bookmarks of the browser, if it was asked on the way there
+	const asked = shallowRef<ReturnType<typeof askBookmarks>>();
+	const showTransfer = (nodes?: ReturnType<typeof askBookmarks>) =>
 		show(() => {
-			asked.value = answer;
+			asked.value = nodes;
 		}, 'transfer');
 	async function imported(added: number) {
 		showKind('all');
@@ -517,6 +518,8 @@
 	}
 	async function created(item: ReadableItem) {
 		await load().catch(() => {});
+		// An import was started meanwhile: its view stays
+		if (busy.value) return;
 		setView(null);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
@@ -683,6 +686,7 @@
 				<SearchField
 					v-model="query"
 					as="div"
+					:disabled="busy"
 					:label="t('search.label')"
 					:placeholder="t('search.placeholder')"
 					:clear-label="t('search.empty')"
@@ -692,6 +696,7 @@
 			<template #sidebar>
 				<Sidebar
 					v-model:filter="tagKeys"
+					:busy="busy"
 					:items="items"
 					:unreadable="unreadable"
 					:vaults="vaults"
@@ -762,6 +767,7 @@
 				<ActiveTags
 					v-model="tagKeys"
 					:choices="choices"
+					:disabled="busy"
 					class="px-6 pb-3"
 					@cleared="focusSearch"
 					@emptied="focus('h1')"
@@ -781,7 +787,7 @@
 					class="py-24"
 				>
 					<template #actions>
-						<Button @click="showTransfer(requestBookmarks())">
+						<Button @click="showTransfer(askBookmarks())">
 							{{ t('page.fromBrowser') }}
 						</Button>
 						<Button variant="outline" @click="startNew">

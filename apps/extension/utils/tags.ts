@@ -40,13 +40,21 @@ export const tagCss = (color: string): string =>
 		? `var(--tag-${color})`
 		: 'var(--wc-muted)';
 
-export function rarestColor(tags: Pick<Tag, 'color'>[]): TagColor {
-	const uses = (color: TagColor) =>
-		tags.filter((tag) => tag.color === color).length;
-	return TAG_COLORS.map(({ name }) => name).reduce((best, name) =>
-		uses(name) < uses(best) ? name : best
-	);
+// Counts on, for many new tags one after the other
+export function countColors(tags: Pick<Tag, 'color'>[]) {
+	const uses = new Map<string, number>();
+	const add = (color: string) => uses.set(color, (uses.get(color) ?? 0) + 1);
+	for (const { color } of tags) add(color);
+	const of = (color: TagColor) => uses.get(color) ?? 0;
+	const rarest = (): TagColor =>
+		TAG_COLORS.map(({ name }) => name).reduce((best, name) =>
+			of(name) < of(best) ? name : best
+		);
+	return { add, rarest };
 }
+
+export const rarestColor = (tags: Pick<Tag, 'color'>[]): TagColor =>
+	countColors(tags).rarest();
 
 // Finds tags by name in the vault `vaultId`; what is missing there is made
 // and collected in `created`

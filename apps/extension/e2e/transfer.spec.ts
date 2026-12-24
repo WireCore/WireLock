@@ -315,11 +315,9 @@ test('says when this device has no room', async () => {
 	await expect(button('2 Einträge importieren')).toBeEnabled();
 });
 
-test('writes once, however often the button is pressed', async () => {
-	await createVault(page);
-	await openTransfer();
-	await choose('two.html', file(2));
-	await page.evaluate(() => {
+// Every write waits until `letWrite`
+const holdWrites = () =>
+	page.evaluate(() => {
 		const set = chrome.storage.local.set.bind(chrome.storage.local);
 		const slow = window as unknown as { go: () => void; writes: number };
 		slow.writes = 0;
@@ -330,6 +328,14 @@ test('writes once, however often the button is pressed', async () => {
 			await set(data);
 		};
 	});
+const letWrite = () =>
+	page.evaluate(() => (window as unknown as { go: () => void }).go());
+
+test('writes once, however often the button is pressed', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await holdWrites();
 	const submit = button('2 Einträge importieren');
 	await submit.click();
 	await expect(submit).toHaveAttribute('aria-busy', 'true');
@@ -339,10 +345,7 @@ test('writes once, however often the button is pressed', async () => {
 	// Nor does another view take over meanwhile
 	await button('Einstellungen').click();
 	await expect(heading('Import und Export')).toBeVisible();
-	await page.evaluate(() => {
-		const slow = window as unknown as { go: () => void };
-		slow.go();
-	});
+	await letWrite();
 	await expect(toast('2 Einträge importiert')).toBeVisible();
 	await expect(rows()).toHaveCount(2);
 	expect(
@@ -350,6 +353,66 @@ test('writes once, however often the button is pressed', async () => {
 			() => (window as unknown as { writes: number }).writes
 		)
 	).toBe(1);
+});
+
+test('blocks search, tags and the address while it writes', async () => {
+	await createVault(page);
+	await seed(page, [
+		{
+			id: 't',
+			type: 'tag',
+			name: 'Arbeit',
+			color: 'red',
+			parentId: null,
+			createdAt: 1,
+		},
+		bookmark('a', 'https://a.example/', { tags: ['t'] }),
+	]);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await holdWrites();
+	await button('2 Einträge importieren').click();
+	const search = page.getByRole('searchbox', { name: 'Suchen' });
+	const tag = page
+		.getByRole('group', { name: 'Nach Tags filtern, mehrere möglich' })
+		.getByRole('button', { name: 'Arbeit' });
+	await search.click({ force: true });
+	await page.keyboard.type('Seite');
+	await tag.click({ force: true });
+	await page.evaluate(() => (location.hash = '#settings'));
+	await expect(heading('Import und Export')).toBeVisible();
+	await expect(search).toBeDisabled();
+	await expect(search).toHaveValue('');
+	await expect(tag).toBeDisabled();
+	await expect(page).toHaveURL(/#transfer$/);
+
+	await letWrite();
+	await expect(toast('2 Einträge importiert')).toBeVisible();
+	await expect(rows()).toHaveCount(3);
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(search).toBeEnabled();
+	await expect(tag).toBeEnabled();
+	await button('Einstellungen').click();
+	await expect(heading('Einstellungen')).toBeVisible();
+});
+
+test('works again after locking while it writes', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await holdWrites();
+	await button('2 Einträge importieren').click();
+	await button('Sperren').click();
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await letWrite();
+	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);
+	await button('Entsperren').click();
+	await expect(heading('Import und Export')).toBeVisible();
+	await expect(page.getByRole('searchbox', { name: 'Suchen' })).toBeEnabled();
+	await button('Einstellungen').click();
+	await expect(heading('Einstellungen')).toBeVisible();
+	await button(/^Alle Einträge/).click();
+	await expect(rows()).toHaveCount(2);
 });
 
 // Playwright cannot answer the question of the browser
@@ -575,6 +638,26 @@ test('gives the permission back when locked during the question', async () => {
 	await expect(dialog()).toHaveCount(0);
 });
 
+test('gives the permission back when the way to the import is not taken', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', 'https://a.example/')]);
+	await rows().click();
+	await button('Bearbeiten').click();
+	await page.getByLabel('Titel', { exact: true }).fill('Geändert');
+	// Another window deletes it: the list is empty beside the open input
+	await page.evaluate(() => chrome.storage.local.remove('wl1:item:a'));
+	await fakeBookmarks();
+	await button('Aus dem Browser holen').click();
+	await button('Weiter bearbeiten').click();
+	await expect(heading('Import und Export')).toHaveCount(0);
+	await expect(page.getByLabel('Titel', { exact: true })).toHaveValue(
+		'Geändert'
+	);
+	await expect
+		.poll(async () => (await log()).at(-1))
+		.toBe('remove bookmarks');
+});
+
 test('drops the preview when locked or left', async () => {
 	await createVault(page);
 	await openTransfer();
@@ -733,26 +816,43 @@ test('builds no file when locked during the password check', async () => {
 	await createVault(page);
 	await seed(page, [bookmark('a', 'https://a.example/')]);
 	await openTransfer();
+	// The password is derived; opening the account with it waits
 	await page.evaluate(() => {
-		Object.assign(window, { built: 0 });
-		const counter = window as unknown as { built: number };
+		const state = Object.assign(window, {
+			built: 0,
+			checking: false,
+			go: () => {},
+		});
 		URL.createObjectURL = () => {
-			counter.built++;
+			state.built++;
 			return '';
+		};
+		const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+		const wait = new Promise<void>((done) => (state.go = done));
+		crypto.subtle.decrypt = async (...args) => {
+			state.checking = true;
+			await wait;
+			return decrypt(...args);
 		};
 	});
 	await button('Unverschlüsselt exportieren').click();
 	await dialog()
 		.getByLabel('Zur Bestätigung: Master-Passwort')
 		.fill(PASSWORD);
-	await page.evaluate(() => {
-		[...document.querySelectorAll('button')]
-			.find((b) => b.textContent?.includes('HTML-Datei speichern'))!
-			.click();
-		void chrome.storage.session.clear();
-	});
+	await button('HTML-Datei speichern').click();
+	await page.waitForFunction(
+		() => (window as unknown as { checking: boolean }).checking
+	);
+	await page.evaluate(() => chrome.storage.session.clear());
 	await expect(heading('WireLock ist gesperrt')).toBeVisible();
-	await page.waitForTimeout(1_500);
+	// The check holds this lock until its end; what follows it needs no other
+	await page.evaluate(() => {
+		(window as unknown as { go: () => void }).go();
+		return navigator.locks.request(
+			'wirelock-vault',
+			() => new Promise((done) => setTimeout(done))
+		);
+	});
 	expect(
 		await page.evaluate(
 			() => (window as unknown as { built: number }).built

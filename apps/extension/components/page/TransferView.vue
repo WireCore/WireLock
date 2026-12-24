@@ -2,7 +2,7 @@
 	import {
 		computed,
 		nextTick,
-		onUnmounted,
+		onBeforeUnmount,
 		ref,
 		shallowRef,
 		useTemplateRef,
@@ -27,21 +27,21 @@
 		parseBookmarksHtml,
 		type ImportNode,
 	} from '@@/utils/bookmarksHtml';
-	import { readBookmarks, requestBookmarks } from '@@/utils/browserBookmarks';
+	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { MAX_TAG_NAME } from '@@/utils/tags';
 
 	const MAX_FILE = 50 * 1024 * 1024;
 
-	// `asked`: the answer of the browser to a request made before this view
-	const props = defineProps<{ asked?: Promise<boolean> }>();
+	// `asked`: the bookmarks of the browser, if it was asked before this view
+	const props = defineProps<{
+		asked?: ReturnType<typeof askBookmarks>;
+	}>();
 	const emit = defineEmits<{ imported: [added: number] }>();
 	// Leaving the view waits while this is true
 	const busy = defineModel<boolean>('busy', { required: true });
 
 	const { t } = useI18n();
 	const { vaults } = useItems();
-	let gone = false;
-	onUnmounted(() => (gone = true));
 
 	const file = shallowRef<{ name: string; nodes: ImportNode[] }>();
 	const failed = ref('');
@@ -59,6 +59,7 @@
 		// At once: the view is left right after the import
 		{ flush: 'sync' }
 	);
+	onBeforeUnmount(() => (busy.value = false));
 
 	const preview = useTemplateRef<HTMLElement>('preview');
 	let latest: File | undefined;
@@ -115,15 +116,13 @@
 
 	const browserNodes = shallowRef<ImportNode[]>();
 	const reading = ref(false);
-	async function readBrowser(asked: Promise<boolean>) {
+	async function readBrowser(asked: ReturnType<typeof askBookmarks>) {
 		failed.value = '';
 		reading.value = true;
 		try {
-			if (await asked) {
-				const nodes = await readBookmarks();
-				// Locked or left while the browser asked
-				if (!gone) browserNodes.value = nodes;
-			} else failed.value = 'transfer.refused';
+			const nodes = await asked;
+			if (nodes) browserNodes.value = nodes;
+			else failed.value = 'transfer.refused';
 		} catch {
 			failed.value = 'transfer.browserFailed';
 		} finally {
@@ -195,7 +194,7 @@
 					:aria-label="t('transfer.takeLabel')"
 					:loading="reading"
 					:disabled="busy"
-					@click="readBrowser(requestBookmarks())"
+					@click="readBrowser(askBookmarks())"
 				>
 					{{ t('transfer.take') }}
 				</Button>

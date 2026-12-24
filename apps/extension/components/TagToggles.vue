@@ -4,14 +4,22 @@
 	import { Chip, ChipGroup } from '@wirecore/wirelayer-vue';
 	import { tagCss } from '@@/utils/tags';
 
-	defineProps<{ choices: { key: string; name: string; color: string }[] }>();
+	defineProps<{
+		choices: { key: string; name: string; color: string }[];
+		disabled?: boolean;
+	}>();
 	const chosen = defineModel<string[]>({ required: true });
 
 	const { t } = useI18n();
 </script>
 
 <template>
-	<ChipGroup v-model="chosen" :label="t('search.byTags')" class="flex-wrap">
+	<ChipGroup
+		v-model="chosen"
+		:label="t('search.byTags')"
+		:disabled="disabled"
+		class="flex-wrap"
+	>
 		<Chip
 			v-for="{ key, name, color } in choices"
 			:key="key"

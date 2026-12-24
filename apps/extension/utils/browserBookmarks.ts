@@ -4,9 +4,9 @@ import { report } from './report';
 
 const PERMISSION = { permissions: ['bookmarks' as const] };
 
-// Call first thing in a click, before any `await`: else the browser refuses
-export const requestBookmarks = (): Promise<boolean> =>
-	browser.permissions.request(PERMISSION);
+// Held by every page from its question until the permission is given back; a
+// closed page lets go of it. Nothing else is locked inside.
+const LOCK = 'wirelock-bookmarks';
 
 function nodeOf(node: Browser.bookmarks.BookmarkTreeNode): ImportNode[] {
 	// Only Firefox has separators, which also have an address
@@ -26,9 +26,7 @@ function nodeOf(node: Browser.bookmarks.BookmarkTreeNode): ImportNode[] {
 	return [{ type: 'bookmark', title, url, createdAt }];
 }
 
-// The top folders of the browser, without empty ones: it always has them all.
-// Gives the permission back at once: what follows needs only the result.
-export async function readBookmarks(): Promise<ImportNode[]> {
+async function readTree(): Promise<ImportNode[]> {
 	try {
 		const [root] = await browser.bookmarks.getTree();
 		return (root.children ?? [])
@@ -37,4 +35,26 @@ export async function readBookmarks(): Promise<ImportNode[]> {
 	} finally {
 		await browser.permissions.remove(PERMISSION).catch(report);
 	}
+}
+
+// The top folders of the browser, without empty ones: it always has them all.
+// `undefined` if the user refuses. Call first thing in a click, before any
+// `await`: else the browser does not ask. Gives the permission back at once,
+// also when nobody waits for the result any more.
+export function askBookmarks(): Promise<ImportNode[] | undefined> {
+	const asked = browser.permissions.request(PERMISSION);
+	const nodes = navigator.locks.request(LOCK, { mode: 'shared' }, async () =>
+		(await asked) ? readTree() : undefined
+	);
+	// A failure which nobody waits for is none
+	nodes.catch(() => {});
+	return nodes;
+}
+
+// For the background: a page closed before it gave the permission back leaves
+// it behind. Does nothing while a page still needs it.
+export async function dropBookmarks(): Promise<void> {
+	await navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
+		if (lock) await browser.permissions.remove(PERMISSION);
+	});
 }
