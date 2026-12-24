@@ -254,16 +254,47 @@ test.describe('a form saves what was changed in it', () => {
 		await expect(detail()).toContainText('TresorWork');
 	});
 
-	test('makes a tag again which was deleted while the form shows it', async () => {
-		const popup = await showPopup();
-		await openForm(popup, 'First');
+	async function deleteDoku() {
 		await side('Tags').click();
 		await button('Tag Doku löschen').click();
 		await button('Löschen', dialog()).click();
 		await expect(tagRow('Doku')).toHaveCount(0);
+	}
+	async function renameDoku() {
+		await side('Tags').click();
+		await button('Tag Doku umbenennen').click();
+		await field('Name', dialog()).fill('Handbuch');
+		await button('Speichern', dialog()).click();
+		await expect(tagRow('Handbuch')).toBeVisible();
+	}
+	async function retype(name: string, root: Page | Locator) {
+		await removeChip(name, root);
+		await expect(chip(name, root)).toHaveCount(0);
+		await tagInput(root).fill(name);
+		await tagInput(root).press('Enter');
+		await expect(chip(name, root)).toBeVisible();
+	}
+
+	test('leaves a tag deleted which the form still shows', async () => {
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await deleteDoku();
 
 		await expect(chip('Doku', popup)).toBeVisible();
 		await field('Titel', popup).fill('Changed');
+		await button('Speichern', popup).click();
+
+		await expect(heading('Changed', popup)).toBeVisible();
+		await expect(tagsIn(popup)).toHaveCount(0);
+		await expect(text('Es gibt noch keine Tags.')).toBeVisible();
+	});
+
+	test('makes a deleted tag again whose name is typed again', async () => {
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await deleteDoku();
+
+		await retype('Doku', popup);
 		await button('Speichern', popup).click();
 
 		await expect(tagsIn(popup)).toHaveText(['Doku']);
@@ -271,14 +302,38 @@ test.describe('a form saves what was changed in it', () => {
 		await expect(button('Farbe von Doku ändern, jetzt Blau')).toBeVisible();
 	});
 
+	test('gives a tag again which another window took off the entry', async () => {
+		await openForm(page, 'First');
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await removeChip('Doku', popup);
+		await button('Speichern', popup).click();
+		await expect(heading('First', popup)).toBeVisible();
+		await expect(tagsIn(popup)).toHaveCount(0);
+
+		await retype('Doku', detail());
+		await button('Speichern', detail()).click();
+
+		await expect(tagsIn(detail())).toHaveText(['Doku']);
+	});
+
+	test('removes a tag which was renamed while the form shows it', async () => {
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await renameDoku();
+
+		await removeChip('Doku', popup);
+		await button('Speichern', popup).click();
+
+		await expect(heading('First', popup)).toBeVisible();
+		await expect(tagsIn(popup)).toHaveCount(0);
+		await expect(tagRow('Handbuch')).toContainText('0 Einträge');
+	});
+
 	test('keeps a tag which was renamed while the form shows it', async () => {
 		const popup = await showPopup();
 		await openForm(popup, 'First');
-		await side('Tags').click();
-		await button('Tag Doku umbenennen').click();
-		await field('Name', dialog()).fill('Handbuch');
-		await button('Speichern', dialog()).click();
-		await expect(tagRow('Handbuch')).toBeVisible();
+		await renameDoku();
 
 		await field('Titel', popup).fill('Changed');
 		await button('Speichern', popup).click();
@@ -333,6 +388,7 @@ test('focuses the heading when the tag was gone before it is deleted', async () 
 
 test('names the tags of a vault before it is deleted', async () => {
 	await setUp();
+	await seed(page, [tag('a', 'Doku')]);
 	await addVault('Work');
 	await side('Privat').click();
 	const ask = async () => {
@@ -340,7 +396,6 @@ test('names the tags of a vault before it is deleted', async () => {
 		await button('Tresor löschen', dialog()).click();
 	};
 
-	await seed(page, [tag('a', 'Doku')]);
 	await ask();
 	await expect(dialog()).toContainText(
 		'Der Tresor wird mit einem Tag gelöscht. Das lässt'
@@ -348,7 +403,11 @@ test('names the tags of a vault before it is deleted', async () => {
 	await expect(dialog()).not.toContainText('Der Tresor ist leer.');
 	await button('Abbrechen', dialog()).click();
 
-	await seed(page, [tag('b', 'Vue'), bookmark('First')]);
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.com');
+	await tagInput(dialog()).fill('Vue');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
 	await ask();
 	await expect(dialog()).toContainText(
 		'Der Tresor wird mit einem Eintrag oder Ordner gelöscht. Auch seine 2 Tags werden gelöscht. Das lässt'

@@ -71,6 +71,13 @@
 	const keysOf = (names: string[]) => names.map(tagKey).sort().join('\n');
 	const startTags = keysOf(tagNames.value);
 	const tagsChanged = computed(() => keysOf(tagNames.value) !== startTags);
+	// Shown ones which were taken away: typed again, they count as added
+	const shownKeys = new Set(tagNames.value.map(tagKey));
+	const takenAway = new Set<string>();
+	watch(tagNames, (names) => {
+		const keys = new Set(names.map(tagKey));
+		for (const key of shownKeys) if (!keys.has(key)) takenAway.add(key);
+	});
 	const inVault = (vaultId: string) =>
 		tags.value.filter((tag) => tag.vaultId === vaultId);
 	const colors = new Map(
@@ -141,19 +148,16 @@
 		};
 	}
 
-	// Only what was changed here: another window may have changed the entry too.
-	// A tag shown here which was deleted there is made again.
+	// Only what was changed here: another window may have changed the entry too,
+	// or deleted a tag which still shows here
 	function tagChanges(vaultId: string) {
 		const now = new Map(tags.value.map((tag) => [tag.id, tag.name]));
 		const names = new Set(tagNames.value.map(tagKey));
-		const kept = new Set(
-			shownTags
-				.filter(({ id }) => now.has(id))
-				.map(({ name }) => tagKey(name))
-		);
+		const isAdded = (key: string) =>
+			!shownKeys.has(key) || takenAway.has(key);
 		return {
 			added: withColors(
-				tagNames.value.filter((name) => !kept.has(tagKey(name))),
+				tagNames.value.filter((name) => isAdded(tagKey(name))),
 				inVault(vaultId),
 				colors
 			),
