@@ -9,7 +9,8 @@
 	import MainView from '@@/components/MainView.vue';
 	import { useAuth } from '@@/composables/useAuth';
 
-	const savingMethodItem = storage.defineItem<SavingMethod>('sync:savingMethod');
+	const savingMethodItem =
+		storage.defineItem<SavingMethod>('sync:savingMethod');
 
 	const savingMethod = ref<SavingMethod | null>(null);
 	const loading = ref(true);

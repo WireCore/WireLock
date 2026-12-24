@@ -1,32 +1,39 @@
 async function deriveKey(
 	password: string,
-	salt: Uint8Array<ArrayBuffer>,
+	salt: Uint8Array<ArrayBuffer>
 ): Promise<CryptoKey> {
 	const keyMaterial = await crypto.subtle.importKey(
 		'raw',
 		new TextEncoder().encode(password),
 		'PBKDF2',
 		false,
-		['deriveKey'],
+		['deriveKey']
 	);
 	return crypto.subtle.deriveKey(
 		{ name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' },
 		keyMaterial,
 		{ name: 'AES-GCM', length: 256 },
 		false,
-		['encrypt', 'decrypt'],
+		['encrypt', 'decrypt']
 	);
 }
 
-export async function encrypt(plaintext: string, password: string): Promise<string> {
-	const salt = crypto.getRandomValues(new Uint8Array(16)) as Uint8Array<ArrayBuffer>;
-	const iv = crypto.getRandomValues(new Uint8Array(12)) as Uint8Array<ArrayBuffer>;
+export async function encrypt(
+	plaintext: string,
+	password: string
+): Promise<string> {
+	const salt = crypto.getRandomValues(
+		new Uint8Array(16)
+	) as Uint8Array<ArrayBuffer>;
+	const iv = crypto.getRandomValues(
+		new Uint8Array(12)
+	) as Uint8Array<ArrayBuffer>;
 	const key = await deriveKey(password, salt);
 
 	const ciphertext = await crypto.subtle.encrypt(
 		{ name: 'AES-GCM', iv },
 		key,
-		new TextEncoder().encode(plaintext),
+		new TextEncoder().encode(plaintext)
 	);
 
 	const combined = new Uint8Array(16 + 12 + ciphertext.byteLength);
@@ -37,10 +44,12 @@ export async function encrypt(plaintext: string, password: string): Promise<stri
 	return btoa(String.fromCharCode(...combined));
 }
 
-export async function decrypt(encryptedBase64: string, password: string): Promise<string> {
-	const combined = Uint8Array.from(
-		atob(encryptedBase64),
-		(c) => c.charCodeAt(0),
+export async function decrypt(
+	encryptedBase64: string,
+	password: string
+): Promise<string> {
+	const combined = Uint8Array.from(atob(encryptedBase64), (c) =>
+		c.charCodeAt(0)
 	) as Uint8Array<ArrayBuffer>;
 
 	const salt = combined.slice(0, 16) as Uint8Array<ArrayBuffer>;
@@ -52,7 +61,7 @@ export async function decrypt(encryptedBase64: string, password: string): Promis
 	const decrypted = await crypto.subtle.decrypt(
 		{ name: 'AES-GCM', iv },
 		key,
-		ciphertext,
+		ciphertext
 	);
 
 	return new TextDecoder().decode(decrypted);
@@ -63,7 +72,9 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
-	return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) as Uint8Array<ArrayBuffer>;
+	return Uint8Array.from(atob(b64), (c) =>
+		c.charCodeAt(0)
+	) as Uint8Array<ArrayBuffer>;
 }
 
 // Zufälliger Vault-Key (256 Bit), Base64-kodiert zum Wrappen mit encrypt()
@@ -79,7 +90,7 @@ export function importVaultKey(vaultKeyBase64: string): Promise<CryptoKey> {
 		fromBase64(vaultKeyBase64),
 		{ name: 'AES-GCM' },
 		true,
-		['encrypt', 'decrypt'],
+		['encrypt', 'decrypt']
 	);
 }
 
@@ -87,13 +98,18 @@ export async function exportVaultKey(key: CryptoKey): Promise<string> {
 	return toBase64(new Uint8Array(await crypto.subtle.exportKey('raw', key)));
 }
 
-export async function encryptWithKey(plaintext: string, key: CryptoKey): Promise<string> {
-	const iv = crypto.getRandomValues(new Uint8Array(12)) as Uint8Array<ArrayBuffer>;
+export async function encryptWithKey(
+	plaintext: string,
+	key: CryptoKey
+): Promise<string> {
+	const iv = crypto.getRandomValues(
+		new Uint8Array(12)
+	) as Uint8Array<ArrayBuffer>;
 
 	const ciphertext = await crypto.subtle.encrypt(
 		{ name: 'AES-GCM', iv },
 		key,
-		new TextEncoder().encode(plaintext),
+		new TextEncoder().encode(plaintext)
 	);
 
 	const combined = new Uint8Array(12 + ciphertext.byteLength);
@@ -103,7 +119,10 @@ export async function encryptWithKey(plaintext: string, key: CryptoKey): Promise
 	return toBase64(combined);
 }
 
-export async function decryptWithKey(encryptedBase64: string, key: CryptoKey): Promise<string> {
+export async function decryptWithKey(
+	encryptedBase64: string,
+	key: CryptoKey
+): Promise<string> {
 	const combined = fromBase64(encryptedBase64);
 	const iv = combined.slice(0, 12);
 	const ciphertext = combined.slice(12);
@@ -111,7 +130,7 @@ export async function decryptWithKey(encryptedBase64: string, key: CryptoKey): P
 	const decrypted = await crypto.subtle.decrypt(
 		{ name: 'AES-GCM', iv },
 		key,
-		ciphertext,
+		ciphertext
 	);
 
 	return new TextDecoder().decode(decrypted);

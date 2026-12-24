@@ -23,5 +23,8 @@
 		class="h-4 w-4 shrink-0 rounded-sm"
 		@error="hasError = true"
 	/>
-	<BookmarkIcon v-else class="h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-400" />
+	<BookmarkIcon
+		v-else
+		class="h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-400"
+	/>
 </template>

@@ -251,7 +251,10 @@
 		return false;
 	}
 
-	function dragValid(sourceId: string, targetFolderId: string | null): boolean {
+	function dragValid(
+		sourceId: string,
+		targetFolderId: string | null
+	): boolean {
 		if (targetFolderId === null) return true;
 		if (sourceId === targetFolderId) return false;
 		return !wouldCreateCycle(sourceId, targetFolderId);
@@ -268,7 +271,8 @@
 	}
 
 	function onDragOver(e: DragEvent, targetFolderId: string | null) {
-		if (!draggingId.value || !dragValid(draggingId.value, targetFolderId)) return;
+		if (!draggingId.value || !dragValid(draggingId.value, targetFolderId))
+			return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
 		dragOverId.value = targetFolderId ?? DRAG_ROOT;
@@ -347,8 +351,12 @@
 				<button
 					class="rounded px-1 transition-colors hover:text-gray-700 dark:hover:text-neutral-200"
 					:class="[
-						stack.length === 0 ? 'font-medium text-gray-700 dark:text-neutral-200' : '',
-						dragOverId === DRAG_ROOT ? 'bg-neutral-100 text-gray-700 dark:bg-neutral-700 dark:text-neutral-200' : '',
+						stack.length === 0
+							? 'font-medium text-gray-700 dark:text-neutral-200'
+							: '',
+						dragOverId === DRAG_ROOT
+							? 'bg-neutral-100 text-gray-700 dark:bg-neutral-700 dark:text-neutral-200'
+							: '',
 					]"
 					@click="stack = []"
 					@dragover="onDragOver($event, null)"
@@ -362,8 +370,12 @@
 					<button
 						class="rounded px-1 transition-colors hover:text-gray-700 dark:hover:text-neutral-200"
 						:class="[
-							i === stack.length - 1 ? 'font-medium text-gray-700 dark:text-neutral-200' : '',
-							dragOverId === crumb.id ? 'bg-neutral-100 text-gray-700 dark:bg-neutral-700 dark:text-neutral-200' : '',
+							i === stack.length - 1
+								? 'font-medium text-gray-700 dark:text-neutral-200'
+								: '',
+							dragOverId === crumb.id
+								? 'bg-neutral-100 text-gray-700 dark:bg-neutral-700 dark:text-neutral-200'
+								: '',
 						]"
 						@click="navigateTo(i)"
 						@dragover="onDragOver($event, crumb.id)"
@@ -447,7 +459,11 @@
 					v-for="item in currentItems"
 					:key="item.id"
 					class="border-b border-gray-100 last:border-0 rounded dark:border-neutral-800 transition-colors"
-					:class="dragOverId === item.id ? 'bg-neutral-50 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-700/40 dark:ring-neutral-600' : ''"
+					:class="
+						dragOverId === item.id
+							? 'bg-neutral-50 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-700/40 dark:ring-neutral-600'
+							: ''
+					"
 					@dragover="onItemDragOver($event, item)"
 					@dragleave="onItemDragLeave(item)"
 					@drop="onItemDrop($event, item)"

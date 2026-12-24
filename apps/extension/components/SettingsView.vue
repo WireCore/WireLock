@@ -26,7 +26,9 @@
 
 	async function loadItemCount() {
 		const data = await area(props.savingMethod).get(null);
-		userItemCount.value = Object.keys(data).filter(k => k.startsWith('item:')).length;
+		userItemCount.value = Object.keys(data).filter((k) =>
+			k.startsWith('item:')
+		).length;
 	}
 
 	onMounted(loadItemCount);
@@ -38,7 +40,10 @@
 	});
 
 	async function saveSessionTimeout() {
-		const minutes = Math.max(0, Math.floor(Number(sessionMinutes.value) || 0));
+		const minutes = Math.max(
+			0,
+			Math.floor(Number(sessionMinutes.value) || 0)
+		);
 		sessionMinutes.value = minutes;
 		await setSessionTimeout(minutes);
 	}
@@ -81,7 +86,10 @@
 			const sourceArea = area(props.savingMethod);
 			const targetArea = area(newMethod);
 
-			const allData = (await sourceArea.get(null)) as Record<string, unknown>;
+			const allData = (await sourceArea.get(null)) as Record<
+				string,
+				unknown
+			>;
 
 			const toMigrate: Record<string, unknown> = {};
 			const keysToDelete: string[] = [];
@@ -126,7 +134,8 @@
 		passwordError.value = '';
 
 		if (newPassword.value.length < 8) {
-			passwordError.value = 'Neues Passwort muss mindestens 8 Zeichen haben.';
+			passwordError.value =
+				'Neues Passwort muss mindestens 8 Zeichen haben.';
 			return;
 		}
 		if (newPassword.value !== confirmNewPassword.value) {
@@ -136,7 +145,11 @@
 
 		changingPassword.value = true;
 		try {
-			const ok = await changePassword(oldPassword.value, newPassword.value, area(props.savingMethod));
+			const ok = await changePassword(
+				oldPassword.value,
+				newPassword.value,
+				area(props.savingMethod)
+			);
 			if (ok) {
 				passwordSuccess.value = true;
 				showPasswordForm.value = false;
@@ -184,22 +197,31 @@
 
 		<!-- Speichermethode wechseln -->
 		<div class="flex flex-col gap-2">
-			<span class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400">
+			<span
+				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"
+			>
 				Speichermethode
 			</span>
 
-			<div class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-xs dark:bg-neutral-800/60">
-				<span class="text-gray-400 dark:text-neutral-500">Kapazität</span>
+			<div
+				class="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-xs dark:bg-neutral-800/60"
+			>
+				<span class="text-gray-400 dark:text-neutral-500"
+					>Kapazität</span
+				>
 				<span
 					class="font-medium"
-					:class="savingMethod === 'browsercloud' && userItemCount >= SYNC_ITEM_LIMIT ? 'text-red-500' : 'text-gray-600 dark:text-neutral-300'"
+					:class="
+						savingMethod === 'browsercloud' &&
+						userItemCount >= SYNC_ITEM_LIMIT
+							? 'text-red-500'
+							: 'text-gray-600 dark:text-neutral-300'
+					"
 				>
 					<template v-if="savingMethod === 'browsercloud'">
 						{{ userItemCount }} / {{ SYNC_ITEM_LIMIT }} Einträge
 					</template>
-					<template v-else>
-						Unbegrenzt
-					</template>
+					<template v-else> Unbegrenzt </template>
 				</span>
 			</div>
 
@@ -218,7 +240,9 @@
 				>
 					<div class="flex flex-col">
 						<span class="font-medium">{{ method.label }}</span>
-						<span class="text-xs opacity-60">{{ method.desc }}</span>
+						<span class="text-xs opacity-60">{{
+							method.desc
+						}}</span>
 					</div>
 					<CheckIcon
 						v-if="method.value === savingMethod"
@@ -227,7 +251,8 @@
 					<span
 						v-else-if="migrating"
 						class="text-xs text-gray-400 dark:text-neutral-400"
-					>…</span>
+						>…</span
+					>
 				</button>
 			</div>
 		</div>
@@ -236,7 +261,9 @@
 
 		<!-- Passwort ändern -->
 		<div class="flex flex-col gap-2">
-			<span class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400">
+			<span
+				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"
+			>
 				Sicherheit
 			</span>
 
@@ -246,7 +273,9 @@
 				<ClockIcon class="h-4 w-4 shrink-0 text-gray-400" />
 				<div class="flex flex-1 flex-col">
 					<span>Entsperrt bleiben (Minuten)</span>
-					<span class="text-xs opacity-60">Nach dem Schließen; 0 = Passwort bei jedem Öffnen</span>
+					<span class="text-xs opacity-60"
+						>Nach dem Schließen; 0 = Passwort bei jedem Öffnen</span
+					>
 				</div>
 				<input
 					v-model.number="sessionMinutes"
@@ -274,10 +303,15 @@
 					<ArrowPathIcon class="h-4 w-4 shrink-0 text-gray-400" />
 					<div class="flex flex-col">
 						<span>Neuen Wiederherstellungsschlüssel erzeugen</span>
-						<span class="text-xs opacity-60">Der bisherige Schlüssel wird ungültig</span>
+						<span class="text-xs opacity-60"
+							>Der bisherige Schlüssel wird ungültig</span
+						>
 					</div>
 				</button>
-				<p v-if="passwordSuccess" class="text-xs text-green-600 dark:text-green-400">
+				<p
+					v-if="passwordSuccess"
+					class="text-xs text-green-600 dark:text-green-400"
+				>
 					Passwort erfolgreich geändert.
 				</p>
 			</div>
@@ -308,7 +342,9 @@
 					autocomplete="new-password"
 					class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:border-black focus:ring-1 focus:ring-black/10 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-100 dark:placeholder:text-neutral-400 dark:focus:border-white dark:focus:ring-white/10"
 				/>
-				<p v-if="passwordError" class="text-xs text-red-500">{{ passwordError }}</p>
+				<p v-if="passwordError" class="text-xs text-red-500">
+					{{ passwordError }}
+				</p>
 				<div class="flex gap-2">
 					<button
 						type="button"
@@ -332,7 +368,9 @@
 
 		<!-- Diagnose -->
 		<div class="flex flex-col gap-2">
-			<span class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400">
+			<span
+				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"
+			>
 				Diagnose
 			</span>
 			<button

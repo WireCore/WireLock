@@ -33,7 +33,11 @@ export function useItems(savingMethod: SavingMethod) {
 			const encrypted = data[`item:${id}`] as string | undefined;
 			if (encrypted) {
 				try {
-					loaded.push(JSON.parse(await decryptWithKey(encrypted, vaultKey.value)));
+					loaded.push(
+						JSON.parse(
+							await decryptWithKey(encrypted, vaultKey.value)
+						)
+					);
 				} catch {
 					// Beschädigten Eintrag überspringen
 				}
@@ -49,14 +53,20 @@ export function useItems(savingMethod: SavingMethod) {
 		const ids: string[] = (result[INDEX_KEY] as string[] | undefined) ?? [];
 
 		if (!ids.includes(item.id)) {
-			if (savingMethod === 'browsercloud' && ids.length >= SYNC_ITEM_LIMIT) {
+			if (
+				savingMethod === 'browsercloud' &&
+				ids.length >= SYNC_ITEM_LIMIT
+			) {
 				throw new Error('SYNC_LIMIT_REACHED');
 			}
 			await area().set({ [INDEX_KEY]: [...ids, item.id] });
 		}
 
 		await area().set({
-			[`item:${item.id}`]: await encryptWithKey(JSON.stringify(item), vaultKey.value),
+			[`item:${item.id}`]: await encryptWithKey(
+				JSON.stringify(item),
+				vaultKey.value
+			),
 		});
 
 		const idx = items.value.findIndex((i) => i.id === item.id);

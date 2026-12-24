@@ -37,7 +37,11 @@
 		</button>
 
 		<!-- Backdrop -->
-		<div v-if="menuOpen" class="fixed inset-0 z-10" @click="menuOpen = false" />
+		<div
+			v-if="menuOpen"
+			class="fixed inset-0 z-10"
+			@click="menuOpen = false"
+		/>
 
 		<!-- Dropdown -->
 		<div
