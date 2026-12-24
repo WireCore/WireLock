@@ -178,6 +178,9 @@ model Item {
   deletedAt DateTime?
   purgedAt  DateTime?
   revision  Int       @default(1)
+  /// Was ever in another vault, where a device may still have it: when its
+  /// vault is deleted, a tombstone has to stay in one that is left.
+  moved     Boolean   @default(false)
   /// `Vault.seq` at the last change.
   seq       Int
 

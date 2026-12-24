@@ -9,6 +9,8 @@ const MAX_ITEMS = 50_000;
 const TRASH_MS = 30 * 24 * 60 * 60_000;
 /// Entries per transaction of `purgeTrash`.
 const PURGE_BATCH = 1_000;
+/// Characters of stored contents after which an answer has no more of them.
+export const MAX_ANSWER = 4 * 1024 * 1024;
 
 /// An entry as clients see it; `k` and `d` null: deleted for good.
 export interface ItemDto {
@@ -25,7 +27,7 @@ export type ChangeResult =
 	| {
 			id: string;
 			ok: false;
-			code: 'S-CF' | 'S-EP' | 'NF' | 'EX' | 'V-IP';
+			code: 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP';
 			current?: ItemDto;
 	  };
 
@@ -97,6 +99,21 @@ async function bury(tx: Tx, id: string, vault: VaultRow, now: Date) {
 	vault.seq++;
 }
 
+/// Leaves tombstones of the entries of `vault` that were ever moved in `heir`,
+/// for devices which still have them in another vault than this one. One
+/// statement: there can be 50,000.
+async function handOver(tx: Tx, vault: VaultRow, heir: VaultRow) {
+	heir.seq += await tx.$executeRaw`
+		UPDATE Item JOIN (
+			SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS number
+			FROM Item WHERE vaultId = ${vault.id} AND moved
+		) AS moving ON moving.id = Item.id
+		SET k = NULL, d = NULL,
+			purgedAt = COALESCE(purgedAt, UTC_TIMESTAMP(3)),
+			vaultId = ${heir.id}, revision = revision + 1,
+			seq = ${heir.seq} + number`;
+}
+
 /// False if the id is taken. The transaction goes on in either case.
 const inserted = (insert: Promise<unknown>): Promise<boolean> =>
 	insert.then(
@@ -124,23 +141,23 @@ export function apply(
 		const ids = changes
 			.filter(({ kind }) => kind !== 'invalid')
 			.map(({ id }) => id);
-		const items = new Map(
-			(
-				await tx.item.findMany({
-					where: { id: { in: ids } },
-					// Not the contents: 200 of them can have 200 MB.
-					select: {
-						id: true,
-						vaultId: true,
-						revision: true,
-						purgedAt: true,
-					},
-				})
-			).map((item) => [item.id, item])
-		);
+		const load = (ids: string[]) =>
+			tx.item.findMany({
+				where: { id: { in: ids } },
+				// Not the contents: 200 of them can have 200 MB.
+				select: {
+					id: true,
+					vaultId: true,
+					revision: true,
+					purgedAt: true,
+				},
+			});
+		const items = new Map((await load(ids)).map((i) => [i.id, i]));
 		const known = new Map(Object.entries(epochs));
 		/// Entries of the user that are not deleted, counted when first needed.
 		let count: number | undefined;
+		/// Characters of the contents in the answer.
+		let size = 0;
 		const results: ChangeResult[] = [];
 		for (const change of changes) results.push(await applyOne(change));
 		return results;
@@ -170,7 +187,7 @@ export function apply(
 			if (!vault) {
 				if (revision !== 0) return refused(id, 'NF');
 				const live = [...vaults.values()].filter((v) => v.key !== null);
-				if (live.length >= MAX_VAULTS) return refused(id, 'V-IP');
+				if (live.length >= MAX_VAULTS) return refused(id, 'S-FL');
 				const created = {
 					id,
 					key,
@@ -207,17 +224,26 @@ export function apply(
 		async function deleteVault(
 			change: Extract<Change, { kind: 'deleteVault' }>
 		): Promise<ChangeResult> {
-			const { id, revision } = change;
+			const { id, revision, seq } = change;
 			const vault = vaults.get(id);
 			if (!vault) return refused(id, 'NF');
 			if (vault.key === null) return accepted(vault);
 			if (!inEpoch(vault)) return refused(id, 'S-EP');
-			if (vault.revision !== revision) return refused(id, 'S-CF');
+			// Another `seq`: there is something the user has not seen.
+			if (vault.revision !== revision || vault.seq !== seq) {
+				return refused(id, 'S-CF');
+			}
+			const heir = [...vaults.values()].find(
+				(other) => other !== vault && other.key !== null
+			);
+			if (heir) await handOver(tx, vault, heir);
 			await tx.item.deleteMany({ where: { vaultId: id } });
 			count = undefined;
-			for (const item of items.values()) {
-				if (item.vaultId === id) items.delete(item.id);
-			}
+			const affected = [...items.values()]
+				.filter(({ vaultId }) => vaultId === id)
+				.map((item) => item.id);
+			for (const item of affected) items.delete(item);
+			for (const item of await load(affected)) items.set(item.id, item);
 			await writeVault(vault, { key: null, name: null });
 			return accepted(vault);
 		}
@@ -243,16 +269,14 @@ export function apply(
 					current.k === k &&
 					current.d === d &&
 					current.t === t;
-				return repeated
-					? accepted(item)
-					: { ...refused(id, 'S-CF'), current };
+				return repeated ? accepted(item) : conflict(current);
 			}
 			const isNew = !item || item.purgedAt !== null;
 			if (isNew) {
 				count ??= await tx.item.count({
 					where: { vault: { userId }, purgedAt: null },
 				});
-				if (count >= MAX_ITEMS) return refused(id, 'V-IP');
+				if (count >= MAX_ITEMS) return refused(id, 'S-FL');
 			}
 			const next = {
 				id,
@@ -268,6 +292,7 @@ export function apply(
 				// The 30 days start again with every change of the entry.
 				deletedAt: t === null ? null : new Date(),
 				seq: target.seq + 1,
+				...(source && source !== target && { moved: true }),
 			};
 			if (item) {
 				await tx.item.updateMany({ where: { id }, data });
@@ -294,7 +319,7 @@ export function apply(
 			if (!inEpoch(vault)) return refused(id, 'S-EP');
 			if (item.purgedAt) return accepted(item);
 			if (item.revision !== revision) {
-				return { ...refused(id, 'S-CF'), current: await read(id) };
+				return conflict(await read(id));
 			}
 			const now = new Date();
 			await bury(tx, id, vault, now);
@@ -302,6 +327,13 @@ export function apply(
 			item.purgedAt = now;
 			if (count !== undefined) count--;
 			return accepted(item);
+		}
+
+		function conflict(current: ItemDto): ChangeResult {
+			const result = refused(current.id, 'S-CF');
+			if (size >= MAX_ANSWER) return result;
+			size += current.d?.length ?? 0;
+			return { ...result, current };
 		}
 
 		function inEpoch({ id, epoch }: VaultRow): boolean {
@@ -365,7 +397,8 @@ export async function purgeTrash(now = new Date()): Promise<number> {
 			}
 		} catch (error) {
 			// The next user's trash does not have to wait for this one's.
-			// Without keys, the account was deleted just now.
+			// Without keys, the account was deleted just now; with too many
+			// requests waiting, it is tomorrow's turn.
 			if (!(error instanceof ApiError)) errors.push(error);
 		}
 	}

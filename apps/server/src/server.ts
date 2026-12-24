@@ -74,6 +74,10 @@ function sendError(
 		request.log.error({ err: error }, 'request failed');
 		void reply.status(500).send({ code: 'IE' });
 	} else if (error instanceof ApiError) {
+		// Too much of one account at once, not per minute
+		if (status === 429 && !reply.hasHeader('retry-after')) {
+			reply.header('retry-after', 1);
+		}
 		void reply.status(status).send({ code: error.code });
 	} else {
 		void reply

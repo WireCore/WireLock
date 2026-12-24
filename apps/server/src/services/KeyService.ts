@@ -58,18 +58,27 @@ async function inSlot<T>(work: () => Promise<T>): Promise<T> {
 	}
 }
 
-/// The last transaction of each user that waits or runs in this process.
-const turns = new Map<string, Promise<void>>();
+/// How many of a user may wait: each has a body of up to 4 MB in memory.
+const MAX_WAITING = 30;
 
-/// Runs `work` after what came before it for this user.
-function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
-	const result = (turns.get(userId) ?? Promise.resolve()).then(work);
-	const done = () => {
-		if (turns.get(userId) === turn) turns.delete(userId);
-	};
-	const turn = result.then(done, done);
+/// For each user, what runs or waits in this process.
+const turns = new Map<string, { count: number; last: Promise<unknown> }>();
+
+/// Runs `work` after what came before it for this user. 429 `RL` if too much
+/// waits already.
+async function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
+	const turn = turns.get(userId) ?? { count: 0, last: Promise.resolve() };
+	if (turn.count > MAX_WAITING) throw new ApiError(429, 'RL');
 	turns.set(userId, turn);
-	return result;
+	turn.count++;
+	const result = turn.last.then(work);
+	turn.last = result.catch(() => undefined);
+	try {
+		return await result;
+	} finally {
+		turn.count--;
+		if (turn.count === 0) turns.delete(userId);
+	}
 }
 
 /// Runs `work` while the user's keys are locked, so that whatever changes or
@@ -134,7 +143,7 @@ export async function create(
 	}
 ): Promise<void> {
 	const { accountId, record, vaults, again } = keys;
-	await transaction(async (tx) => {
+	const work = async (tx: Prisma.TransactionClient) => {
 		const revision = firstRevision();
 		await tx.userKeys
 			.create({ data: { userId, accountId, ...record, revision } })
@@ -151,7 +160,8 @@ export async function create(
 				data: vaults.map((v) => ({ ...v, userId, epoch: newEpoch() })),
 			})
 			.catch(ifTaken(400, 'V-IP'));
-	});
+	};
+	await inTurn(userId, () => transaction(work));
 }
 
 const ifTaken = (status: number, code: string) => (error: unknown) => {

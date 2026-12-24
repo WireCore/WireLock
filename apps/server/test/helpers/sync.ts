@@ -97,11 +97,18 @@ export const vault = (name: string, revision = 0, title = NAME) => ({
 	name: title,
 });
 
-export const remove = (
-	kind: 'deleteItem' | 'deleteVault',
-	name: string,
-	revision: number
-) => ({ kind, id: id(name), revision });
+export const remove = (name: string, revision: number) => ({
+	kind: 'deleteItem',
+	id: id(name),
+	revision,
+});
+
+export const removeVault = (name: string, revision: number, seq: number) => ({
+	kind: 'deleteVault',
+	id: id(name),
+	revision,
+	seq,
+});
 
 export const seqOf = async (name: string) =>
 	(await prisma.vault.findUniqueOrThrow({ where: { id: id(name) } })).seq;
@@ -126,7 +133,22 @@ export class Device {
 			this.vaults[id] = { seq, epoch };
 			for (const item of items) this.items.set(item.id, item);
 		}
+		for (const id of answer.deletedVaults) {
+			this.vaults = Object.fromEntries(
+				Object.entries(this.vaults).filter(([known]) => known !== id)
+			);
+			for (const item of this.items.values()) {
+				if (item.v === id) this.items.delete(item.id);
+			}
+		}
 		return answer;
+	}
+
+	/// What it shows: the entries which are not deleted.
+	live(): string[] {
+		return [...this.items.values()]
+			.filter(({ k }) => k !== null)
+			.map(({ id }) => id);
 	}
 
 	/// Until there is no more.

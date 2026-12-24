@@ -15,9 +15,11 @@ import {
 	newUser,
 	post,
 	remove,
+	removeVault,
 	sealed,
 	send,
 	vault,
+	whileLocked,
 	type User,
 } from './helpers/sync.js';
 
@@ -144,7 +146,7 @@ describe('an answer', () => {
 	it('tells of a moved and of a deleted entry', async () => {
 		await send(me, item('x', 'a'), item('y', 'a'));
 		const mine = await device();
-		await send(me, item('x', 'b', 1), remove('deleteItem', 'y', 1));
+		await send(me, item('x', 'b', 1), remove('y', 1));
 		const answer = await mine.page();
 		expect(answer.vaults).toMatchObject([
 			{ id: id('a'), seq: 5, items: [{ id: id('y'), k: null, d: null }] },
@@ -160,7 +162,7 @@ describe('an answer', () => {
 			seq: 1,
 			epoch: other.epochs[id('theirs')]!,
 		};
-		await send(me, remove('deleteVault', 'a', 1));
+		await send(me, removeVault('a', 1, 1));
 		expect(await mine.page()).toEqual({
 			...NOTHING,
 			deletedVaults: [id('a')],
@@ -262,7 +264,13 @@ describe('pages', () => {
 		await fill('a', 60, sealed('x'.repeat(700_000)));
 		const mine = new Device(me);
 		const answers = await mine.sync();
-		expect(ids(answers[0]!)).toHaveLength(50);
+		// Each has 933,363 characters: the fifth passes 4 MB
+		expect(answers.map((a) => ids(a).length)).toEqual([
+			...Array<number>(12).fill(5),
+			// The other vault
+			0,
+		]);
+		expect(answers[0]!.vaults[0]!.seq).toBe(6);
 		expect(answers.flatMap(ids)).toHaveLength(60);
 		expect(mine.items.size).toBe(60);
 	}, 30_000);
@@ -279,8 +287,8 @@ describe('pages', () => {
 			item('a1400', 'a', 1, 'new'),
 			item('a2', 'b', 1),
 			item('b1400', 'a', 1),
-			remove('deleteItem', 'a3', 1),
-			remove('deleteItem', 'b1300', 1),
+			remove('a3', 1),
+			remove('b1300', 1),
 			item('new', 'a')
 		);
 		await mine.sync();
@@ -360,6 +368,32 @@ describe('a server with an older backup', () => {
 		expect((await first.page()).vaults).toMatchObject([
 			{ full: false, epoch },
 		]);
+	});
+
+	it('notices it also when others write at the same moment', async () => {
+		await send(me, ...['x', 'y', 'z'].map((name) => item(name, 'a')));
+		const mine = await device();
+		mine.vaults[id('a')]!.seq = 5;
+		mine.items.clear();
+		const answer = await whileLocked(
+			'UserKeys',
+			me,
+			() => mine.page(),
+			// Past what the device knows
+			async (tx) => {
+				const vaultId = id('a');
+				await tx.item.createMany({
+					data: [{ id: id('w'), vaultId, seq: 6 }],
+				});
+				await tx.vault.update({
+					where: { id: vaultId },
+					data: { seq: 6 },
+				});
+			}
+		);
+		expect(isFull(answer)).toEqual([[id('a'), true]]);
+		expect(ids(answer)).toHaveLength(4);
+		expect(answer.vaults[0]!.epoch).not.toBe(me.epochs[id('a')]);
 	});
 
 	it('makes one new epoch for several devices at once', async () => {

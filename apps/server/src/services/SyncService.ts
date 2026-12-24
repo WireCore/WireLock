@@ -1,12 +1,10 @@
 import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { newEpoch } from '../lib/format.js';
-import { toDto, type ItemDto } from './ChangeService.js';
+import { MAX_ANSWER, toDto, type ItemDto } from './ChangeService.js';
 import * as keyService from './KeyService.js';
 
 const MAX_ITEMS = 1_000;
-/// Characters of contents after which an answer ends, even with fewer entries.
-const MAX_SIZE = 4 * 1024 * 1024;
 /// Entries read at once: with 1 MB each, more than that is not in memory.
 const BATCH = 50;
 
@@ -66,9 +64,10 @@ async function renewEpochs(
 	if (!ahead.length) return;
 	await keyService.withKeys(userId, async (tx) => {
 		for (const { id, epoch } of ahead) {
-			const { seq } = known.get(id)!;
+			// Not `seq` again: another device may have raised it by now, and
+			// it never falls within an epoch.
 			await tx.vault.updateMany({
-				where: { id, epoch, seq: { lt: seq } },
+				where: { id, epoch },
 				data: { epoch: newEpoch() },
 			});
 		}
@@ -111,12 +110,12 @@ async function read(
 		const full = client?.epoch !== epoch;
 		let reached = full ? 0 : client.seq;
 		if (reached >= seq) continue;
-		if (count >= MAX_ITEMS || size >= MAX_SIZE) {
+		if (count >= MAX_ITEMS || size >= MAX_ANSWER) {
 			answer.more = true;
 			continue;
 		}
 		const items: ItemDto[] = [];
-		while (reached < seq && count < MAX_ITEMS && size < MAX_SIZE) {
+		while (reached < seq && count < MAX_ITEMS && size < MAX_ANSWER) {
 			const take = Math.min(BATCH, MAX_ITEMS - count);
 			const batch = await tx.item.findMany({
 				where: { vaultId: id, seq: { gt: reached } },
@@ -125,10 +124,12 @@ async function read(
 			});
 			for (const item of batch) {
 				items.push(toDto(item));
+				count++;
 				size += item.d?.length ?? 0;
+				reached = item.seq;
+				if (size >= MAX_ANSWER) break;
 			}
-			count += batch.length;
-			reached = batch.length < take ? seq : batch.at(-1)!.seq;
+			if (batch.length < take && size < MAX_ANSWER) reached = seq;
 		}
 		if (reached < seq) answer.more = true;
 		answer.vaults.push({

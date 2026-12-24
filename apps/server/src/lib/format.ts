@@ -73,7 +73,6 @@ export type AccountRecord = z.infer<typeof accountRecord>;
 export const vault = z.strictObject({ id, key: toUserKey, name: symmetric });
 
 const revision = z.int().nonnegative();
-const deletion = { id, revision };
 
 /// One change of `POST /api/v1/changes`; revision 0 is something new.
 export const change = z.discriminatedUnion('kind', [
@@ -87,7 +86,12 @@ export const change = z.discriminatedUnion('kind', [
 		d: envelope('a256gcm', [NONCE], 1024 * 1024),
 		t: z.number().nullable(),
 	}),
-	z.strictObject({ kind: z.literal('deleteItem'), ...deletion }),
-	z.strictObject({ kind: z.literal('deleteVault'), ...deletion }),
+	z.strictObject({ kind: z.literal('deleteItem'), id, revision }),
+	z.strictObject({
+		kind: z.literal('deleteVault'),
+		id,
+		revision,
+		seq: z.int().nonnegative(),
+	}),
 ]);
 export type Change = z.infer<typeof change>;
