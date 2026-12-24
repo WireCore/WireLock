@@ -1,7 +1,6 @@
 <script lang="ts" setup>
 	import { ref, computed } from 'vue';
 	import {
-		LockClosedIcon,
 		ExclamationTriangleIcon,
 		EyeIcon,
 		EyeSlashIcon,
@@ -66,11 +65,7 @@
 <template>
 	<div class="flex flex-col items-center gap-5 py-4">
 		<div class="flex flex-col items-center gap-2">
-			<div
-				class="flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 dark:bg-neutral-800"
-			>
-				<LockClosedIcon class="h-6 w-6 text-black dark:text-white" />
-			</div>
+			<img src="/icon/128.png" alt="" class="h-16 w-16" />
 			<div class="text-center">
 				<p class="font-semibold text-gray-900 dark:text-gray-100">
 					{{

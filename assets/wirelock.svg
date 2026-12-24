@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 0 112 112" width="1024" height="1024">
+<defs><filter id="g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur in="SourceGraphic" stdDeviation="0.6" result="b2"></feGaussianBlur><feGaussianBlur in="SourceGraphic" stdDeviation="0.35" result="b1"></feGaussianBlur><feMerge><feMergeNode in="b2"></feMergeNode><feMergeNode in="b1"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter></defs>
+<polygon points="50,6 93.3,31 93.3,81 50,106 6.7,81 6.7,31" fill="#0B0E14" stroke="#1A1F2A" stroke-width="8" stroke-linejoin="round"></polygon>
+<g filter="url(#g)" fill="none" stroke="#1DFFC4" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+<polygon points="50,15 85.5,35.5 85.5,76.5 50,97 14.5,76.5 14.5,35.5"></polygon>
+<path d="M36 34 L64 34 L64 78 L50 70 L36 78 Z"></path>
+<path d="M50 52 L50 60"></path>
+<circle cx="50" cy="49" r="5.5" fill="#1DFFC4" stroke="none"></circle>
+</g></svg>

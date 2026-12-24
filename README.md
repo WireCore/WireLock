@@ -1,3 +1,7 @@
+<p align="center">
+    <img src="assets/wirelock.svg" alt="" width="160" height="160" />
+</p>
+
 <h1 align="center">WireLock</h1>
 
 <p align="center">
