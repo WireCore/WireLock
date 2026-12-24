@@ -6,6 +6,7 @@
 		FileText,
 		Folder as FolderIcon,
 		FolderPlus,
+		Import,
 		Layers,
 		LockKeyhole,
 		Plus,
@@ -30,8 +31,8 @@
 		// How much lies in the trash, a folder with its content as one
 		trashed: number;
 		tags: { key: string; name: string; color: string }[];
-		// The kind, `trash`, `tags`, the vault id or the folder id shown; null in the
-		// settings
+		// The kind, `trash`, `tags`, `transfer`, the vault id or the folder id shown;
+		// null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
 	}>();
@@ -44,6 +45,7 @@
 		settings: [];
 		trash: [];
 		tags: [];
+		transfer: [];
 	}>();
 
 	// Of the tags the filter is set to
@@ -260,11 +262,17 @@
 
 		<button
 			type="button"
-			:class="[
-				entry,
-				'mt-auto',
-				current === null && 'bg-line font-semibold',
-			]"
+			class="mt-auto"
+			:class="[entry, chosen('transfer')]"
+			:aria-current="current === 'transfer' || undefined"
+			@click="emit('transfer')"
+		>
+			<Import class="size-4" aria-hidden="true" />
+			{{ t('transfer.title') }}
+		</button>
+		<button
+			type="button"
+			:class="[entry, current === null && 'bg-line font-semibold']"
 			:aria-current="current === null || undefined"
 			@click="emit('settings')"
 		>

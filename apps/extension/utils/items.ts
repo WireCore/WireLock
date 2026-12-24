@@ -48,20 +48,29 @@ function startsCycle(folders: Map<string, Folder>, folder: Folder): boolean {
 	return false;
 }
 
+// The folder in which an entry is shown. One whose folder is gone or does not
+// open is shown at the top, and so is one folder of a cycle
+const shownIn = (folders: Map<string, Folder>, i: ReadableItem) =>
+	i.parentId !== null &&
+	folders.has(i.parentId) &&
+	!(i.type === 'folder' && startsCycle(folders, i))
+		? i.parentId
+		: null;
+
 export function childrenOf<T extends ReadableItem>(
 	items: T[],
 	parentId: string | null
 ): T[] {
-	// An entry whose folder is gone or does not open is shown at the top, and
-	// so is one folder of a cycle
 	const folders = foldersOf(items);
-	const parentOf = (i: ReadableItem) =>
-		i.parentId !== null &&
-		folders.has(i.parentId) &&
-		!(i.type === 'folder' && startsCycle(folders, i))
-			? i.parentId
-			: null;
-	return items.filter((i) => parentOf(i) === parentId).sort(byOrder);
+	return items.filter((i) => shownIn(folders, i) === parentId).sort(byOrder);
+}
+
+// `childrenOf` for all folders at once
+export function groupByParent(
+	items: ReadableItem[]
+): Map<string | null, ReadableItem[]> {
+	const folders = foldersOf(items);
+	return Map.groupBy([...items].sort(byOrder), (i) => shownIn(folders, i));
 }
 
 // Depth first, every folder once. A folder whose parent is gone is a root, and
@@ -96,12 +105,10 @@ export function folderTree(
 
 // Includes `id`; a Set visits every member once, so cycles end
 export function descendantIds(items: ReadableItem[], id: string): string[] {
+	const inside = Map.groupBy(items, (item) => item.parentId);
 	const ids = new Set([id]);
-	for (const parent of ids) {
-		for (const item of items) {
-			if (item.parentId === parent) ids.add(item.id);
-		}
-	}
+	for (const parent of ids)
+		for (const child of inside.get(parent) ?? []) ids.add(child.id);
 	return [...ids];
 }
 

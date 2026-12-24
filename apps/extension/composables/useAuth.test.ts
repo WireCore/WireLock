@@ -156,6 +156,24 @@ describe('useAuth', () => {
 		expect(await reopened.list()).toEqual([bookmark()]);
 	});
 
+	it('checks the password of the open account and changes nothing', async () => {
+		const { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const stored = await area().get(null);
+		const session = await browser.storage.session.get(null);
+
+		expect(await auth.checkPassword(PASSWORD)).toBe(true);
+		expect(await auth.checkPassword(NEW_PASSWORD)).toBe(false);
+		expect(await auth.checkPassword('')).toBe(false);
+
+		expect(await area().get(null)).toEqual(stored);
+		expect(await browser.storage.session.get(null)).toEqual(session);
+		await auth.lock();
+		await expect(auth.checkPassword(PASSWORD)).rejects.toMatchObject({
+			code: 'locked',
+		});
+	});
+
 	it('normalizes unknown lock times to 15 minutes', async () => {
 		const { normalizeTimeout } = await import('../utils/session');
 		expect(normalizeTimeout(0)).toBe(15);

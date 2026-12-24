@@ -1,0 +1,128 @@
+<script lang="ts" setup>
+	import { computed, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		Field,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
+	import { useAuth } from '@@/composables/useAuth';
+	import { useItems } from '@@/composables/useItems';
+	import { toBookmarksHtml } from '@@/utils/bookmarksHtml';
+	import { download } from '@@/utils/download';
+	import { readable, unreadableOf } from '@@/utils/items';
+
+	// Exists only while open: no password stays behind
+	const open = defineModel<boolean>('open', { required: true });
+
+	const { t } = useI18n();
+	const { checkPassword, userKey } = useAuth();
+	const { items, tags, vaults, load } = useItems();
+
+	// What the file cannot hold
+	const missing = computed(() => {
+		const notes = items.value.filter((i) => i.type === 'note').length;
+		const unreadable = unreadableOf(items.value).length;
+		return [
+			notes && t('transfer.noNotes', { n: notes }, notes),
+			unreadable &&
+				t('transfer.noUnreadable', { n: unreadable }, unreadable),
+		]
+			.filter(Boolean)
+			.join(' ');
+	});
+
+	const password = ref('');
+	const wrong = ref(false);
+	const failed = ref(false);
+	const busy = ref(false);
+
+	async function submit() {
+		if (!password.value || busy.value) return;
+		wrong.value = failed.value = false;
+		busy.value = true;
+		try {
+			if (!(await checkPassword(password.value))) {
+				wrong.value = true;
+				return;
+			}
+			await load();
+			// Locked meanwhile: there is nothing to write any more
+			if (!userKey.value) return;
+			// Swedish dates are written as YYYY-MM-DD
+			const date = new Date().toLocaleDateString('sv');
+			download(
+				t('transfer.fileName', { date }),
+				toBookmarksHtml(
+					vaults.value,
+					readable(items.value),
+					tags.value
+				),
+				'text/html'
+			);
+			open.value = false;
+		} catch {
+			failed.value = true;
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<Dialog
+		v-model:open="open"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="false"
+	>
+		<DialogContent
+			:title="t('transfer.exportTitle')"
+			:close-label="t('common.close')"
+			:closable="!busy"
+			size="lg"
+		>
+			<form class="flex flex-col gap-5" @submit.prevent="submit">
+				<Alert status="danger" :title="t('transfer.unprotected')">
+					{{ t('transfer.unprotectedText') }}
+				</Alert>
+				<p v-if="missing" class="text-muted text-pretty">
+					{{ missing }}
+				</p>
+				<Field
+					:label="t('transfer.confirm')"
+					:error="wrong ? t('unlock.wrong') : undefined"
+				>
+					<PasswordInput
+						v-model="password"
+						autocomplete="off"
+						:invalid="wrong"
+						data-autofocus
+					/>
+				</Field>
+				<Alert v-if="failed" status="danger">
+					{{ t('transfer.exportFailed') }}
+				</Alert>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
+						{{ t('common.cancel') }}
+					</Button>
+					<Button
+						type="submit"
+						variant="danger"
+						:loading="busy"
+						:disabled="!password"
+					>
+						{{ t('transfer.saveFile') }}
+					</Button>
+				</div>
+			</form>
+		</DialogContent>
+	</Dialog>
+</template>

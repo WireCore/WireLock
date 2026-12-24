@@ -6,6 +6,7 @@
 		onUnmounted,
 		provide,
 		ref,
+		shallowRef,
 		useTemplateRef,
 		watch,
 	} from 'vue';
@@ -34,6 +35,7 @@
 	import PageShell from '@@/components/page/PageShell.vue';
 	import SettingsView from '@@/components/page/SettingsView.vue';
 	import TagsView from '@@/components/page/TagsView.vue';
+	import TransferView from '@@/components/page/TransferView.vue';
 	import TrashView from '@@/components/page/TrashView.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
@@ -42,6 +44,7 @@
 	import { useRowLimit } from '@@/composables/useRowLimit';
 	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { useItems } from '@@/composables/useItems';
+	import { requestBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { useMedia } from '@@/utils/media';
 	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
@@ -105,9 +108,9 @@
 
 	// What the list shows. The open folder with its parents, root first: a
 	// folder which is gone is skipped, so the nearest one above it shows.
-	// app.html#settings, app.html#trash and app.html#tags show instead of the
-	// list
-	const SECTIONS = ['settings', 'trash', 'tags'] as const;
+	// app.html#settings, app.html#trash, app.html#tags and app.html#transfer show
+	// instead of the list
+	const SECTIONS = ['settings', 'trash', 'tags', 'transfer'] as const;
 	type Section = (typeof SECTIONS)[number] | null;
 	const hashSection = (): Section =>
 		SECTIONS.find((name) => location.hash === `#${name}`) ?? null;
@@ -178,6 +181,7 @@
 			// Until the entries are read
 			(section.value === 'trash' ? t('trash.title') : undefined) ??
 			(section.value === 'tags' ? t('tags.title') : undefined) ??
+			(section.value === 'transfer' ? t('transfer.title') : undefined) ??
 			(query.value.trim() ? t('search.heading') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
@@ -377,6 +381,7 @@
 				detailOpen.value = drawer.value = false;
 				if (to) clear();
 				setView(to, push);
+				asked.value = undefined;
 				next();
 			},
 			'h1'
@@ -411,6 +416,21 @@
 	const showSettings = () => show(() => {}, 'settings');
 	const showTrash = () => show(() => {}, 'trash');
 	const showTags = () => show(() => {}, 'tags');
+	// The answer of the browser, if it was asked on the way there
+	const asked = shallowRef<Promise<boolean>>();
+	const showTransfer = (answer?: Promise<boolean>) =>
+		show(() => {
+			asked.value = answer;
+		}, 'transfer');
+	async function imported(added: number) {
+		showKind('all');
+		await focus('h1');
+		if (!gone)
+			notify({
+				title: t('transfer.imported', { n: added }, added),
+				type: 'success',
+			});
+	}
 	// From a dialog, which was opened from what is not there any more
 	async function openTrash() {
 		// With changed input, the question takes the focus and returns it
@@ -687,6 +707,7 @@
 					@settings="showSettings"
 					@trash="showTrash"
 					@tags="showTags"
+					@transfer="showTransfer()"
 				/>
 				<!-- The drawer is modal: the one of the header is not heard -->
 				<p v-if="drawer" role="status" class="sr-only">{{ counted }}</p>
@@ -703,6 +724,12 @@
 			/>
 			<TrashView v-else-if="section === 'trash' && loaded" />
 			<TagsView v-else-if="section === 'tags' && loaded" />
+			<TransferView
+				v-else-if="section === 'transfer' && loaded"
+				v-model:busy="busy"
+				:asked="asked"
+				@imported="imported"
+			/>
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
 					<h1
@@ -754,7 +781,10 @@
 					class="py-24"
 				>
 					<template #actions>
-						<Button @click="startNew">
+						<Button @click="showTransfer(requestBookmarks())">
+							{{ t('page.fromBrowser') }}
+						</Button>
+						<Button variant="outline" @click="startNew">
 							{{ t('page.createEntry') }}
 						</Button>
 					</template>

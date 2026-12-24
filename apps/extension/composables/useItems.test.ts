@@ -1373,6 +1373,116 @@ describe('useItems', () => {
 		});
 	});
 
+	describe('importing', () => {
+		const imported = (
+			vaultId: string,
+			n: number,
+			more: Partial<Bookmark> = {}
+		) =>
+			Array.from({ length: n }, (_, i) => ({
+				...(bookmark(`i${i}`) as Bookmark),
+				vaultId,
+				...more,
+			}));
+		const newTag = (vaultId: string) => ({
+			id: 't',
+			vaultId,
+			name: 'Doku',
+			color: 'red',
+			createdAt: 1,
+		});
+
+		it('adds entries, folders and tags in one write', async () => {
+			const page = await openVault();
+			await page.add(bookmark('before'));
+			const vaultId = page.store.vaults.value[0].id;
+			const set = vi.spyOn(local(), 'set');
+
+			await page.store.addAll(
+				[
+					{ ...folder('f'), vaultId },
+					...imported(vaultId, 3, { parentId: 'f', tags: ['t'] }),
+				],
+				[newTag(vaultId)]
+			);
+
+			expect(set).toHaveBeenCalledOnce();
+			const shown = await page.list();
+			expect(shown.map((i) => i.id)).toEqual([
+				'before',
+				'f',
+				'i0',
+				'i1',
+				'i2',
+			]);
+			expect(shown[2]).toMatchObject({ parentId: 'f', tags: ['t'] });
+			expect(page.store.tags.value).toEqual([newTag(vaultId)]);
+		});
+
+		it('writes nothing if the import does not fit', async () => {
+			const page = await openVault('browsercloud');
+			await page.add(bookmark('before'));
+			const vaultId = page.store.vaults.value[0].id;
+			const before = await browser.storage.sync.get(null);
+			await expect(
+				page.store.addAll(imported(vaultId, 300), [newTag(vaultId)])
+			).rejects.toMatchObject({ name: 'StorageError', code: 'full' });
+			expect(await browser.storage.sync.get(null)).toEqual(before);
+			expect(page.store.items.value).toHaveLength(1);
+			expect(page.store.tags.value).toEqual([]);
+		});
+
+		it('writes nothing if this device has no room', async () => {
+			const page = await openVault();
+			await page.store.load();
+			const vaultId = page.store.vaults.value[0].id;
+			const before = await local().get(null);
+			vi.spyOn(settable('local'), 'set').mockRejectedValue(
+				new Error('Resource::kQuotaBytes quota exceeded')
+			);
+			await expect(
+				page.store.addAll(imported(vaultId, 2), [])
+			).rejects.toMatchObject({ code: 'deviceFull' });
+			expect(await local().get(null)).toEqual(before);
+			expect(page.store.items.value).toEqual([]);
+		});
+
+		it('puts entries at the top whose folder is gone by now', async () => {
+			const page = await openVault();
+			await page.add(folder('trashed'));
+			await page.add(folder('removed'));
+			const vaultId = page.store.vaults.value[0].id;
+			await page.store.moveToTrash('trashed');
+			await page.store.remove('removed');
+			const [a, b] = imported(vaultId, 2);
+			await page.store.addAll(
+				[
+					{ ...a, parentId: 'trashed' },
+					{ ...b, parentId: 'removed' },
+				],
+				[]
+			);
+			expect(await page.list()).toMatchObject([
+				{ id: 'i0', parentId: null },
+				{ id: 'i1', parentId: null },
+			]);
+		});
+
+		it('adds nothing after locking or to a vault which is gone', async () => {
+			const page = await openVault();
+			await page.store.load();
+			const vaultId = page.store.vaults.value[0].id;
+			await expect(
+				page.store.addAll(imported('gone', 1), [])
+			).rejects.toMatchObject({ code: 'noVault' });
+			await page.auth.lock();
+			await expect(
+				page.store.addAll(imported(vaultId, 1), [])
+			).rejects.toMatchObject(locked);
+			expect(await storedIds()).toEqual([]);
+		});
+	});
+
 	it('writes nothing readable', async () => {
 		const page = await openVault();
 		await page.add();

@@ -155,10 +155,16 @@ describe('writeRecords', () => {
 		).rejects.toMatchObject({ code });
 	});
 
-	it('passes on a quota error of this device as it is', async () => {
-		const error = new Error('QUOTA_BYTES quota exceeded');
-		vi.spyOn(browser.storage.local, 'set').mockRejectedValue(error);
-		await expect(writeRecords('local', { a: 1 })).rejects.toBe(error);
+	it.each([
+		'Resource::kQuotaBytes quota exceeded',
+		'QuotaExceededError: storage.local API call exceeded its quota limitations.',
+	])('tells when this device has no room: %s', async (message) => {
+		vi.spyOn(browser.storage.local, 'set').mockRejectedValue(
+			new Error(message)
+		);
+		await expect(writeRecords('local', { a: 1 })).rejects.toMatchObject({
+			code: 'deviceFull',
+		});
 	});
 
 	it.each([

@@ -15,6 +15,7 @@ export const SYNC_RESERVE = 1_024;
 
 type StorageErrorCode =
 	| 'full'
+	| 'deviceFull'
 	| 'itemTooLarge'
 	| 'locked'
 	| 'cycle'
@@ -147,7 +148,11 @@ async function checkQuota(set: Record<string, unknown>): Promise<void> {
 		throw new StorageError('full', used + growth - limit);
 }
 
-function translate(error: unknown): unknown {
+function translate(method: SavingMethod, error: unknown): unknown {
+	if (method !== 'browsercloud')
+		return /quota/i.test(String(error))
+			? new StorageError('deviceFull')
+			: error;
 	const text = error instanceof Error ? error.message : String(error);
 	// Too many writes in a short time pass by themselves
 	if (!/quota/i.test(text) || /WRITE_?OPERATIONS/i.test(text)) return error;
@@ -164,8 +169,7 @@ export async function writeRecords(
 	if (Object.keys(set).length > 0) {
 		if (method === 'browsercloud') await checkQuota(set);
 		await area.set(set).catch((error: unknown) => {
-			// Only the limits of the browser cloud have texts of their own
-			throw method === 'browsercloud' ? translate(error) : error;
+			throw translate(method, error);
 		});
 	}
 	if (remove.length > 0) await area.remove(remove);

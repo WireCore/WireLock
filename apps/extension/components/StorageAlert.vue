@@ -36,6 +36,7 @@
 	);
 	const message = computed(() => {
 		if (code.value === 'itemTooLarge') return 'settings.itemLimit';
+		if (code.value === 'deviceFull') return 'storage.deviceFull';
 		return code.value === 'cycle' ? 'folder.cycle' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input

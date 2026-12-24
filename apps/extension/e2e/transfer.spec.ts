@@ -1,0 +1,761 @@
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page,
+} from '@playwright/test';
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import {
+	PASSWORD,
+	contents,
+	createVault,
+	launchExtension,
+	openApp,
+	openPopup,
+	seed,
+	vaultIds,
+} from './helpers';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+let page: Page;
+let foreign: string[];
+
+test.beforeEach(async () => {
+	foreign = [];
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const extension = await launchExtension(userDataDir);
+	context = extension.context;
+	extensionId = extension.extensionId;
+	context.on('request', (request) => {
+		if (/^(https?|wss?):/.test(request.url())) foreign.push(request.url());
+	});
+	page = await openApp(context, extensionId);
+	await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+	// Neither the file nor its icons load anything
+	expect(foreign).toEqual([]);
+});
+
+const button = (name: string | RegExp, root: Page | Locator = page) =>
+	root.getByRole('button', { name, exact: true });
+const heading = (name: string | RegExp, root: Page | Locator = page) =>
+	root.getByRole('heading', { name, exact: true });
+const text = (value: string, root: Page | Locator = page) =>
+	root.getByText(value, { exact: true });
+const dialog = () => page.getByRole('dialog');
+const alert = () => page.getByRole('alert');
+const box = (name: string | RegExp) => dialog().getByRole('checkbox', { name });
+const toast = (value: string) =>
+	page.getByRole('status').filter({ hasText: value });
+const rows = () =>
+	page.getByRole('region', { name: 'Liste' }).locator('li button[data-row]');
+// A number of the preview, by the text below it
+const figure = (label: string) =>
+	page
+		.getByRole('region', { name: /^Vorschau/ })
+		.locator('dl > div')
+		.filter({ hasText: label })
+		.locator('dd');
+
+const bookmark = (id: string, url: string, more: object = {}) => ({
+	id,
+	type: 'bookmark',
+	title: `Seite ${id}`,
+	url,
+	parentId: null,
+	createdAt: 1,
+	...more,
+});
+
+const openTransfer = () => button('Import und Export').click();
+const choose = (name: string, content: string | Buffer) =>
+	page.locator('input[type="file"]').setInputFiles({
+		name,
+		mimeType: name.endsWith('.html') ? 'text/html' : 'application/json',
+		buffer: Buffer.from(content),
+	});
+const fixture = (name: string) =>
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- a file of the tests
+	readFile(
+		resolve(import.meta.dirname, `../test/fixtures/${name}-bookmarks.html`)
+	);
+const file = (n: number) =>
+	`<DL><p>${Array.from(
+		{ length: n },
+		(_, i) => `<DT><A HREF="https://${i}.example/">Nummer ${i}</A>`
+	).join('\n')}</DL>`;
+
+// A real drop: files made by a script are no files of the disk to the browser.
+// `size`: of a file without content
+async function drop(name: string, content: string, size = 0) {
+	const path = join(userDataDir, name);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- a file of the tests
+	await writeFile(path, content);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- a file of the tests
+	if (size) await truncate(path, size);
+	const area = text('HTML-Datei hierher ziehen');
+	await area.scrollIntoViewIfNeeded();
+	const { x, y } = (await area.boundingBox())!;
+	const session = await context.newCDPSession(page);
+	for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+		await session.send('Input.dispatchDragEvent', {
+			type,
+			x: x + 1,
+			y: y + 1,
+			data: { items: [], files: [path], dragOperationsMask: 1 },
+		});
+	await session.detach();
+}
+
+const stored = () =>
+	page.evaluate(async () => JSON.stringify(await chrome.storage.local.get()));
+
+test('imports an HTML file after a preview', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', 'http://www.example.com')]);
+	await openTransfer();
+	await expect(heading('Import und Export')).toBeVisible();
+	await expect(page).toHaveURL(/#transfer$/);
+	await expect(button('Datei auswählen')).toBeVisible();
+	await expect(text('HTML-Datei hierher ziehen')).toBeVisible();
+	const before = await stored();
+
+	await choose('lesezeichen.html', await fixture('chrome'));
+	await expect(heading('Vorschau: lesezeichen.html')).toBeFocused();
+	await expect(text('5 gefunden')).toBeVisible();
+	await expect(figure('neu')).toHaveText('3');
+	await expect(figure('schon gespeichert, werden übersprungen')).toHaveText(
+		'1'
+	);
+	await expect(figure('nicht übernehmbar')).toHaveText('1');
+	await expect(figure('Ordner')).toHaveText('3');
+	expect(await stored()).toBe(before);
+
+	await button('3 Einträge importieren').click();
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(toast('3 Einträge importiert')).toBeVisible();
+	await expect(rows()).toHaveCount(4);
+	await expect(page).not.toHaveURL(/#/);
+
+	// The file and its preview are gone, and nothing is imported twice
+	await openTransfer();
+	await expect(heading(/^Vorschau/)).toHaveCount(0);
+	await choose('lesezeichen.html', await fixture('chrome'));
+	await expect(figure('neu')).toHaveText('0');
+	await expect(button('0 Einträge importieren')).toBeDisabled();
+});
+
+test('takes over notes, tags and dates of Firefox', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('firefox.html', await fixture('firefox'));
+	await expect(text('4 gefunden')).toBeVisible();
+	await expect(figure('nicht übernehmbar')).toHaveText('1');
+	await button('3 Einträge importieren').click();
+	await expect(rows()).toHaveCount(3);
+	const all = await contents(page);
+	const tags = all.filter((i) => i.type === 'tag');
+	expect(tags.map((tag) => tag.name).sort()).toEqual(['Doku', 'Web Crypto']);
+	expect(all).toContainEqual(
+		expect.objectContaining({
+			title: 'Menü',
+			note: 'Erste Zeile\nzweite <Zeile>',
+			createdAt: 1_700_000_100_000,
+			tags: [expect.any(String), expect.any(String)],
+		})
+	);
+});
+
+test('reads what the browser repairs in a broken or deep file', async () => {
+	await createVault(page);
+	await openTransfer();
+	// No tag is closed
+	await choose(
+		'broken.html',
+		`<DL><p>
+	<DT><H3>Offen
+	<DL><p>
+		<DT><A HREF="https://1.example/">Eins
+		<DT><A HREF="https://2.example/">Zwei
+		<DD>Notiz
+		<DT><A HREF="https://3.example/">Drei
+`
+	);
+	await expect(text('3 gefunden')).toBeVisible();
+	await expect(figure('Ordner')).toHaveText('1');
+
+	// Browsers nest elements only so deep
+	const levels = 500;
+	await choose(
+		'deep.html',
+		`<DL><p>${Array.from(
+			{ length: levels },
+			(_, i) =>
+				`<DT><H3>Ebene ${i}</H3><DL><p><DT><A HREF="https://${i}.example/">${i}</A>`
+		).join(
+			''
+		)}${'</DL><p>'.repeat(levels)}<DT><A HREF="https://last.example/">Oben</A></DL>`
+	);
+	await expect(text('501 gefunden')).toBeVisible();
+	await expect(figure('Ordner')).toHaveText('500');
+	await button('501 Einträge importieren').click();
+	await expect(toast('501 Einträge importiert')).toBeVisible();
+	const all = await contents(page);
+	expect(
+		all.find((i) => i.type === 'bookmark' && i.title === 'Oben')
+	).toMatchObject({ parentId: null });
+});
+
+test('refuses files which are none of bookmarks', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('page.html', '<p><a href="https://example.com">x</a></p>');
+	await expect(alert()).toContainText('keine Lesezeichen');
+	await choose('data.json', '{}');
+	await expect(alert()).toContainText('keine HTML-Datei');
+	await expect(heading(/^Vorschau/)).toHaveCount(0);
+
+	// Before reading it
+	await page.evaluate(() => {
+		Blob.prototype.text = () => {
+			throw new Error('read');
+		};
+	});
+	await drop('big.html', '', 50 * 1024 * 1024 + 1);
+	await expect(alert()).toContainText('größer als 50 MB');
+});
+
+test('takes a dropped file, and a new one instead of the last', async () => {
+	await createVault(page);
+	await openTransfer();
+	await drop('one.html', file(2));
+	await expect(heading('Vorschau: one.html')).toBeVisible();
+	await expect(button('2 Einträge importieren')).toBeVisible();
+	await drop('two.html', file(1));
+	await expect(heading('Vorschau: two.html')).toBeVisible();
+	await expect(button('1 Eintrag importieren')).toBeVisible();
+});
+
+test('imports into the chosen vault, and nothing twice', async () => {
+	await createVault(page);
+	const [first] = await vaultIds(page);
+	await button('Neuer Tresor').click();
+	await dialog().getByLabel('Name', { exact: true }).fill('Arbeit');
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	await openTransfer();
+	await choose('two.html', file(2));
+	await page.getByLabel('In Tresor').selectOption({ label: 'Arbeit' });
+
+	// Another window saves one of them right before the click, too late for the
+	// preview
+	const key = 'wl1:item:meanwhile';
+	const submit = button('2 Einträge importieren');
+	await seed(page, [bookmark('meanwhile', 'https://1.example/')], first);
+	await expect(button('1 Eintrag importieren')).toBeVisible();
+	const record = await page.evaluate(async (key) => {
+		const record =
+			await chrome.storage.local.get<Record<string, object>>(key);
+		await chrome.storage.local.remove(key);
+		return record;
+	}, key);
+	await expect(submit).toBeVisible();
+	await submit.evaluate((el, record) => {
+		void chrome.storage.local.set(record);
+		(el as HTMLButtonElement).click();
+	}, record);
+
+	await expect(toast('1 Eintrag importiert')).toBeVisible();
+	await expect(rows()).toHaveCount(2);
+	const vault = page.locator('[data-vault]').filter({ hasText: 'Arbeit' });
+	await expect(vault).toContainText('1');
+});
+
+test('keeps the preview when there is no room', async () => {
+	await createVault(page, 'browsercloud');
+	await openTransfer();
+	await choose('many.html', file(400));
+	const before = await page.evaluate(async () =>
+		JSON.stringify(await chrome.storage.sync.get())
+	);
+	await button('400 Einträge importieren').click();
+	await expect(alert()).toContainText('Kein Platz mehr in der Browsercloud');
+	await expect(button('400 Einträge importieren')).toBeEnabled();
+	expect(
+		await page.evaluate(async () =>
+			JSON.stringify(await chrome.storage.sync.get())
+		)
+	).toBe(before);
+});
+
+test('says when this device has no room', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await page.evaluate(() => {
+		chrome.storage.local.set = () =>
+			Promise.reject(new Error('Resource::kQuotaBytes quota exceeded'));
+	});
+	await button('2 Einträge importieren').click();
+	await expect(alert()).toContainText(
+		'Kein Platz mehr im Speicher dieses Browsers'
+	);
+	await expect(button('2 Einträge importieren')).toBeEnabled();
+});
+
+test('writes once, however often the button is pressed', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await page.evaluate(() => {
+		const set = chrome.storage.local.set.bind(chrome.storage.local);
+		const slow = window as unknown as { go: () => void; writes: number };
+		slow.writes = 0;
+		const wait = new Promise<void>((done) => (slow.go = done));
+		chrome.storage.local.set = async (data: object) => {
+			slow.writes++;
+			await wait;
+			await set(data);
+		};
+	});
+	const submit = button('2 Einträge importieren');
+	await submit.click();
+	await expect(submit).toHaveAttribute('aria-busy', 'true');
+	await submit.click({ force: true });
+	await expect(button('Aus diesem Browser übernehmen')).toBeDisabled();
+	await expect(button('Datei auswählen')).toBeDisabled();
+	// Nor does another view take over meanwhile
+	await button('Einstellungen').click();
+	await expect(heading('Import und Export')).toBeVisible();
+	await page.evaluate(() => {
+		const slow = window as unknown as { go: () => void };
+		slow.go();
+	});
+	await expect(toast('2 Einträge importiert')).toBeVisible();
+	await expect(rows()).toHaveCount(2);
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { writes: number }).writes
+		)
+	).toBe(1);
+});
+
+// Playwright cannot answer the question of the browser
+const TREE = [
+	{
+		id: '0',
+		title: '',
+		children: [
+			{
+				id: '1',
+				title: 'Lesezeichenleiste',
+				children: [
+					{ id: '2', title: 'Lose', url: 'https://loose.example/' },
+					{
+						id: '3',
+						title: 'Arbeit',
+						dateAdded: 1_600_000_000_000,
+						children: [
+							{
+								id: '4',
+								title: 'Wiki',
+								url: 'https://wiki.example/',
+								dateAdded: 1_600_000_000_123,
+							},
+							{
+								id: '5',
+								title: 'Tief',
+								children: [
+									{
+										id: '6',
+										title: 'Unten',
+										url: 'https://deep.example/',
+									},
+								],
+							},
+						],
+					},
+					{
+						id: '7',
+						title: 'Lesen',
+						children: [
+							{
+								id: '8',
+								title: 'Blog',
+								url: 'https://blog.example/',
+							},
+						],
+					},
+					{ id: '9', type: 'separator', title: '', url: 'data:' },
+					{ id: '10', title: 'Neueste', url: 'place:sort=8' },
+				],
+			},
+			{
+				id: '11',
+				title: 'Weitere Lesezeichen',
+				children: [
+					{ id: '12', title: 'Da', url: 'https://known.example/' },
+				],
+			},
+			{ id: '13', title: 'Mobile Lesezeichen', children: [] },
+		],
+	},
+];
+
+// `log`: what the page asked of the browser, in order
+async function fakeBookmarks(granted = true, broken = false) {
+	await page.evaluate(
+		([tree, granted, broken]) => {
+			const log: string[] = [];
+			Object.assign(window, { log });
+			const bookmarks = {
+				getTree: async () => {
+					log.push('getTree');
+					if (broken) throw new Error('broken');
+					return tree;
+				},
+			};
+			Object.assign(chrome.permissions, {
+				request: async ({ permissions }: { permissions: string[] }) => {
+					log.push(`request ${permissions.join()}`);
+					if (granted)
+						for (const api of [
+							chrome,
+							Reflect.get(window, 'browser'),
+						])
+							if (api)
+								Object.defineProperty(api, 'bookmarks', {
+									value: bookmarks,
+									configurable: true,
+								});
+					return granted;
+				},
+				remove: async ({ permissions }: { permissions: string[] }) => {
+					log.push(`remove ${permissions.join()}`);
+					return true;
+				},
+			});
+		},
+		[TREE, granted, broken] as const
+	);
+}
+const log = () =>
+	page.evaluate(() => (window as unknown as { log: string[] }).log);
+const USED = ['request bookmarks', 'getTree', 'remove bookmarks'];
+
+test('imports chosen folders of the browser', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', 'https://known.example')]);
+	await openTransfer();
+	await fakeBookmarks();
+	// The browser asks only during the click itself
+	expect(
+		await button('Aus diesem Browser übernehmen').evaluate((el) => {
+			(el as HTMLButtonElement).click();
+			return (window as unknown as { log: string[] }).log.length;
+		})
+	).toBe(1);
+
+	await expect(heading('Was soll übernommen werden?')).toBeVisible();
+	await expect.poll(log).toEqual(USED);
+	const bar = box(/^Lesezeichenleiste/);
+	await expect(dialog().getByRole('checkbox')).toHaveCount(4);
+	await expect(box('Lesezeichenleiste 4')).toBeChecked();
+	await expect(box('Arbeit 2')).toBeChecked();
+	await expect(box('Lesen 1')).toBeChecked();
+	await expect(box('Weitere Lesezeichen 1')).toBeChecked();
+	await expect(button('4 übernehmen')).toBeEnabled();
+	await expect(dialog()).toContainText(
+		'1 davon ist schon gespeichert und wird übersprungen. Die Lesezeichen im Browser bleiben, wie sie sind.'
+	);
+
+	// By keyboard: one folder off, all off, all on
+	await box('Arbeit 2').press('Space');
+	await expect(box('Arbeit 2')).not.toBeChecked();
+	await expect(bar).toBeChecked({ indeterminate: true });
+	await expect(button('2 übernehmen')).toBeEnabled();
+	await bar.press('Space');
+	await expect(bar).toBeChecked();
+	await expect(box('Arbeit 2')).toBeChecked();
+	await bar.press('Space');
+	await expect(box('Arbeit 2')).not.toBeChecked();
+	await expect(box('Lesen 1')).not.toBeChecked();
+	await expect(button('0 übernehmen')).toBeDisabled();
+
+	await box('Arbeit 2').press('Space');
+	await button('2 übernehmen').press('Enter');
+	await expect(dialog()).toHaveCount(0);
+	await expect(toast('2 Einträge importiert')).toBeVisible();
+	await expect(heading('Alle Einträge')).toBeFocused();
+	const all = await contents(page);
+	const names = all.flatMap((i) => (i.type === 'folder' ? [i.name] : []));
+	expect(names.sort()).toEqual(['Arbeit', 'Lesezeichenleiste', 'Tief']);
+	expect(all).toContainEqual(
+		expect.objectContaining({
+			title: 'Wiki',
+			createdAt: 1_600_000_000_123,
+		})
+	);
+	expect(await log()).toEqual(USED);
+});
+
+test('gives the permission back whatever happens', async () => {
+	await createVault(page);
+	await openTransfer();
+	const take = button('Aus diesem Browser übernehmen');
+	const before = await stored();
+
+	for (const close of ['Abbrechen', 'Schließen']) {
+		await fakeBookmarks();
+		await take.click();
+		await button(close, dialog()).click();
+		await expect(dialog()).toHaveCount(0);
+		await expect(take).toBeFocused();
+		expect(await log()).toEqual(USED);
+	}
+
+	await fakeBookmarks(true, true);
+	await take.click();
+	await expect(alert()).toContainText('ließen sich nicht lesen');
+	expect(await log()).toEqual(USED);
+
+	await fakeBookmarks(false);
+	await take.click();
+	await expect(alert()).toContainText('Ohne deine Erlaubnis');
+	await expect(dialog()).toHaveCount(0);
+	expect(await log()).toEqual(['request bookmarks']);
+	expect(await stored()).toBe(before);
+
+	await fakeBookmarks();
+	await take.click();
+	await expect(dialog()).toBeVisible();
+	await page.evaluate(() => chrome.storage.session.clear());
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await expect(dialog()).toHaveCount(0);
+	expect(await log()).toEqual(USED);
+});
+
+test('gives the permission back when locked during the question', async () => {
+	await createVault(page);
+	await openTransfer();
+	await fakeBookmarks();
+	await page.evaluate(() => {
+		const request = chrome.permissions.request.bind(chrome.permissions);
+		const wait = new Promise<void>((done) =>
+			Object.assign(window, { answer: done })
+		);
+		chrome.permissions.request = async (
+			what: Parameters<typeof request>[0]
+		) => {
+			await wait;
+			return request(what);
+		};
+	});
+	await button('Aus diesem Browser übernehmen').click();
+	await page.evaluate(() => chrome.storage.session.clear());
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await page.evaluate(() =>
+		(window as unknown as { answer: () => void }).answer()
+	);
+	await expect
+		.poll(async () => (await log()).at(-1))
+		.toBe('remove bookmarks');
+	await expect(dialog()).toHaveCount(0);
+});
+
+test('drops the preview when locked or left', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await expect(heading('Vorschau: two.html')).toBeVisible();
+	await button('Einstellungen').click();
+	await openTransfer();
+	await expect(heading(/^Vorschau/)).toHaveCount(0);
+	await choose('two.html', file(2));
+	await expect(heading('Vorschau: two.html')).toBeVisible();
+	await button('Sperren').click();
+	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);
+	await button('Entsperren').click();
+	await expect(heading('Import und Export')).toBeVisible();
+	await expect(heading(/^Vorschau/)).toHaveCount(0);
+});
+
+test('offers the bookmarks of the browser in an empty vault', async () => {
+	await createVault(page);
+	await expect(
+		text(
+			'Hol deine Lesezeichen aus dem Browser oder leg den ersten Eintrag selbst an.'
+		)
+	).toBeVisible();
+	const popup = await openPopup(context, extensionId);
+	await button('Aus dem Browser holen', popup).click();
+	await expect(heading('Import und Export')).toBeVisible();
+
+	await button(/^Alle Einträge/).click();
+	await fakeBookmarks();
+	await button('Aus dem Browser holen').click();
+	await expect(heading('Was soll übernommen werden?')).toBeVisible();
+	await button('5 übernehmen').click();
+	await expect(rows()).toHaveCount(5);
+	// Coming back later does not ask again
+	await openTransfer();
+	await expect(heading('Import und Export')).toBeVisible();
+	await expect(dialog()).toHaveCount(0);
+});
+
+test('exports bookmarks unencrypted after the password', async () => {
+	await createVault(page);
+	const messages: string[] = [];
+	page.on('console', (message) => messages.push(message.text()));
+	await seed(page, [
+		{
+			id: 't',
+			type: 'tag',
+			name: 'Berlin, Mitte',
+			color: 'red',
+			parentId: null,
+			createdAt: 1,
+		},
+		{
+			id: 'f',
+			type: 'folder',
+			name: 'Ordner',
+			parentId: null,
+			createdAt: 1,
+		},
+		bookmark('a', 'https://a.example/', {
+			title: 'Müller & <Co>',
+			parentId: 'f',
+			note: 'Eins\nzwei',
+			tags: ['t'],
+			createdAt: 1_600_000_000_000,
+		}),
+		{
+			id: 'n',
+			type: 'note',
+			content: 'Eigene Notiz',
+			parentId: null,
+			createdAt: 1,
+		},
+	]);
+	// One in the trash and one which does not open
+	await seed(page, [
+		bookmark('gone', 'https://trash.example/'),
+		bookmark('broken', 'https://broken.example/'),
+	]);
+	await page.evaluate(async () => {
+		type Stored = Record<string, object>;
+		const keys = ['wl1:item:gone', 'wl1:item:broken'];
+		const all = await chrome.storage.local.get<Stored>(keys);
+		const [gone, broken] = keys.map(
+			(key) => Object.entries(all).find(([k]) => k === key)![1]
+		);
+		await chrome.storage.local.set({
+			'wl1:item:gone': { ...gone, t: Date.now() },
+			'wl1:item:broken': { ...broken, d: 'broken' },
+		});
+	});
+	await openTransfer();
+	await page.evaluate(() => {
+		const urls: string[] = [];
+		Object.assign(window, { urls });
+		const create = URL.createObjectURL.bind(URL);
+		const revoke = URL.revokeObjectURL.bind(URL);
+		URL.createObjectURL = (blob: Blob) => {
+			const url = create(blob);
+			urls.push(url);
+			return url;
+		};
+		URL.revokeObjectURL = (url: string) => {
+			urls.splice(urls.indexOf(url), 1);
+			revoke(url);
+		};
+	});
+	const urls = () =>
+		page.evaluate(() => (window as unknown as { urls: string[] }).urls);
+
+	await button('Unverschlüsselt exportieren').click();
+	await expect(heading('Unverschlüsselt exportieren?')).toBeVisible();
+	await expect(dialog()).toContainText('Die Datei ist nicht geschützt');
+	await expect(dialog()).toContainText('1 Notiz fehlt in dieser Datei.');
+	await expect(dialog()).toContainText(
+		'1 unlesbarer Eintrag fehlt in dieser Datei.'
+	);
+	const password = dialog().getByLabel('Zur Bestätigung: Master-Passwort');
+	await expect(password).toBeFocused();
+	await expect(button('HTML-Datei speichern')).toBeDisabled();
+	await password.fill('wrong password');
+	await password.press('Enter');
+	await expect(dialog()).toContainText('Das Master-Passwort stimmt nicht.');
+	expect(await urls()).toEqual([]);
+	const before = await stored();
+
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		password.fill(PASSWORD).then(() => password.press('Enter')),
+	]);
+	expect(download.suggestedFilename()).toMatch(
+		/^wirelock-lesezeichen-\d{4}-\d\d-\d\d\.html$/
+	);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the path of the download
+	const html = await readFile(await download.path(), 'utf8');
+	expect(html).toContain('<H3 ADD_DATE="0">Ordner</H3>');
+	expect(html).toContain('Müller &amp; &lt;Co&gt;</A>\n<DD>Eins\nzwei');
+	expect(html).toContain('TAGS="Berlin Mitte"');
+	for (const missing of ['Eigene Notiz', 'trash.example', 'broken.example'])
+		expect(html).not.toContain(missing);
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Unverschlüsselt exportieren')).toBeFocused();
+	await expect.poll(urls).toEqual([]);
+	expect(await stored()).toBe(before);
+	expect(messages.join()).not.toContain('Müller');
+
+	// Our own file adds nothing here
+	await choose('again.html', html);
+	await expect(text('1 gefunden')).toBeVisible();
+	await expect(figure('neu')).toHaveText('0');
+	await expect(figure('Ordner')).toHaveText('0');
+});
+
+test('builds no file when locked during the password check', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', 'https://a.example/')]);
+	await openTransfer();
+	await page.evaluate(() => {
+		Object.assign(window, { built: 0 });
+		const counter = window as unknown as { built: number };
+		URL.createObjectURL = () => {
+			counter.built++;
+			return '';
+		};
+	});
+	await button('Unverschlüsselt exportieren').click();
+	await dialog()
+		.getByLabel('Zur Bestätigung: Master-Passwort')
+		.fill(PASSWORD);
+	await page.evaluate(() => {
+		[...document.querySelectorAll('button')]
+			.find((b) => b.textContent?.includes('HTML-Datei speichern'))!
+			.click();
+		void chrome.storage.session.clear();
+	});
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await page.waitForTimeout(1_500);
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { built: number }).built
+		)
+	).toBe(0);
+});

@@ -109,8 +109,8 @@ async function confirmVault(area: StorageArea): Promise<Opened | null> {
 	});
 }
 
-// A write for the account of this page: under the vault lock, where the vaults
-// are now, and only while the account is there
+// A task for the account of this page, mostly a write: under the vault lock,
+// where the vaults are now, and only while the account is there
 function writeToOpenAccount<T>(
 	write: (
 		opened: Opened,
@@ -316,6 +316,14 @@ export function useAuth() {
 		});
 	}
 
+	// Whether it opens the account which is open here. Changes nothing.
+	async function checkPassword(password: string): Promise<boolean> {
+		return writeToOpenAccount(
+			async ({ accountId }, record) =>
+				!!(await openAccount(accountId, record, 'password', password))
+		);
+	}
+
 	async function createRecoveryKey(): Promise<void> {
 		await writeToOpenAccount(async (opened, record, method) => {
 			const { accountId, userKey } = opened;
@@ -412,6 +420,7 @@ export function useAuth() {
 		unlock,
 		recover,
 		changePassword,
+		checkPassword,
 		createRecoveryKey,
 		acknowledgeRecoveryKey,
 		followRecoveryKey,

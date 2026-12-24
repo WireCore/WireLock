@@ -19,6 +19,7 @@
 		ExternalLink,
 		FilePlus,
 		FolderPlus,
+		Import,
 		Info,
 		Lock,
 		Settings,
@@ -764,6 +765,13 @@
 							@click="askSave(current)"
 						>
 							{{ t('popup.saveThisPage') }}
+						</Button>
+						<Button
+							variant="outline"
+							:leading-icon="Import"
+							@click="openPage('transfer')"
+						>
+							{{ t('page.fromBrowser') }}
 						</Button>
 						<Button
 							variant="outline"

@@ -81,6 +81,9 @@ These are known; a report that goes beyond them is welcome.
   cloud also those of other devices. Both act only on the storage location which
   this device uses.
 - The recovery key file that you can download is plain text.
+- The HTML file with exported bookmarks is plain text too: titles, addresses,
+  notes, tags and the names of folders and vaults. WireLock asks for the master
+  password before it writes one, but cannot protect or delete the file.
 - Vaults of versions up to 0.2.0 are not read, and there is no migration and no
   export. Their data is not deleted either, also not by a reset in the new
   version: it stays with its weaker protection (PBKDF2-SHA256, 100,000

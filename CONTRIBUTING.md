@@ -39,8 +39,9 @@ tests for what you change.
 - A lint warning which cannot be fixed is disabled where it occurs, with the
   reason.
 - The extension's permissions are `storage`, `tabs`, `alarms` and
-  `contextMenus`, plus `favicon` in Chrome, and no host permissions. A change
-  that needs more has to be discussed first.
+  `contextMenus`, plus `favicon` in Chrome, the optional `bookmarks`, which is
+  asked for on import and given back right after reading, and no host
+  permissions. A change that needs more has to be discussed first.
 
 ## License
 

@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue';
+import { shallowRef, watch } from 'vue';
 import {
 	createVault as newVault,
 	randomId,
@@ -51,11 +51,12 @@ interface Written {
 
 const { userKey, accountId, confirmVault } = useAuth();
 
-// Singletons: one store per page
-const _items = ref<Item[]>([]);
-const _trash = ref<Trashed[]>([]);
-const _tags = ref<Tag[]>([]);
-const _vaults = ref<Vault[]>([]);
+// Singletons: one store per page. Shallow, as every change replaces the list:
+// thousands of entries as reactive objects would make the page stall
+const _items = shallowRef<Item[]>([]);
+const _trash = shallowRef<Trashed[]>([]);
+const _tags = shallowRef<Tag[]>([]);
+const _vaults = shallowRef<Vault[]>([]);
 let listening = false;
 let generation = 0;
 let newest: Promise<void>;
@@ -311,6 +312,44 @@ async function save(
 	});
 	show(account, written);
 	return written.items[0];
+}
+
+// What an import adds, with the tags it needs: all in one write or nothing
+async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
+	const [items, account] = await withItemsLock(async () => {
+		const { method, opened, records, vaults } = await current();
+		const keyOf = (vaultId: string) => {
+			const vault = vaults.get(vaultId);
+			if (!vault) throw new StorageError('noVault');
+			return vault.key;
+		};
+		const own = new Set(entries.map((i) => i.id));
+		// Another page may have deleted or moved a folder
+		const isThere = ({ vaultId, parentId }: ReadableItem) => {
+			if (parentId === null || own.has(parentId)) return true;
+			const folder = records.items.get(parentId);
+			return folder?.v === vaultId && !isTrashed(folder.t);
+		};
+		const placed = entries.map((i) =>
+			isThere(i) ? i : { ...i, parentId: null }
+		);
+		const sealed = await Promise.all([
+			...placed.map(async ({ id, vaultId, ...content }) => [
+				ITEM + id,
+				await sealItem(vaultId, keyOf(vaultId), id, content),
+			]),
+			...newTags.map(async (tag) => [
+				ITEM + tag.id,
+				await sealTag(keyOf(tag.vaultId), tag),
+			]),
+		]);
+		await writeRecords(
+			method,
+			Object.fromEntries(sealed) as Record<string, unknown>
+		);
+		return [placed, opened.accountId] as const;
+	});
+	show(account, { items, tags: newTags });
 }
 
 // Within its vault or into another one, folders with everything inside
@@ -595,6 +634,7 @@ export function useItems() {
 		vaults: _vaults,
 		load,
 		save,
+		addAll,
 		moveItem,
 		moveToTrash,
 		restore,

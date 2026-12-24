@@ -26,6 +26,8 @@ export default defineConfig({
 			'contextMenus',
 			...(browser === 'firefox' ? [] : ['favicon']),
 		],
+		// Asked for only when importing from the browser
+		optional_permissions: ['bookmarks'],
 		action: {
 			default_title: 'WireLock',
 		},

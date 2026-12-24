@@ -483,7 +483,7 @@ test('asks for no more permissions than it needs', async () => {
 		'contextMenus',
 		'favicon',
 	]);
-	expect(manifest.optional_permissions).toBeUndefined();
+	expect(manifest.optional_permissions).toEqual(['bookmarks']);
 	expect(manifest.host_permissions).toBeUndefined();
 	expect(manifest.commands).toHaveProperty('save-page');
 	// Rejects if there is no such item

@@ -42,8 +42,9 @@ German.
   [Privacy](#privacy).
 - **No account.** Once it is loaded, you only set a password.
 - **Small and open.** The extension asks for few permissions (`storage`,
-  `tabs`, `alarms`, `contextMenus`, plus `favicon` in Chrome) and no host
-  permissions, and its source is here.
+  `tabs`, `alarms`, `contextMenus`, plus `favicon` in Chrome, and `bookmarks`
+  only when you import from the browser) and no host permissions, and its
+  source is here.
 
 ## Contents
 
@@ -80,6 +81,12 @@ German.
   another one. While WireLock is locked it asks for the password first, and an
   address which is saved already asks before it is saved again. The settings
   choose the default folder, hide the context menu and lead to the shortcut.
+- **Import and export** – take over bookmarks with their folders, notes and
+  tags from the HTML file every browser can export, or folders you choose from
+  this browser. A preview shows what is new; addresses which are saved already
+  are skipped. The export writes the bookmarks of all unlocked vaults into an
+  HTML file other browsers can read, after asking for the master password. This
+  file is **not encrypted**, and notes of their own are not in it.
 - **Popup** – your folders and the entries without one, saving the current
   page, new notes, and the details of an entry. A click on a bookmark opens it.
 - **Full page** – a sidebar with all entries, bookmarks, notes and the folder
@@ -134,7 +141,11 @@ German.
 - **Permissions:** `storage` for the vault, `tabs` to read the address and
   title of the page you save and to find an open WireLock tab, `alarms` to
   lock on time and to clear the trash after 30 days, `contextMenus` for _Save
-  to WireLock_ on right-click, and in Chrome `favicon`. No host permissions.
+  to WireLock_ on right-click, and in Chrome `favicon`. `bookmarks` is optional:
+  the browser asks you when you import from it, WireLock only reads, and gives
+  the permission back right after reading. No host permissions.
+- **HTML export:** the exported file is not encrypted. Whoever has it can read
+  titles, addresses, notes and tags; delete it when you no longer need it.
 - **Quick save:** until you unlock, the title and address of the page are only
   in memory. The context menu never shows the names of your folders or vaults,
   because the browser stores its texts.
@@ -199,7 +210,7 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, and import and export.
+with teams, and an encrypted backup.
 
 ## Documentation
 
