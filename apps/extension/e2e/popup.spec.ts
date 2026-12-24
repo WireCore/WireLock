@@ -991,3 +991,128 @@ async function release() {
 		delete held.release;
 	});
 }
+
+// Created on the full page, which the popup follows
+async function addVault(name: string) {
+	const app = await openApp(context, extensionId);
+	await button('Neuer Tresor', app).click();
+	await field('Name', app).fill(name);
+	await button('Tresor anlegen', app).click();
+	await expect(app.getByRole('dialog')).toHaveCount(0);
+	await app.close();
+}
+const vaults = () => popup.getByLabel('Tresor', { exact: true });
+const chip = (name: string) => vaults().getByText(name, { exact: true });
+
+test('chooses among the vaults only where there are several', async () => {
+	await addBookmark('Mine', 'example.com');
+	await expect(vaults()).toHaveCount(0);
+	await button('Neue Notiz').click();
+	await expect(popup.locator('select')).toHaveCount(1);
+	await button('Zurück').click();
+	await expect(row('Mine')).not.toContainText('Privat');
+
+	await addVault('Work');
+	await expect(vaults()).toHaveText(/^\s*Alle\s*Privat\s*Work\s*$/);
+	await expect(row('Mine')).toContainText('Privat');
+	await chip('Work').click();
+	await expect(row('Mine')).toHaveCount(0);
+	await expect(text('Hier liegt noch kein Eintrag.')).toBeVisible();
+	// Choosing the chosen one changes nothing
+	await chip('Work').click();
+	await expect(text('Hier liegt noch kein Eintrag.')).toBeVisible();
+
+	// Into the vault shown
+	await addFolder('Docs');
+	await row('Docs').click();
+	await expect(vaults()).toHaveCount(0);
+	await button('Zurück').click();
+	await button('Neue Notiz').click();
+	await expect(field('Tresor').locator('option:checked')).toHaveText('Work');
+	await field('Notiz').fill('at work');
+	await button('Speichern').click();
+	await expect(text('Work / Ohne Ordner')).toBeVisible();
+	await expect(row('at work')).toBeVisible();
+	await expect(row('at work')).not.toContainText('Work');
+
+	await chip('Alle').click();
+	await expect(row('Mine')).toContainText('Privat');
+	await expect(row('Docs')).toContainText('Work');
+	await expect(row('at work')).toContainText('Work');
+	await chip('Privat').click();
+	await expect(row('Docs')).toHaveCount(0);
+	await expect(row('Mine')).toBeVisible();
+});
+
+test('moves entries between vaults by the form and by dragging', async () => {
+	await addVault('Work');
+	await popup.getByRole('button', { name: /Seite speichern$/ }).click();
+	await field('Titel').fill('Example');
+	await field('Notiz').fill('about it');
+	await button('Speichern').click();
+	await expect(row('Example')).toContainText('Privat');
+	await button('Neue Notiz').click();
+	await field('Titel').fill('Heading');
+	await field('Notiz').fill('note text');
+	await button('Speichern').click();
+	await chip('Work').click();
+	await addFolder('Docs');
+	await chip('Alle').click();
+
+	await button('Details zu „Example“').click();
+	await button('Bearbeiten').click();
+	await field('Tresor').selectOption({ label: 'Work' });
+	await field('Ordner').selectOption({ label: 'Docs' });
+	await button('Speichern').click();
+	await expect(popup.getByRole('definition').first()).toHaveText(
+		'Work / Docs'
+	);
+	await expect(popup.getByRole('paragraph')).toHaveText('about it');
+	await button('Zurück').click();
+	await expect(row('Example')).toHaveCount(0);
+
+	// Onto a folder of the other vault, and onto a vault
+	await row('Heading').dragTo(row('Docs'));
+	await expect(row('Heading')).toHaveCount(0);
+	await row('Docs').dragTo(chip('Privat'));
+	await expect(row('Docs')).toContainText('Privat');
+	await row('Docs').click();
+	await expect(row('Example')).toBeVisible();
+	await row('Heading').click();
+	await expect(field('Titel')).toHaveValue('Heading');
+	await expect(field('Notiz')).toHaveValue('note text');
+	await expect(field('Tresor').locator('option:checked')).toHaveText(
+		'Privat'
+	);
+	expect((await storedItems()).ids).toHaveLength(3);
+});
+
+test('chooses a vault by keyboard', async () => {
+	await addBookmark('Mine', 'example.com');
+	await addVault('Work');
+	const radio = (name: string) =>
+		popup.getByRole('radio', { name, exact: true });
+	const step = async (key: string, name: string) => {
+		await popup.keyboard.press(key);
+		await expect(radio(name)).toBeFocused();
+	};
+	await radio('Alle').focus();
+	await step('ArrowRight', 'Privat');
+	await step('ArrowRight', 'Work');
+	await popup.keyboard.press('Enter');
+	await expect(row('Mine')).toHaveCount(0);
+	await expect(radio('Work')).toBeChecked();
+	await step('ArrowLeft', 'Privat');
+	await popup.keyboard.press('Space');
+	await expect(row('Mine')).toBeVisible();
+	await expect(row('Mine')).not.toContainText('Privat');
+});
+
+test('names the vault of an unreadable entry', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	await damage(await storedId(), { d: 'damaged' });
+	await addVault('Work');
+	await row(UNREADABLE).click();
+
+	await expect(popup.getByRole('definition')).toHaveText('Privat');
+});

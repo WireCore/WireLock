@@ -5,9 +5,9 @@
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
 	import { copyText } from '@@/utils/clipboard';
-	import type { ReadableItem, Note } from '@@/types/items';
+	import type { Place, ReadableItem, Note } from '@@/types/items';
 
-	defineProps<{ item?: Note; parentId: string | null }>();
+	defineProps<{ item?: Note; place: Place }>();
 	const emit = defineEmits<{
 		back: [];
 		delete: [];
@@ -47,7 +47,7 @@
 		v-model:busy="busy"
 		:item="item"
 		type="note"
-		:parent-id="parentId"
+		:place="item ?? place"
 		@saved="emit('saved', $event)"
 		@cancel="emit('back')"
 	>

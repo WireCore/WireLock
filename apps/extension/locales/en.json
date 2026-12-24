@@ -12,11 +12,11 @@
 	},
 	"page": {
 		"open": "Open full page",
-		"nav": "Entries and folders",
+		"nav": "Entries and vaults",
 		"all": "All entries",
 		"bookmarks": "Bookmarks",
 		"notes": "Notes",
-		"folders": "Folders",
+		"vaults": "Vaults",
 		"menu": "Menu",
 		"new": "New",
 		"newEntry": "New entry",
@@ -30,6 +30,7 @@
 		"folderTitle": "Folder “{name}”",
 		"openAll": "Open all links in tabs",
 		"moveFolder": "Move to another folder",
+		"moveFolderVault": "Move to another vault or folder",
 		"move": "Move",
 		"moveTitle": "Move “{title}”"
 	},
@@ -160,6 +161,20 @@
 		"edit": "Edit folder",
 		"delete": "Delete folder",
 		"cycle": "A folder cannot be moved into itself."
+	},
+	"vault": {
+		"vault": "Vault",
+		"all": "All",
+		"new": "New vault",
+		"create": "Create vault",
+		"ownKey": "Every vault has its own key.",
+		"actions": "Vault actions",
+		"title": "Vault “{name}”",
+		"rename": "Rename vault",
+		"delete": "Delete vault",
+		"deleteTitle": "Permanently delete the vault “{name}”?",
+		"deleteText": "The vault is empty. | The vault is deleted with one entry or folder. | The vault is deleted with {n} entries and folders.",
+		"last": "The last vault cannot be deleted."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",

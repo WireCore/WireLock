@@ -1,0 +1,126 @@
+<script lang="ts" setup>
+	import { computed, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		Field,
+		Input,
+	} from '@wirecore/wirelayer-vue';
+	import { useApp } from '@@/composables/useApp';
+	import { useItems } from '@@/composables/useItems';
+	import { StorageError } from '@@/utils/records';
+	import type { Vault } from '@@/types/items';
+
+	const props = defineProps<{ vault: Vault }>();
+	const open = defineModel<boolean>('open', { required: true });
+	const emit = defineEmits<{ deleted: [] }>();
+
+	const { t } = useI18n();
+	const { savingMethod } = useApp();
+	const { vaults, load, deleteVault } = useItems();
+	// As stored now: another page may have renamed or filled it
+	const vault = computed(
+		() => vaults.value.find((v) => v.id === props.vault.id) ?? props.vault
+	);
+
+	const typed = ref('');
+	const failed = ref('');
+	// The count must be right before it can be confirmed
+	const loaded = ref(false);
+	const busy = ref(false);
+
+	watch(
+		open,
+		(value) => {
+			if (!value) return;
+			typed.value = failed.value = '';
+			loaded.value = false;
+			load().then(
+				() => (loaded.value = true),
+				() => (failed.value = 'delete.failed')
+			);
+		},
+		{ immediate: true }
+	);
+
+	const description = computed(() => {
+		if (!loaded.value) return undefined;
+		const { size } = vault.value;
+		return [
+			t('vault.deleteText', { n: size }, size),
+			savingMethod.value === 'browsercloud' && t('reset.allDevices'),
+			t('delete.final'),
+		]
+			.filter(Boolean)
+			.join(' ');
+	});
+
+	// Spaces show as one
+	const plain = (text: string) => text.trim().replace(/\s+/g, ' ');
+	const confirmed = computed(
+		() => loaded.value && plain(typed.value) === plain(vault.value.name)
+	);
+
+	async function submit() {
+		if (busy.value || !confirmed.value) return;
+		failed.value = '';
+		busy.value = true;
+		try {
+			await deleteVault(props.vault.id);
+			open.value = false;
+			emit('deleted');
+		} catch (error) {
+			failed.value =
+				error instanceof StorageError && error.code === 'inUse'
+					? 'vault.last'
+					: 'delete.failed';
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<Dialog
+		v-model:open="open"
+		role="alertdialog"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="false"
+	>
+		<DialogContent
+			:title="t('vault.deleteTitle', { name: vault.name })"
+			:description="description"
+			:close-label="t('common.close')"
+			:closable="!busy"
+			size="md"
+			class="wrap-anywhere"
+		>
+			<form class="flex flex-col gap-4" @submit.prevent="submit">
+				<Field :label="t('reset.confirm', { word: vault.name })">
+					<Input v-model="typed" data-autofocus autocomplete="off" />
+				</Field>
+				<Alert v-if="failed" status="danger">{{ t(failed) }}</Alert>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
+						{{ t('common.cancel') }}
+					</Button>
+					<Button
+						type="submit"
+						variant="danger"
+						:loading="busy"
+						:disabled="!confirmed"
+					>
+						{{ t('delete.submit') }}
+					</Button>
+				</div>
+			</form>
+		</DialogContent>
+	</Dialog>
+</template>

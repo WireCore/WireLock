@@ -8,11 +8,11 @@
 		SegmentedControlItem,
 	} from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
-	import type { ReadableItem } from '@@/types/items';
+	import type { Place, ReadableItem } from '@@/types/items';
 
 	const props = defineProps<{
 		type: 'bookmark' | 'note';
-		parentId: string | null;
+		place: Place;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 	// Escape and × only ask to close; the parent decides
@@ -71,7 +71,7 @@
 						v-model:busy="busy"
 						v-model:dirty="changed[kind!]"
 						:type="kind!"
-						:parent-id="parentId"
+						:place="place"
 						bare
 						no-focus
 						@saved="saved"

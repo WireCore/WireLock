@@ -16,6 +16,8 @@
 
 	const props = defineProps<{
 		item: Bookmark | Note | Unreadable;
+		// Empty where there is only one
+		vault: string;
 		folder: string;
 	}>();
 	const editing = defineModel<boolean>('editing', { required: true });
@@ -58,7 +60,10 @@
 			<h2 class="text-xl font-semibold tracking-tight">
 				{{ t('unreadable.title') }}
 			</h2>
-			<UnreadableEntry @delete="emit('delete')" />
+			<UnreadableEntry
+				:vault-id="item.vaultId"
+				@delete="emit('delete')"
+			/>
 		</template>
 		<template v-else-if="editing">
 			<h2 class="text-xl font-semibold tracking-tight">
@@ -70,7 +75,7 @@
 				v-model:dirty="dirty"
 				:item="item"
 				:type="item.type"
-				:parent-id="item.parentId"
+				:place="item"
 				bare
 				@saved="emit('saved', $event)"
 				@cancel="editing = false"
@@ -113,6 +118,12 @@
 			<dl
 				class="border-line grid grid-cols-[104px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-3 border-t pt-5"
 			>
+				<template v-if="vault">
+					<dt class="text-muted text-[13px]">
+						{{ t('vault.vault') }}
+					</dt>
+					<dd>{{ vault }}</dd>
+				</template>
 				<dt class="text-muted text-[13px]">{{ t('entry.folder') }}</dt>
 				<dd>{{ folder }}</dd>
 				<dt class="text-muted text-[13px]">{{ t('entry.savedOn') }}</dt>

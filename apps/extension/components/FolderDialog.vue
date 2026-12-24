@@ -7,46 +7,37 @@
 		DialogContent,
 		Field,
 		Input,
-		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import PlaceFields from '@@/components/PlaceFields.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
-	import { StorageError } from '@@/utils/records';
 	import { useItems } from '@@/composables/useItems';
-	import { readable, folderOptions } from '@@/utils/items';
-	import type { Folder } from '@@/types/items';
+	import { usePlace } from '@@/composables/usePlace';
+	import type { Folder, Place } from '@@/types/items';
 
-	const props = defineProps<{ folder?: Folder; parentId: string | null }>();
+	// `place`: where a new folder goes
+	const props = defineProps<{ folder?: Folder; place: Place }>();
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { items: stored, vaults, load, save } = useItems();
-	const items = computed(() => readable(stored.value));
+	const { vaults, load, save } = useItems();
 
 	let id = '';
 	const name = ref('');
-	const chosen = ref<string | null>(null);
+	const {
+		place: target,
+		changed: moved,
+		begin,
+		settle,
+		chosen,
+		refused,
+	} = usePlace();
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 
 	const dirty = computed(
-		() =>
-			name.value !== (props.folder?.name ?? '') ||
-			chosen.value !==
-				(props.folder ? props.folder.parentId : props.parentId)
+		() => name.value !== (props.folder?.name ?? '') || moved.value
 	);
-
-	const folders = computed(() => [
-		{ value: '', label: t('entry.noFolder') },
-		...folderOptions(items.value, props.folder?.id),
-	]);
-	const parent = computed({
-		get: () =>
-			folders.value.some((f) => f.value === chosen.value)
-				? chosen.value!
-				: '',
-		set: (value: string) => (chosen.value = value || null),
-	});
 
 	watch(
 		open,
@@ -54,20 +45,10 @@
 			if (!value) return;
 			id = props.folder?.id ?? randomId();
 			name.value = props.folder?.name ?? '';
-			chosen.value = props.folder
-				? props.folder.parentId
-				: props.parentId;
+			begin(id, props.folder ?? props.place);
 			failed.value = null;
 			load().then(
-				() => {
-					// A parent which the field cannot offer is none; one which
-					// has not arrived yet stays
-					if (
-						!parent.value &&
-						items.value.some((i) => i.id === chosen.value)
-					)
-						chosen.value = null;
-				},
+				settle,
 				// eslint-disable-next-line no-console -- without folders the dialog still saves
 				(error: unknown) => console.error('[WireLock]', error)
 			);
@@ -84,17 +65,14 @@
 			if (vaults.value.length === 0) await load();
 			await save({
 				id,
-				vaultId: props.folder?.vaultId ?? vaults.value[0]?.id ?? '',
+				...chosen(),
 				type: 'folder',
 				name: name.value.trim(),
-				parentId: chosen.value,
 				createdAt: props.folder?.createdAt ?? Date.now(),
 			});
 			open.value = false;
 		} catch (error) {
-			// The field shows none by now; keep it that way
-			if (error instanceof StorageError && error.code === 'cycle')
-				chosen.value = null;
+			refused(error);
 			failed.value = error;
 		} finally {
 			busy.value = false;
@@ -118,9 +96,11 @@
 				<Field :label="t('folder.name')">
 					<Input v-model="name" data-autofocus autocomplete="off" />
 				</Field>
-				<Field :label="t('folder.parent')">
-					<NativeSelect v-model="parent" :items="folders" />
-				</Field>
+				<PlaceFields
+					v-model="target"
+					:folder-label="t('folder.parent')"
+					:without="folder?.id"
+				/>
 				<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button

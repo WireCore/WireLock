@@ -12,11 +12,11 @@
 	},
 	"page": {
 		"open": "Vollseite öffnen",
-		"nav": "Einträge und Ordner",
+		"nav": "Einträge und Tresore",
 		"all": "Alle Einträge",
 		"bookmarks": "Lesezeichen",
 		"notes": "Notizen",
-		"folders": "Ordner",
+		"vaults": "Tresore",
 		"menu": "Menü",
 		"new": "Neu",
 		"newEntry": "Neuer Eintrag",
@@ -30,6 +30,7 @@
 		"folderTitle": "Ordner „{name}“",
 		"openAll": "Alle Links in Tabs öffnen",
 		"moveFolder": "In anderen Ordner verschieben",
+		"moveFolderVault": "In anderen Tresor oder Ordner verschieben",
 		"move": "Verschieben",
 		"moveTitle": "„{title}“ verschieben"
 	},
@@ -160,6 +161,20 @@
 		"edit": "Ordner bearbeiten",
 		"delete": "Ordner löschen",
 		"cycle": "Ein Ordner kann nicht in sich selbst verschoben werden."
+	},
+	"vault": {
+		"vault": "Tresor",
+		"all": "Alle",
+		"new": "Neuer Tresor",
+		"create": "Tresor anlegen",
+		"ownKey": "Jeder Tresor hat einen eigenen Schlüssel.",
+		"actions": "Tresor-Aktionen",
+		"title": "Tresor „{name}“",
+		"rename": "Tresor umbenennen",
+		"delete": "Tresor löschen",
+		"deleteTitle": "Tresor „{name}“ endgültig löschen?",
+		"deleteText": "Der Tresor ist leer. | Der Tresor wird mit einem Eintrag oder Ordner gelöscht. | Der Tresor wird mit {n} Einträgen und Ordnern gelöscht.",
+		"last": "Der letzte Tresor lässt sich nicht löschen."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",

@@ -7,28 +7,34 @@
 		Folder as FolderIcon,
 		FolderPlus,
 		Layers,
+		LockKeyhole,
+		Plus,
 		SlidersHorizontal,
 	} from '@lucide/vue';
+	import { IconButton } from '@wirecore/wirelayer-vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { folderLabel, folderTree, folderUrls } from '@@/utils/items';
-	import type { ReadableItem, Kind } from '@@/types/items';
+	import type { ReadableItem, Kind, Unreadable, Vault } from '@@/types/items';
 
 	// A component name needs two words
 	defineOptions({ name: 'PageSidebar' });
 
 	const props = defineProps<{
 		items: ReadableItem[];
-		// How many entries do not open: "all" counts them too
-		unreadable: number;
-		// The kind or the folder id shown; null in the settings
+		// What does not open: "all" and its vault count it too
+		unreadable: Unreadable[];
+		vaults: Vault[];
+		// The kind, the vault id or the folder id shown; null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
 	}>();
 	const emit = defineEmits<{
 		kind: [kind: Kind];
 		folder: [id: string];
+		vault: [id: string];
 		createFolder: [];
+		createVault: [];
 		settings: [];
 	}>();
 
@@ -49,20 +55,31 @@
 			icon,
 			count:
 				kind === 'all'
-					? count((i) => i.type !== 'folder') + props.unreadable
+					? count((i) => i.type !== 'folder') +
+						props.unreadable.length
 					: count((i) => i.type === kind),
 		}))
 	);
-	const folders = computed(() =>
-		folderTree(props.items).map(({ folder, depth }) => ({
-			folder,
-			// The indent says it only to the eye
-			parents: folderLabel(props.items, folder.parentId),
-			// Deeper ones stay readable
-			indent: `${10 + Math.min(depth, 6) * 16}px`,
-			count: count(
-				(i) => i.type !== 'folder' && i.parentId === folder.id
-			),
+	const foldersOf = (vaultId: string) =>
+		folderTree(props.items.filter((i) => i.vaultId === vaultId)).map(
+			({ folder, depth }) => ({
+				folder,
+				// The indent says it only to the eye
+				parents: folderLabel(props.items, folder.parentId),
+				// Deeper ones stay readable
+				indent: `${26 + Math.min(depth, 5) * 16}px`,
+				count: count(
+					(i) => i.type !== 'folder' && i.parentId === folder.id
+				),
+			})
+		);
+	const tree = computed(() =>
+		props.vaults.map((vault) => ({
+			vault,
+			folders: foldersOf(vault.id),
+			count:
+				count((i) => i.type !== 'folder' && i.vaultId === vault.id) +
+				props.unreadable.filter((i) => i.vaultId === vault.id).length,
 		}))
 	);
 
@@ -104,49 +121,92 @@
 			</span>
 		</button>
 
-		<h2 class="text-muted mt-3 px-2.5 py-1 text-xs font-semibold">
-			{{ t('page.folders') }}
-		</h2>
+		<div class="text-muted mt-3 flex items-center pl-2.5">
+			<h2 class="flex-1 text-xs font-semibold">{{ t('page.vaults') }}</h2>
+			<IconButton
+				:icon="Plus"
+				:label="t('vault.new')"
+				variant="text"
+				size="sm"
+				@click="emit('createVault')"
+			/>
+		</div>
 		<ul class="flex flex-col gap-0.5">
 			<li
-				v-for="{ folder, parents, indent, count: size } in folders"
-				:key="folder.id"
+				v-for="{ vault, folders, count: total } in tree"
+				:key="vault.id"
+				class="flex flex-col gap-0.5"
 			>
-				<OpenMenu :urls="folderUrls(items, folder.id)">
-					<button
-						type="button"
-						:data-folder="folder.id"
-						:class="[
-							entry,
-							chosen(folder.id),
-							drag.isOver(folder.id) && 'bg-line',
-							drag.dragging.value === folder.id && 'opacity-40',
-						]"
-						:style="{ paddingLeft: indent }"
-						:aria-current="current === folder.id || undefined"
-						v-bind="{
-							...drag.source(folder.id),
-							...drag.target(folder.id),
-						}"
-						@click="emit('folder', folder.id)"
+				<button
+					type="button"
+					:data-vault="vault.id"
+					:class="[
+						entry,
+						chosen(vault.id),
+						drag.isOver(null, vault.id) && 'bg-line',
+					]"
+					:aria-current="current === vault.id || undefined"
+					v-bind="drag.target(null, vault.id)"
+					@click="emit('vault', vault.id)"
+				>
+					<LockKeyhole class="size-4 shrink-0" aria-hidden="true" />
+					<span class="min-w-0 flex-1 truncate">
+						{{ vault.name }}
+					</span>
+					<span class="text-muted font-mono text-[11px] font-normal">
+						{{ total }}
+					</span>
+				</button>
+				<ul v-if="folders.length > 0" class="flex flex-col gap-0.5">
+					<li
+						v-for="{
+							folder,
+							parents,
+							indent,
+							count: size,
+						} in folders"
+						:key="folder.id"
 					>
-						<FolderIcon
-							class="size-4 shrink-0"
-							aria-hidden="true"
-						/>
-						<span v-if="parents" class="sr-only">
-							{{ parents }} /
-						</span>
-						<span class="min-w-0 flex-1 truncate">
-							{{ folder.name }}
-						</span>
-						<span
-							class="text-muted font-mono text-[11px] font-normal"
-						>
-							{{ size }}
-						</span>
-					</button>
-				</OpenMenu>
+						<OpenMenu :urls="folderUrls(items, folder.id)">
+							<button
+								type="button"
+								:data-folder="folder.id"
+								:class="[
+									entry,
+									chosen(folder.id),
+									drag.isOver(folder.id) && 'bg-line',
+									drag.dragging.value === folder.id &&
+										'opacity-40',
+								]"
+								:style="{ paddingLeft: indent }"
+								:aria-current="
+									current === folder.id || undefined
+								"
+								v-bind="{
+									...drag.source(folder.id),
+									...drag.target(folder.id),
+								}"
+								@click="emit('folder', folder.id)"
+							>
+								<FolderIcon
+									class="size-4 shrink-0"
+									aria-hidden="true"
+								/>
+								<span v-if="parents" class="sr-only">
+									{{ parents }} /
+								</span>
+								<span class="min-w-0 flex-1 truncate">
+									{{ folder.name }}
+								</span>
+								<span
+									class="text-muted font-mono text-[11px] font-normal"
+								>
+									{{ size }}
+								</span>
+							</button>
+						</OpenMenu>
+					</li>
+				</ul>
 			</li>
 		</ul>
 		<button type="button" :class="entry" @click="emit('createFolder')">

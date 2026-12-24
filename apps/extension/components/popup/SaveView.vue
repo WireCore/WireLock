@@ -4,11 +4,11 @@
 	import { ArrowLeft } from '@lucide/vue';
 	import { IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
-	import type { ReadableItem } from '@@/types/items';
+	import type { Place, ReadableItem } from '@@/types/items';
 
 	defineProps<{
 		preset: { title: string; url: string };
-		parentId: string | null;
+		place: Place;
 	}>();
 	const emit = defineEmits<{ back: []; saved: [item: ReadableItem] }>();
 
@@ -34,7 +34,7 @@
 		v-model:busy="busy"
 		type="bookmark"
 		:preset="preset"
-		:parent-id="parentId"
+		:place="place"
 		@saved="emit('saved', $event)"
 		@cancel="emit('back')"
 	/>

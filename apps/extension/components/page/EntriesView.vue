@@ -19,6 +19,7 @@
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
+	import DeleteVaultDialog from '@@/components/page/DeleteVaultDialog.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
@@ -30,6 +31,8 @@
 	import PageShell from '@@/components/page/PageShell.vue';
 	import SettingsView from '@@/components/page/SettingsView.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
+	import VaultActions from '@@/components/page/VaultActions.vue';
+	import VaultDialog from '@@/components/page/VaultDialog.vue';
 	import { useDragMove } from '@@/composables/useDragMove';
 	import { useItems } from '@@/composables/useItems';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
@@ -44,6 +47,7 @@
 		previewOf,
 		shortUrl,
 		unreadableOf,
+		vaultLabel,
 	} from '@@/utils/items';
 	import type {
 		Bookmark,
@@ -52,8 +56,10 @@
 		ReadableItem,
 		Kind,
 		Note,
+		Place,
 		SavingMethod,
 		Unreadable,
+		Vault,
 	} from '@@/types/items';
 
 	type Entry = Bookmark | Note;
@@ -62,10 +68,10 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, load, save } = useItems();
+	const { items: stored, vaults, load } = useItems();
 	const items = computed(() => readable(stored.value));
 	const unreadable = computed(() => unreadableOf(stored.value));
-	const drag = useDragMove(items, save);
+	const drag = useDragMove(items);
 
 	const loaded = ref(false);
 	const failed = ref(false);
@@ -91,6 +97,7 @@
 	const SETTINGS = '#settings';
 	const settings = ref(location.hash === SETTINGS);
 	const kind = ref<Kind>('all');
+	const vaultId = ref<string | null>(null);
 	const trail = ref<string[]>([]);
 	const folder = computed(() =>
 		[...trail.value]
@@ -98,7 +105,14 @@
 			.map((id) => items.value.find((i) => i.id === id))
 			.find((i): i is Folder => i?.type === 'folder')
 	);
-	// What does not open has no kind and no folder: it shows in "all"
+	// One which is gone leads to "all"
+	const vault = computed(() =>
+		folder.value
+			? undefined
+			: vaults.value.find((v) => v.id === vaultId.value)
+	);
+	// What does not open has no kind and no folder: it shows in "all" and its
+	// vault
 	const list = computed((): (Entry | Unreadable)[] => [
 		...items.value
 			.filter(
@@ -106,14 +120,21 @@
 					i.type !== 'folder' &&
 					(folder.value
 						? i.parentId === folder.value.id
-						: kind.value === 'all' || i.type === kind.value)
+						: vault.value
+							? i.vaultId === vault.value.id
+							: kind.value === 'all' || i.type === kind.value)
 			)
 			.sort(byOrder),
-		...(!folder.value && kind.value === 'all' ? unreadable.value : []),
+		...(!folder.value && kind.value === 'all'
+			? unreadable.value.filter(
+					(i) => !vault.value || i.vaultId === vault.value.id
+				)
+			: []),
 	]);
 	const heading = computed(
 		() =>
 			folder.value?.name ??
+			vault.value?.name ??
 			t(
 				{
 					all: 'page.all',
@@ -127,6 +148,23 @@
 	);
 	const folderName = (id: string | null) =>
 		folderLabel(items.value, id) || t('entry.noFolder');
+	const vaultName = (id: string) => vaultLabel(vaults.value, id);
+	const placeName = (item: Entry | Unreadable) =>
+		[
+			vaultName(item.vaultId),
+			item.type !== 'unreadable' && folderName(item.parentId),
+		]
+			.filter(Boolean)
+			.join(' / ');
+	// Where a new entry or folder goes
+	const newPlace = computed((): Place => ({
+		vaultId:
+			folder.value?.vaultId ??
+			vault.value?.id ??
+			vaults.value[0]?.id ??
+			'',
+		parentId: folder.value?.id ?? null,
+	}));
 
 	// The chosen entry; if it is gone, the first one of the list
 	const selectedId = ref<string | null>(null);
@@ -252,16 +290,26 @@
 	const showKind = (value: Kind) =>
 		show(() => {
 			kind.value = value;
+			vaultId.value = null;
+			trail.value = [];
+		});
+	const showVault = (id: string) =>
+		show(() => {
+			kind.value = 'all';
+			vaultId.value = id;
 			trail.value = [];
 		});
 	// Under a folder lies "all": that shows when it and its parents are gone
 	const showFolder = (id: string) =>
 		show(() => {
 			kind.value = 'all';
+			vaultId.value = null;
 			trail.value = folderPath(items.value, id).map((f) => f.id);
 		});
 	const current = computed(() =>
-		settings.value ? null : (folder.value?.id ?? kind.value)
+		settings.value
+			? null
+			: (folder.value?.id ?? vault.value?.id ?? kind.value)
 	);
 	const showSettings = () => show(() => {}, true);
 	// Back, forward, or the popup opening the settings in this page
@@ -332,6 +380,7 @@
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
 			kind.value = 'all';
+			vaultId.value = null;
 			trail.value = [];
 		}
 		selectedId.value = item.id;
@@ -359,16 +408,30 @@
 
 	const folderDialog = ref(false);
 	const editedFolder = ref<Folder>();
-	const newParent = ref<string | null>(null);
+	async function leaveDrawer() {
+		if (!drawer.value) return;
+		drawer.value = false;
+		// The dialog returns the focus to where it was opened from
+		await focus('[data-menu]');
+	}
 	async function editFolder(target?: Folder) {
 		editedFolder.value = target;
-		newParent.value = folder.value?.id ?? null;
-		if (drawer.value) {
-			drawer.value = false;
-			// The dialog returns the focus to where it was opened from
-			await focus('[data-menu]');
-		}
+		await leaveDrawer();
 		folderDialog.value = true;
+	}
+
+	const vaultDialog = ref(false);
+	const deleteVaultDialog = ref(false);
+	const editedVault = ref<Vault>();
+	async function editVault(target?: Vault) {
+		editedVault.value = target;
+		await leaveDrawer();
+		vaultDialog.value = true;
+	}
+	function vaultAction(action: string) {
+		if (action === 'rename') return void editVault(vault.value);
+		editedVault.value = vault.value;
+		deleteVaultDialog.value = true;
 	}
 
 	const moveDialog = ref(false);
@@ -395,10 +458,11 @@
 		void guard(
 			unsaved() ||
 				(newDialog.value && newDirty.value) ||
-				folderDialog.value,
+				folderDialog.value ||
+				vaultDialog.value,
 			() => {
 				newDialog.value = folderDialog.value = false;
-				moveDialog.value = false;
+				moveDialog.value = vaultDialog.value = false;
 				editing.value = undefined;
 				show(() => {}, true);
 			},
@@ -435,11 +499,14 @@
 			<template #sidebar>
 				<Sidebar
 					:items="items"
-					:unreadable="unreadable.length"
+					:unreadable="unreadable"
+					:vaults="vaults"
 					:current="current"
 					:drag="drag"
 					@kind="showKind"
+					@vault="showVault"
 					@folder="showFolder"
+					@create-vault="editVault()"
 					@create-folder="editFolder()"
 					@settings="showSettings"
 				/>
@@ -473,6 +540,13 @@
 						:folder="folder"
 						:links="links.length"
 						@select="folderAction"
+					/>
+					<VaultActions
+						v-else-if="vault"
+						:key="vault.id"
+						class="shrink-0"
+						:vault="vault"
+						@select="vaultAction"
 					/>
 				</div>
 
@@ -520,11 +594,11 @@
 						"
 						@pick="pick(item)"
 					>
-						<template v-if="item.type !== 'unreadable'" #end>
+						<template v-if="placeName(item)" #end>
 							<span
 								class="text-muted mr-2 max-w-[40%] truncate text-xs font-normal max-[760px]:hidden"
 							>
-								{{ folderName(item.parentId) }}
+								{{ placeName(item) }}
 							</span>
 						</template>
 					</EntryRow>
@@ -544,6 +618,7 @@
 						v-model:busy="busy"
 						v-model:dirty="editDirty"
 						:item="shown"
+						:vault="vaultName(shown.vaultId)"
 						:folder="folderName(shown.parentId)"
 						@open="open([$event])"
 						@move="askMove(shown as Entry)"
@@ -574,6 +649,7 @@
 					v-model:busy="busy"
 					v-model:dirty="editDirty"
 					:item="shown"
+					:vault="vaultName(shown.vaultId)"
 					:folder="folderName(shown.parentId)"
 					@open="open([$event])"
 					@move="askMove(shown as Entry)"
@@ -588,7 +664,7 @@
 			v-model:open="newDialog"
 			v-model:dirty="newDirty"
 			:type="!folder && kind === 'note' ? 'note' : 'bookmark'"
-			:parent-id="folder?.id ?? null"
+			:place="newPlace"
 			@saved="created"
 			@close="closeNew"
 		/>
@@ -596,7 +672,18 @@
 			v-if="folderDialog"
 			v-model:open="folderDialog"
 			:folder="editedFolder"
-			:parent-id="newParent"
+			:place="newPlace"
+		/>
+		<VaultDialog
+			v-if="vaultDialog"
+			v-model:open="vaultDialog"
+			:vault="editedVault"
+		/>
+		<DeleteVaultDialog
+			v-if="editedVault && deleteVaultDialog"
+			v-model:open="deleteVaultDialog"
+			:vault="editedVault"
+			@deleted="deleted"
 		/>
 		<MoveDialog
 			v-if="moving && moveDialog"

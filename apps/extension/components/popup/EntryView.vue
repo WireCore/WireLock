@@ -70,14 +70,14 @@
 		v-if="item.type === 'unreadable'"
 		class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5"
 	>
-		<UnreadableEntry @delete="emit('delete')" />
+		<UnreadableEntry :vault-id="item.vaultId" @delete="emit('delete')" />
 	</main>
 	<EntryForm
 		v-else-if="editing"
 		v-model:busy="busy"
 		:item="item"
 		type="bookmark"
-		:parent-id="item.parentId"
+		:place="item"
 		@saved="emit('saved', $event)"
 		@cancel="editing = false"
 	/>

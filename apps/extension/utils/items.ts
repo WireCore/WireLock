@@ -1,7 +1,8 @@
-import type { Folder, Item, Note, ReadableItem } from '../types/items';
+import type { Folder, Item, Note, ReadableItem, Vault } from '../types/items';
 
 const TYPE_ORDER = { folder: 0, bookmark: 1, note: 2 };
 const MAX_TITLE = 60;
+export const MAX_VAULT_NAME = 60;
 // Would run script in whatever opens the address
 const FORBIDDEN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
 
@@ -162,6 +163,10 @@ export function folderLabel(items: ReadableItem[], id: string | null): string {
 		.map((f) => f.name)
 		.join(' / ');
 }
+
+// Shown only where there are several
+export const vaultLabel = (vaults: Vault[], id: string) =>
+	vaults.length > 1 ? (vaults.find((v) => v.id === id)?.name ?? '') : '';
 
 export function longDate(time: number, locale: string): string {
 	return new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(time);

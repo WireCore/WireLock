@@ -106,7 +106,7 @@ test('sets up a local vault in three steps', async () => {
 
 test('unlocks with the password and stores nothing readable', async () => {
 	await createVault(page);
-	await button('Neu').click();
+	await page.getByRole('button', { name: 'Neu', exact: true }).click();
 	await field('Titel').fill('Readable title');
 	await field('Adresse').fill('readable.example');
 	await button('Speichern').click();

@@ -1,13 +1,20 @@
 import { ref, watch } from 'vue';
 import {
+	createVault as newVault,
 	openItem,
 	openVault,
 	sealItem,
+	withVaultName,
 	type ItemContent,
 	type ItemRecord,
 } from '@wirelock/core';
-import type { Item, ReadableItem, Vault } from '../types/items';
-import { canMove, descendantIds, readable } from '../utils/items';
+import type { Item, Place, ReadableItem, Vault } from '../types/items';
+import {
+	MAX_VAULT_NAME,
+	canMove,
+	descendantIds,
+	readable,
+} from '../utils/items';
 import {
 	ITEM,
 	VAULT,
@@ -16,11 +23,18 @@ import {
 	writeRecords,
 	type Records,
 } from '../utils/records';
-import { areaName, areaOf, storedMethod, withItemsLock } from '../utils/vault';
+import {
+	areaName,
+	areaOf,
+	storedMethod,
+	withItemsLock,
+	withVaultLock,
+} from '../utils/vault';
 import { useAuth, type Opened } from './useAuth';
 import { report, useApp } from './useApp';
 
 type OpenVaults = Map<string, { name: string; key: CryptoKey }>;
+type State = Awaited<ReturnType<typeof current>>;
 
 const { userKey, accountId, confirmVault } = useAuth();
 
@@ -57,6 +71,9 @@ async function openVaults(
 	return open;
 }
 
+const entriesOf = ({ items }: Records, vaultId: string) =>
+	[...items].filter(([, item]) => item.v === vaultId).map(([id]) => id);
+
 async function openContent(
 	id: string,
 	record: ItemRecord,
@@ -65,6 +82,13 @@ async function openContent(
 	const vault = vaults.get(record.v);
 	return vault ? openItem(id, record, vault.key).catch(() => null) : null;
 }
+
+// A folder which is in another vault now is none, one which is damaged or not
+// there may still come back
+const isElsewhere = ({ items }: Records, id: string, vaultId: string) => {
+	const vault = items.get(id)?.v;
+	return !!vault && vault !== vaultId;
+};
 
 // Leaves out the entries of other accounts, in the trash and tags
 async function openItems(
@@ -81,9 +105,11 @@ async function openItems(
 			const content = await openContent(id, record, vaults);
 			if (content?.type === 'tag') return null;
 			const stored = { id, vaultId: record.v };
-			return content
-				? { ...content, ...stored }
-				: { ...stored, type: 'unreadable', parentId: null };
+			if (!content)
+				return { ...stored, type: 'unreadable', parentId: null };
+			const { parentId } = content;
+			const lost = parentId && isElsewhere(records, parentId, record.v);
+			return { ...content, ...stored, parentId: lost ? null : parentId };
 		})
 	);
 	return items.filter((item) => item !== null);
@@ -101,7 +127,11 @@ async function read(call: number) {
 	if (call !== generation || accountId.value !== opened.accountId) return;
 	_items.value = items;
 	_vaults.value = [...vaults]
-		.map(([id, { name }]) => ({ id, name }))
+		.map(([id, { name }]) => ({
+			id,
+			name,
+			size: entriesOf(records, id).length,
+		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -127,13 +157,50 @@ async function current() {
 	return { method, opened, records, vaults };
 }
 
+// Call inside the items lock. A folder which changes its vault takes along what
+// opens inside it, all in one write: a refused one changes nothing.
+async function write(
+	{ method, opened, records, vaults }: State,
+	item: ReadableItem
+): Promise<ReadableItem[]> {
+	const vault = vaults.get(item.vaultId);
+	if (!vault) throw new Error('No such vault');
+	const written = [item];
+	const from = records.items.get(item.id)?.v;
+	if (item.type === 'folder' && from && from !== item.vaultId) {
+		const all = readable(await openItems(records, vaults, opened)).filter(
+			(i) => i.vaultId === from
+		);
+		const inside = new Set(descendantIds(all, item.id));
+		for (const child of all)
+			if (child.id !== item.id && inside.has(child.id))
+				written.push({ ...child, vaultId: item.vaultId });
+	}
+	const sealed = await Promise.all(
+		written.map(async ({ id, vaultId, ...content }) => [
+			ITEM + id,
+			await sealItem(vaultId, vault.key, id, content),
+		])
+	);
+	await writeRecords(
+		method,
+		Object.fromEntries(sealed) as Record<string, unknown>
+	);
+	return written;
+}
+
+// Shows what was written, unless the page has been locked meanwhile
+function show(account: string, written: ReadableItem[]) {
+	if (accountId.value !== account) return;
+	const ids = new Set(written.map((i) => i.id));
+	_items.value = [..._items.value.filter((i) => !ids.has(i.id)), ...written];
+}
+
 async function save(item: ReadableItem): Promise<ReadableItem> {
 	const { id, vaultId, ...fields } = item;
-	const [saved, account] = await withItemsLock(async () => {
-		const { method, opened, records, vaults } = await current();
-		const vault = vaults.get(vaultId);
-		if (!vault) throw new Error('No such vault');
-
+	const [written, account] = await withItemsLock(async () => {
+		const state = await current();
+		const { opened, records, vaults } = state;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
 		// No such folder in this vault. One which the entry has already may still
@@ -141,7 +208,9 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 		if (
 			fields.parentId !== null &&
 			records.items.get(fields.parentId)?.v !== vaultId &&
-			!(stored?.v === vaultId && before?.parentId === fields.parentId)
+			(isElsewhere(records, fields.parentId, vaultId) ||
+				stored?.v !== vaultId ||
+				before?.parentId !== fields.parentId)
 		)
 			fields.parentId = null;
 		// Under the lock: another page may have moved the target into it
@@ -160,14 +229,44 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 				([, value]) => value !== undefined
 			)
 		) as unknown as typeof fields;
-		await writeRecords(method, {
-			[ITEM + id]: await sealItem(vaultId, vault.key, id, content),
-		});
-		return [{ ...content, id, vaultId }, opened.accountId] as const;
+		return [
+			await write(state, { ...content, id, vaultId }),
+			opened.accountId,
+		] as const;
 	});
-	if (accountId.value === account)
-		_items.value = [..._items.value.filter((i) => i.id !== id), saved];
-	return saved;
+	show(account, written);
+	return written[0];
+}
+
+// Within its vault or into another one, folders with everything inside
+async function moveItem(id: string, to: Place): Promise<void> {
+	const [written, account] = await withItemsLock(async () => {
+		const state = await current();
+		const { opened, records, vaults } = state;
+		const { vaultId, parentId } = to;
+		const all = readable(await openItems(records, vaults, opened));
+		const item = all.find((i) => i.id === id);
+		if (!item) throw new Error('No such entry');
+		// Also with a folder which has not arrived yet
+		if (item.vaultId === vaultId && item.parentId === parentId)
+			return [[] as ReadableItem[], opened.accountId] as const;
+		if (!canMove(all, id, parentId)) throw new StorageError('cycle');
+		if (
+			parentId !== null &&
+			!all.some(
+				(i) =>
+					i.id === parentId &&
+					i.type === 'folder' &&
+					i.vaultId === vaultId
+			)
+		)
+			throw new Error('No such folder');
+		return [
+			await write(state, { ...item, vaultId, parentId }),
+			opened.accountId,
+		] as const;
+	});
+	show(account, written);
 }
 
 // The list follows with the next load, not at once: a dialog has to close
@@ -193,6 +292,57 @@ async function remove(id: string): Promise<void> {
 	});
 }
 
+// Call inside the items lock. A vault of the open account; no other one opens
+function ownVault({ records, vaults }: State, id: string) {
+	const vault = vaults.get(id);
+	const record = records.vaults.get(id);
+	if (!vault || !record) throw new Error('No such vault');
+	return { record, key: vault.key };
+}
+
+const changeVaults = <T>(change: (state: State) => Promise<T>) =>
+	withVaultLock(() => withItemsLock(async () => change(await current())));
+
+function checkedName(input: string): string {
+	const name = input.trim();
+	if (!name || name.length > MAX_VAULT_NAME)
+		throw new Error('Not a vault name');
+	return name;
+}
+
+// The list follows with the next load, as after `remove`
+function createVault(input: string): Promise<Vault> {
+	return changeVaults(async ({ method, opened }) => {
+		const name = checkedName(input);
+		const { accountId, userKey } = opened;
+		const { id, record } = await newVault(accountId, userKey, name);
+		await writeRecords(method, { [VAULT + id]: record });
+		return { id, name, size: 0 };
+	});
+}
+
+function renameVault(id: string, input: string): Promise<void> {
+	return changeVaults(async (state) => {
+		const name = checkedName(input);
+		const { record, key } = ownVault(state, id);
+		await writeRecords(state.method, {
+			[VAULT + id]: await withVaultName(id, record, key, name),
+		});
+	});
+}
+
+// With every entry which names it, readable or not
+function deleteVault(id: string): Promise<void> {
+	return changeVaults(async (state) => {
+		ownVault(state, id);
+		if (state.vaults.size === 1) throw new StorageError('inUse');
+		await writeRecords(state.method, {}, [
+			VAULT + id,
+			...entriesOf(state.records, id).map((i) => ITEM + i),
+		]);
+	});
+}
+
 // Writes of other pages
 function listen() {
 	const { savingMethod } = useApp();
@@ -213,5 +363,15 @@ export function useItems() {
 		listen();
 		listening = true;
 	}
-	return { items: _items, vaults: _vaults, load, save, remove };
+	return {
+		items: _items,
+		vaults: _vaults,
+		load,
+		save,
+		moveItem,
+		remove,
+		createVault,
+		renameVault,
+		deleteVault,
+	};
 }

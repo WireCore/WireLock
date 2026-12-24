@@ -63,7 +63,7 @@ const button = (name: string | RegExp, root: Page | Locator = page) =>
 const field = (label: string, root: Page | Locator = page) =>
 	root.getByLabel(label, { exact: true });
 const nav = (root: Page = page) =>
-	root.getByRole('navigation', { name: 'Einträge und Ordner' });
+	root.getByRole('navigation', { name: 'Einträge und Tresore' });
 // A sidebar entry, by its own text
 const side = (name: string, root: Page = page) =>
 	nav(root)
@@ -1141,4 +1141,321 @@ test('keeps a changed form while another window moves the vault', async () => {
 			)
 		)
 	).toEqual([]);
+});
+
+async function addVault(name: string) {
+	await button('Neuer Tresor', nav()).click();
+	await field('Name', dialog()).fill(name);
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(side(name)).toBeVisible();
+}
+
+async function vaultAction(name: string) {
+	await button('Tresor-Aktionen').click();
+	await button(name, dialog()).click();
+}
+
+// What the detail says of the place: vault and folder
+const places = () => detail().getByRole('definition');
+
+test('creates, renames and deletes a vault', async () => {
+	await addBookmark('Private', 'example.com');
+	await side('Privat').click();
+	await expect(heading('Privat')).toBeVisible();
+	await button('Tresor-Aktionen').click();
+	// The last one stays
+	await expect(button('Umbenennen', dialog())).toBeVisible();
+	await expect(button('Tresor löschen', dialog())).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	await button('Neuer Tresor', nav()).click();
+	await expect(dialog()).toContainText(
+		'Jeder Tresor hat einen eigenen Schlüssel.'
+	);
+	await field('Name', dialog()).fill('  ');
+	await expect(button('Tresor anlegen', dialog())).toBeDisabled();
+	await field('Name', dialog()).fill('x'.repeat(70));
+	await expect(field('Name', dialog())).toHaveValue('x'.repeat(60));
+	await button('Abbrechen', dialog()).click();
+	await expect(button('Neuer Tresor', nav())).toBeFocused();
+
+	await addVault(' Work ');
+	await side('Work').click();
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.org');
+	await expect(side('Work')).toHaveText(/1$/);
+	await expect(side('Privat')).toHaveText(/1$/);
+	await expect(row('Private')).toBeHidden();
+	await expect(row('Example')).toContainText('Work / Ohne Ordner');
+
+	await vaultAction('Umbenennen');
+	await field('Name', dialog()).fill('Office');
+	await button('Speichern', dialog()).click();
+	await expect(heading('Office')).toBeVisible();
+	await expect(button('Tresor-Aktionen')).toBeFocused();
+
+	await vaultAction('Tresor löschen');
+	await expect(dialog()).toContainText(
+		'Der Tresor wird mit 2 Einträgen und Ordnern gelöscht. Das lässt sich nicht rückgängig machen.'
+	);
+	const confirm = field('Tippe zur Bestätigung: Office', dialog());
+	await confirm.fill('Work');
+	await expect(button('Endgültig löschen')).toBeDisabled();
+	await confirm.fill('Office');
+	await button('Endgültig löschen').click();
+
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(side('Office')).toHaveCount(0);
+	await expect(row('Private')).toBeVisible();
+	await expect(row('Example')).toHaveCount(0);
+	expect(await storedCount()).toBe(1);
+});
+
+test('offers no choice of a vault while there is only one', async () => {
+	const choice = () => page.getByLabel('Tresor', { exact: true });
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+	await expect(places()).toHaveCount(2);
+	await expect(row('Example')).not.toContainText('Privat');
+	for (const open of [
+		() => button('Neu').click(),
+		() => button('Ordner anlegen', nav()).click(),
+		() => button('Verschieben', detail()).click(),
+	]) {
+		await open();
+		await expect(dialog().locator('select')).toHaveCount(1);
+		await expect(choice()).toHaveCount(0);
+		await button('Abbrechen', dialog()).click();
+	}
+});
+
+test('moves entries between vaults by dialog and by dragging', async () => {
+	await addFolder('Home');
+	await addVault('Work');
+	await side('Work').click();
+	await addFolder('Docs');
+
+	// Into the vault shown, a note with a title
+	await button('Neu').click();
+	await dialog().getByLabel('Art des Eintrags').getByText('Notiz').click();
+	await expect(
+		field('Tresor', dialog()).locator('option:checked')
+	).toHaveText('Work');
+	await expect(field('Ordner', dialog()).locator('option')).toHaveText([
+		'Ohne Ordner',
+		'Docs',
+	]);
+	await field('Titel', dialog()).fill('Heading');
+	await field('Notiz', dialog().locator('form')).fill('note text');
+	await field('Ordner', dialog()).selectOption({ label: 'Docs' });
+	await button('Speichern', dialog()).click();
+	await expect(places().nth(0)).toHaveText('Work');
+	await expect(places().nth(1)).toHaveText('Docs');
+
+	await button('Verschieben', detail()).click();
+	await expect(
+		field('Ordner', dialog()).locator('option:checked')
+	).toHaveText('Docs');
+	await field('Tresor', dialog()).selectOption({ label: 'Privat' });
+	await expect(field('Ordner', dialog())).toHaveValue('');
+	await expect(field('Ordner', dialog()).locator('option')).toHaveText([
+		'Ohne Ordner',
+		'Home',
+	]);
+	await field('Ordner', dialog()).selectOption({ label: 'Home' });
+	await button('Verschieben', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await side('Home').click();
+	await expect(heading('Heading', detail())).toBeVisible();
+	await expect(detail().getByRole('paragraph')).toHaveText('note text');
+	await expect(places().nth(0)).toHaveText('Privat');
+	await expect(places().nth(1)).toHaveText('Home');
+
+	// Onto a folder of the other vault, a bookmark with a note
+	await side('Privat').click();
+	await button('Neu').click();
+	await field('Titel', dialog()).fill('Example');
+	await field('Adresse', dialog()).fill('example.com');
+	await field('Notiz', dialog().locator('form')).fill('about it');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await row('Example').dragTo(side('Docs'));
+	await expect(side('Docs')).toHaveText(/1$/);
+	await expect(row('Example')).toHaveCount(0);
+	await row('Heading').dragTo(side('Docs'));
+	await expect(side('Docs')).toHaveText(/2$/);
+
+	// Onto a vault: to its top level, there and back
+	await side('Work').click();
+	for (const [title, text] of [
+		['Example', 'about it'],
+		['Heading', 'note text'],
+	]) {
+		await row(title).dragTo(side('Work'));
+		await expect(row(title)).toContainText('Work / Ohne Ordner');
+		await row(title).dragTo(side('Privat'));
+		await expect(row(title)).toHaveCount(0);
+		await side('Privat').click();
+		await row(title).click();
+		await expect(heading(title, detail())).toBeVisible();
+		await expect(detail().getByRole('paragraph')).toHaveText(text);
+		await expect(places().nth(1)).toHaveText('Ohne Ordner');
+		await side('Work').click();
+	}
+	expect(await storedCount()).toBe(4);
+});
+
+test('moves a folder with its entries into another vault', async () => {
+	await addVault('Work');
+	await addFolder('Docs');
+	await side('Docs').click();
+	await addBookmark('Example', 'example.com');
+	await expect(side('Work')).toHaveText(/0$/);
+	await expect(side('Privat')).toHaveText(/1$/);
+
+	await side('Docs').dragTo(side('Work'));
+	await expect(side('Work')).toHaveText(/1$/);
+	await expect(heading('Docs')).toBeVisible();
+	await expect(places().nth(0)).toHaveText('Work');
+
+	await folderAction('In anderen Tresor oder Ordner verschieben');
+	await field('Tresor', dialog()).selectOption({ label: 'Privat' });
+	await button('Verschieben', dialog()).click();
+	await expect(side('Privat')).toHaveText(/1$/);
+	await expect(places().nth(0)).toHaveText('Privat');
+
+	await folderAction('Umbenennen');
+	await field('Name', dialog()).fill('Manuals');
+	await field('Tresor', dialog()).selectOption({ label: 'Work' });
+	await button('Speichern', dialog()).click();
+	await expect(side('Work')).toHaveText(/1$/);
+	await expect(heading('Manuals')).toBeVisible();
+	await expect(row('Example')).toBeVisible();
+});
+
+test('changes the vault of an entry in its form', async () => {
+	await addVault('Work');
+	await addBookmark('Example', 'example.com');
+	await button('Bearbeiten', detail()).click();
+	await field('Titel', detail()).fill('Changed');
+	await field('Tresor', detail()).selectOption({ label: 'Work' });
+	await button('Speichern', detail()).click();
+
+	await expect(heading('Changed', detail())).toBeVisible();
+	await expect(places().nth(0)).toHaveText('Work');
+	expect(await storedCount()).toBe(1);
+});
+
+test('keeps the input when another window deletes the vault', async () => {
+	await addVault('Work');
+	await side('Work').click();
+	await button('Neu').click();
+	await field('Titel', dialog()).fill('Kept');
+	await field('Adresse', dialog()).fill('example.com');
+	const other = await openPage();
+	await side('Work', other).click();
+	await button('Tresor-Aktionen', other).click();
+	await button('Tresor löschen', dialog(other)).click();
+	await field('Tippe zur Bestätigung: Work', dialog(other)).fill('Work');
+	await button('Endgültig löschen', other).click();
+	await expect(side('Work')).toHaveCount(0);
+
+	await button('Speichern', dialog()).click();
+	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(field('Titel', dialog())).toHaveValue('Kept');
+
+	// By now the form shows where it goes
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(row('Kept')).toBeVisible();
+});
+
+test('creates a vault for an account without one', async () => {
+	await page.evaluate(async () => {
+		const all = Object.keys(await chrome.storage.local.get(null));
+		await chrome.storage.local.remove(
+			all.filter((k) => k.startsWith('wl1:vault:'))
+		);
+	});
+	await expect(side('Privat')).toHaveCount(0);
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.com');
+	await button('Speichern', dialog()).click();
+	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
+	await button('Abbrechen', dialog()).click();
+
+	await addVault('Work');
+	await addBookmark('Example', 'example.com');
+
+	await expect(side('Work')).toHaveText(/1$/);
+});
+
+test('names the vault of an unreadable entry only beside others', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	await page.evaluate(async () => {
+		const all = await chrome.storage.local.get(null);
+		const [key, record] = Object.entries(all).find(([k]) =>
+			k.startsWith('wl1:item:')
+		)!;
+		await chrome.storage.local.set({
+			[key]: { ...(record as object), d: 'damaged' },
+		});
+	});
+	await side('Privat').click();
+	await row('Unlesbarer Eintrag').click();
+	await expect(heading('Unlesbarer Eintrag', detail())).toBeVisible();
+	await expect(places()).toHaveCount(0);
+
+	await addVault('Work');
+	await expect(places()).toHaveText('Privat');
+	await expect(row('Unlesbarer Eintrag')).toContainText('Privat');
+	await expect(side('Privat')).toHaveText(/1$/);
+	await side('Work').click();
+	await expect(row('Unlesbarer Eintrag')).toHaveCount(0);
+});
+
+test('handles vaults by keyboard', async () => {
+	const press = (key: string) => page.keyboard.press(key);
+	const type = (value: string) => page.keyboard.type(value);
+	await addBookmark('Example', 'example.com');
+	await expect(row('Example')).toBeFocused();
+
+	await button('Neuer Tresor', nav()).press('Enter');
+	await expect(field('Name', dialog())).toBeFocused();
+	await type('Work');
+	await press('Enter');
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Neuer Tresor', nav())).toBeFocused();
+
+	await button('Verschieben', detail()).press('Enter');
+	await expect(field('Tresor', dialog())).toBeFocused();
+	await type('Work');
+	await expect(
+		field('Tresor', dialog()).locator('option:checked')
+	).toHaveText('Work');
+	await press('Tab');
+	await expect(field('Ordner', dialog())).toBeFocused();
+	await button('Verschieben', dialog()).press('Enter');
+	await expect(places().nth(0)).toHaveText('Work');
+
+	await side('Work').press('Enter');
+	await expect(heading('Work')).toBeVisible();
+	await button('Tresor-Aktionen').press('Enter');
+	await button('Umbenennen', dialog()).press('Enter');
+	await expect(field('Name', dialog())).toBeFocused();
+	await press('ControlOrMeta+a');
+	await type('Office');
+	await press('Enter');
+	await expect(heading('Office')).toBeVisible();
+
+	await button('Tresor-Aktionen').press('Enter');
+	await button('Tresor löschen', dialog()).press('Enter');
+	await expect(
+		field('Tippe zur Bestätigung: Office', dialog())
+	).toBeFocused();
+	await type('Office');
+	await press('Enter');
+	await expect(heading('Alle Einträge')).toBeFocused();
+	expect(await storedCount()).toBe(0);
 });

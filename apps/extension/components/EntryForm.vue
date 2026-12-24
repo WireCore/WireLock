@@ -1,30 +1,22 @@
 <script lang="ts" setup>
-	import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+	import { onMounted, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Button,
-		Field,
-		Input,
-		NativeSelect,
-		Textarea,
-	} from '@wirecore/wirelayer-vue';
+	import { Button, Field, Input, Textarea } from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import PlaceFields from '@@/components/PlaceFields.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
-	import {
-		readable,
-		folderOptions,
-		normalizeUrl,
-		shortUrl,
-	} from '@@/utils/items';
+	import { usePlace } from '@@/composables/usePlace';
+	import { normalizeUrl, shortUrl } from '@@/utils/items';
 	import { vFocus } from '@@/utils/focus';
-	import type { Bookmark, ReadableItem, Note } from '@@/types/items';
+	import type { Bookmark, Place, ReadableItem, Note } from '@@/types/items';
 
 	const props = defineProps<{
 		item?: Bookmark | Note;
 		type: 'bookmark' | 'note';
 		preset?: { title: string; url: string };
-		parentId: string | null;
+		// Where a new entry goes, or the one of `item`
+		place: Place;
 		// Without the bars of the popup: the full page brings its own padding
 		bare?: boolean;
 		// In a dialog, which places the focus itself
@@ -33,8 +25,7 @@
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, vaults, load, save } = useItems();
-	const items = computed(() => readable(stored.value));
+	const { vaults, load, save } = useItems();
 	onMounted(() =>
 		load().catch((error: unknown) => {
 			// eslint-disable-next-line no-console -- submitting reads again if there is no vault yet
@@ -49,27 +40,20 @@
 	const url = ref(bookmark?.url ?? props.preset?.url ?? '');
 	const content = ref(props.item?.type === 'note' ? props.item.content : '');
 	const note = ref(bookmark?.note ?? '');
-	const chosen = ref(props.item ? props.item.parentId : props.parentId);
-
-	const folders = computed(() => [
-		{ value: '', label: t('entry.noFolder') },
-		...folderOptions(items.value),
-	]);
-	// A folder which is gone shows as none
-	const folder = computed({
-		get: () =>
-			folders.value.some((f) => f.value === chosen.value)
-				? chosen.value!
-				: '',
-		set: (value: string) => (chosen.value = value || null),
-	});
+	const {
+		place: target,
+		changed: moved,
+		begin,
+		chosen,
+		refused,
+	} = usePlace();
+	begin(id, props.place);
 
 	const start = {
 		title: title.value,
 		url: url.value,
 		content: content.value,
 		note: note.value,
-		folder: chosen.value,
 	};
 	// True while there is input which leaving the form would lose
 	const dirty = defineModel<boolean>('dirty', { default: false });
@@ -79,7 +63,7 @@
 			url.value !== start.url ||
 			content.value !== start.content ||
 			note.value !== start.note ||
-			chosen.value !== start.folder,
+			moved.value,
 		(value) => (dirty.value = value)
 	);
 
@@ -89,15 +73,9 @@
 	const busy = defineModel<boolean>('busy', { default: false });
 
 	function entry(): Bookmark | Note | null {
-		// Not touched here: a move made meanwhile stays
-		const now = items.value.find((i) => i.id === id);
 		const base = {
 			id,
-			vaultId: props.item?.vaultId ?? vaults.value[0]?.id ?? '',
-			parentId:
-				now && chosen.value === start.folder
-					? now.parentId
-					: chosen.value,
+			...chosen(),
 			createdAt: props.item?.createdAt ?? Date.now(),
 		};
 		if (props.type === 'note') {
@@ -134,6 +112,7 @@
 			const item = entry();
 			if (item) emit('saved', await save(item));
 		} catch (error) {
+			refused(error);
 			failed.value = error;
 		} finally {
 			busy.value = false;
@@ -179,9 +158,7 @@
 					/>
 				</Field>
 			</template>
-			<Field :label="t('entry.folder')">
-				<NativeSelect v-model="folder" :items="folders" />
-			</Field>
+			<PlaceFields v-model="target" :folder-label="t('entry.folder')" />
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
 				<Textarea v-model="note" :rows="3" />
 			</Field>

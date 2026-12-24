@@ -79,7 +79,7 @@ const heading = (name: string, root: Page = page) =>
 	root.getByRole('heading', { name, exact: true });
 const settings = (root: Page = page) => heading('Einstellungen', root);
 const nav = (root: Page = page) =>
-	root.getByRole('navigation', { name: 'Einträge und Ordner' });
+	root.getByRole('navigation', { name: 'Einträge und Tresore' });
 const all = () =>
 	nav()
 		.getByRole('button')
@@ -898,4 +898,56 @@ test('fits a small window', async () => {
 				document.documentElement.clientWidth
 		)
 	).toBe(true);
+});
+
+async function addVault(name: string) {
+	await button('Neuer Tresor', nav()).click();
+	await field('Name', dialog()).fill(name);
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+}
+const side = (name: string) =>
+	nav()
+		.getByRole('button')
+		.filter({ has: text(name) });
+
+test('moves all vaults to the browser cloud', async () => {
+	await vault();
+	await addBookmark('Mine');
+	await addVault('Work');
+	await side('Work').click();
+	await addBookmark('Theirs');
+	await toSettings();
+	await move();
+	await expect(dialog()).toHaveCount(0);
+	await expect(settings()).toBeFocused();
+
+	expect(await vaultKeys('local')).toEqual([]);
+	// The account, two vaults and two entries
+	expect(await vaultKeys('sync')).toHaveLength(5);
+	await side('Work').click();
+	await expect(row('Theirs')).toBeVisible();
+	await side('Privat').click();
+	await expect(row('Mine')).toBeVisible();
+});
+
+test('says why an entry cannot move into another vault', async () => {
+	await vault('browsercloud');
+	await addBookmark('Example');
+	await addVault('Work');
+	const before = await stored('sync');
+	await page.evaluate(() => {
+		chrome.storage.sync.set = () =>
+			Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
+	});
+
+	await page
+		.getByRole('complementary', { name: 'Eintrag' })
+		.getByRole('button', { name: 'Verschieben' })
+		.click();
+	await field('Tresor', dialog()).selectOption({ label: 'Work' });
+	await button('Verschieben', dialog()).click();
+
+	await expect(dialog().getByRole('alert')).toContainText(FULL);
+	expect(await stored('sync')).toEqual(before);
 });

@@ -1,0 +1,60 @@
+<script lang="ts" setup>
+	import { computed } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Field, NativeSelect } from '@wirecore/wirelayer-vue';
+	import { useItems } from '@@/composables/useItems';
+	import { readable, folderOptions } from '@@/utils/items';
+	import type { Place } from '@@/types/items';
+
+	// The vault, if there are several, and one of its folders
+	const props = defineProps<{
+		folderLabel: string;
+		// The folder which is moved: never into itself
+		without?: string;
+		autofocus?: boolean;
+	}>();
+	const place = defineModel<Place>({ required: true });
+
+	const { t } = useI18n();
+	const { items, vaults } = useItems();
+
+	const vault = computed({
+		get: () => place.value.vaultId || (vaults.value[0]?.id ?? ''),
+		set: (vaultId: string) => (place.value = { vaultId, parentId: null }),
+	});
+	const folders = computed(() => [
+		{ value: '', label: t('entry.noFolder') },
+		...folderOptions(
+			readable(items.value).filter((i) => i.vaultId === vault.value),
+			props.without
+		),
+	]);
+	// A folder which is gone shows as none
+	const folder = computed({
+		get: () =>
+			folders.value.some((f) => f.value === place.value.parentId)
+				? place.value.parentId!
+				: '',
+		set: (value: string) =>
+			(place.value = { vaultId: vault.value, parentId: value || null }),
+	});
+</script>
+
+<template>
+	<div class="grid gap-3" :class="{ 'grid-cols-2': vaults.length > 1 }">
+		<Field v-if="vaults.length > 1" :label="t('vault.vault')">
+			<NativeSelect
+				v-model="vault"
+				:items="vaults.map((v) => ({ value: v.id, label: v.name }))"
+				:data-autofocus="autofocus || undefined"
+			/>
+		</Field>
+		<Field :label="folderLabel">
+			<NativeSelect
+				v-model="folder"
+				:items="folders"
+				:data-autofocus="autofocus || undefined"
+			/>
+		</Field>
+	</div>
+</template>

@@ -25,6 +25,8 @@
 	import {
 		Alert,
 		Button,
+		Chip,
+		ChipGroup,
 		IconButton,
 		Menu,
 		Toaster,
@@ -53,6 +55,7 @@
 		previewOf,
 		shortUrl,
 		unreadableOf,
+		vaultLabel,
 	} from '@@/utils/items';
 	import type {
 		Bookmark,
@@ -60,6 +63,7 @@
 		Item,
 		ReadableItem,
 		Note,
+		Place,
 		SavingMethod,
 		Unreadable,
 	} from '@@/types/items';
@@ -68,7 +72,7 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, vaults, load, save } = useItems();
+	const { items: stored, vaults, load } = useItems();
 	const items = computed(() => readable(stored.value));
 
 	type View =
@@ -97,16 +101,49 @@
 		show(path.value.at(-2)?.id ?? null);
 	}
 
+	// The vault chosen from several, else all; one which is gone is none
+	const vaultId = ref<string | null>(null);
+	const vault = computed(() =>
+		vaults.value.length > 1
+			? vaults.value.find((v) => v.id === vaultId.value)
+			: undefined
+	);
+	const inVault = <T extends Item>(list: T[]) =>
+		vault.value ? list.filter((i) => i.vaultId === vault.value!.id) : list;
+
 	// What does not open has no folder: it shows at the top
-	const rows = computed((): Item[] => [
-		...childrenOf(items.value, folderId.value),
-		...(folderId.value ? [] : unreadableOf(stored.value)),
-	]);
+	const rows = computed((): Item[] =>
+		folderId.value
+			? childrenOf(items.value, folderId.value)
+			: [
+					...childrenOf(inVault(items.value), null),
+					...inVault(unreadableOf(stored.value)),
+				]
+	);
+	// The rows name the vault only where they are of several
+	const rowVault = (item: Item) =>
+		folderId.value || vault.value
+			? ''
+			: vaultLabel(vaults.value, item.vaultId);
 	const links = computed(() =>
 		folderId.value ? folderUrls(items.value, folderId.value) : []
 	);
-	const folderName = (id: string | null) =>
-		folderLabel(items.value, id) || t('entry.noFolder');
+	const placeName = ({ vaultId, parentId }: Place) =>
+		[
+			vaultLabel(vaults.value, vaultId),
+			folderLabel(items.value, parentId) || t('entry.noFolder'),
+		]
+			.filter(Boolean)
+			.join(' / ');
+	// Where a new entry or folder goes
+	const newPlace = computed((): Place => ({
+		vaultId:
+			folder.value?.vaultId ??
+			vault.value?.id ??
+			vaults.value[0]?.id ??
+			'',
+		parentId: folderId.value,
+	}));
 
 	const loaded = ref(false);
 	const failed = ref(false);
@@ -238,7 +275,7 @@
 		if (gone) return;
 		notify({
 			title: t('entry.saved'),
-			description: folderName(stored.parentId),
+			description: placeName(stored),
 			type: 'success',
 			// With an action it would stay until closed
 			duration: 8000,
@@ -257,10 +294,8 @@
 
 	const folderDialog = ref(false);
 	const editedFolder = ref<Folder>();
-	const newParent = ref<string | null>(null);
 	function editFolder(target?: Folder) {
 		editedFolder.value = target;
-		newParent.value = folderId.value;
 		folderDialog.value = true;
 	}
 	const folderActions = computed(() => [
@@ -286,7 +321,7 @@
 		showList();
 	}
 
-	const drag = useDragMove(items, save);
+	const drag = useDragMove(items);
 </script>
 
 <template>
@@ -295,7 +330,7 @@
 			v-if="view.name === 'entry'"
 			v-model:editing="view.editing"
 			:item="entry!"
-			:folder="folderName(entry!.parentId)"
+			:folder="placeName(entry!)"
 			@back="showList"
 			@open="open([(entry as Bookmark).url])"
 			@delete="askDelete(entry!)"
@@ -305,7 +340,7 @@
 		<NoteView
 			v-else-if="view.name === 'note'"
 			:item="view.item && latest(view.item)"
-			:parent-id="folderId"
+			:place="newPlace"
 			@back="showList"
 			@delete="askDelete(latest(view.item!))"
 			@saved="saved"
@@ -314,7 +349,7 @@
 		<SaveView
 			v-else-if="view.name === 'save'"
 			:preset="view.preset"
-			:parent-id="folderId"
+			:place="newPlace"
 			@back="showList"
 			@saved="saved"
 		/>
@@ -415,6 +450,26 @@
 				</Button>
 			</div>
 
+			<ChipGroup
+				v-if="!folder && vaults.length > 1"
+				:model-value="[vault?.id ?? 'all']"
+				:multiple="false"
+				:label="t('vault.vault')"
+				class="max-h-[88px] shrink-0 overflow-y-auto px-2.5 py-1.5"
+				@update:model-value="vaultId = $event[0] ?? vaultId"
+			>
+				<Chip value="all">{{ t('vault.all') }}</Chip>
+				<Chip
+					v-for="{ id, name } in vaults"
+					:key="id"
+					:value="id"
+					:class="{ 'bg-line': drag.isOver(null, id) }"
+					v-bind="drag.target(null, id)"
+				>
+					<span class="max-w-40 truncate">{{ name }}</span>
+				</Chip>
+			</ChipGroup>
+
 			<main
 				class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1"
 			>
@@ -460,7 +515,7 @@
 						v-if="rows.length === 0"
 						class="text-muted px-4 py-12 text-center"
 					>
-						{{ t('popup.emptyFolder') }}
+						{{ t(folder ? 'popup.emptyFolder' : 'page.emptyList') }}
 					</p>
 					<ul>
 						<EntryRow
@@ -482,14 +537,27 @@
 									: showItem(item)
 							"
 						>
-							<template v-if="item.type === 'folder'" #end>
-								<span class="text-muted font-mono text-[11px]">
-									{{ childrenOf(items, item.id).length }}
+							<template
+								v-if="item.type === 'folder' || rowVault(item)"
+								#end
+							>
+								<span
+									v-if="rowVault(item)"
+									class="text-muted max-w-[40%] truncate text-xs"
+								>
+									{{ rowVault(item) }}
 								</span>
-								<ChevronRight
-									class="text-muted mr-2 size-3.5"
-									aria-hidden="true"
-								/>
+								<template v-if="item.type === 'folder'">
+									<span
+										class="text-muted font-mono text-[11px]"
+									>
+										{{ childrenOf(items, item.id).length }}
+									</span>
+									<ChevronRight
+										class="text-muted mr-2 size-3.5"
+										aria-hidden="true"
+									/>
+								</template>
 							</template>
 							<template v-if="item.type === 'bookmark'" #actions>
 								<IconButton
@@ -560,7 +628,7 @@
 		<FolderDialog
 			v-model:open="folderDialog"
 			:folder="editedFolder"
-			:parent-id="newParent"
+			:place="newPlace"
 		/>
 		<DeleteDialog
 			v-if="deleting"

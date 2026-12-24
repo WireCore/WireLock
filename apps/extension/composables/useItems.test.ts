@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	importUserKey,
+	openItem,
 	openVault as openVaultRecord,
 	sealItem,
 	type AccountRecord,
 	type ItemContent,
+	type ItemRecord,
 	type VaultRecord,
 } from '@wirelock/core';
 import {
+	OTHER,
 	PASSWORD,
 	bookmark,
 	folder,
@@ -24,8 +27,8 @@ import {
 const local = () => browser.storage.local;
 const locked = { code: 'locked' };
 
-// The open vault, with the keys of the session
-async function vault() {
+// The first or the given vault, opened with the key of the session
+async function vault(vaultId?: string) {
 	const data = await vaultData('local');
 	const session = await browser.storage.session.get<Record<string, string>>();
 	const account = data[
@@ -35,7 +38,9 @@ async function vault() {
 		session['session:userKey'],
 		account.publicKey
 	);
-	const key = await keyOf('local', 'wl1:vault:');
+	const key = vaultId
+		? `wl1:vault:${vaultId}`
+		: await keyOf('local', 'wl1:vault:');
 	const id = key.slice('wl1:vault:'.length);
 	const opened = await openVaultRecord(id, data[key] as VaultRecord, userKey);
 	return { id, ...opened };
@@ -44,9 +49,10 @@ async function vault() {
 // Writes entries past the forms, e.g. of a later version
 async function put(
 	items: Record<string, object>,
-	extra: { t?: number; v?: string } = {}
+	extra: { t?: number; v?: string } = {},
+	into?: string
 ) {
-	const { id: vaultId, key } = await vault();
+	const { id: vaultId, key } = await vault(into);
 	for (const [id, content] of Object.entries(items)) {
 		const record = await sealItem(vaultId, key, id, {
 			parentId: null,
@@ -429,5 +435,413 @@ describe('useItems', () => {
 		await expect(page.store.save(item)).rejects.toMatchObject(locked);
 		await expect(page.store.remove(item.id)).rejects.toMatchObject(locked);
 		expect(await vaultData('local')).toEqual(before);
+	});
+
+	describe('with several vaults', () => {
+		// A page with the vaults "Private" and "Work"
+		async function twoVaults() {
+			const page = await openVault();
+			await page.store.load();
+			const [first] = page.store.vaults.value;
+			const second = await page.store.createVault('Work');
+			await page.store.load();
+			const saveIn = (vaultId: string, item: NewItem) =>
+				page.store.save({ ...item, vaultId });
+			const at = async () => {
+				await page.store.load();
+				return Object.fromEntries(
+					page.store.items.value.map((i) => [
+						i.id,
+						[i.vaultId, i.parentId],
+					])
+				);
+			};
+			return { page, a: first.id, b: second.id, saveIn, at };
+		}
+		const names = (page: Awaited<ReturnType<typeof openPage>>) =>
+			page.store.vaults.value.map(({ name }) => name);
+
+		it('moves a folder with everything inside to another vault in one write', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, folder('g', 'f'));
+			await saveIn(a, bookmark('other'));
+			await saveIn(b, folder('target'));
+			const more = { tags: ['t'], later: { a: 1 }, createdAt: 7 };
+			const inside = {
+				mark: { ...bookmark(), id: undefined, note: 'n', ...more },
+				text: { type: 'note', content: 'c', title: 'T', ...more },
+			};
+			await put(
+				{
+					mark: { ...inside.mark, parentId: 'g' },
+					text: { ...inside.text, parentId: 'f' },
+				},
+				{},
+				a
+			);
+			const before = await page.list();
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.moveItem('f', { vaultId: b, parentId: 'target' });
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await at()).toEqual({
+				f: [b, 'target'],
+				g: [b, 'f'],
+				mark: [b, 'g'],
+				text: [b, 'f'],
+				other: [a, null],
+				target: [b, null],
+			});
+			expect(await page.list()).toEqual(
+				before.map((i) =>
+					i.id === 'f' ? { ...i, parentId: 'target' } : i
+				)
+			);
+		});
+
+		it('a rejected write leaves every entry in its old vault', async () => {
+			const { page, a, b, saveIn } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			const before = await local().get(null);
+			const shown = page.store.items.value;
+			const set = vi
+				.spyOn(settable('local'), 'set')
+				.mockRejectedValue(new Error('BROKEN'));
+
+			await expect(
+				page.store.moveItem('f', { vaultId: b, parentId: null })
+			).rejects.toThrow('BROKEN');
+
+			set.mockRestore();
+			expect(await local().get(null)).toEqual(before);
+			expect(page.store.items.value).toEqual(shown);
+		});
+
+		it.each([
+			['full', 'QUOTA_BYTES quota exceeded'],
+			['itemTooLarge', 'QUOTA_BYTES_PER_ITEM quota exceeded'],
+		])(
+			'changes nothing when the browser cloud refuses a move: %s',
+			async (code, message) => {
+				const page = await openVault('browsercloud');
+				const { id: b } = await page.store.createVault('Work');
+				await page.add(folder('f'));
+				await page.add(bookmark('x', 'f'));
+				const { sync } = browser.storage;
+				const before = await sync.get(null);
+				vi.spyOn(settable('sync'), 'set').mockRejectedValue(
+					new Error(message)
+				);
+
+				await expect(
+					page.store.moveItem('f', { vaultId: b, parentId: null })
+				).rejects.toMatchObject({ code });
+
+				expect(await sync.get(null)).toEqual(before);
+			}
+		);
+
+		it('an entry cannot be opened with the key of its old vault after a move', async () => {
+			const { page, a, b, saveIn } = await twoVaults();
+			await saveIn(a, bookmark('x'));
+
+			await page.store.moveItem('x', { vaultId: b, parentId: null });
+
+			const record = (await itemRecord('x')) as ItemRecord;
+			const [old, now] = [await vault(a), await vault(b)];
+			await expect(openItem('x', record, old.key)).rejects.toThrow();
+			await expect(
+				openItem('x', { ...record, v: a }, old.key)
+			).rejects.toThrow();
+			expect(await openItem('x', record, now.key)).toMatchObject({
+				title: 'Title of x',
+			});
+		});
+
+		it('moves what is stored now, not what the page has loaded', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await put(
+				{ late: { ...bookmark(), id: undefined, parentId: 'f' } },
+				{},
+				a
+			);
+			await put(
+				{ x: { type: 'bookmark', title: 'new', url: 'u', note: 'n' } },
+				{},
+				a
+			);
+
+			await page.store.moveItem('f', { vaultId: b, parentId: null });
+			await page.store.moveItem('x', { vaultId: b, parentId: 'f' });
+
+			expect(await at()).toEqual({
+				f: [b, null],
+				late: [b, 'f'],
+				x: [b, 'f'],
+			});
+			expect(
+				page.store.items.value.find((i) => i.id === 'x')
+			).toMatchObject({ title: 'new', note: 'n' });
+		});
+
+		it('refuses a move into itself, a folder or a vault which is not there', async () => {
+			const { page, a, b, saveIn } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, folder('g', 'f'));
+			await saveIn(a, bookmark('x', 'f'));
+			const before = await local().get(null);
+			const move = (vaultId: string, parentId: string | null) =>
+				page.store.moveItem('f', { vaultId, parentId });
+
+			await expect(move(a, 'g')).rejects.toMatchObject({ code: 'cycle' });
+			await expect(move(b, 'gone')).rejects.toThrow();
+			// Of the other vault, and no folder
+			await expect(move(b, 'x')).rejects.toThrow();
+			await expect(move('gone', null)).rejects.toThrow();
+			await expect(
+				page.store.moveItem('gone', { vaultId: b, parentId: null })
+			).rejects.toThrow();
+
+			expect(await local().get(null)).toEqual(before);
+		});
+
+		it('leaves an unreadable entry and the trash in the old vault', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('broken', 'f'));
+			await put(
+				{ gone: { ...bookmark(), id: undefined, parentId: 'f' } },
+				{ t: 5 },
+				a
+			);
+			const record = (await itemRecord('broken')) as object;
+			await local().set({
+				'wl1:item:broken': { ...record, d: 'damaged' },
+			});
+			const trash = await itemRecord('gone');
+
+			await page.store.moveItem('f', { vaultId: b, parentId: null });
+
+			expect(await at()).toEqual({ f: [b, null], broken: [a, null] });
+			expect(await itemRecord('gone')).toEqual(trash);
+		});
+
+		it('takes along what is inside when a form saves a folder into another vault', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await saveIn(b, { ...folder('f'), name: 'new' } as NewItem);
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await at()).toEqual({ f: [b, null], x: [b, 'f'] });
+			expect(page.store.items.value).toContainEqual(
+				expect.objectContaining({ id: 'f', name: 'new' })
+			);
+		});
+
+		it('takes a folder which is in another vault now for none', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			// As sync may bring it: the folder first
+			await put(
+				{ f: { type: 'folder', name: 'f', parentId: null } },
+				{},
+				b
+			);
+			expect(await at()).toEqual({ f: [b, null], x: [a, null] });
+
+			expect(await saveIn(a, bookmark('x', 'f'))).toMatchObject({
+				parentId: null,
+			});
+
+			// Neither moving nor deleting the folder touches it
+			await page.store.remove('f');
+			expect(await at()).toEqual({ x: [a, null] });
+		});
+
+		it('keeps an unknown folder which is damaged', async () => {
+			const { a, saveIn } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			await local().set({ 'wl1:item:f': 'damaged' });
+
+			expect(await saveIn(a, bookmark('x', 'f'))).toMatchObject({
+				parentId: 'f',
+			});
+		});
+
+		it('refuses to delete the last vault', async () => {
+			const { page, a, b } = await twoVaults();
+			await page.store.deleteVault(b);
+			const before = await local().get(null);
+
+			await expect(page.store.deleteVault(a)).rejects.toMatchObject({
+				code: 'inUse',
+			});
+
+			expect(await local().get(null)).toEqual(before);
+		});
+
+		it('deleting a vault keeps the entries of the others', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			await saveIn(b, folder('g'));
+			await saveIn(b, bookmark('y', 'g'));
+			await saveIn(b, bookmark('broken'));
+			const record = (await itemRecord('broken')) as object;
+			const kept = {
+				'wl1:item:unknown': { ...record, v: 'unknown' },
+				'wl1:item:damaged': 'damaged',
+			};
+			await local().set({
+				...kept,
+				'wl1:item:broken': { ...record, d: 'damaged' },
+			});
+			await page.store.load();
+			expect(page.store.vaults.value).toEqual([
+				{ id: a, name: 'Private', size: 2 },
+				{ id: b, name: 'Work', size: 3 },
+			]);
+
+			await page.store.deleteVault(b);
+
+			expect(await at()).toEqual({
+				f: [a, null],
+				x: [a, 'f'],
+				unknown: ['unknown', null],
+				damaged: ['', null],
+			});
+			expect(await local().get(Object.keys(kept))).toEqual(kept);
+			expect(names(page)).toEqual(['Private']);
+			expect(await vaultData('local')).not.toHaveProperty([
+				`wl1:vault:${b}`,
+			]);
+		});
+
+		it('another page sees a new, renamed and deleted vault', async () => {
+			const page = await openVault();
+			const other = await openPage();
+			await other.store.load();
+
+			const { id } = await page.store.createVault('  Work ');
+			await vi.waitFor(() =>
+				expect(names(other)).toEqual(['Private', 'Work'])
+			);
+			await page.store.renameVault(id, ' Archive ');
+			await vi.waitFor(() =>
+				expect(names(other)).toEqual(['Archive', 'Private'])
+			);
+			await page.store.deleteVault(id);
+			await vi.waitFor(() => expect(names(other)).toEqual(['Private']));
+		});
+
+		it('keeps the entries of a renamed vault and allows a name twice', async () => {
+			const { page, b, saveIn, at } = await twoVaults();
+			await saveIn(b, bookmark('x'));
+
+			await page.store.renameVault(b, 'Private');
+
+			expect(await at()).toEqual({ x: [b, null] });
+			expect(names(page)).toEqual(['Private', 'Private']);
+			expect(JSON.stringify(await local().get(null))).not.toContain(
+				'Work'
+			);
+		});
+
+		it.each([' ', 'x'.repeat(61)])(
+			'takes %j for no vault name',
+			async (name) => {
+				const { page, b } = await twoVaults();
+				const before = await local().get(null);
+				await expect(page.store.createVault(name)).rejects.toThrow();
+				await expect(page.store.renameVault(b, name)).rejects.toThrow();
+				expect(await local().get(null)).toEqual(before);
+			}
+		);
+
+		it('saving into a vault which another page has deleted fails and keeps the input', async () => {
+			const { page, b, saveIn } = await twoVaults();
+			const other = await openPage();
+			await other.store.deleteVault(b);
+			const before = await local().get(null);
+			const input = bookmark('x');
+
+			await expect(saveIn(b, input)).rejects.toThrow('No such vault');
+
+			expect(input).toEqual(bookmark('x'));
+			expect(await local().get(null)).toEqual(before);
+			expect(await page.list()).toEqual([]);
+		});
+
+		it('an account without a vault can create one and save into it', async () => {
+			const page = await openVault();
+			await local().remove(await keyOf('local', 'wl1:vault:'));
+			await page.store.load();
+			expect(names(page)).toEqual([]);
+			await expect(
+				page.store.save({ ...bookmark('x'), vaultId: '' })
+			).rejects.toThrow();
+
+			await page.store.createVault('Work');
+			await page.add(bookmark('x'));
+
+			expect(names(page)).toEqual(['Work']);
+			expect(await page.list()).toEqual([bookmark('x')]);
+		});
+
+		it('touches nothing of another account and never shows its vaults', async () => {
+			const { page, a, b, saveIn } = await twoVaults();
+			await local().set(OTHER);
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			const { store } = page;
+			const to = { vaultId: 'other', parentId: null };
+
+			await expect(store.renameVault('other', 'n')).rejects.toThrow();
+			await expect(store.deleteVault('other')).rejects.toThrow();
+			await expect(store.moveItem('x', to)).rejects.toThrow();
+			await expect(
+				store.moveItem('other', { vaultId: a, parentId: null })
+			).rejects.toThrow();
+			await store.createVault('Third');
+			await store.renameVault(b, 'Second');
+			await store.moveItem('f', { vaultId: b, parentId: null });
+			await store.load();
+			expect(names(page)).toEqual(['Private', 'Second', 'Third']);
+			await store.deleteVault(b);
+			await store.deleteVault(a);
+			// The vault of the other account does not count as one more
+			await store.load();
+			await expect(
+				store.deleteVault(store.vaults.value[0].id)
+			).rejects.toMatchObject({ code: 'inUse' });
+
+			expect(await local().get(Object.keys(OTHER))).toEqual(OTHER);
+			expect(await page.list()).toEqual([]);
+		});
+
+		it('changes no vault after locking', async () => {
+			const { page, a, b, saveIn } = await twoVaults();
+			await saveIn(a, bookmark('x'));
+			const before = await vaultData('local');
+			await page.app.lock();
+			const { store } = page;
+			for (const change of [
+				() => store.createVault('Third'),
+				() => store.renameVault(b, 'n'),
+				() => store.deleteVault(b),
+				() => store.moveItem('x', { vaultId: b, parentId: null }),
+			])
+				await expect(change()).rejects.toMatchObject(locked);
+			expect(await vaultData('local')).toEqual(before);
+		});
 	});
 });

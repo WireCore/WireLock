@@ -24,7 +24,12 @@ export type Item = ReadableItem | Unreadable;
 export interface Vault {
 	id: string;
 	name: string;
+	// All entries which name it, also those which no list shows
+	size: number;
 }
+
+// Where an entry lies, or a form puts it
+export type Place = Pick<ReadableItem, 'vaultId' | 'parentId'>;
 
 // What the sidebar of the full page filters by
 export type Kind = 'all' | 'bookmark' | 'note';
