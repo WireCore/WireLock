@@ -430,6 +430,7 @@ test('is usable by keyboard from creating to deleting', async () => {
 	await expect(button('Ordner anlegen', nav())).toBeFocused();
 
 	await button('Löschen', detail()).press('Enter');
+	await expect(button('Endgültig löschen')).toBeEnabled();
 	await button('Endgültig löschen').press('Enter');
 	await expect(heading('Alle Einträge')).toBeFocused();
 
@@ -439,6 +440,7 @@ test('is usable by keyboard from creating to deleting', async () => {
 	await side('Docs').press('Enter');
 	await button('Ordner-Aktionen').press('Enter');
 	await button('Ordner löschen', dialog()).press('Enter');
+	await expect(button('Endgültig löschen')).toBeEnabled();
 	await button('Endgültig löschen').press('Enter');
 	await expect(heading('Alle Einträge')).toBeFocused();
 });
