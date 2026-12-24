@@ -20,10 +20,12 @@
 	// Why something could not be saved
 	// `dirty`: there is input which closing the popup would lose
 	// `vault`: the name of the one where the next try goes
+	// `noInput`: nothing was typed or chosen which could stay
 	// `entry`: what failed to save is one, which the trash may make room for
 	const props = defineProps<{
 		error: unknown;
 		dirty?: boolean;
+		noInput?: boolean;
 		vault?: string;
 		entry?: boolean;
 		entryId?: string;
@@ -37,7 +39,8 @@
 	const message = computed(() => {
 		if (code.value === 'itemTooLarge') return 'settings.itemLimit';
 		if (code.value === 'deviceFull') return 'storage.deviceFull';
-		return code.value === 'cycle' ? 'folder.cycle' : 'entry.saveFailed';
+		if (code.value === 'cycle') return 'folder.cycle';
+		return props.noInput ? 'storage.failed' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input
 	type Target = 'settings' | 'trash' | undefined;

@@ -284,6 +284,7 @@
 	"storage": {
 		"full": "No room left in the browser cloud",
 		"fullText": "Your browser allows 100 KB. This no longer fits and was not saved.",
+		"failed": "Saving did not work. Nothing was changed. Try again.",
 		"deviceFull": "No more space in the storage of this browser. Nothing was saved."
 	},
 	"unreadable": {

@@ -147,8 +147,12 @@ async function updateAccount(
 const pendingOf = ({ accountId, userKey }: Opened, record: AccountRecord) =>
 	openPending(accountId, record, userKey).catch(() => null);
 
+const isMemory = (error: unknown) =>
+	error instanceof CoreError && error.code === 'memory';
+
 // The first account which the secret opens, beginning with the last opened. A
-// damaged one is skipped.
+// damaged one is skipped. One which cannot be tried for lack of memory may be
+// the one: if no other opens, that throws.
 async function find(
 	area: StorageArea,
 	kind: 'password' | 'recovery',
@@ -168,11 +172,11 @@ async function find(
 			if (userKey) return { accountId, userKey, record };
 			judged = true;
 		} catch (error) {
-			failure = error;
+			if (!isMemory(failure)) failure = error;
 		}
 	}
 	// Nothing could tell whether the secret is wrong
-	if (!judged) throw failure;
+	if (!judged || isMemory(failure)) throw failure;
 	return null;
 }
 
@@ -187,8 +191,7 @@ async function isPasswordUsed(
 		if (
 			await openAccount(id, record, 'password', password).catch(
 				(error: unknown) => {
-					if (error instanceof CoreError && error.code === 'memory')
-						throw error;
+					if (isMemory(error)) throw error;
 					return null;
 				}
 			)

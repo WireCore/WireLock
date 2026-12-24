@@ -877,6 +877,55 @@ test('builds no file when locked during the password check', async () => {
 	).toBe(0);
 });
 
+test('builds no file when locked and unlocked during the password check', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', 'https://a.example/')]);
+	await openTransfer();
+	await button('Unverschlüsselt exportieren').click();
+	await dialog()
+		.getByLabel('Zur Bestätigung: Master-Passwort')
+		.fill(PASSWORD);
+	// The password is right; reading the entries for the file waits
+	await page.evaluate(() => {
+		const state = Object.assign(window, {
+			built: 0,
+			reading: false,
+			go: () => {},
+		});
+		URL.createObjectURL = () => {
+			state.built++;
+			return '';
+		};
+		const { local } = chrome.storage;
+		const get = local.get.bind(local);
+		const wait = new Promise<void>((done) => (state.go = done));
+		local.get = (async (keys: null) => {
+			const data = await get(keys);
+			if (keys === null && !state.reading) {
+				state.reading = true;
+				await wait;
+			}
+			return data;
+		}) as typeof local.get;
+	});
+	await button('HTML-Datei speichern').click();
+	await page.waitForFunction(
+		() => (window as unknown as { reading: boolean }).reading
+	);
+	await page.evaluate(() => chrome.storage.session.clear());
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);
+	await button('Entsperren').click();
+	await expect(heading('Import und Export')).toBeVisible();
+	await letWrite();
+	await page.waitForTimeout(500);
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { built: number }).built
+		)
+	).toBe(0);
+});
+
 const BACKUP_PASSWORD = 'staple battery';
 const restoring = () => heading('Backup einspielen');
 const backupPassword = () =>
@@ -1638,6 +1687,23 @@ test('says why duplicates cannot be merged or kept', async () => {
 	await button('Beide behalten: Seite a').click();
 	await expect(alert()).toContainText('Kein Platz mehr in der Browsercloud');
 	await expect(merge).toBeEnabled();
+});
+
+test('says that nothing changed when saving fails without any input', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', A), bookmark('a2', A, { createdAt: 2 })]);
+	await openTransfer();
+	await choose('two.html', file(2));
+	await page.evaluate(() => {
+		chrome.storage.local.set = () => Promise.reject(new Error('failed'));
+	});
+	const message =
+		'Das Speichern hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal.';
+	await button('2 Einträge importieren').click();
+	await expect(alert()).toHaveText(message);
+	await openDuplicates();
+	await button('Zusammenführen: Seite a').click();
+	await expect(alert()).toHaveText(message);
 });
 
 test('shows many duplicates in steps', async () => {

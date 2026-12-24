@@ -246,7 +246,7 @@
 				<Alert v-if="tooLarge" status="danger">
 					{{ t('duplicates.tooLarge') }}
 				</Alert>
-				<StorageAlert v-else :error="failed.error" entry />
+				<StorageAlert v-else :error="failed.error" no-input entry />
 			</template>
 		</section>
 

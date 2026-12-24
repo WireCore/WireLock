@@ -284,6 +284,7 @@
 	"storage": {
 		"full": "Kein Platz mehr in der Browsercloud",
 		"fullText": "Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert.",
+		"failed": "Das Speichern hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal.",
 		"deviceFull": "Kein Platz mehr im Speicher dieses Browsers. Es wurde nichts gespeichert."
 	},
 	"unreadable": {

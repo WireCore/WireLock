@@ -312,7 +312,7 @@
 					{{ t('transfer.submit', { n: plan.added }, plan.added) }}
 				</Button>
 			</form>
-			<StorageAlert v-if="refused" :error="refused" />
+			<StorageAlert v-if="refused" :error="refused" no-input />
 		</section>
 
 		<section :class="section">

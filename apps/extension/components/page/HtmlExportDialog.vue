@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, onUnmounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -40,6 +40,9 @@
 	const failed = ref(false);
 	const busy = ref(false);
 
+	let gone = false;
+	onUnmounted(() => (gone = true));
+
 	async function submit() {
 		if (!password.value || busy.value) return;
 		wrong.value = failed.value = false;
@@ -50,8 +53,8 @@
 				return;
 			}
 			await load();
-			// Locked meanwhile: there is nothing to write any more
-			if (!userKey.value) return;
+			// Locked or left meanwhile
+			if (gone || !userKey.value) return;
 			// Swedish dates are written as YYYY-MM-DD
 			const date = new Date().toLocaleDateString('sv');
 			download(

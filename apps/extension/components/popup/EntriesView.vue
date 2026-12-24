@@ -99,6 +99,7 @@
 
 	const { t } = useI18n();
 	const { items: stored, trash, tags, vaults, load, restore } = useItems();
+	const trashed = computed(() => trashRoots(trash.value).length);
 	const items = computed(() => readable(stored.value));
 	const { query, tagKeys, choices, searching, results, clear } = useSearch(
 		items,
@@ -892,7 +893,7 @@
 					<Trash2 class="size-4" aria-hidden="true" />
 					<span class="flex-1">{{ t('trash.title') }}</span>
 					<span class="text-muted font-mono text-[11px]">
-						{{ trashRoots(trash).length }}
+						{{ trashed }}
 					</span>
 					<ChevronRight
 						class="text-muted size-3.5"

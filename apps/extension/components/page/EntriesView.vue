@@ -82,6 +82,7 @@
 
 	const { t } = useI18n();
 	const { items: stored, trash, tags, vaults, load, restore } = useItems();
+	const trashed = computed(() => trashRoots(trash.value).length);
 	const items = computed(() => readable(stored.value));
 	const unreadable = computed(() => unreadableOf(stored.value));
 	const drag = useDragMove(items);
@@ -728,7 +729,7 @@
 					:unreadable="unreadable"
 					:vaults="vaults"
 					:current="current"
-					:trashed="trashRoots(trash).length"
+					:trashed="trashed"
 					:tags="choices"
 					:drag="drag"
 					@kind="showKind"

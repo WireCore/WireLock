@@ -370,6 +370,38 @@ describe('useAuth', () => {
 		});
 	});
 
+	it('does not call a secret wrong which one account could not try', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'First');
+		const first = await vaultData('local');
+		await auth.resetVault();
+		await auth.setup('another password', 'local', 'Second');
+		const { record } = await account();
+		await area().set({
+			...first,
+			'wl1:account:damaged': { ...record, password: 5, recovery: 5 },
+		});
+
+		({ auth } = await openPopup());
+		// What stands in for Argon2id fails, for the account tried first only
+		const noMemory = () =>
+			vi
+				.spyOn(crypto.subtle, 'digest')
+				.mockRejectedValueOnce(new RangeError('memory'));
+		noMemory();
+		await expect(auth.unlock('wrong')).rejects.toMatchObject({
+			code: 'memory',
+		});
+		noMemory();
+		await expect(auth.recover('wrong', NEW_PASSWORD)).rejects.toMatchObject(
+			{ code: 'memory' }
+		);
+		expect(await auth.unlock('wrong')).toBe(false);
+		// One which opens is enough
+		noMemory();
+		expect(await auth.unlock(PASSWORD)).toBe(true);
+	});
+
 	it('recovers with a damaged password', async () => {
 		const page = await openPopup();
 		let { auth } = page;
