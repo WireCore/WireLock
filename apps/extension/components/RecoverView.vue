@@ -7,18 +7,12 @@
 		EyeSlashIcon,
 	} from '@heroicons/vue/24/outline';
 	import { useAuth } from '@@/composables/useAuth';
-	import type { SavingMethod } from '@@/types/items';
+	import { useApp } from '@@/composables/useApp';
 
-	const props = defineProps<{ savingMethod: SavingMethod }>();
-	const emit = defineEmits<{ back: []; reset: [] }>();
+	const emit = defineEmits<{ back: [] }>();
 
 	const { recover, resetVault } = useAuth();
-
-	function area() {
-		return props.savingMethod === 'browsercloud'
-			? browser.storage.sync
-			: browser.storage.local;
-	}
+	const { area } = useApp();
 
 	const recoveryKey = ref('');
 	const password = ref('');
@@ -62,7 +56,6 @@
 		resetting.value = true;
 		try {
 			await resetVault(area());
-			emit('reset');
 		} finally {
 			resetting.value = false;
 		}

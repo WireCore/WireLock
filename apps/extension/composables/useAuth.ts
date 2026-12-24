@@ -12,6 +12,8 @@ import {
 } from '../utils/crypto';
 import {
 	sessionTimeout,
+	normalizeTimeout,
+	withSessionLock,
 	saveSession,
 	loadSession,
 	endSession,
@@ -74,10 +76,33 @@ async function writeRecoveryKey(
 	return recoveryKey;
 }
 
-// Loads the vault key into the session; shows a not yet acknowledged
+function forget() {
+	_vaultKey.value = null;
+	_pendingRecoveryKey.value = null;
+}
+
+async function lockMinutes(): Promise<number> {
+	return normalizeTimeout(await sessionTimeout.getValue());
+}
+
+async function hasVault(area: StorageArea): Promise<boolean> {
+	const result = await area.get<Record<string, unknown>>([
+		PASSWORD_WRAP_KEY,
+		VERIFICATION_KEY,
+	]);
+	return !!result[PASSWORD_WRAP_KEY] || !!result[VERIFICATION_KEY];
+}
+
+// Unlocks this page; shows a not yet acknowledged
 // recovery key again, or creates a missing one.
 // Refs are set last so that the MainView does not flash up briefly.
-async function activate(vaultKeyB64: string, area: StorageArea) {
+// `newSession`: the user just entered a secret. Otherwise the key comes from a
+// session, which must still exist and is not extended.
+async function activate(
+	vaultKeyB64: string,
+	area: StorageArea,
+	newSession: boolean
+): Promise<boolean> {
 	const vaultKey = await importVaultKey(vaultKeyB64);
 
 	const result = await area.get<Record<string, unknown>>([
@@ -97,8 +122,16 @@ async function activate(vaultKeyB64: string, area: StorageArea) {
 		}
 	}
 
-	_pendingRecoveryKey.value = recoveryKey;
-	_vaultKey.value = vaultKey;
+	return withSessionLock(async () => {
+		if (newSession) await saveSession(vaultKeyB64, await lockMinutes());
+		// Already unlocked: a late restore must not bring back an
+		// acknowledged recovery key
+		else if (_vaultKey.value || (await loadSession()) !== vaultKeyB64)
+			return false;
+		_pendingRecoveryKey.value = recoveryKey;
+		_vaultKey.value = vaultKey;
+		return true;
+	});
 }
 
 // v1 → v2: create a vault key and re-encrypt all items with it
@@ -138,20 +171,17 @@ async function migrateLegacy(password: string, area: StorageArea) {
 }
 
 export function useAuth() {
-	async function hasVault(area: StorageArea): Promise<boolean> {
-		const result = await area.get<Record<string, unknown>>([
-			PASSWORD_WRAP_KEY,
-			VERIFICATION_KEY,
-		]);
-		return !!result[PASSWORD_WRAP_KEY] || !!result[VERIFICATION_KEY];
-	}
-
-	async function setup(password: string, area: StorageArea): Promise<void> {
+	// False if there is a vault already; it is never overwritten
+	async function setup(
+		password: string,
+		area: StorageArea
+	): Promise<boolean> {
 		const vaultKeyB64 = generateVaultKey();
-		await area.set({
-			[PASSWORD_WRAP_KEY]: await encrypt(vaultKeyB64, password),
-		});
-		await activate(vaultKeyB64, area);
+		const wrapped = await encrypt(vaultKeyB64, password);
+		if (await hasVault(area)) return false;
+		await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
+		await activate(vaultKeyB64, area, true);
+		return true;
 	}
 
 	async function unlock(
@@ -161,7 +191,7 @@ export function useAuth() {
 		if (await getString(area, PASSWORD_WRAP_KEY)) {
 			const vaultKeyB64 = await unwrap(area, PASSWORD_WRAP_KEY, attempt);
 			if (!vaultKeyB64) return false;
-			await activate(vaultKeyB64, area);
+			await activate(vaultKeyB64, area, true);
 			return true;
 		}
 
@@ -174,7 +204,7 @@ export function useAuth() {
 		} catch {
 			return false;
 		}
-		await activate(await migrateLegacy(attempt, area), area);
+		await activate(await migrateLegacy(attempt, area), area, true);
 		return true;
 	}
 
@@ -195,8 +225,8 @@ export function useAuth() {
 			[PASSWORD_WRAP_KEY]: await encrypt(vaultKeyB64, newPwd),
 		});
 		// Replace the used key
-		_pendingRecoveryKey.value = await writeRecoveryKey(vaultKey, area);
-		_vaultKey.value = vaultKey;
+		await writeRecoveryKey(vaultKey, area);
+		await activate(vaultKeyB64, area, true);
 		return true;
 	}
 
@@ -236,40 +266,38 @@ export function useAuth() {
 				key.startsWith('auth:')
 		);
 		if (keys.length > 0) await area.remove(keys);
-		_vaultKey.value = null;
-		_pendingRecoveryKey.value = null;
+		forget();
 		await endSession();
 	}
 
-	// Keeps the vault unlocked for the configured time after the popup is
-	// closed; called periodically while the popup is open
-	async function refreshSession(): Promise<void> {
-		const minutes = await sessionTimeout.getValue();
-		const vaultKey = _vaultKey.value;
-		if (!vaultKey || minutes <= 0) return endSession();
-		const vaultKeyB64 = await exportVaultKey(vaultKey);
-		// Locked in the meantime: do not recreate the session
-		if (_vaultKey.value !== vaultKey) return;
-		await saveSession(vaultKeyB64, minutes);
+	// Locks this page if the session has expired or is gone, and extends it
+	// if the user was active
+	async function refreshSession(active = true): Promise<void> {
+		await withSessionLock(async () => {
+			const vaultKey = _vaultKey.value;
+			if (!vaultKey) return;
+			const vaultKeyB64 = await exportVaultKey(vaultKey);
+			if ((await loadSession()) !== vaultKeyB64) return forget();
+			if (active) await saveSession(vaultKeyB64, await lockMinutes());
+		});
 	}
 
 	// Unlocks from a still valid session, without the password
 	async function restoreSession(area: StorageArea): Promise<boolean> {
 		const vaultKeyB64 = await loadSession();
-		if (!vaultKeyB64) return false;
-		await activate(vaultKeyB64, area);
-		return true;
+		// Without a vault, activating would write a recovery key into `area`
+		if (!vaultKeyB64 || !(await hasVault(area))) return false;
+		return activate(vaultKeyB64, area, false);
 	}
 
 	// Locks immediately, regardless of the session timeout
 	async function lock(): Promise<void> {
-		_vaultKey.value = null;
-		_pendingRecoveryKey.value = null;
+		forget();
 		await endSession();
 	}
 
 	async function setSessionTimeout(minutes: number): Promise<void> {
-		await sessionTimeout.setValue(minutes);
+		await sessionTimeout.setValue(normalizeTimeout(minutes));
 		await refreshSession();
 	}
 
@@ -290,5 +318,7 @@ export function useAuth() {
 		restoreSession,
 		lock,
 		setSessionTimeout,
+		// The session ended in another page or in the background
+		forget,
 	};
 }

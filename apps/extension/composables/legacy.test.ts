@@ -10,7 +10,7 @@ async function openPopup() {
 	vi.resetModules();
 	const { useAuth } = await import('./useAuth');
 	const { useItems } = await import('./useItems');
-	return { auth: useAuth(), store: useItems('local') };
+	return { auth: useAuth(), store: useItems() };
 }
 
 async function load(name: keyof typeof fixtures) {

@@ -10,22 +10,21 @@
 	} from '@heroicons/vue/24/outline';
 	import type { SavingMethod } from '@@/types/items';
 	import { useAuth } from '@@/composables/useAuth';
-	import { sessionTimeout } from '@@/utils/session';
+	import { useApp } from '@@/composables/useApp';
+	import { sessionTimeout, normalizeTimeout } from '@@/utils/session';
 
 	const props = defineProps<{ savingMethod: SavingMethod }>();
-	const emit = defineEmits<{
-		close: [];
-		methodChanged: [method: SavingMethod];
-	}>();
+	const emit = defineEmits<{ close: [] }>();
 
 	const { changePassword, createRecoveryKey, setSessionTimeout } = useAuth();
+	const { area, changeMethod } = useApp();
 
 	const SYNC_ITEM_LIMIT = 412;
 
 	const userItemCount = ref(0);
 
 	async function loadItemCount() {
-		const data = await area(props.savingMethod).get(null);
+		const data = await area().get(null);
 		userItemCount.value = Object.keys(data).filter((k) =>
 			k.startsWith('item:')
 		).length;
@@ -36,14 +35,13 @@
 	const sessionMinutes = ref(0);
 
 	onMounted(async () => {
-		sessionMinutes.value = await sessionTimeout.getValue();
+		sessionMinutes.value = normalizeTimeout(
+			await sessionTimeout.getValue()
+		);
 	});
 
 	async function saveSessionTimeout() {
-		const minutes = Math.max(
-			0,
-			Math.floor(Number(sessionMinutes.value) || 0)
-		);
+		const minutes = normalizeTimeout(Number(sessionMinutes.value));
 		sessionMinutes.value = minutes;
 		await setSessionTimeout(minutes);
 	}
@@ -72,42 +70,12 @@
 		},
 	];
 
-	function area(method: SavingMethod) {
-		return method === 'browsercloud'
-			? browser.storage.sync
-			: browser.storage.local;
-	}
-
-	async function changeMethod(newMethod: SavingMethod) {
+	async function selectMethod(newMethod: SavingMethod) {
 		if (newMethod === props.savingMethod || migrating.value) return;
 
 		migrating.value = true;
 		try {
-			const sourceArea = area(props.savingMethod);
-			const targetArea = area(newMethod);
-
-			const allData = await sourceArea.get<Record<string, unknown>>(null);
-
-			const toMigrate: Record<string, unknown> = {};
-			const keysToDelete: string[] = [];
-
-			for (const [key, value] of Object.entries(allData)) {
-				if (
-					key === 'items:index' ||
-					key.startsWith('item:') ||
-					key.startsWith('auth:')
-				) {
-					toMigrate[key] = value;
-					keysToDelete.push(key);
-				}
-			}
-
-			if (keysToDelete.length > 0) {
-				await targetArea.set(toMigrate);
-				await sourceArea.remove(keysToDelete);
-			}
-
-			emit('methodChanged', newMethod);
+			await changeMethod(newMethod);
 		} finally {
 			migrating.value = false;
 		}
@@ -145,7 +113,7 @@
 			const ok = await changePassword(
 				oldPassword.value,
 				newPassword.value,
-				area(props.savingMethod)
+				area()
 			);
 			if (ok) {
 				passwordSuccess.value = true;
@@ -165,14 +133,14 @@
 		if (creatingRecoveryKey.value) return;
 		creatingRecoveryKey.value = true;
 		try {
-			await createRecoveryKey(area(props.savingMethod));
+			await createRecoveryKey(area());
 		} finally {
 			creatingRecoveryKey.value = false;
 		}
 	}
 
 	async function logStorageData() {
-		const data = await area(props.savingMethod).get(null);
+		const data = await area().get(null);
 		// eslint-disable-next-line no-console -- the diagnostics button exists to print to the console
 		console.log('[WireLock] Storage contents:', data);
 	}
@@ -234,7 +202,7 @@
 							: 'border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800'
 					"
 					:disabled="migrating"
-					@click="changeMethod(method.value)"
+					@click="selectMethod(method.value)"
 				>
 					<div class="flex flex-col">
 						<span class="font-medium">{{ method.label }}</span>

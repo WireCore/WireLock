@@ -73,7 +73,7 @@ describe('useAuth', () => {
 		await auth.setup(PASSWORD, area());
 		const recoveryKey = auth.pendingRecoveryKey.value!;
 		await auth.acknowledgeRecoveryKey(area());
-		await useItems('local').save(bookmark);
+		await useItems().save(bookmark);
 
 		({ auth } = await openPopup());
 		expect(await auth.recover('AAAA-BBBB', NEW_PASSWORD, area())).toBe(
@@ -95,7 +95,7 @@ describe('useAuth', () => {
 		({ auth, useItems } = await openPopup());
 		expect(await auth.unlock(PASSWORD, area())).toBe(false);
 		expect(await auth.unlock(NEW_PASSWORD, area())).toBe(true);
-		const items = useItems('local');
+		const items = useItems();
 		await items.load();
 		expect(items.items.value).toEqual([bookmark]);
 
@@ -106,7 +106,7 @@ describe('useAuth', () => {
 	it('changes the password and keeps the items readable', async () => {
 		let { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());
-		await useItems('local').save(bookmark);
+		await useItems().save(bookmark);
 
 		expect(await auth.changePassword('falsch', NEW_PASSWORD, area())).toBe(
 			false
@@ -118,7 +118,7 @@ describe('useAuth', () => {
 		({ auth, useItems } = await openPopup());
 		expect(await auth.unlock(PASSWORD, area())).toBe(false);
 		expect(await auth.unlock(NEW_PASSWORD, area())).toBe(true);
-		const items = useItems('local');
+		const items = useItems();
 		await items.load();
 		expect(items.items.value).toEqual([bookmark]);
 	});
@@ -140,25 +140,40 @@ describe('useAuth', () => {
 		expect(auth.pendingRecoveryKey.value).not.toBeNull();
 		expect(await storedKeys()).not.toContain('auth:verification');
 
-		let items = useItems('local');
+		let items = useItems();
 		await items.load();
 		expect(items.items.value).toEqual([bookmark]);
 
 		({ auth, useItems } = await openPopup());
 		expect(await auth.unlock(PASSWORD, area())).toBe(true);
-		items = useItems('local');
+		items = useItems();
 		await items.load();
 		expect(items.items.value).toEqual([bookmark]);
 	});
 
-	it('stays locked after reopening without a session timeout', async () => {
-		let { auth } = await openPopup();
-		await auth.setup(PASSWORD, area());
-		await auth.refreshSession();
+	it('normalizes unknown lock times to 15 minutes', async () => {
+		const { normalizeTimeout } = await import('../utils/session');
+		expect(normalizeTimeout(0)).toBe(15);
+		expect(normalizeTimeout(7)).toBe(15);
+		expect(normalizeTimeout(Number.NaN)).toBe(15);
+		expect(normalizeTimeout(60)).toBe(60);
+		expect(normalizeTimeout(-1)).toBe(-1);
+	});
 
-		({ auth } = await openPopup());
-		expect(await auth.restoreSession(area())).toBe(false);
-		expect(auth.vaultKey.value).toBeNull();
+	it('keeps the session without alarm until the browser closes for -1', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			let { auth } = await openPopup();
+			await auth.setup(PASSWORD, area());
+			await auth.setSessionTimeout(-1);
+			expect(await browser.alarms.getAll()).toEqual([]);
+
+			vi.advanceTimersByTime(24 * 60 * 60_000);
+			({ auth } = await openPopup());
+			expect(await auth.restoreSession(area())).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('stays unlocked for the configured session timeout', async () => {
@@ -166,23 +181,23 @@ describe('useAuth', () => {
 		try {
 			let { auth, useItems } = await openPopup();
 			await auth.setup(PASSWORD, area());
-			await useItems('local').save(bookmark);
-			await auth.setSessionTimeout(10);
+			await useItems().save(bookmark);
+			await auth.setSessionTimeout(15);
 
-			vi.advanceTimersByTime(9 * 60_000);
+			vi.advanceTimersByTime(14 * 60_000);
 			({ auth, useItems } = await openPopup());
 			expect(await auth.restoreSession(area())).toBe(true);
-			const items = useItems('local');
+			const items = useItems();
 			await items.load();
 			expect(items.items.value).toEqual([bookmark]);
 			// Popup open: the session is extended
 			await auth.refreshSession();
 
-			vi.advanceTimersByTime(9 * 60_000);
+			vi.advanceTimersByTime(14 * 60_000);
 			({ auth } = await openPopup());
 			expect(await auth.restoreSession(area())).toBe(true);
 
-			vi.advanceTimersByTime(11 * 60_000);
+			vi.advanceTimersByTime(16 * 60_000);
 			({ auth } = await openPopup());
 			expect(await auth.restoreSession(area())).toBe(false);
 			expect(auth.vaultKey.value).toBeNull();
@@ -192,15 +207,10 @@ describe('useAuth', () => {
 		}
 	});
 
-	it('ends the session for timeout 0 and on reset', async () => {
+	it('ends the session on reset', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
-		await auth.setSessionTimeout(10);
-		await auth.setSessionTimeout(0);
-		expect(await browser.storage.session.get(null)).toEqual({});
-		expect(await browser.alarms.getAll()).toEqual([]);
-
-		await auth.setSessionTimeout(10);
+		await auth.setSessionTimeout(5);
 		await auth.resetVault(area());
 		expect(await browser.storage.session.get(null)).toEqual({});
 		({ auth } = await openPopup());
@@ -210,7 +220,7 @@ describe('useAuth', () => {
 	it('locks immediately and ends the session', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
-		await auth.setSessionTimeout(10);
+		await auth.setSessionTimeout(5);
 
 		await auth.lock();
 		expect(auth.vaultKey.value).toBeNull();
@@ -225,7 +235,7 @@ describe('useAuth', () => {
 	it('resets the vault completely', async () => {
 		const { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());
-		await useItems('local').save(bookmark);
+		await useItems().save(bookmark);
 		await area().set({ unrelated: 1 });
 
 		await auth.resetVault(area());

@@ -6,6 +6,7 @@
 		EyeSlashIcon,
 	} from '@heroicons/vue/24/outline';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useApp } from '@@/composables/useApp';
 	import type { SavingMethod } from '@@/types/items';
 
 	const props = defineProps<{
@@ -14,13 +15,8 @@
 	}>();
 	const emit = defineEmits<{ forgot: [] }>();
 
-	const { setup, unlock } = useAuth();
-
-	function area() {
-		return props.savingMethod === 'browsercloud'
-			? browser.storage.sync
-			: browser.storage.local;
-	}
+	const { unlock } = useAuth();
+	const { area, completeSetup } = useApp();
 
 	const password = ref('');
 	const confirmPassword = ref('');
@@ -51,7 +47,8 @@
 		loading.value = true;
 		try {
 			if (props.mode === 'setup') {
-				await setup(password.value, area());
+				// An existing vault turns this view into the unlock form
+				await completeSetup(props.savingMethod, password.value);
 			} else {
 				const ok = await unlock(password.value, area());
 				if (!ok) error.value = 'Falsches Passwort';

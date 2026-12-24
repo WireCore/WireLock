@@ -7,20 +7,12 @@
 		CheckIcon,
 	} from '@heroicons/vue/24/outline';
 	import { useAuth } from '@@/composables/useAuth';
-	import type { SavingMethod } from '@@/types/items';
+	import { useApp } from '@@/composables/useApp';
 
-	const props = defineProps<{
-		recoveryKey: string;
-		savingMethod: SavingMethod;
-	}>();
+	const props = defineProps<{ recoveryKey: string }>();
 
 	const { acknowledgeRecoveryKey } = useAuth();
-
-	function area() {
-		return props.savingMethod === 'browsercloud'
-			? browser.storage.sync
-			: browser.storage.local;
-	}
+	const { area } = useApp();
 
 	const copied = ref(false);
 	const saved = ref(false);

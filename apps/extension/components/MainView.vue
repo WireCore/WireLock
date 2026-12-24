@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 	import { ref, computed, onMounted } from 'vue';
 	import { useItems } from '@@/composables/useItems';
+	import { childrenOf, canMove, folderUrls, titleOf } from '@@/utils/items';
 	import AddMenu from '@@/components/AddMenu.vue';
 	import SettingsView from '@@/components/SettingsView.vue';
 	import FaviconImg from '@@/components/FaviconImg.vue';
@@ -18,11 +19,8 @@
 		'w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none placeholder:text-gray-400 focus:border-black focus:ring-2 focus:ring-black/10 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-100 dark:placeholder:text-neutral-400 dark:focus:border-white dark:focus:ring-white/10';
 
 	const props = defineProps<{ savingMethod: SavingMethod }>();
-	const emit = defineEmits<{
-		methodChanged: [method: SavingMethod];
-		lock: [];
-	}>();
-	const { items, load, save, remove } = useItems(props.savingMethod);
+	const emit = defineEmits<{ lock: [] }>();
+	const { items, load, save, remove } = useItems();
 
 	const showSettings = ref(false);
 
@@ -30,13 +28,7 @@
 	const stack = ref<{ id: string; name: string }[]>([]);
 	const currentFolderId = computed(() => stack.value.at(-1)?.id ?? null);
 	const currentItems = computed(() =>
-		items.value
-			.filter((i) => i.parentId === currentFolderId.value)
-			.sort((a, b) => {
-				const order = { folder: 0, bookmark: 1, note: 2 };
-				if (a.type !== b.type) return order[a.type] - order[b.type];
-				return a.createdAt - b.createdAt;
-			})
+		childrenOf(items.value, currentFolderId.value)
 	);
 
 	// Add form
@@ -101,18 +93,6 @@
 		style: { top?: string; bottom?: string; left: string };
 		urls: string[];
 	} | null>(null);
-
-	function collectFolderUrls(folderId: string): string[] {
-		return items.value
-			.filter((i) => i.parentId === folderId)
-			.flatMap((i) =>
-				i.type === 'bookmark'
-					? [i.url]
-					: i.type === 'folder'
-						? collectFolderUrls(i.id)
-						: []
-			);
-	}
 
 	function showContextMenu(event: MouseEvent, urls: string[]) {
 		event.preventDefault();
@@ -241,25 +221,6 @@
 	const dragOverId = ref<string | null>(null);
 	const DRAG_ROOT = '__root__';
 
-	function wouldCreateCycle(draggedId: string, targetId: string): boolean {
-		let current: string | null = targetId;
-		while (current !== null) {
-			if (current === draggedId) return true;
-			const found = items.value.find((i) => i.id === current);
-			current = found?.parentId ?? null;
-		}
-		return false;
-	}
-
-	function dragValid(
-		sourceId: string,
-		targetFolderId: string | null
-	): boolean {
-		if (targetFolderId === null) return true;
-		if (sourceId === targetFolderId) return false;
-		return !wouldCreateCycle(sourceId, targetFolderId);
-	}
-
 	function onDragStart(e: DragEvent, id: string) {
 		draggingId.value = id;
 		if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
@@ -271,7 +232,10 @@
 	}
 
 	function onDragOver(e: DragEvent, targetFolderId: string | null) {
-		if (!draggingId.value || !dragValid(draggingId.value, targetFolderId))
+		if (
+			!draggingId.value ||
+			!canMove(items.value, draggingId.value, targetFolderId)
+		)
 			return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -288,7 +252,8 @@
 		const sourceId = draggingId.value;
 		draggingId.value = null;
 		dragOverId.value = null;
-		if (!sourceId || !dragValid(sourceId, targetFolderId)) return;
+		if (!sourceId || !canMove(items.value, sourceId, targetFolderId))
+			return;
 		const item = items.value.find((i) => i.id === sourceId);
 		if (!item || item.parentId === targetFolderId) return;
 		await save({ ...item, parentId: targetFolderId });
@@ -317,7 +282,6 @@
 			v-if="showSettings"
 			:saving-method="props.savingMethod"
 			@close="showSettings = false"
-			@method-changed="(m) => emit('methodChanged', m)"
 		/>
 
 		<template v-else>
@@ -544,7 +508,7 @@
 								@contextmenu.prevent="
 									showContextMenu(
 										$event,
-										collectFolderUrls(item.id)
+										folderUrls(items, item.id)
 									)
 								"
 							>
@@ -575,7 +539,7 @@
 								class="flex-1 truncate text-left text-sm text-gray-600 hover:text-gray-900 dark:text-neutral-300 dark:hover:text-neutral-100"
 								@click="toggleNote(item.id)"
 							>
-								{{ item.content.split('\n')[0].slice(0, 60) }}
+								{{ titleOf(item) }}
 							</button>
 						</template>
 
