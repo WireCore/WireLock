@@ -233,7 +233,15 @@
 		"resetTitle": "Tresore zurücksetzen",
 		"resetText": "Löscht alle deine Tresore mit ihren Einträgen und Schlüsseln unwiderruflich.",
 		"reset": "Zurücksetzen",
-		"failed": "Das hat nicht geklappt. Versuch es noch einmal."
+		"failed": "Das hat nicht geklappt. Versuch es noch einmal.",
+		"defaultFolder": "Standardordner beim Speichern",
+		"contextMenu": "Im Kontextmenü anzeigen",
+		"contextMenuText": "Rechtsklick auf eine Seite oder einen Link: „In WireLock speichern“.",
+		"shortcut": "Tastenkürzel zum Speichern",
+		"noShortcut": "Noch keins festgelegt. Du änderst es in den Einstellungen deines Browsers.",
+		"setShortcut": "Festlegen",
+		"setShortcutLabel": "Tastenkürzel festlegen",
+		"lockAndSave": "Sperren und Speichern"
 	},
 	"changePassword": {
 		"title": "Master-Passwort ändern",
@@ -369,5 +377,19 @@
 		"more": "Weitere anzeigen ({n})",
 		"onlyBookmarks": "Gerade wird nur in Lesezeichen gesucht.",
 		"onlyNotes": "Gerade wird nur in Notizen gesucht."
+	},
+	"contextMenu": {
+		"save": "In WireLock speichern",
+		"defaultFolder": "Standardordner",
+		"otherFolder": "Anderer Ordner"
+	},
+	"quickSave": {
+		"unlockTitle": "Zum Speichern entsperren",
+		"unlockText": "Bis dahin wird nichts abgelegt, auch nicht zwischengespeichert.",
+		"unlockSubmit": "Entsperren und speichern",
+		"exists": "Schon gespeichert",
+		"existsText": "Diese Adresse liegt seit dem {date} in deinem Tresor.",
+		"existsMore": "Es gibt {n} Einträge mit dieser Adresse. Hier steht der neueste.",
+		"anyway": "Trotzdem speichern"
 	}
 }

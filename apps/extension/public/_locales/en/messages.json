@@ -1,5 +1,8 @@
 {
 	"description": {
 		"message": "Encrypted bookmarks and notes, protected by a master password."
+	},
+	"savePage": {
+		"message": "Save page to WireLock"
 	}
 }

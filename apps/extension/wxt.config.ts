@@ -23,10 +23,17 @@ export default defineConfig({
 			'storage',
 			'tabs',
 			'alarms',
+			'contextMenus',
 			...(browser === 'firefox' ? [] : ['favicon']),
 		],
 		action: {
 			default_title: 'WireLock',
+		},
+		commands: {
+			'save-page': {
+				suggested_key: { default: 'Alt+Shift+L' },
+				description: '__MSG_savePage__',
+			},
 		},
 		// Argon2id is WebAssembly
 		content_security_policy: {

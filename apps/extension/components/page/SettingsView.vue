@@ -8,18 +8,27 @@
 		useTemplateRef,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Cloud, KeyRound, LockKeyhole, Monitor } from '@lucide/vue';
+	import {
+		Cloud,
+		Keyboard,
+		KeyRound,
+		LockKeyhole,
+		Monitor,
+		SquareMousePointer,
+	} from '@lucide/vue';
 	import {
 		Alert,
 		Button,
 		Field,
 		NativeSelect,
+		Switch,
 	} from '@wirecore/wirelayer-vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
 	import { report } from '@@/utils/report';
+	import { useItems } from '@@/composables/useItems';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useAuth } from '@@/composables/useAuth';
 	import {
@@ -29,13 +38,19 @@
 		type ColorMode,
 		type Language,
 	} from '@@/utils/preferences';
+	import { folderOptions, readable, vaultLabel } from '@@/utils/items';
+	import {
+		contextMenuItem,
+		defaultPlace,
+		defaultPlaceItem,
+	} from '@@/utils/quickSave';
 	import {
 		LOCK_OPTIONS,
 		normalizeTimeout,
 		sessionTimeout,
 	} from '@@/utils/session';
 	import { isVaultData } from '@@/utils/vault';
-	import type { SavingMethod } from '@@/types/items';
+	import type { Place, SavingMethod } from '@@/types/items';
 
 	const props = defineProps<{
 		savingMethod: SavingMethod;
@@ -44,6 +59,7 @@
 
 	const { t } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
+	const { items: stored, vaults } = useItems();
 	const { vaultElsewhere, accountsBeside } = useStorageMove();
 
 	const local = computed(() => props.savingMethod === 'local');
@@ -159,6 +175,76 @@
 		'display',
 		(value) => colorMode.setValue(value)
 	);
+
+	const inContextMenu = setting(contextMenuItem, true, 'lock', (value) =>
+		contextMenuItem.setValue(value)
+	);
+	const storedPlace = setting<Place | null>(
+		defaultPlaceItem,
+		null,
+		'lock',
+		(value) => defaultPlaceItem.setValue(value)
+	);
+	// By the id of the folder, or of the vault for what has no folder
+	const places = computed(() => {
+		const items = readable(stored.value);
+		return vaults.value.flatMap(({ id: vaultId }) =>
+			[
+				{ value: '', label: t('entry.noFolder') },
+				...folderOptions(items.filter((i) => i.vaultId === vaultId)),
+			].map(({ value, label }) => ({
+				value: value || vaultId,
+				label: [vaultLabel(vaults.value, vaultId), label]
+					.filter(Boolean)
+					.join(' / '),
+				place: { vaultId, parentId: value || null },
+			}))
+		);
+	});
+	const chosenPlace = computed({
+		get: () => {
+			const { vaultId, parentId } = defaultPlace(
+				vaults.value,
+				readable(stored.value),
+				storedPlace.value
+			);
+			return parentId ?? vaultId;
+		},
+		set: (value: string) =>
+			(storedPlace.value =
+				places.value.find((p) => p.value === value)?.place ?? null),
+	});
+
+	const shortcut = ref('');
+	const readShortcut = () =>
+		void browser.commands
+			.getAll()
+			.then((all) => {
+				const command = all.find(({ name }) => name === 'save-page');
+				shortcut.value = command?.shortcut ?? '';
+			})
+			.catch(report);
+	readShortcut();
+	// Back from the settings of the browser
+	window.addEventListener('focus', readShortcut);
+	onUnmounted(() => window.removeEventListener('focus', readShortcut));
+	async function setShortcut() {
+		failed.value = undefined;
+		// Only Firefox has it
+		const { commands } = browser as unknown as {
+			commands: { openShortcutSettings?: () => Promise<void> };
+		};
+		try {
+			if (commands.openShortcutSettings)
+				await commands.openShortcutSettings();
+			else
+				await browser.tabs.create({
+					url: 'chrome://extensions/shortcuts',
+				});
+		} catch {
+			failed.value = 'lock';
+		}
+	}
 
 	const timeoutLabels = new Map<number, string>([
 		[5, 'settings.after5'],
@@ -328,10 +414,60 @@
 		</section>
 
 		<section :class="section">
-			<h2 :class="title">{{ t('common.lock') }}</h2>
-			<Field :label="t('settings.autoLock')" class="max-w-sm">
-				<NativeSelect v-model="timeout" :items="timeouts" />
-			</Field>
+			<h2 :class="title">{{ t('settings.lockAndSave') }}</h2>
+			<div
+				class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3"
+			>
+				<Field :label="t('settings.autoLock')">
+					<NativeSelect v-model="timeout" :items="timeouts" />
+				</Field>
+				<Field :label="t('settings.defaultFolder')">
+					<NativeSelect v-model="chosenPlace" :items="places" />
+				</Field>
+			</div>
+			<div :class="row">
+				<SquareMousePointer
+					class="text-muted size-[18px] shrink-0"
+					aria-hidden="true"
+				/>
+				<div :class="rowText">
+					<span class="font-semibold">
+						{{ t('settings.contextMenu') }}
+					</span>
+					<span :class="hint">
+						{{ t('settings.contextMenuText') }}
+					</span>
+				</div>
+				<!-- On its own it would take a whole row -->
+				<div class="ml-auto shrink-0">
+					<Switch
+						v-model:checked="inContextMenu"
+						:aria-label="t('settings.contextMenu')"
+					/>
+				</div>
+			</div>
+			<div :class="row">
+				<Keyboard
+					class="text-muted size-[18px] shrink-0"
+					aria-hidden="true"
+				/>
+				<div :class="rowText">
+					<span class="font-semibold">
+						{{ t('settings.shortcut') }}
+					</span>
+					<span :class="hint">
+						{{ shortcut || t('settings.noShortcut') }}
+					</span>
+				</div>
+				<Button
+					variant="outline"
+					size="sm"
+					:aria-label="t('settings.setShortcutLabel')"
+					@click="setShortcut"
+				>
+					{{ t('settings.setShortcut') }}
+				</Button>
+			</div>
 			<Alert v-if="failed === 'lock'" status="danger">
 				{{ t('settings.failed') }}
 			</Alert>

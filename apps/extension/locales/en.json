@@ -233,7 +233,15 @@
 		"resetTitle": "Reset vaults",
 		"resetText": "Irreversibly deletes all your vaults with their entries and keys.",
 		"reset": "Reset",
-		"failed": "That did not work. Try again."
+		"failed": "That did not work. Try again.",
+		"defaultFolder": "Default folder for saving",
+		"contextMenu": "Show in the context menu",
+		"contextMenuText": "Right-click a page or a link: “Save to WireLock”.",
+		"shortcut": "Shortcut for saving",
+		"noShortcut": "None set yet. You change it in the settings of your browser.",
+		"setShortcut": "Set",
+		"setShortcutLabel": "Set shortcut",
+		"lockAndSave": "Locking and saving"
 	},
 	"changePassword": {
 		"title": "Change master password",
@@ -369,5 +377,19 @@
 		"more": "Show more ({n})",
 		"onlyBookmarks": "Only bookmarks are being searched.",
 		"onlyNotes": "Only notes are being searched."
+	},
+	"contextMenu": {
+		"save": "Save to WireLock",
+		"defaultFolder": "Default folder",
+		"otherFolder": "Another folder"
+	},
+	"quickSave": {
+		"unlockTitle": "Unlock to save",
+		"unlockText": "Nothing is stored until then, not even temporarily.",
+		"unlockSubmit": "Unlock and save",
+		"exists": "Already saved",
+		"existsText": "This address has been in your vault since {date}.",
+		"existsMore": "There are {n} entries with this address. This is the newest one.",
+		"anyway": "Save anyway"
 	}
 }

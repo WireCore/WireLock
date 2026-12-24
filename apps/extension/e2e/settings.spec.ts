@@ -181,7 +181,7 @@ test('has a heading for the page and each section', async () => {
 	await expect(page.locator('main h2')).toHaveText([
 		'Speicherort',
 		'Entsperren',
-		'Sperren',
+		'Sperren und Speichern',
 		'Darstellung',
 		'Tresore zurücksetzen',
 	]);

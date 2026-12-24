@@ -42,6 +42,7 @@
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
 	import EntryView from '@@/components/popup/EntryView.vue';
+	import ExistsView from '@@/components/popup/ExistsView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
 	import TagFilterView from '@@/components/popup/TagFilterView.vue';
@@ -54,6 +55,13 @@
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
+	import {
+		canSave,
+		defaultPlace,
+		defaultPlaceItem,
+		type QuickSave,
+	} from '@@/utils/quickSave';
+	import { findSame } from '@@/utils/url';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { notify, notifyTrashed, toast, toaster } from '@@/utils/toast';
 	import { trashRoots } from '@@/utils/trash';
@@ -82,7 +90,10 @@
 		Unreadable,
 	} from '@@/types/items';
 
-	const props = defineProps<{ savingMethod: SavingMethod }>();
+	const props = defineProps<{
+		savingMethod: SavingMethod;
+		quickSave: QuickSave | null;
+	}>();
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
@@ -93,11 +104,17 @@
 		tags
 	);
 
+	interface Page {
+		title: string;
+		url: string;
+	}
 	type View =
 		| { name: 'list' }
 		| { name: 'entry'; item: Bookmark | Unreadable; editing: boolean }
 		| { name: 'note'; item?: Note }
-		| { name: 'save'; preset: { title: string; url: string } }
+		| { name: 'save'; page: Page; now: boolean }
+		// `same`: the entries with its address, the newest first
+		| { name: 'exists'; page: Page; now: boolean; same: Bookmark[] }
 		| { name: 'trash' }
 		| { name: 'filter' };
 	const view = ref<View>({ name: 'list' });
@@ -204,15 +221,23 @@
 			'',
 		parentId: folderId.value,
 	}));
+	const storedPlace = ref<Place | null>(null);
+	// Where a page goes: what is open in the list, else the default folder
+	const pagePlace = computed(() =>
+		folder.value || vault.value
+			? newPlace.value
+			: defaultPlace(vaults.value, items.value, storedPlace.value)
+	);
 
 	const loaded = ref(false);
 	const failed = ref(false);
 	// The page in front of the popup, if it can be saved
-	const current = ref<{ title: string; url: string }>();
+	const current = ref<Page>();
 
 	async function start() {
 		failed.value = false;
 		try {
+			storedPlace.value = await defaultPlaceItem.getValue();
 			await load();
 			loaded.value = true;
 		} catch {
@@ -232,14 +257,7 @@
 			currentWindow: true,
 		});
 		const url = tab?.url;
-		if (
-			!url ||
-			/^((chrome|edge):\/\/newtab|about:(newtab|blank|home))/.test(url) ||
-			// The full page itself
-			url.startsWith(browser.runtime.getURL('/app.html'))
-		)
-			return;
-		current.value = { title: tab.title ?? url, url };
+		if (canSave(url)) current.value = { title: tab.title ?? url, url };
 	}
 
 	onMounted(() => {
@@ -272,12 +290,25 @@
 		await focusRow(id);
 	});
 
-	// A new entry has no place among the results yet
-	function savePage() {
-		if (!current.value) return;
+	// `now`: at once, without the form
+	function savePage(page: Page, now = false) {
+		// A new entry has no place among the results yet
 		leftAt = -1;
-		view.value = { name: 'save', preset: current.value };
+		view.value = { name: 'save', page, now };
 	}
+	// One which is saved already asks first
+	function askSave(page: Page, now = false) {
+		const same = findSame(items.value, page.url);
+		if (same.length === 0) return savePage(page, now);
+		view.value = { name: 'exists', page, now, same };
+	}
+	// Once: neither the page nor `loaded` changes back while this is open
+	watch(
+		() => loaded.value && props.quickSave,
+		(page) => {
+			if (page) askSave(page, !page.choose);
+		}
+	);
 	function newNote() {
 		leftAt = -1;
 		view.value = { name: 'note' };
@@ -516,10 +547,21 @@
 
 		<SaveView
 			v-else-if="view.name === 'save'"
-			:preset="view.preset"
-			:place="newPlace"
+			:preset="view.page"
+			:place="pagePlace"
+			:submit-now="view.now"
 			@back="showList"
 			@saved="saved"
+		/>
+
+		<ExistsView
+			v-else-if="view.name === 'exists'"
+			:item="latest(view.same[0])"
+			:count="view.same.length"
+			:folder="placeName(latest(view.same[0]))"
+			@back="showList"
+			@edit="showItem(latest(view.same[0]), true)"
+			@save="savePage(view.page, view.now)"
 		/>
 
 		<TrashView v-else-if="view.name === 'trash'" @back="showList" />
@@ -630,7 +672,7 @@
 				<Button
 					size="sm"
 					:leading-icon="BookmarkIcon"
-					@click="savePage"
+					@click="askSave(current)"
 				>
 					{{ t('popup.savePage') }}
 				</Button>
@@ -719,7 +761,7 @@
 						<Button
 							v-if="current"
 							:leading-icon="BookmarkIcon"
-							@click="savePage"
+							@click="askSave(current)"
 						>
 							{{ t('popup.saveThisPage') }}
 						</Button>

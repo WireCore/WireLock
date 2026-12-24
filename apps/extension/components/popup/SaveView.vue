@@ -9,6 +9,7 @@
 	defineProps<{
 		preset: { title: string; url: string };
 		place: Place;
+		submitNow?: boolean;
 	}>();
 	const emit = defineEmits<{ back: []; saved: [item: ReadableItem] }>();
 
@@ -35,6 +36,7 @@
 		type="bookmark"
 		:preset="preset"
 		:place="place"
+		:submit-now="submitNow"
 		@saved="emit('saved', $event)"
 		@cancel="emit('back')"
 	/>

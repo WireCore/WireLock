@@ -78,6 +78,10 @@ describe('texts in the code', () => {
 		const built = Object.entries(templates).flatMap(([prefix, values]) =>
 			values.map((value) => `${prefix}.${value}`)
 		);
+		// The background reads its texts without vue-i18n
+		for (const name of Object.keys(de.contextMenu))
+			if (code.includes(`text.${name}`))
+				built.push(`contextMenu.${name}`);
 		const unused = keys.filter(
 			(key) =>
 				!built.includes(key) &&

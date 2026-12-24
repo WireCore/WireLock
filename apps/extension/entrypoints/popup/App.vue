@@ -11,13 +11,20 @@
 	import { useApp } from '@@/composables/useApp';
 	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
+	import { takeQuickSave, type QuickSave } from '@@/utils/quickSave';
 
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
 
+	// What the context menu or the shortcut wants saved. Unlocking goes on with
+	// it, locking drops it.
+	const quickSave = ref<QuickSave | null>(null);
+	void takeQuickSave().then((page) => (quickSave.value = page));
+
 	const recovering = ref(false);
-	watch(state, (value) => {
+	watch(state, (value, before) => {
 		if (value !== 'locked') recovering.value = false;
+		if (before === 'open') quickSave.value = null;
 	});
 </script>
 
@@ -28,6 +35,7 @@
 		<EntriesView
 			v-else-if="state === 'open'"
 			:saving-method="savingMethod!"
+			:quick-save="quickSave"
 			@lock="lock().catch(report)"
 		/>
 
@@ -67,7 +75,10 @@
 		</template>
 
 		<main v-else class="flex flex-1 flex-col justify-center px-7">
-			<UnlockForm @recover="recovering = true" />
+			<UnlockForm
+				:page="quickSave ?? undefined"
+				@recover="recovering = true"
+			/>
 		</main>
 	</div>
 </template>

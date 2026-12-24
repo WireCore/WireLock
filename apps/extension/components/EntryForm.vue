@@ -31,17 +31,21 @@
 		bare?: boolean;
 		// In a dialog, which places the focus itself
 		noFocus?: boolean;
+		// Saves the preset at once. The form stays if that fails.
+		submitNow?: boolean;
 	}>();
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
 	const { tags, vaults, load, save } = useItems();
-	onMounted(() =>
+	onMounted(() => {
+		// Reads them itself
+		if (props.submitNow) return void submit();
 		load().catch((error: unknown) => {
 			// eslint-disable-next-line no-console -- submitting reads again if there is no vault yet
 			console.error('[WireLock]', error);
-		})
-	);
+		});
+	});
 
 	// Stays the same when saving is tried again
 	const id = props.item?.id ?? randomId();

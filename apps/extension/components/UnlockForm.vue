@@ -8,8 +8,10 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
+	import { shortUrl } from '@@/utils/items';
 
-	defineProps<{ notice?: string }>();
+	// `page` waits to be saved
+	defineProps<{ notice?: string; page?: { title: string; url: string } }>();
 	const emit = defineEmits<{ recover: [] }>();
 
 	const { t } = useI18n();
@@ -39,7 +41,23 @@
 
 <template>
 	<div class="flex flex-col gap-6">
-		<div class="flex flex-col items-center gap-3.5 text-center">
+		<template v-if="page">
+			<div class="bg-bg-2 flex flex-col rounded-xl p-3.5">
+				<span class="truncate font-semibold">{{ page.title }}</span>
+				<span class="text-muted truncate text-xs">
+					{{ shortUrl(page.url) }}
+				</span>
+			</div>
+			<div class="flex flex-col gap-1.5">
+				<h1 class="text-[22px] font-semibold tracking-tight">
+					{{ t('quickSave.unlockTitle') }}
+				</h1>
+				<p class="text-muted text-pretty">
+					{{ t('quickSave.unlockText') }}
+				</p>
+			</div>
+		</template>
+		<div v-else class="flex flex-col items-center gap-3.5 text-center">
 			<img src="/icon/128.png" alt="" class="size-[88px]" />
 			<h1 class="text-[22px] font-semibold tracking-tight">
 				{{ t('unlock.title') }}
@@ -59,7 +77,7 @@
 				/>
 			</Field>
 			<Button type="submit" block :loading="busy">
-				{{ t('unlock.submit') }}
+				{{ t(page ? 'quickSave.unlockSubmit' : 'unlock.submit') }}
 			</Button>
 		</form>
 		<Button variant="link" class="self-center" @click="emit('recover')">

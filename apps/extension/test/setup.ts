@@ -17,3 +17,12 @@ vi.mock('hash-wasm', () => ({
 
 // The fake one only throws; without it the code counts by itself
 Object.assign(fakeBrowser.storage.sync, { getBytesInUse: undefined });
+
+// The background uses these; the fake ones only throw
+const noEvent = { addListener: () => {} };
+Object.assign(fakeBrowser.contextMenus, {
+	create: () => {},
+	removeAll: async () => {},
+	onClicked: { ...noEvent },
+});
+Object.assign(fakeBrowser.commands, { onCommand: { ...noEvent } });

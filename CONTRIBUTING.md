@@ -38,8 +38,8 @@ tests for what you change.
   on.
 - A lint warning which cannot be fixed is disabled where it occurs, with the
   reason.
-- The extension's permissions are `storage`, `tabs` and `alarms`, plus
-  `favicon` in Chrome, and no host permissions. A change that needs more has to
+- The extension's permissions are `storage`, `tabs`, `alarms` and
+  `contextMenus`, plus `favicon` in Chrome, and no host permissions. A change that needs more has to
   be discussed first.
 
 ## License
