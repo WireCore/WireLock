@@ -287,8 +287,104 @@ test('saves although the entries could not be read before', async () => {
 	);
 	await button('Speichern').click();
 
-	await button('Erneut versuchen').click();
+	// The list has read them by now: its error is gone
 	await expect(row('Do not lose me')).toBeVisible();
+	await expect(popup.getByRole('alert')).toHaveCount(0);
+	expect((await storedItems()).ids).toHaveLength(1);
+});
+
+test('keeps the folder of a renamed folder which has not arrived', async () => {
+	const inGone = (id: string, name: string) => ({
+		id,
+		type: 'folder',
+		name,
+		parentId: id === 'gone' ? null : 'gone',
+		createdAt: 0,
+	});
+	await seedVault(popup, [inGone('a', 'Child')]);
+	await row('Child').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Umbenennen' }).click();
+	await field('Name').fill('Renamed');
+	await button('Speichern').click();
+	await expect(popup.getByRole('dialog')).toHaveCount(0);
+
+	await seedVault(popup, [inGone('gone', 'Parent')]);
+	await button('Zurück').click();
+
+	await expect(popup.getByRole('heading', { name: 'Parent' })).toBeVisible();
+	await expect(row('Renamed')).toBeVisible();
+});
+
+const UNREADABLE = 'Unlesbarer Eintrag';
+
+// What another device could have left behind; returns the record as it was
+const damage = (id: string, change: Record<string, unknown>) =>
+	popup.evaluate(
+		async ([key, change]) => {
+			const data = await chrome.storage.local.get(key);
+			const [record] = Object.values(data) as object[];
+			await chrome.storage.local.set({
+				[key]: { ...record, ...change },
+			});
+		},
+		[`wl1:item:${id}`, change] as const
+	);
+const storedId = async () =>
+	(await storedItems()).ids[0].slice('wl1:item:'.length);
+
+test('shows an unreadable entry and reads it again', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	const id = await storedId();
+	// Only this page reads it damaged: repairing it writes nothing
+	await popup.evaluate((key) => {
+		const area = chrome.storage.local;
+		const get = area.get.bind(area);
+		Object.assign(window, { repair: () => (area.get = get) });
+		area.get = (async (keys: null) => {
+			const data = await get(keys);
+			const record = new Map(Object.entries(data)).get(key) as
+				object | undefined;
+			return record
+				? { ...data, [key]: { ...record, d: 'damaged' } }
+				: data;
+		}) as typeof area.get;
+	}, `wl1:item:${id}`);
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Kept');
+	await button('Speichern').click();
+
+	await row(UNREADABLE).click();
+	await expect(text('Lässt sich nicht entschlüsseln')).toBeVisible();
+	await expect(button('Bearbeiten')).toHaveCount(0);
+	await popup.evaluate(() =>
+		(window as unknown as { repair(): void }).repair()
+	);
+	await button('Erneut versuchen').click();
+
+	await expect(popup.getByRole('heading', { name: 'Broken' })).toBeVisible();
+	await expect(button('Zurück')).toBeFocused();
+});
+
+test('deletes only the unreadable entry', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	const id = await storedId();
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Kept');
+	await button('Speichern').click();
+	await expect(row('Kept')).toBeVisible();
+	// Of a vault which this device does not know
+	await damage(id, { v: 'unknown' });
+
+	await row(UNREADABLE).click();
+	await button('Löschen').click();
+	await expect(popup.getByRole('alertdialog')).toContainText(
+		`„${UNREADABLE}“ endgültig löschen?`
+	);
+	await button('Endgültig löschen').click();
+
+	await expect(row('Kept')).toBeVisible();
+	await expect(row(UNREADABLE)).toHaveCount(0);
 	expect((await storedItems()).ids).toHaveLength(1);
 });
 

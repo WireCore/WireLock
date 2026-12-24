@@ -1,8 +1,7 @@
 <script lang="ts" setup>
-	import { computed, onMounted, ref, watch } from 'vue';
+	import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
-		Alert,
 		Button,
 		Field,
 		Input,
@@ -10,6 +9,7 @@
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
 	import {
 		readable,
@@ -81,7 +81,7 @@
 	);
 
 	const invalid = ref('');
-	const failed = ref(false);
+	const failed = shallowRef<unknown>(null);
 	// The views block their way out while this is true
 	const busy = defineModel<boolean>('busy', { default: false });
 
@@ -118,15 +118,15 @@
 	async function submit() {
 		if (busy.value) return;
 		invalid.value = '';
-		failed.value = false;
+		failed.value = null;
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
 			if (vaults.value.length === 0) await load();
 			const item = entry();
 			if (item) emit('saved', await save(item));
-		} catch {
-			failed.value = true;
+		} catch (error) {
+			failed.value = error;
 		} finally {
 			busy.value = false;
 		}
@@ -170,9 +170,7 @@
 			<Field :label="t('entry.folder')">
 				<NativeSelect v-model="folder" :items="folders" />
 			</Field>
-			<Alert v-if="failed" status="danger">
-				{{ t('entry.saveFailed') }}
-			</Alert>
+			<StorageAlert v-if="failed" :error="failed" />
 		</div>
 		<div
 			class="flex shrink-0 gap-2"

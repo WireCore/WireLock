@@ -52,25 +52,28 @@
 		folderUrls,
 		previewOf,
 		shortUrl,
+		unreadableOf,
 	} from '@@/utils/items';
 	import type {
 		Bookmark,
 		Folder,
+		Item,
 		ReadableItem,
 		Note,
 		SavingMethod,
+		Unreadable,
 	} from '@@/types/items';
 
 	const props = defineProps<{ savingMethod: SavingMethod }>();
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, load, save } = useItems();
+	const { items: stored, vaults, load, save } = useItems();
 	const items = computed(() => readable(stored.value));
 
 	type View =
 		| { name: 'list' }
-		| { name: 'entry'; item: Bookmark; editing: boolean }
+		| { name: 'entry'; item: Bookmark | Unreadable; editing: boolean }
 		| { name: 'note'; item?: Note }
 		| { name: 'save'; preset: { title: string; url: string } };
 	const view = ref<View>({ name: 'list' });
@@ -91,10 +94,14 @@
 		(trail.value = folderPath(items.value, id).map((f) => f.id));
 	function goUp() {
 		left = folderId.value ?? '';
-		show(folder.value?.parentId ?? null);
+		show(path.value.at(-2)?.id ?? null);
 	}
 
-	const rows = computed(() => childrenOf(items.value, folderId.value));
+	// What does not open has no folder: it shows at the top
+	const rows = computed((): Item[] => [
+		...childrenOf(items.value, folderId.value),
+		...(folderId.value ? [] : unreadableOf(stored.value)),
+	]);
 	const links = computed(() =>
 		folderId.value ? folderUrls(items.value, folderId.value) : []
 	);
@@ -115,6 +122,12 @@
 			failed.value = true;
 		}
 	}
+
+	// Any later read of the entries which succeeds, also one of a form
+	watch(vaults, () => {
+		loaded.value = true;
+		failed.value = false;
+	});
 
 	async function findCurrentPage() {
 		const [tab] = await browser.tabs.query({
@@ -168,7 +181,7 @@
 		(row ?? root.value?.querySelector('h1'))?.focus();
 	});
 
-	function showItem(item: ReadableItem, editing = false) {
+	function showItem(item: Item, editing = false) {
 		left = item.type === 'folder' ? '' : item.id;
 		if (item.type === 'folder') show(item.id);
 		else if (item.type === 'note') view.value = { name: 'note', item };
@@ -176,19 +189,31 @@
 	}
 
 	// As stored now; another window may have changed or deleted it
-	const latest = <T extends ReadableItem>(item: T) =>
+	const latest = <T extends Item>(item: T) =>
 		(items.value.find((i) => i.id === item.id) as T | undefined) ?? item;
+
+	// The entry view also shows an entry which no longer opens; an open form
+	// keeps what it has
+	const entry = computed(() => {
+		const shown = view.value;
+		if (shown.name !== 'entry') return undefined;
+		const now =
+			!shown.editing && stored.value.find((i) => i.id === shown.item.id);
+		return (now || latest(shown.item)) as Bookmark | Unreadable;
+	});
 
 	// Also when editing ends: the entry may be gone by then
 	const editing = () => view.value.name === 'entry' && view.value.editing;
-	watch([items, editing], () => {
+	watch([stored, editing], () => {
 		const shown = view.value;
-		if (
-			shown.name === 'entry' &&
-			!shown.editing &&
-			!items.value.some((i) => i.id === shown.item.id)
-		)
+		if (shown.name !== 'entry' || shown.editing) return;
+		const now = stored.value.find((i) => i.id === shown.item.id);
+		if (!now) showList();
+		// Read again, what did not open may be a note or a folder
+		else if (now.type === 'note' || now.type === 'folder') {
 			showList();
+			showItem(now);
+		} else shown.item = now;
 	});
 
 	// A toast would cover the fields of the view which opens
@@ -250,8 +275,8 @@
 	}
 
 	const deleteDialog = ref(false);
-	const deleting = ref<ReadableItem>();
-	function askDelete(item: ReadableItem) {
+	const deleting = ref<Item>();
+	function askDelete(item: Item) {
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
@@ -269,11 +294,11 @@
 		<EntryView
 			v-if="view.name === 'entry'"
 			v-model:editing="view.editing"
-			:item="latest(view.item)"
-			:folder="folderName(latest(view.item).parentId)"
+			:item="entry!"
+			:folder="folderName(entry!.parentId)"
 			@back="showList"
-			@open="open([latest(view.item).url])"
-			@delete="askDelete(latest(view.item))"
+			@open="open([(entry as Bookmark).url])"
+			@delete="askDelete(entry!)"
 			@saved="saved"
 		/>
 
@@ -307,9 +332,9 @@
 					variant="text"
 					size="sm"
 					:class="{
-						'bg-line': drag.isOver(folder.parentId),
+						'bg-line': drag.isOver(path.at(-2)?.id ?? null),
 					}"
-					v-bind="drag.target(folder.parentId)"
+					v-bind="drag.target(path.at(-2)?.id ?? null)"
 					@click="goUp"
 				/>
 				<div class="flex min-w-0 flex-1 flex-col">
@@ -323,7 +348,7 @@
 						v-if="path.length > 1"
 						class="text-muted truncate text-xs"
 					>
-						{{ folderLabel(items, folder.parentId) }}
+						{{ folderLabel(items, path.at(-2)!.id) }}
 					</span>
 				</div>
 				<Menu :items="folderActions" @select="folderAction">
@@ -370,7 +395,7 @@
 			</header>
 
 			<div
-				v-if="!folder && current && items.length > 0"
+				v-if="!folder && current && stored.length > 0"
 				class="border-line bg-bg-2 flex shrink-0 items-center gap-2.5 border-b py-3 pr-2.5 pl-3.5"
 			>
 				<div class="flex min-w-0 flex-1 flex-col">
@@ -401,7 +426,7 @@
 				</Alert>
 
 				<div
-					v-else-if="loaded && !folder && items.length === 0"
+					v-else-if="loaded && !folder && stored.length === 0"
 					class="flex flex-1 flex-col justify-center gap-5 px-6 text-center"
 				>
 					<div class="flex flex-col gap-1.5">

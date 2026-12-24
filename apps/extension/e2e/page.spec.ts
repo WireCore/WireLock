@@ -14,6 +14,7 @@ import {
 	openApp,
 	openPopup,
 	seed,
+	PASSWORD,
 } from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
@@ -818,6 +819,110 @@ for (const [name, action, submit] of [
 		await expect(side('Right')).toContainText('Left /');
 	});
 }
+
+test('saves a folder although the entries could not be read before', async () => {
+	await button('Sperren').click();
+	await field('Master-Passwort').fill(PASSWORD);
+	// Only the entries are read under this lock
+	await page.evaluate(() => {
+		const { locks } = navigator;
+		const request = locks.request.bind(locks);
+		Object.assign(window, { repair: () => (locks.request = request) });
+		locks.request = ((name: string, task: LockGrantedCallback<unknown>) =>
+			name === 'wirelock-items'
+				? Promise.reject(new Error('gone'))
+				: request(name, task)) as typeof locks.request;
+	});
+	await button('Entsperren').click();
+	await button('Ordner anlegen', nav()).click();
+	await field('Name').fill('Kept');
+	await button('Ordner anlegen', dialog()).click();
+	await expect(dialog().getByRole('alert')).toContainText(
+		'Der Eintrag konnte nicht gespeichert werden.'
+	);
+	await expect(field('Name')).toHaveValue('Kept');
+
+	await page.evaluate(() =>
+		(window as unknown as { repair(): void }).repair()
+	);
+	await button('Ordner anlegen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(side('Kept')).toBeVisible();
+});
+
+test('counts, shows and deletes an unreadable entry', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	await expect(row('Broken')).toBeVisible();
+	const key = await page.evaluate(async () => {
+		const all = await chrome.storage.local.get(null);
+		const [found, record] = Object.entries(all).find(([k]) =>
+			k.startsWith('wl1:item:')
+		)!;
+		await chrome.storage.local.set({
+			[found]: { ...(record as object), d: 'damaged' },
+		});
+		return found;
+	});
+
+	const unreadable = row('Unlesbarer Eintrag');
+	await expect(unreadable).toBeVisible();
+	await expect(side('Alle Einträge')).toHaveText(/1$/);
+	await expect(unreadable.locator('xpath=ancestor::li')).not.toHaveAttribute(
+		'draggable',
+		'true'
+	);
+	await unreadable.click();
+	await expect(heading('Unlesbarer Eintrag', detail())).toBeVisible();
+	await expect(detail()).toContainText(
+		'Die Daten sind beschädigt oder mit einem anderen Schlüssel gespeichert. WireLock behält sie, bis du sie selbst löschst.'
+	);
+	await expect(button('Bearbeiten', detail())).toHaveCount(0);
+	await expect(button('Verschieben', detail())).toHaveCount(0);
+	await button('Erneut versuchen', detail()).click();
+	await expect(unreadable).toBeVisible();
+
+	await button('Löschen', detail()).click();
+	await button('Endgültig löschen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(unreadable).toHaveCount(0);
+	expect(
+		await page.evaluate((k) => chrome.storage.local.get(k), key)
+	).toEqual({});
+});
+
+test('leads on to the buttons of an entry which reads again', async () => {
+	await addBookmark('Broken', 'https://broken.example');
+	await expect(row('Broken')).toBeVisible();
+	// Only this page reads it damaged, from the next change on
+	await page.evaluate(async () => {
+		const area = chrome.storage.local;
+		const get = area.get.bind(area);
+		const [damaged] = Object.keys(await get(null)).filter((k) =>
+			k.startsWith('wl1:item:')
+		);
+		Object.assign(window, { repair: () => (area.get = get) });
+		area.get = (async (keys: null) =>
+			Object.fromEntries(
+				Object.entries(await get(keys)).map(([key, value]) => [
+					key,
+					key === damaged
+						? { ...(value as object), d: 'damaged' }
+						: value,
+				])
+			)) as typeof area.get;
+	});
+	await addFolder('Docs');
+	await row('Unlesbarer Eintrag').click();
+	await page.evaluate(() =>
+		(window as unknown as { repair(): void }).repair()
+	);
+
+	await button('Erneut versuchen', detail()).click();
+
+	await expect(button('Bearbeiten', detail())).toBeFocused();
+});
 
 test('keeps the place of a folder whose dialog could not read the entries', async () => {
 	await addFolder('Parent');

@@ -4,11 +4,20 @@
 	import { ExternalLink } from '@lucide/vue';
 	import { Button } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
+	import UnreadableEntry from '@@/components/UnreadableEntry.vue';
 	import { copyText } from '@@/utils/clipboard';
 	import { longDate, shortUrl, titleOf } from '@@/utils/items';
-	import type { Bookmark, ReadableItem, Note } from '@@/types/items';
+	import type {
+		Bookmark,
+		ReadableItem,
+		Note,
+		Unreadable,
+	} from '@@/types/items';
 
-	defineProps<{ item: Bookmark | Note; folder: string }>();
+	const props = defineProps<{
+		item: Bookmark | Note | Unreadable;
+		folder: string;
+	}>();
 	const editing = defineModel<boolean>('editing', { required: true });
 	const busy = defineModel<boolean>('busy', { required: true });
 	const dirty = defineModel<boolean>('dirty', { required: true });
@@ -29,13 +38,29 @@
 		root.value?.querySelector<HTMLElement>('[data-edit]')?.focus();
 	});
 
+	// Read again successfully: the buttons of the unreadable view are gone
+	watch(
+		() => props.item.type,
+		async () => {
+			await nextTick();
+			if (document.activeElement === document.body)
+				root.value?.querySelector<HTMLElement>('[data-edit]')?.focus();
+		}
+	);
+
 	const copyLink = (url: string) =>
 		copyText(url, t('entry.linkCopied'), t('entry.copyFailed'));
 </script>
 
 <template>
 	<div ref="root" class="flex flex-col gap-5 wrap-anywhere">
-		<template v-if="editing">
+		<template v-if="item.type === 'unreadable'">
+			<h2 class="text-xl font-semibold tracking-tight">
+				{{ t('unreadable.title') }}
+			</h2>
+			<UnreadableEntry @delete="emit('delete')" />
+		</template>
+		<template v-else-if="editing">
 			<h2 class="text-xl font-semibold tracking-tight">
 				{{ t('entry.editEntry') }}
 			</h2>

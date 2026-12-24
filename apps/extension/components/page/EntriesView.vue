@@ -4,6 +4,7 @@
 		nextTick,
 		onMounted,
 		onUnmounted,
+		provide,
 		ref,
 		useTemplateRef,
 		watch,
@@ -42,14 +43,17 @@
 		folderUrls,
 		previewOf,
 		shortUrl,
+		unreadableOf,
 	} from '@@/utils/items';
 	import type {
 		Bookmark,
 		Folder,
+		Item,
 		ReadableItem,
 		Kind,
 		Note,
 		SavingMethod,
+		Unreadable,
 	} from '@@/types/items';
 
 	type Entry = Bookmark | Note;
@@ -60,6 +64,7 @@
 	const { t } = useI18n();
 	const { items: stored, load, save } = useItems();
 	const items = computed(() => readable(stored.value));
+	const unreadable = computed(() => unreadableOf(stored.value));
 	const drag = useDragMove(items, save);
 
 	const loaded = ref(false);
@@ -93,8 +98,9 @@
 			.map((id) => items.value.find((i) => i.id === id))
 			.find((i): i is Folder => i?.type === 'folder')
 	);
-	const list = computed(() =>
-		items.value
+	// What does not open has no kind and no folder: it shows in "all"
+	const list = computed((): (Entry | Unreadable)[] => [
+		...items.value
 			.filter(
 				(i): i is Entry =>
 					i.type !== 'folder' &&
@@ -102,8 +108,9 @@
 						? i.parentId === folder.value.id
 						: kind.value === 'all' || i.type === kind.value)
 			)
-			.sort(byOrder)
-	);
+			.sort(byOrder),
+		...(!folder.value && kind.value === 'all' ? unreadable.value : []),
+	]);
 	const heading = computed(
 		() =>
 			folder.value?.name ??
@@ -125,8 +132,8 @@
 	const selectedId = ref<string | null>(null);
 	const selected = computed(
 		() =>
-			items.value.find(
-				(i): i is Entry =>
+			stored.value.find(
+				(i): i is Entry | Unreadable =>
 					i.id === selectedId.value && i.type !== 'folder'
 			) ?? list.value[0]
 	);
@@ -153,10 +160,10 @@
 	watch(detailOpen, (open) => {
 		if (!open) editing.value = undefined;
 	});
-	watch(items, () => {
+	watch(stored, () => {
 		if (
 			!editing.value &&
-			!items.value.some((i) => i.id === selectedId.value)
+			!stored.value.some((i) => i.id === selectedId.value)
 		)
 			detailOpen.value = false;
 	});
@@ -270,7 +277,7 @@
 	window.addEventListener('hashchange', followHash);
 	onUnmounted(() => window.removeEventListener('hashchange', followHash));
 
-	function pick(item: Entry) {
+	function pick(item: Entry | Unreadable) {
 		if (busy.value) return;
 		if (item.id === editing.value?.id) {
 			if (narrow.value) detailOpen.value = true;
@@ -298,12 +305,12 @@
 		set: (value: boolean) => {
 			const id = shown.value?.id ?? null;
 			selectedId.value = id;
-			editing.value = value ? shown.value : undefined;
+			editing.value = value ? (shown.value as Entry) : undefined;
 			// Deleted meanwhile: the dialog must not move on to another entry
 			if (
 				!value &&
 				detailOpen.value &&
-				!items.value.some((i) => i.id === id)
+				!stored.value.some((i) => i.id === id)
 			) {
 				detailOpen.value = false;
 				void focus('h1');
@@ -369,8 +376,8 @@
 	}
 
 	const deleteDialog = ref(false);
-	const deleting = ref<ReadableItem>();
-	function askDelete(item: ReadableItem) {
+	const deleting = ref<Item>();
+	function askDelete(item: Item) {
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
@@ -379,6 +386,22 @@
 		await load().catch(() => {});
 		await focus('h1');
 	}
+
+	// "Move" where the browser cloud is full. The dialogs close on the way
+	provide('toMove', () => {
+		void guard(
+			unsaved() ||
+				(newDialog.value && newDirty.value) ||
+				folderDialog.value,
+			() => {
+				newDialog.value = folderDialog.value = false;
+				moveDialog.value = false;
+				editing.value = undefined;
+				show(() => {}, true);
+			},
+			'h1'
+		);
+	});
 
 	function folderAction(action: string) {
 		if (action === 'open') {
@@ -409,6 +432,7 @@
 			<template #sidebar>
 				<Sidebar
 					:items="items"
+					:unreadable="unreadable.length"
 					:current="current"
 					:drag="drag"
 					@kind="showKind"
@@ -422,7 +446,10 @@
 				v-if="settings"
 				:key="savingMethod"
 				:saving-method="savingMethod"
-				:entries="items.filter((i) => i.type !== 'folder').length"
+				:entries="
+					items.filter((i) => i.type !== 'folder').length +
+					unreadable.length
+				"
 			/>
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
@@ -453,7 +480,7 @@
 					</Button>
 				</Alert>
 				<EmptyState
-					v-else-if="loaded && items.length === 0"
+					v-else-if="loaded && stored.length === 0"
 					:title="t('popup.emptyTitle')"
 					:description="t('page.emptyText')"
 					:heading-level="2"
@@ -484,11 +511,13 @@
 						:sub="
 							item.type === 'bookmark'
 								? shortUrl(item.url)
-								: previewOf(item)
+								: item.type === 'note'
+									? previewOf(item)
+									: undefined
 						"
 						@pick="pick(item)"
 					>
-						<template #end>
+						<template v-if="item.type !== 'unreadable'" #end>
 							<span
 								class="text-muted mr-2 max-w-[40%] truncate text-xs font-normal max-[760px]:hidden"
 							>
@@ -514,7 +543,7 @@
 						:item="shown"
 						:folder="folderName(shown.parentId)"
 						@open="open([$event])"
-						@move="askMove(shown)"
+						@move="askMove(shown as Entry)"
 						@delete="askDelete(shown)"
 						@saved="saved"
 					/>
@@ -544,7 +573,7 @@
 					:item="shown"
 					:folder="folderName(shown.parentId)"
 					@open="open([$event])"
-					@move="askMove(shown)"
+					@move="askMove(shown as Entry)"
 					@delete="askDelete(shown)"
 					@saved="saved"
 				/>

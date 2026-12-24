@@ -1,19 +1,27 @@
 <script lang="ts" setup>
 	import { computed } from 'vue';
+	import { useI18n } from 'vue-i18n';
 	import EntryTile from '@@/components/EntryTile.vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { folderUrls, titleOf } from '@@/utils/items';
-	import type { ReadableItem } from '@@/types/items';
+	import type { Item, ReadableItem } from '@@/types/items';
 
 	const props = defineProps<{
-		item: ReadableItem;
+		item: Item;
 		items: ReadableItem[];
 		sub?: string;
 		drag: ReturnType<typeof useDragMove>;
 		selected?: boolean;
 	}>();
 	const emit = defineEmits<{ pick: [] }>();
+
+	const { t } = useI18n();
+	const title = computed(() =>
+		props.item.type === 'unreadable'
+			? t('unreadable.title')
+			: titleOf(props.item)
+	);
 
 	const urls = computed(() => {
 		if (props.item.type === 'folder')
@@ -31,7 +39,7 @@
 				selected || (item.type === 'folder' && drag.isOver(item.id)),
 		}"
 		v-bind="{
-			...drag.source(item.id),
+			...(item.type === 'unreadable' ? {} : drag.source(item.id)),
 			...(item.type === 'folder' ? drag.target(item.id) : {}),
 		}"
 	>
@@ -47,10 +55,12 @@
 					<EntryTile :item="item" />
 					<span class="flex min-w-0 flex-1 flex-col">
 						<span class="truncate font-semibold">
-							{{ titleOf(item) }}
+							{{ title }}
 						</span>
 						<span
-							v-if="item.type !== 'folder'"
+							v-if="
+								item.type === 'bookmark' || item.type === 'note'
+							"
 							class="text-muted truncate text-xs"
 						>
 							{{ sub }}

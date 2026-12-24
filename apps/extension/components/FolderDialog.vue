@@ -1,8 +1,7 @@
 <script lang="ts" setup>
-	import { computed, ref, watch } from 'vue';
+	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
-		Alert,
 		Button,
 		Dialog,
 		DialogContent,
@@ -11,6 +10,7 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { StorageError } from '@@/utils/records';
 	import { useItems } from '@@/composables/useItems';
 	import { readable, folderOptions } from '@@/utils/items';
@@ -26,7 +26,7 @@
 	let id = '';
 	const name = ref('');
 	const chosen = ref<string | null>(null);
-	const failed = ref('');
+	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 
 	const folders = computed(() => [
@@ -50,10 +50,17 @@
 			chosen.value = props.folder
 				? props.folder.parentId
 				: props.parentId;
-			failed.value = '';
+			failed.value = null;
 			load().then(
-				// A parent which the field cannot offer is none
-				() => (chosen.value = parent.value || null),
+				() => {
+					// A parent which the field cannot offer is none; one which
+					// has not arrived yet stays
+					if (
+						!parent.value &&
+						items.value.some((i) => i.id === chosen.value)
+					)
+						chosen.value = null;
+				},
 				// eslint-disable-next-line no-console -- without folders the dialog still saves
 				(error: unknown) => console.error('[WireLock]', error)
 			);
@@ -63,9 +70,11 @@
 
 	async function submit() {
 		if (busy.value || !name.value.trim()) return;
-		failed.value = '';
+		failed.value = null;
 		busy.value = true;
 		try {
+			// The first load has failed or is not done
+			if (vaults.value.length === 0) await load();
 			await save({
 				id,
 				vaultId: props.folder?.vaultId ?? vaults.value[0]?.id ?? '',
@@ -76,11 +85,10 @@
 			});
 			open.value = false;
 		} catch (error) {
-			const cycle =
-				error instanceof StorageError && error.code === 'cycle';
 			// The field shows none by now; keep it that way
-			if (cycle) chosen.value = null;
-			failed.value = cycle ? 'folder.cycle' : 'entry.saveFailed';
+			if (error instanceof StorageError && error.code === 'cycle')
+				chosen.value = null;
+			failed.value = error;
 		} finally {
 			busy.value = false;
 		}
@@ -106,9 +114,7 @@
 				<Field :label="t('folder.parent')">
 					<NativeSelect v-model="parent" :items="folders" />
 				</Field>
-				<Alert v-if="failed" status="danger">
-					{{ t(failed) }}
-				</Alert>
+				<StorageAlert v-if="failed" :error="failed" />
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

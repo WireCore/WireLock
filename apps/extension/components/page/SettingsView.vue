@@ -14,8 +14,8 @@
 		Button,
 		Field,
 		NativeSelect,
-		Progress,
 	} from '@wirecore/wirelayer-vue';
+	import CloudUsage from '@@/components/CloudUsage.vue';
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
@@ -34,7 +34,6 @@
 		normalizeTimeout,
 		sessionTimeout,
 	} from '@@/utils/session';
-	import { SYNC_QUOTA } from '@@/utils/records';
 	import { isVaultData } from '@@/utils/vault';
 	import type { SavingMethod } from '@@/types/items';
 
@@ -43,7 +42,7 @@
 		entries: number;
 	}>();
 
-	const { t, locale } = useI18n();
+	const { t } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
 	const { vaultElsewhere } = useStorageMove();
 
@@ -56,13 +55,6 @@
 		if (local.value || typeof sync.getBytesInUse !== 'function') return;
 		used.value = await sync.getBytesInUse(null).catch(() => undefined);
 	}
-	const usedText = computed(() =>
-		t('settings.usedValue', {
-			used: new Intl.NumberFormat(locale.value, {
-				maximumFractionDigits: 1,
-			}).format((used.value ?? 0) / 1024),
-		})
-	);
 	// A vault in the area not in use: an old copy after a move, for example
 	const leftover = ref<SavingMethod | null>(null);
 	const deleteOpen = ref(false);
@@ -246,13 +238,7 @@
 				v-if="!local && used !== undefined"
 				class="flex flex-col gap-2"
 			>
-				<Progress
-					:value="used"
-					:max="SYNC_QUOTA"
-					:label="t('settings.used')"
-					:value-text="() => usedText"
-					show-value
-				/>
+				<CloudUsage :used="used" />
 				<p :class="hint">{{ t('settings.itemLimit') }}</p>
 			</div>
 			<Alert v-if="leftover" status="warn">

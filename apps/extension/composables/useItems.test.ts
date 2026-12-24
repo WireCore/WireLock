@@ -268,6 +268,22 @@ describe('useItems', () => {
 		]);
 	});
 
+	it('removes only an unreadable entry, also a folder or one of an unknown vault', async () => {
+		const page = await openVault();
+		await page.add(folder('f'));
+		await page.add(bookmark('child', 'f'));
+		const record = (await itemRecord('f')) as object;
+		await local().set({
+			'wl1:item:f': { ...record, d: 'damaged' },
+			'wl1:item:x': { ...record, v: 'unknown' },
+		});
+
+		await page.store.remove('f');
+		await page.store.remove('x');
+
+		expect(await storedIds()).toEqual(['child']);
+	});
+
 	it('a damaged entry stays in storage after saving another', async () => {
 		const page = await openVault();
 		const damaged = { 'wl1:item:x': 'damaged', 'wl1:item:y': { v: 5 } };

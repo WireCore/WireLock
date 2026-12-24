@@ -4,12 +4,13 @@
 	import { ArrowLeft, ExternalLink, Pencil, Trash2 } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
+	import UnreadableEntry from '@@/components/UnreadableEntry.vue';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { longDate, shortUrl } from '@@/utils/items';
-	import type { Bookmark, ReadableItem } from '@@/types/items';
+	import type { Bookmark, ReadableItem, Unreadable } from '@@/types/items';
 
-	defineProps<{ item: Bookmark; folder: string }>();
+	defineProps<{ item: Bookmark | Unreadable; folder: string }>();
 	const editing = defineModel<boolean>('editing', { required: true });
 	const emit = defineEmits<{
 		back: [];
@@ -27,7 +28,7 @@
 		class="border-line flex h-[52px] shrink-0 items-center gap-2 border-b px-2.5"
 	>
 		<IconButton
-			:key="String(editing)"
+			:key="`${editing}-${item.type}`"
 			v-focus
 			:icon="ArrowLeft"
 			:label="t('common.back')"
@@ -37,9 +38,17 @@
 			@click="editing ? (editing = false) : emit('back')"
 		/>
 		<h1 class="flex-1 text-[15px] font-semibold">
-			{{ t(editing ? 'entry.editEntry' : 'entry.entry') }}
+			{{
+				t(
+					item.type === 'unreadable'
+						? 'unreadable.title'
+						: editing
+							? 'entry.editEntry'
+							: 'entry.entry'
+				)
+			}}
 		</h1>
-		<template v-if="!editing">
+		<template v-if="!editing && item.type !== 'unreadable'">
 			<IconButton
 				:icon="Pencil"
 				:label="t('entry.edit')"
@@ -57,8 +66,14 @@
 		</template>
 	</header>
 
+	<main
+		v-if="item.type === 'unreadable'"
+		class="flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5"
+	>
+		<UnreadableEntry @delete="emit('delete')" />
+	</main>
 	<EntryForm
-		v-if="editing"
+		v-else-if="editing"
 		v-model:busy="busy"
 		:item="item"
 		type="bookmark"

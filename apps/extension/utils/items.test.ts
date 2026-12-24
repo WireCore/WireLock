@@ -92,6 +92,30 @@ describe('items', () => {
 		expect(childrenOf(items, 'f').map((i) => i.id)).toEqual(['kept']);
 	});
 
+	it('lists entries and folders whose parent is gone at the top', () => {
+		const items = [folder('f', 'gone'), bookmark('lost', 'gone')];
+		expect(childrenOf(items, null).map((i) => i.id)).toEqual(['f', 'lost']);
+	});
+
+	it('lists a cycle once at the top', () => {
+		const items = [
+			folder('b', 'a', 2),
+			folder('a', 'b', 1),
+			// Hangs on the cycle, older than it: stays inside its folder
+			folder('c', 'b', 0),
+		];
+		expect(childrenOf(items, null).map((i) => i.id)).toEqual(['a']);
+		expect(childrenOf(items, 'a').map((i) => i.id)).toEqual(['b']);
+		expect(childrenOf(items, 'b').map((i) => i.id)).toEqual(['c']);
+		// The way back ends at the top
+		expect(folderPath(items, 'c').map((f) => f.id)).toEqual([
+			'a',
+			'b',
+			'c',
+		]);
+		expect(folderPath(items, 'a').map((f) => f.id)).toEqual(['a']);
+	});
+
 	it('leaves out what does not open', () => {
 		const damaged = {
 			id: 'x',
@@ -121,7 +145,8 @@ describe('items', () => {
 
 	it('terminates on cyclic data', () => {
 		expect(descendantIds(cycle, 'a').sort()).toEqual(['a', 'b', 'x']);
-		expect(folderPath(cycle, 'a').map((f) => f.id)).toEqual(['b', 'a']);
+		expect(folderPath(cycle, 'a').map((f) => f.id)).toEqual(['a']);
+		expect(folderPath(cycle, 'b').map((f) => f.id)).toEqual(['a', 'b']);
 		expect(folderUrls(cycle, 'a')).toEqual(['https://x.example/']);
 		expect(canMove(cycle, 'a', 'b')).toBe(false);
 	});

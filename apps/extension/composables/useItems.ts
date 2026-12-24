@@ -180,10 +180,12 @@ async function remove(id: string): Promise<void> {
 		const all = readable(await openItems(records, vaults, opened)).filter(
 			(i) => i.vaultId === vaultId
 		);
+		// What does not open goes alone: what names it as its folder stays
+		const alone = records.items.has(id) && !all.some((i) => i.id === id);
 		await writeRecords(
 			method,
 			{},
-			descendantIds(all, id).map((i) => ITEM + i)
+			(alone ? [id] : descendantIds(all, id)).map((i) => ITEM + i)
 		);
 	});
 }

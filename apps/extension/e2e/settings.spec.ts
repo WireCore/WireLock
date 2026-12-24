@@ -26,6 +26,12 @@ const NEW_PASSWORD = 'staple battery horse';
 const MOVE_FAILED =
 	'Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.';
 const FAILED = 'Das hat nicht geklappt. Versuch es noch einmal.';
+const FULL = 'Kein Platz mehr in der Browsercloud';
+const FULL_TEXT =
+	'Dein Browser erlaubt 100 KB. Dieser Eintrag passt nicht mehr hinein und wurde nicht gespeichert.';
+const TOO_LARGE =
+	'Ein einzelner Eintrag darf höchstens 8 KB groß sein. Lange Notizen passen nur lokal.';
+const COPY = 'eine Kopie deines geöffneten Tresors';
 
 let userDataDir: string;
 let context: BrowserContext;
@@ -337,7 +343,7 @@ test('deletes a vault at the target only after its own confirmation', async () =
 
 	await move();
 	await expect(dialog().getByRole('alert')).toContainText(
-		'Am neuen Ort liegt schon ein Tresor.'
+		'Am neuen Ort liegt schon ein Tresor. Das kann dein eigener mit neueren Einträgen sein.'
 	);
 	expect(await stored('sync')).toMatchObject(other);
 	await button('Vorhandenen Tresor löschen', dialog()).click();
@@ -359,6 +365,97 @@ test('deletes a vault at the target only after its own confirmation', async () =
 	await expect(dialog()).toHaveCount(0);
 	await all().click();
 	await expect(row('Example')).toBeVisible();
+});
+
+// Leaves about 5 KB of the browser cloud
+const fillCloud = () =>
+	page.evaluate(() =>
+		chrome.storage.sync.set(
+			Object.fromEntries(
+				Array.from({ length: 12 }, (_, i) => [
+					`filler${i}`,
+					'x'.repeat(8000),
+				])
+			)
+		)
+	);
+
+async function writeNote(content: string, root: Page = page) {
+	await button('Neu', root).click();
+	await text('Notiz', dialog(root)).click();
+	await field('Notiz', dialog(root).locator('form')).fill(content);
+	await button('Speichern', dialog(root)).click();
+}
+
+test('says that the browser cloud is full and leads to the settings', async () => {
+	await vault('browsercloud');
+	await fillCloud();
+	const before = await stored('sync');
+	const note = 'x'.repeat(5000);
+
+	await writeNote(note);
+
+	const alert = dialog().getByRole('alert');
+	await expect(alert).toContainText(FULL);
+	await expect(alert).toContainText(FULL_TEXT);
+	await expect(
+		alert.getByRole('progressbar', { name: 'Belegt' })
+	).toBeVisible();
+	const input = field('Notiz', dialog().locator('form'));
+	await expect(input).toHaveValue(note);
+	expect(await stored('sync')).toEqual(before);
+
+	await button('Umziehen', alert).click();
+	await button('Weiter bearbeiten').click();
+	await expect(input).toHaveValue(note);
+	await button('Umziehen', alert).click();
+	await button('Verwerfen').click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(settings()).toBeVisible();
+});
+
+test('says in the popup that the browser cloud is full', async () => {
+	await vault('browsercloud');
+	await fillCloud();
+	const before = await stored('sync');
+	const popup = await openPopup(context, extensionId);
+	const note = 'x'.repeat(5000);
+
+	await button('Neue Notiz', popup).click();
+	await field('Notiz', popup).fill(note);
+	await button('Speichern', popup).click();
+
+	await expect(popup.getByRole('alert')).toContainText(FULL_TEXT);
+	await expect(field('Notiz', popup)).toHaveValue(note);
+	expect(await stored('sync')).toEqual(before);
+	await button('Umziehen', popup).click();
+	await expect(settings()).toBeVisible();
+});
+
+test('says that a long note does not fit into the browser cloud', async () => {
+	await vault('browsercloud');
+	const before = await stored('sync');
+	// 8,000 bytes before encryption
+	const note = 'ü'.repeat(4000);
+
+	await writeNote(note);
+
+	await expect(dialog().getByRole('alert')).toHaveText(TOO_LARGE);
+	await expect(field('Notiz', dialog().locator('form'))).toHaveValue(note);
+	expect(await stored('sync')).toEqual(before);
+});
+
+test('names why a move to the browser cloud does not work', async () => {
+	await vault();
+	await addNote('x'.repeat(9000));
+	await toSettings();
+
+	await move();
+
+	const alert = dialog().getByRole('alert');
+	await expect(alert).toContainText(TOO_LARGE);
+	await expect(alert).toContainText('Am bisherigen Ort ist noch alles');
+	expect(await vaultKeys('sync')).toEqual([]);
 });
 
 const LEFT = 'Am anderen Speicherort liegt noch ein Tresor.';
@@ -388,7 +485,8 @@ test('shows a vault which a move left behind and can delete it', async () => {
 	await page.reload();
 	await expect(text(LEFT)).toBeVisible();
 	await button('Vorhandenen Tresor löschen').click();
-	await expect(dialog()).toContainText(EARLIER);
+	await expect(dialog()).toContainText(COPY);
+	await expect(dialog()).toContainText('Gelöscht wird nur diese Kopie');
 	await expect(dialog()).not.toContainText(DEVICES);
 	await field('Tippe zur Bestätigung: löschen').fill('löschen');
 	await button('Endgültig löschen', dialog()).click();

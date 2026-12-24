@@ -225,7 +225,7 @@
 		"target": "Ziel",
 		"text": "Es ziehen keine Einträge um. | {n} Eintrag zieht verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist. | {n} Einträge ziehen verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist.",
 		"failed": "Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.",
-		"occupied": "Am neuen Ort liegt schon ein Tresor.",
+		"occupied": "Am neuen Ort liegt schon ein Tresor. Das kann dein eigener mit neueren Einträgen sein.",
 		"deleteOccupied": "Vorhandenen Tresor löschen",
 		"deleteTitle": "Vorhandenen Tresor löschen?",
 		"deleteText": "Er wird mit allen Einträgen und Schlüsseln gelöscht. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
@@ -234,6 +234,19 @@
 		"left": "Am anderen Speicherort liegt noch ein Tresor.",
 		"leaves": "Der Tresor verschwindet dann von deinen anderen Geräten.",
 		"aboutCloud": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein Tresor von einem anderen Gerät. Beim Löschen verschwindet er auf allen Geräten.",
-		"aboutLocal": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein früherer Tresor dieses Browsers, dessen Einträge es vielleicht sonst nirgends mehr gibt."
+		"aboutLocal": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein früherer Tresor dieses Browsers, dessen Einträge es vielleicht sonst nirgends mehr gibt.",
+		"full": "Kein Platz mehr in der Browsercloud.",
+		"aboutCopy": "Dort liegt eine Kopie deines geöffneten Tresors. Sie kann neuere Einträge enthalten als dieser hier.",
+		"copyDevices": "Beim Löschen verschwindet sie auf allen Geräten.",
+		"deleteCopyText": "Gelöscht wird nur diese Kopie mit ihren Einträgen und Schlüsseln. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen."
+	},
+	"storage": {
+		"full": "Kein Platz mehr in der Browsercloud",
+		"fullText": "Dein Browser erlaubt 100 KB. Dieser Eintrag passt nicht mehr hinein und wurde nicht gespeichert."
+	},
+	"unreadable": {
+		"title": "Unlesbarer Eintrag",
+		"heading": "Lässt sich nicht entschlüsseln",
+		"text": "Die Daten sind beschädigt oder mit einem anderen Schlüssel gespeichert. WireLock behält sie, bis du sie selbst löschst."
 	}
 }

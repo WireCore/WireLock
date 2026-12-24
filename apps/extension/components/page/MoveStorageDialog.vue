@@ -24,7 +24,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { changeMethod, deleteVaultAt } = useStorageMove();
+	const { changeMethod, deleteVaultAt, hasCopyAt } = useStorageMove();
 
 	const target = computed<SavingMethod>(() =>
 		props.savingMethod === 'local' ? 'browsercloud' : 'local'
@@ -44,20 +44,41 @@
 	const occupied = ref(false);
 	const deleted = ref(false);
 	const failed = ref(false);
+	// Why the move failed, if known
+	const reason = ref('');
 	const busy = ref(false);
 	const typed = ref('');
+
+	// Whether the target holds a copy of the open account: that decides what
+	// the deletion removes, and what it says
+	const copy = ref<boolean>();
+	function check() {
+		copy.value = undefined;
+		hasCopyAt(target.value).then(
+			(value) => (copy.value = value),
+			() => (failed.value = true)
+		);
+	}
+	if (props.deleteOnly) check();
 
 	async function move() {
 		if (busy.value) return;
 		occupied.value = deleted.value = failed.value = false;
+		reason.value = '';
 		busy.value = true;
 		try {
 			await changeMethod(target.value);
 			open.value = false;
 		} catch (error) {
-			if (error instanceof StorageError && error.code === 'occupied')
+			const code = error instanceof StorageError ? error.code : '';
+			if (code === 'occupied' || code === 'differs')
 				occupied.value = true;
-			else failed.value = true;
+			else {
+				if (code === 'full') reason.value = 'move.full';
+				if (code === 'itemTooLarge')
+					reason.value = 'settings.itemLimit';
+				failed.value = true;
+			}
 		} finally {
 			busy.value = false;
 		}
@@ -67,6 +88,7 @@
 		typed.value = '';
 		failed.value = false;
 		deleting.value = true;
+		check();
 	}
 	function back() {
 		if (props.deleteOnly) return (open.value = false);
@@ -77,15 +99,17 @@
 
 	async function remove() {
 		if (busy.value || typed.value !== t('move.word')) return;
+		if (copy.value === undefined) return;
 		failed.value = false;
 		busy.value = true;
 		try {
-			await deleteVaultAt(target.value);
+			await deleteVaultAt(target.value, copy.value);
 			occupied.value = false;
 			deleted.value = true;
 			back();
 		} catch {
 			failed.value = true;
+			check();
 		} finally {
 			busy.value = false;
 		}
@@ -109,16 +133,27 @@
 				class="flex flex-col gap-4"
 				@submit.prevent="remove"
 			>
-				<p class="text-pretty">
-					{{
-						t(
-							target === 'local'
-								? 'move.aboutLocal'
-								: 'move.aboutCloud'
-						)
-					}}
-				</p>
-				<p class="text-pretty">{{ t('move.deleteText') }}</p>
+				<template v-if="copy !== undefined">
+					<p class="text-pretty">
+						{{
+							t(
+								copy
+									? 'move.aboutCopy'
+									: target === 'local'
+										? 'move.aboutLocal'
+										: 'move.aboutCloud'
+							)
+						}}
+						<template v-if="copy && target !== 'local'">
+							{{ t('move.copyDevices') }}
+						</template>
+					</p>
+					<p class="text-pretty">
+						{{
+							t(copy ? 'move.deleteCopyText' : 'move.deleteText')
+						}}
+					</p>
+				</template>
 				<Field :label="t('reset.confirm', { word: t('move.word') })">
 					<Input
 						v-model="typed"
@@ -138,7 +173,9 @@
 						type="submit"
 						variant="danger"
 						:loading="busy"
-						:disabled="typed !== t('move.word')"
+						:disabled="
+							copy === undefined || typed !== t('move.word')
+						"
 					>
 						{{ t('delete.submit') }}
 					</Button>
@@ -176,6 +213,7 @@
 					<template v-else>{{ t('settings.itemLimit') }}</template>
 				</p>
 				<Alert v-if="failed" status="danger">
+					{{ reason ? t(reason) : '' }}
 					{{ t('move.failed') }}
 				</Alert>
 				<Alert v-if="occupied" status="danger">

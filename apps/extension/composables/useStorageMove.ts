@@ -74,21 +74,20 @@ export function useStorageMove() {
 		// Whatever names another account stays, readable or not: it may belong to
 		// another device
 		const own = keysOf(from, accountId);
+		const differs = (key: string) =>
+			key in target &&
+			canonical(Reflect.get(target, key)) !==
+				canonical(Reflect.get(source, key));
+		// Nobody can tell which of two versions is the newer one
+		if (own.some(differs)) throw new StorageError('occupied');
 		// So may these. The cloud keeps them for it, this device takes a copy.
+		// One which the target has in another version stays where it is.
 		const orphans = [...from.items]
 			.filter(([, item]) => !from.vaults.has(item.v))
-			.map(([id]) => ITEM + id);
+			.map(([id]) => ITEM + id)
+			.filter((key) => !differs(key));
 		const keys = new Set([...own, ...orphans]);
 		const moving = Object.entries(source).filter(([key]) => keys.has(key));
-		// Nobody can tell which of two versions is the newer one
-		if (
-			moving.some(
-				([key, value]) =>
-					key in target &&
-					canonical(Reflect.get(target, key)) !== canonical(value)
-			)
-		)
-			throw new StorageError('occupied');
 		const missing = Object.fromEntries(
 			moving.filter(([key]) => !(key in target))
 		);
@@ -121,13 +120,31 @@ export function useStorageMove() {
 		if (moved) await follow(method);
 	}
 
+	// True if the area holds a copy of the open account
+	async function hasCopyAt(method: SavingMethod): Promise<boolean> {
+		const id = auth.accountId.value;
+		if (!id) throw new StorageError('locked');
+		return (await readRecords(areaOf(method))).accounts.has(id);
+	}
+
 	// An old copy left by an interrupted move, or another vault: only on the
-	// user's request, and never the one in use
-	async function deleteVaultAt(method: SavingMethod): Promise<void> {
+	// user's request, and never the one in use. Of a copy of the open account
+	// only that goes, else everything. `copy`: what the user was told.
+	async function deleteVaultAt(
+		method: SavingMethod,
+		copy: boolean
+	): Promise<void> {
 		await withVaultLock(async () => {
 			if (method === (await storedMethod()))
 				throw new StorageError('inUse');
-			await areaOf(method).remove(Object.keys(await vaultData(method)));
+			if ((await hasCopyAt(method)) !== copy)
+				throw new StorageError('differs');
+			const data = await vaultData(method);
+			await areaOf(method).remove(
+				copy
+					? keysOf(parseRecords(data), auth.accountId.value!)
+					: Object.keys(data)
+			);
 		});
 	}
 
@@ -141,5 +158,5 @@ export function useStorageMove() {
 		});
 	}
 
-	return { changeMethod, deleteVaultAt, vaultElsewhere };
+	return { changeMethod, deleteVaultAt, hasCopyAt, vaultElsewhere };
 }

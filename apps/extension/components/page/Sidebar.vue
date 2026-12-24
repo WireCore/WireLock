@@ -19,6 +19,8 @@
 
 	const props = defineProps<{
 		items: ReadableItem[];
+		// How many entries do not open: "all" counts them too
+		unreadable: number;
 		// The kind or the folder id shown; null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
@@ -45,9 +47,10 @@
 			kind,
 			label: t(label),
 			icon,
-			count: count((i) =>
-				kind === 'all' ? i.type !== 'folder' : i.type === kind
-			),
+			count:
+				kind === 'all'
+					? count((i) => i.type !== 'folder') + props.unreadable
+					: count((i) => i.type === kind),
 		}))
 	);
 	const folders = computed(() =>

@@ -10,9 +10,9 @@
 	import { useItems } from '@@/composables/useItems';
 	import { useApp } from '@@/composables/useApp';
 	import { readable, descendantIds, titleOf } from '@@/utils/items';
-	import type { ReadableItem } from '@@/types/items';
+	import type { Item } from '@@/types/items';
 
-	const props = defineProps<{ item: ReadableItem }>();
+	const props = defineProps<{ item: Item }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ deleted: [] }>();
 
@@ -20,6 +20,15 @@
 	const { items: stored, load, remove } = useItems();
 	const items = computed(() => readable(stored.value));
 	const { savingMethod } = useApp();
+	// As stored now: what did not open may be a folder after all
+	const item = computed(
+		() => stored.value.find((i) => i.id === props.item.id) ?? props.item
+	);
+	const title = computed(() =>
+		item.value.type === 'unreadable'
+			? t('unreadable.title')
+			: titleOf(item.value)
+	);
 
 	const failed = ref(false);
 	// The count must be right before it can be confirmed
@@ -44,7 +53,7 @@
 		if (!loaded.value) return undefined;
 		const count = descendantIds(items.value, props.item.id).length - 1;
 		let what = '';
-		if (props.item.type === 'folder')
+		if (item.value.type === 'folder')
 			what = count
 				? t('delete.folder', { n: count }, count)
 				: t('delete.emptyFolder');
@@ -78,7 +87,7 @@
 		:close-on-interact-outside="false"
 	>
 		<DialogContent
-			:title="t('delete.title', { title: titleOf(item) })"
+			:title="t('delete.title', { title })"
 			:description="description"
 			:close-label="t('common.close')"
 			:closable="!busy"

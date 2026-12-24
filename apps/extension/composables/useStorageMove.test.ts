@@ -166,15 +166,57 @@ describe('useStorageMove', () => {
 		await sync.set({ ...OTHER, ...OLD });
 		const source = await local.get(null);
 
-		await expect(page.move.deleteVaultAt('local')).rejects.toMatchObject({
+		await expect(
+			page.move.deleteVaultAt('local', false)
+		).rejects.toMatchObject({
 			code: 'inUse',
 		});
 		expect(await local.get(null)).toEqual(source);
 
-		await page.move.deleteVaultAt('browsercloud');
+		await page.move.deleteVaultAt('browsercloud', false);
 		expect(await sync.get(null)).toEqual(OLD);
 		await page.move.changeMethod('browsercloud');
 		expect(page.app.savingMethod.value).toBe('browsercloud');
+	});
+
+	it('deletes of a copy of the open account only that', async () => {
+		const page = await openVault();
+		await page.add();
+		const data = await vaultData('local');
+		await sync.set({ ...data, ...OTHER, ...OLD });
+		expect(await page.move.hasCopyAt('browsercloud')).toBe(true);
+
+		await page.move.deleteVaultAt('browsercloud', true);
+
+		expect(await sync.get(null)).toEqual({ ...OTHER, ...OLD });
+	});
+
+	it('deletes nothing when the target is no longer what was asked about', async () => {
+		const page = await openVault();
+		await sync.set(OTHER);
+
+		await expect(
+			page.move.deleteVaultAt('browsercloud', true)
+		).rejects.toMatchObject({ code: 'differs' });
+		expect(await sync.get(null)).toEqual(OTHER);
+	});
+
+	it('moves back beside an entry without a vault which has changed there', async () => {
+		const page = await openVault('browsercloud');
+		await page.add(bookmark('a'));
+		const orphan = { v: 'late', k: 'k', d: 'd' };
+		await sync.set({ 'wl1:item:x': orphan });
+		await page.move.changeMethod('local');
+		await sync.set({ 'wl1:item:x': { ...orphan, d: 'newer' } });
+
+		await page.move.changeMethod('browsercloud');
+
+		expect(page.app.savingMethod.value).toBe('browsercloud');
+		expect(await vaultData('local')).toEqual({ 'wl1:item:x': orphan });
+		expect((await vaultData('sync'))['wl1:item:x']).toEqual({
+			...orphan,
+			d: 'newer',
+		});
 	});
 
 	it('does not delete the area which a waiting move switches to', async () => {
@@ -184,7 +226,7 @@ describe('useStorageMove', () => {
 
 		const [, deleted] = await Promise.allSettled([
 			first.move.changeMethod('browsercloud'),
-			second.move.deleteVaultAt('browsercloud'),
+			second.move.deleteVaultAt('browsercloud', false),
 		]);
 
 		expect(deleted.status).toBe('rejected');

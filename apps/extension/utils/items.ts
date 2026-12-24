@@ -9,19 +9,46 @@ const FORBIDDEN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
 export const readable = (items: Item[]): ReadableItem[] =>
 	items.filter((i) => i.type !== 'unreadable');
 
+export const unreadableOf = (items: Item[]) =>
+	items.filter((i) => i.type === 'unreadable');
+
 export const byOrder = (a: ReadableItem, b: ReadableItem) =>
 	TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.createdAt - b.createdAt;
+
+const foldersOf = (items: ReadableItem[]) =>
+	new Map(
+		items
+			.filter((i): i is Folder => i.type === 'folder')
+			.map((f) => [f.id, f])
+	);
+
+// Whether `folder` is the one of a cycle which shows at the top
+function startsCycle(folders: Map<string, Folder>, folder: Folder): boolean {
+	const seen = new Set<string>();
+	let next = folders.get(folder.parentId ?? '');
+	while (next && !seen.has(next.id)) {
+		if (next.id === folder.id) return true;
+		if ((byOrder(next, folder) || next.id.localeCompare(folder.id)) < 0)
+			return false;
+		seen.add(next.id);
+		next = folders.get(next.parentId ?? '');
+	}
+	return false;
+}
 
 export function childrenOf(
 	items: ReadableItem[],
 	parentId: string | null
 ): ReadableItem[] {
-	// An entry whose folder is gone or does not open is shown at the top
-	const folders = new Set(
-		items.filter((i) => i.type === 'folder').map((i) => i.id)
-	);
+	// An entry whose folder is gone or does not open is shown at the top, and
+	// so is one folder of a cycle
+	const folders = foldersOf(items);
 	const parentOf = (i: ReadableItem) =>
-		i.parentId !== null && folders.has(i.parentId) ? i.parentId : null;
+		i.parentId !== null &&
+		folders.has(i.parentId) &&
+		!(i.type === 'folder' && startsCycle(folders, i))
+			? i.parentId
+			: null;
 	return items.filter((i) => parentOf(i) === parentId).sort(byOrder);
 }
 
@@ -74,16 +101,15 @@ export function canMove(
 	return target === null || !descendantIds(items, id).includes(target);
 }
 
-// Root first
+// Root first, as `childrenOf` nests them
 export function folderPath(items: ReadableItem[], id: string | null): Folder[] {
+	const folders = foldersOf(items);
 	const path: Folder[] = [];
-	const seen = new Set<string>();
-	while (id !== null && !seen.has(id)) {
-		seen.add(id);
-		const folder = items.find((i) => i.id === id);
-		if (folder?.type !== 'folder') break;
+	let folder = folders.get(id ?? '');
+	while (folder) {
 		path.unshift(folder);
-		id = folder.parentId;
+		if (startsCycle(folders, folder)) break;
+		folder = folders.get(folder.parentId ?? '');
 	}
 	return path;
 }
