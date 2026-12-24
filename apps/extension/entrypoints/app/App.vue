@@ -14,7 +14,7 @@
 
 	const { t } = useI18n();
 	const { state, savingMethod, completeSetup, lock } = useApp();
-	const { pendingRecoveryKey } = useAuth();
+	const { pendingRecoveryKey, replacementKey } = useAuth();
 
 	// app.html#recover; other views show the entries
 	const hash = ref(location.hash);
@@ -25,7 +25,7 @@
 		hash.value = location.hash;
 	}
 
-	// The setup runs in this page: the key shown next is the first one
+	// The setup runs in this page: its steps stay above the key
 	const settingUp = ref(false);
 	const step = ref(0);
 	const busy = ref(false);
@@ -46,12 +46,14 @@
 		}
 	}
 
+	watch([state, step], () => (failed.value = false));
+
 	watch(state, (value) => {
 		// SetupView forgets its input when it leaves, so its step does too
 		if (value !== 'setup') step.value = 0;
 		if (value === 'setup' || value === 'open')
 			settingUp.value = exists.value = false;
-		if (recovering.value && (value === 'open' || value === 'recoveryKey'))
+		if (recovering.value && value !== 'loading' && value !== 'locked')
 			showRecover(false);
 	});
 
@@ -114,7 +116,7 @@
 				v-else-if="state === 'recoveryKey'"
 				:key="pendingRecoveryKey!"
 				:recovery-key="pendingRecoveryKey!"
-				:setup="settingUp"
+				:setup="pendingRecoveryKey !== replacementKey"
 			/>
 
 			<template v-else-if="recovering">

@@ -86,7 +86,7 @@
 			>
 				<PasswordInput
 					v-model="password"
-					autocomplete="new-password"
+					autocomplete="off"
 					autofocus
 				/>
 			</Field>
@@ -95,7 +95,7 @@
 				:error="repeat && !match ? t('password.mismatch') : undefined"
 				:success="repeat && match ? t('setup.match') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="new-password" />
+				<PasswordInput v-model="repeat" autocomplete="off" />
 			</Field>
 		</div>
 		<Alert status="warn">{{ t('setup.warning') }}</Alert>

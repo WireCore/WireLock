@@ -71,13 +71,13 @@
 				:label="t('password.new')"
 				:helper-text="t('password.minLength')"
 			>
-				<PasswordInput v-model="password" autocomplete="new-password" />
+				<PasswordInput v-model="password" autocomplete="off" />
 			</Field>
 			<Field
 				:label="t('password.repeat')"
 				:error="mismatch ? t('password.mismatch') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="new-password" />
+				<PasswordInput v-model="repeat" autocomplete="off" />
 			</Field>
 			<Alert v-if="failed" status="danger">
 				{{ t('recover.failed') }}

@@ -7,13 +7,16 @@ export async function openPage(view?: PageView): Promise<void> {
 	const tab = (await browser.tabs.query({})).find((t) =>
 		t.url?.startsWith(page)
 	);
-	if (tab?.id === undefined) await browser.tabs.create({ url });
-	else {
-		await browser.tabs.update(tab.id, {
-			active: true,
-			...(view && { url }),
-		});
-		await browser.windows.update(tab.windowId, { focused: true });
-	}
+	// False if there is no tab, or it closed meanwhile
+	const focused =
+		tab?.id !== undefined &&
+		(await browser.tabs
+			.update(tab.id, { active: true, ...(view && { url }) })
+			.then(() => browser.windows.update(tab.windowId, { focused: true }))
+			.then(
+				() => true,
+				() => false
+			));
+	if (!focused) await browser.tabs.create({ url });
 	if (location.pathname === '/popup.html') window.close();
 }

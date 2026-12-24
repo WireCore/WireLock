@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref } from 'vue';
+	import { onMounted, ref, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -20,6 +20,10 @@
 	const password = ref('');
 	const error = ref('');
 	const busy = ref(false);
+
+	// `autofocus` only works on page load, not when the form appears later
+	const input = useTemplateRef<{ focus(): void }>('input');
+	onMounted(() => input.value?.focus());
 
 	async function submit() {
 		if (!password.value || busy.value) return;
@@ -51,10 +55,10 @@
 				:error="error ? t(error) : undefined"
 			>
 				<PasswordInput
+					ref="input"
 					v-model="password"
-					autocomplete="current-password"
+					autocomplete="off"
 					:invalid="!!error"
-					autofocus
 				/>
 			</Field>
 			<Button type="submit" block :loading="busy">

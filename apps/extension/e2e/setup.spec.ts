@@ -43,8 +43,8 @@ const stored = (area: 'local' | 'sync' | 'session') =>
 	page.evaluate((name) => chrome.storage[name].get(null), area);
 
 const vaultKeys = async () =>
-	Object.keys(await stored('local')).filter(
-		(key) => key.startsWith('auth:') || key.startsWith('items:')
+	Object.keys(await stored('local')).filter((key) =>
+		/^(auth:|items:|item:)/.test(key)
 	);
 
 const button = (name: string) => page.getByRole('button', { name });
@@ -76,6 +76,10 @@ test('sets up a local vault in three steps', async () => {
 		.check({ force: true });
 	await button('Weiter').click();
 
+	await expect(field('Master-Passwort')).toHaveAttribute(
+		'autocomplete',
+		'off'
+	);
 	await field('Master-Passwort').fill('short');
 	await field('Wiederholen').fill('short');
 	await expect(button('Weiter')).toBeDisabled();
@@ -92,6 +96,41 @@ test('sets up a local vault in three steps', async () => {
 
 	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
 	expect(await vaultKeys()).toContain('auth:vaultKey:password');
+});
+
+test('asks to confirm the first recovery key also after a reload', async () => {
+	await setUpVault(page);
+	await page.reload();
+
+	await expect(text('Recovery-Key aufbewahren')).toBeVisible();
+	await expect(text('Dein neuer Recovery-Key')).toBeHidden();
+	await expect(button('WireLock öffnen')).toBeDisabled();
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+});
+
+test('forgets a failed setup when the step changes', async () => {
+	await page.evaluate(() => {
+		chrome.storage.local.set = () => Promise.reject(new Error('full'));
+	});
+	await page
+		.getByRole('radio', { name: 'Nur in diesem Browser' })
+		.check({ force: true });
+	await button('Weiter').click();
+	await field('Master-Passwort').fill(PASSWORD);
+	await field('Wiederholen').fill(PASSWORD);
+	await button('Weiter').click();
+	const failure = text(
+		'Der Tresor konnte nicht angelegt werden. Versuch es noch einmal.'
+	);
+	await expect(failure).toBeVisible();
+
+	await button('Zurück').click();
+	await button('Weiter').click();
+
+	await expect(button('Zurück')).toBeVisible();
+	await expect(failure).toBeHidden();
 });
 
 test('stores nothing when the setup is left after the first step', async () => {
@@ -136,6 +175,7 @@ test('asks to unlock a vault that is already there', async () => {
 test('marks a wrong password at the field', async () => {
 	await createVault(page);
 	await lock();
+	await expect(field('Master-Passwort')).toBeFocused();
 
 	await unlock('wrong password');
 
@@ -170,6 +210,10 @@ test('replaces the password with the recovery key, which then expires', async ()
 
 test('resets the vault only after the word is typed', async () => {
 	await createVault(page);
+	// What a stored entry leaves behind
+	await page.evaluate(() =>
+		chrome.storage.local.set({ 'items:index': ['x'], 'item:x': 'sealed' })
+	);
 	await lock();
 	await button('Recovery-Key verwenden').click();
 	await button('Ich habe auch den Recovery-Key nicht mehr').click();
@@ -182,6 +226,7 @@ test('resets the vault only after the word is typed', async () => {
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 	expect(await vaultKeys()).toEqual([]);
+	expect(page.url()).not.toContain('#recover');
 });
 
 test('locking the full page locks an open popup', async () => {
@@ -216,6 +261,15 @@ test('leads from the popup to one full page tab', async () => {
 
 	await expect.poll(() => popup.isClosed()).toBe(true);
 	expect(appTabs()).toHaveLength(1);
+
+	// The tab may close between finding and focusing it
+	popup = await openPopup(context, extensionId);
+	await popup.evaluate(() => {
+		chrome.tabs.update = () => Promise.reject(new Error('No tab'));
+	});
+	await popup.getByRole('button', { name: 'Vollseite öffnen' }).click();
+
+	await expect.poll(() => appTabs().length).toBe(2);
 });
 
 test('saves the recovery key as a file and prints nothing but the key', async () => {
@@ -253,8 +307,9 @@ async function breakStorage(area: 'local' | 'sync', keys: string[]) {
 	// WXT reads each item once when it is defined and leaves that rejection
 	// unhandled; only the injected error is tolerated
 	page.removeAllListeners('pageerror');
-	const errors: string[] = [];
-	page.on('pageerror', (error) => errors.push(error.message));
+	page.on('pageerror', (error) => {
+		if (error.message !== 'unreadable') throw error;
+	});
 	await page.addInitScript(
 		([name, broken]) => {
 			const storage =
@@ -270,12 +325,10 @@ async function breakStorage(area: 'local' | 'sync', keys: string[]) {
 		[area, keys] as const
 	);
 	await page.reload();
-	return async () => {
-		await page.evaluate(() => Object.assign(window, { repaired: true }));
-		expect(errors.filter((message) => message !== 'unreadable')).toEqual(
-			[]
-		);
-	};
+	return () =>
+		page.evaluate(() => {
+			Object.assign(window, { repaired: true });
+		});
 }
 
 test('offers a retry when the storage cannot be read', async () => {
@@ -291,11 +344,10 @@ test('offers a retry when the storage cannot be read', async () => {
 });
 
 test('falls back to the system settings when a preference cannot be read', async () => {
-	const repair = await breakStorage('local', ['language', 'colorMode']);
+	await breakStorage('local', ['language', 'colorMode']);
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-	await repair();
 });
 
 test('sets up in English without German texts', async () => {

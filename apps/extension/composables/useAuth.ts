@@ -39,6 +39,8 @@ const VERIFICATION_PLAINTEXT = 'WireLock-v1';
 // Singletons: stay in memory for the lifetime of the popup context
 const _vaultKey = ref<CryptoKey | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
+// The key with which this page replaced an older one
+const _replacementKey = ref<string | null>(null);
 
 async function getString(
 	area: StorageArea,
@@ -298,7 +300,11 @@ export function useAuth() {
 			const wrapped = await encrypt(vaultKeyB64, newPwd);
 			await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
 			// Replace the used key
-			await writeRecoveryKey(vaultKey, area, wrapped);
+			_replacementKey.value = await writeRecoveryKey(
+				vaultKey,
+				area,
+				wrapped
+			);
 			return activate(vaultKeyB64, area, wrapped);
 		});
 	}
@@ -331,11 +337,12 @@ export function useAuth() {
 
 	async function createRecoveryKey(fallback: StorageArea): Promise<void> {
 		await writeToOpenVault(fallback, async (area, vaultKey) => {
-			_pendingRecoveryKey.value = await writeRecoveryKey(
-				vaultKey,
-				area,
-				await loadPasswordWrap()
-			);
+			_pendingRecoveryKey.value = _replacementKey.value =
+				await writeRecoveryKey(
+					vaultKey,
+					area,
+					await loadPasswordWrap()
+				);
 		});
 	}
 
@@ -400,6 +407,7 @@ export function useAuth() {
 		pendingRecoveryKey: _pendingRecoveryKey as Readonly<
 			typeof _pendingRecoveryKey
 		>,
+		replacementKey: _replacementKey as Readonly<typeof _replacementKey>,
 		hasVault,
 		setup,
 		unlock,
