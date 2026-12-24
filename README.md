@@ -42,8 +42,9 @@ website icons next to bookmarks are loaded from Google. Read
   key. Traces the browser keeps itself are not covered, see
   [Privacy](#privacy).
 - **No account.** Once it is loaded, you only set a password.
-- **Small and open.** The extension asks for three permissions (`storage`,
-  `tabs`, `alarms`) and its source is here.
+- **Small and open.** The extension asks for few permissions (`storage`,
+  `tabs`, `alarms`, plus `favicon` in Chrome) and no host permissions, and its
+  source is here.
 
 ## Contents
 

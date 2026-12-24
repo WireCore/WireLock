@@ -59,8 +59,8 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 ## Rules
 
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
-- Manifest permissions are exactly `storage`, `tabs`, `alarms`; never add a
-  manifest `key`.
+- Manifest permissions are exactly `storage`, `tabs`, `alarms`, plus `favicon`
+  in Chrome only; no host permissions; never add a manifest `key`.
 - Vaults written by earlier versions must stay readable.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
 - Code, identifiers and docs are English; the local `BAUPLAN.md` (not in git)

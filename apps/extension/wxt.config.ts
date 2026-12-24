@@ -1,5 +1,6 @@
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
+import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
@@ -13,16 +14,32 @@ export default defineConfig({
 		},
 	},
 	webExt: { disabled: true },
-	manifest: {
+	manifest: ({ browser }) => ({
 		name: 'WireLock',
-		description:
-			'Encrypted bookmark and note manager protected by a master password. Sync across devices or store locally — fully private.',
-		permissions: ['storage', 'tabs', 'alarms'],
+		description: '__MSG_description__',
+		default_locale: 'en',
+		// `favicon` exists in Chrome only
+		permissions: [
+			'storage',
+			'tabs',
+			'alarms',
+			...(browser === 'firefox' ? [] : ['favicon']),
+		],
 		action: {
 			default_title: 'WireLock',
 		},
-	},
+		...(browser === 'firefox' && {
+			browser_specific_settings: {
+				gecko: {
+					id: 'wirelock@wirecore.net',
+					strict_min_version: '153.0',
+				},
+			},
+		}),
+	}),
 	vite: () => ({
-		plugins: [tailwindcss()],
+		plugins: [wirelayer(), tailwindcss()],
+		// The extension CSP blocks `data:` fonts
+		build: { assetsInlineLimit: 0 },
 	}),
 });

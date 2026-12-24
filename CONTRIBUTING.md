@@ -31,8 +31,9 @@ browser tests (the CI runs them). Add or adjust tests for what you change.
 - Texts in the user interface are German today; English is planned.
 - Vaults written by earlier versions must stay readable (see the fixtures in
   `apps/extension/test/fixtures/`).
-- The extension's permissions are `storage`, `tabs` and `alarms`. A change that
-  needs more has to be discussed first.
+- The extension's permissions are `storage`, `tabs` and `alarms`, plus
+  `favicon` in Chrome, and no host permissions. A change that needs more has to
+  be discussed first.
 
 ## License
 
