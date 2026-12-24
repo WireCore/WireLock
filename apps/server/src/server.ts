@@ -14,6 +14,7 @@ import { registerAuthRoutes } from './routes/auth.route.js';
 import { registerInstanceRoutes } from './routes/instance.route.js';
 import { registerInviteRoutes } from './routes/invites.route.js';
 import { registerKeyRoutes } from './routes/keys.route.js';
+import { registerSyncRoutes } from './routes/sync.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 export async function buildApp(
@@ -21,7 +22,6 @@ export async function buildApp(
 ): Promise<FastifyInstance> {
 	const trust = env.TRUST_PROXY;
 	const app: FastifyInstance = Fastify({
-		bodyLimit: 4 * 1024 * 1024,
 		logger: options.log
 			? {
 					stream: options.log,
@@ -57,6 +57,7 @@ export async function buildApp(
 	await registerAuthRoutes(app);
 	registerInviteRoutes(app);
 	registerKeyRoutes(app);
+	registerSyncRoutes(app);
 	return app;
 }
 

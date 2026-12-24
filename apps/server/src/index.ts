@@ -1,8 +1,13 @@
 import { env } from './lib/env.js';
+import { startDaily } from './lib/scheduler.js';
 import { buildApp } from './server.js';
+import { purgeTrash } from './services/ChangeService.js';
 
 const app = await buildApp({ log: process.stdout });
 await app.listen({ port: env.PORT, host: '0.0.0.0' });
+startDaily(purgeTrash, (error) =>
+	app.log.error({ err: error }, 'trash not cleared')
+);
 
 // `docker stop` sends SIGTERM and kills after 10 s: finish open requests, then
 // exit. A second signal exits at once.

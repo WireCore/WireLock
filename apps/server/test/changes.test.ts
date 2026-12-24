@@ -1,0 +1,638 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import prisma from '../src/database.js';
+import { resetDb } from './helpers/db.js';
+import {
+	dto,
+	id,
+	item,
+	KEY,
+	newUser,
+	post,
+	remove,
+	sealed,
+	send,
+	seqOf,
+	vault,
+	whileLocked,
+	type User,
+} from './helpers/sync.js';
+
+let me: User;
+beforeEach(async () => {
+	await resetDb();
+	me = await newUser('a@example.com', 'a', 'b');
+});
+
+const ok = (name: string, revision: number) => ({
+	id: id(name),
+	ok: true,
+	revision,
+});
+const no = (name: string, code: string) => ({ id: id(name), ok: false, code });
+const stored = (name: string) =>
+	prisma.item.findUnique({ where: { id: id(name) } });
+
+describe('the request', () => {
+	it('needs a session and keys', async () => {
+		const body = { epochs: {}, changes: [item('x', 'a')] };
+		const out = await post('changes', body, {});
+		expect([out.statusCode, out.json()]).toEqual([401, { code: 'A-UA' }]);
+		await prisma.userKeys.deleteMany();
+		const res = await post('changes', body, me.headers);
+		expect([res.statusCode, res.json()]).toEqual([404, { code: 'K-NF' }]);
+	});
+
+	it.each([
+		['no change', { epochs: {}, changes: [] }],
+		[
+			'201 changes',
+			{ epochs: {}, changes: Array(201).fill(item('x', 'a')) },
+		],
+		['no epochs', { changes: [item('x', 'a')] }],
+		['a change without an id', { epochs: {}, changes: [{ kind: 'item' }] }],
+		['another field', { epochs: {}, changes: [item('x', 'a')], more: 1 }],
+	])('refuses %s', async (_, body) => {
+		const res = await post('changes', body, me.headers);
+		expect([res.statusCode, res.json()]).toEqual([400, { code: 'V-IP' }]);
+	});
+
+	it('takes 4 MB, other routes 1 MB', async () => {
+		const body = (mb: number) => ({ x: 'x'.repeat(mb * 1024 * 1024 - 8) });
+		const status = async (path: string, mb: number) =>
+			(await post(path, body(mb), me.headers)).statusCode;
+		expect(await status('changes', 4)).toBe(400);
+		expect(await status('changes', 4.01)).toBe(413);
+		expect(await status('sync', 1.01)).toBe(413);
+	});
+});
+
+describe('entries', () => {
+	it('creates, changes and refuses what is out of date', async () => {
+		expect(await send(me, item('x', 'a'))).toEqual([ok('x', 1)]);
+		expect(await seqOf('a')).toBe(2);
+		const second = item('x', 'a', 1, 'second', 5);
+		expect(await send(me, second)).toEqual([ok('x', 2)]);
+		expect(await seqOf('a')).toBe(3);
+		for (const revision of [0, 1, 3]) {
+			expect(await send(me, item('x', 'a', revision, 'other'))).toEqual([
+				{ ...no('x', 'S-CF'), current: dto(second, 2) },
+			]);
+		}
+		expect(await seqOf('a')).toBe(3);
+		expect(await stored('x')).toMatchObject({ d: second.d, seq: 3 });
+	});
+
+	it('answers a repeated change with the stored revision', async () => {
+		for (const change of [
+			item('x', 'a'),
+			item('x', 'a', 1, 'new'),
+			item('x', 'a', 2, 'new', 1_766_600_000_000.5),
+			item('x', 'b', 3, 'moved'),
+		]) {
+			const result = [ok('x', change.revision + 1)];
+			expect(await send(me, change)).toEqual(result);
+			const before = [
+				await seqOf('a'),
+				await seqOf('b'),
+				await stored('x'),
+			];
+			expect(await send(me, change)).toEqual(result);
+			expect([
+				await seqOf('a'),
+				await seqOf('b'),
+				await stored('x'),
+			]).toEqual(before);
+		}
+	});
+
+	it('takes no change for a repeated one that differs in anything', async () => {
+		const first = item('x', 'a');
+		await send(me, first);
+		for (const other of [
+			{ v: id('b') },
+			{ k: sealed('k') },
+			{ d: sealed('d') },
+			{ t: 1 },
+		]) {
+			expect(await send(me, { ...first, ...other })).toEqual([
+				{ ...no('x', 'S-CF'), current: dto(first, 1) },
+			]);
+		}
+	});
+
+	it('does not find what the server does not know', async () => {
+		expect(
+			await send(
+				me,
+				item('x', 'a', 3),
+				item('y', 'none'),
+				remove('deleteItem', 'x', 1),
+				remove('deleteVault', 'none', 1),
+				vault('none', 1)
+			)
+		).toEqual([
+			no('x', 'NF'),
+			no('y', 'NF'),
+			no('x', 'NF'),
+			no('none', 'NF'),
+			no('none', 'NF'),
+		]);
+	});
+
+	it("does not reveal or touch another user's vaults and entries", async () => {
+		const other = await newUser('b@example.com', 'theirs');
+		await send(other, item('secret', 'theirs'));
+		const before = await prisma.vault.findMany();
+		me.epochs = { ...me.epochs, ...other.epochs };
+		expect(
+			await send(
+				me,
+				item('x', 'theirs'),
+				item('secret', 'theirs', 1),
+				item('secret', 'a', 1),
+				remove('deleteItem', 'secret', 1),
+				remove('deleteVault', 'theirs', 1),
+				vault('theirs', 1),
+				// Taken
+				item('secret', 'a'),
+				vault('theirs')
+			)
+		).toEqual([
+			no('x', 'NF'),
+			no('secret', 'NF'),
+			no('secret', 'NF'),
+			no('secret', 'NF'),
+			no('theirs', 'NF'),
+			no('theirs', 'NF'),
+			no('secret', 'EX'),
+			no('theirs', 'EX'),
+		]);
+		expect(await prisma.vault.findMany()).toEqual(before);
+	});
+
+	it('keeps ids apart that differ only in upper and lower case', async () => {
+		expect(await send(me, item('x', 'a'), item('X', 'a'))).toEqual([
+			ok('x', 1),
+			ok('X', 1),
+		]);
+		expect(await send(me, vault('A'), item('y', 'A'))).toEqual([
+			{ ...ok('A', 1), epoch: expect.any(String) as string },
+			ok('y', 1),
+		]);
+		expect((await stored('X'))?.d).toBe(sealed('X'));
+	});
+
+	it('raises the seq of both vaults when an entry moves', async () => {
+		await send(me, item('x', 'a'));
+		expect([await seqOf('a'), await seqOf('b')]).toEqual([2, 1]);
+		expect(await send(me, item('x', 'b', 1))).toEqual([ok('x', 2)]);
+		expect([await seqOf('a'), await seqOf('b')]).toEqual([3, 2]);
+		expect(await stored('x')).toMatchObject({ vaultId: id('b'), seq: 2 });
+	});
+
+	it('applies the rest beside one bad change of 200', async () => {
+		const changes: object[] = Array.from({ length: 200 }, (_, i) =>
+			item(`x${i}`, 'a')
+		);
+		changes[7] = { ...item('x7', 'a'), d: 'plain text' };
+		const results = await send(me, ...changes);
+		expect(results[7]).toEqual(no('x7', 'V-IP'));
+		expect(results.filter((r) => r.ok)).toHaveLength(199);
+		expect(await prisma.item.count()).toBe(199);
+		expect(await seqOf('a')).toBe(200);
+		const seqs = await prisma.item.findMany({ select: { seq: true } });
+		expect(new Set(seqs.map(({ seq }) => seq)).size).toBe(199);
+	});
+
+	it.each([
+		['an unknown kind', { kind: 'other' }],
+		['a short id', { id: 'x' }],
+		['an id of other characters', { id: 'é😀'.repeat(8) }],
+		['another field', { title: 'x' }],
+		['a negative revision', { revision: -1 }],
+		['no t', { t: undefined }],
+		['a plain key', { k: 'key' }],
+		['more than 1 MB', { d: sealed('x'.repeat(800_000)) }],
+	])('refuses %s', async (_, wrong) => {
+		const bad = { ...item('x', 'a'), ...wrong };
+		expect(await send(me, bad, item('y', 'a'))).toEqual([
+			{ id: bad.id, ok: false, code: 'V-IP' },
+			ok('y', 1),
+		]);
+	});
+
+	it('takes the same id several times in one request', async () => {
+		const last = item('x', 'b', 2, 'third');
+		expect(
+			await send(
+				me,
+				item('x', 'a'),
+				item('x', 'a'),
+				item('x', 'a', 1, 'second'),
+				last,
+				item('x', 'a', 1, 'late'),
+				remove('deleteItem', 'x', 3),
+				item('x', 'a', 4, 'back')
+			)
+		).toEqual([
+			ok('x', 1),
+			ok('x', 1),
+			ok('x', 2),
+			ok('x', 3),
+			{ ...no('x', 'S-CF'), current: dto(last, 3) },
+			ok('x', 4),
+			ok('x', 5),
+		]);
+		expect(await stored('x')).toMatchObject({
+			vaultId: id('a'),
+			d: sealed('back'),
+			purgedAt: null,
+		});
+	});
+
+	it('goes on when someone else takes an id at the same moment', async () => {
+		await newUser('b@example.com', 'theirs');
+		// The insert of the other one is not committed when ours comes
+		let mine: ReturnType<typeof send>;
+		await prisma.$transaction(async (tx) => {
+			await tx.item.create({
+				data: { id: id('z'), vaultId: id('theirs'), seq: 9 },
+			});
+			mine = send(me, item('v', 'a'), item('z', 'a'), item('u', 'a'));
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		expect(await mine!).toEqual([ok('v', 1), no('z', 'EX'), ok('u', 1)]);
+		expect(await stored('u')).toMatchObject({ seq: 3 });
+	});
+});
+
+describe('vaults', () => {
+	it('creates one with entries, also when the answer was lost', async () => {
+		const request = [vault('new'), item('x', 'new'), item('y', 'new')];
+		const first = await send(me, ...request);
+		const { epoch } = await prisma.vault.findUniqueOrThrow({
+			where: { id: id('new') },
+		});
+		expect(first).toEqual([
+			{ ...ok('new', 1), epoch },
+			ok('x', 1),
+			ok('y', 1),
+		]);
+		expect(await seqOf('new')).toBe(3);
+		// The client cannot name the epoch: it never heard of it
+		expect(await send(me, ...request)).toEqual(first);
+		expect(await seqOf('new')).toBe(3);
+	});
+
+	it('moves an entry into a vault of the same request, also twice', async () => {
+		await send(me, item('x', 'a'));
+		const request = [vault('new'), item('x', 'new', 1)];
+		const first = await send(me, ...request);
+		expect(first[1]).toEqual(ok('x', 2));
+		expect(await send(me, ...request)).toEqual(first);
+	});
+
+	it('does not put entries into a vault that was refused', async () => {
+		const bad = { ...vault('new'), name: 'plain text' };
+		expect(await send(me, bad, item('x', 'new'), item('y', 'a'))).toEqual([
+			no('new', 'V-IP'),
+			no('x', 'NF'),
+			ok('y', 1),
+		]);
+	});
+
+	it('renames, and answers the same again', async () => {
+		const renamed = vault('a', 1, sealed('other'));
+		const result = [{ ...ok('a', 2), epoch: me.epochs[id('a')] }];
+		expect(await send(me, renamed)).toEqual(result);
+		expect(await seqOf('a')).toBe(2);
+		expect(await send(me, renamed)).toEqual(result);
+		expect(await seqOf('a')).toBe(2);
+		expect(await send(me, vault('a', 1, sealed('late')))).toEqual([
+			no('a', 'S-CF'),
+		]);
+		expect(await send(me, vault('a', 0, sealed('late')))).toEqual([
+			no('a', 'S-CF'),
+		]);
+	});
+
+	it('removes a vault with its entries and keeps a tombstone', async () => {
+		await send(me, item('x', 'a'), item('y', 'b'));
+		const gone = remove('deleteVault', 'a', 1);
+		expect(await send(me, remove('deleteVault', 'a', 2))).toEqual([
+			no('a', 'S-CF'),
+		]);
+		expect(await send(me, gone)).toEqual([ok('a', 2)]);
+		expect(await prisma.item.findMany({ select: { id: true } })).toEqual([
+			{ id: id('y') },
+		]);
+		const tombstone = await prisma.vault.findUniqueOrThrow({
+			where: { id: id('a') },
+		});
+		expect(tombstone).toMatchObject({ key: null, name: null, revision: 2 });
+		expect(await send(me, gone)).toEqual([ok('a', 2)]);
+		expect(await seqOf('a')).toBe(tombstone.seq);
+		// Nothing goes into it any more, and it does not come back
+		expect(
+			await send(
+				me,
+				item('z', 'a'),
+				item('y', 'a', 1),
+				vault('a', 2),
+				vault('a')
+			)
+		).toEqual([no('z', 'NF'), no('y', 'NF'), no('a', 'NF'), no('a', 'EX')]);
+	});
+
+	it('knows in the same request that a vault is gone', async () => {
+		await send(me, item('x', 'a'));
+		expect(
+			await send(
+				me,
+				remove('deleteVault', 'a', 1),
+				item('x', 'b', 1),
+				item('x', 'b')
+			)
+		).toEqual([ok('a', 2), no('x', 'NF'), ok('x', 1)]);
+	});
+});
+
+describe('deleting an entry', () => {
+	it('leaves only id, vault, revision and times', async () => {
+		await send(me, item('x', 'a', 0, 'text', 5));
+		const gone = remove('deleteItem', 'x', 1);
+		expect(await send(me, gone)).toEqual([ok('x', 2)]);
+		expect(await stored('x')).toEqual({
+			id: id('x'),
+			vaultId: id('a'),
+			k: null,
+			d: null,
+			t: 5,
+			deletedAt: expect.any(Date) as Date,
+			purgedAt: expect.any(Date) as Date,
+			revision: 2,
+			seq: 3,
+		});
+		expect(await send(me, gone)).toEqual([ok('x', 2)]);
+		expect(await seqOf('a')).toBe(3);
+	});
+
+	it('loses against a change', async () => {
+		await send(me, item('x', 'a'), item('y', 'a'));
+		const newer = item('x', 'a', 1, 'newer');
+		await send(me, newer);
+		expect(await send(me, remove('deleteItem', 'x', 1))).toEqual([
+			{ ...no('x', 'S-CF'), current: dto(newer, 2) },
+		]);
+		// The other way round: the change comes after the deletion
+		await send(me, remove('deleteItem', 'y', 1));
+		expect(await send(me, item('y', 'a', 1, 'newer'))).toEqual([
+			{
+				...no('y', 'S-CF'),
+				current: { ...dto(item('y', 'a'), 2), k: null, d: null },
+			},
+		]);
+		expect(await send(me, item('y', 'a', 2, 'newer'))).toEqual([
+			ok('y', 3),
+		]);
+		expect(await stored('y')).toMatchObject({
+			d: sealed('newer'),
+			purgedAt: null,
+			deletedAt: null,
+		});
+	});
+});
+
+describe('epochs', () => {
+	const stale = id('stale');
+
+	it('writes nothing with an old or missing one', async () => {
+		await send(me, item('x', 'a'), item('y', 'b'));
+		const before = [
+			await prisma.vault.findMany(),
+			await prisma.item.findMany(),
+		];
+		const missing = { [id('b')]: me.epochs[id('b')]! };
+		for (const epochs of [missing, { ...me.epochs, [id('a')]: stale }]) {
+			expect(
+				await send(
+					{ ...me, epochs },
+					item('new', 'a'),
+					// The revision is the stored one, by chance
+					item('x', 'a', 1, 'other'),
+					// Even the same again
+					item('x', 'a'),
+					remove('deleteItem', 'x', 1),
+					vault('a', 1, sealed('other')),
+					remove('deleteVault', 'a', 1),
+					// Out of it and into it
+					item('x', 'b', 1),
+					item('y', 'a', 1)
+				)
+			).toEqual(
+				['new', 'x', 'x', 'x', 'a', 'a', 'x', 'y'].map((name) =>
+					no(name, 'S-EP')
+				)
+			);
+		}
+		expect([
+			await prisma.vault.findMany(),
+			await prisma.item.findMany(),
+		]).toEqual(before);
+	});
+
+	it('refuses only what belongs to that vault', async () => {
+		me.epochs[id('a')] = stale;
+		expect(await send(me, item('x', 'a'), item('y', 'b'))).toEqual([
+			no('x', 'S-EP'),
+			ok('y', 1),
+		]);
+	});
+
+	it('is checked under the lock of the vault', async () => {
+		const result = await whileLocked(
+			'Vault',
+			me,
+			() => send(me, item('x', 'a')),
+			(tx) => tx.vault.updateMany({ data: { epoch: stale } })
+		);
+		expect(result).toEqual([no('x', 'S-EP')]);
+	});
+});
+
+describe('at the same time', () => {
+	it('counts on from what another server has just written', async () => {
+		for (const lock of ['Vault', 'UserKeys'] as const) {
+			const seq = await seqOf('a');
+			const theirs = id(`theirs-${lock}`);
+			await whileLocked(
+				lock,
+				me,
+				() => send(me, item(`mine-${lock}`, 'a')),
+				async (tx) => {
+					await tx.item.create({
+						data: { id: theirs, vaultId: id('a'), seq: seq + 1 },
+					});
+					await tx.vault.update({
+						where: { id: id('a') },
+						data: { seq: seq + 1 },
+					});
+				}
+			);
+			expect((await stored(`mine-${lock}`))?.seq).toBe(seq + 2);
+			expect(await seqOf('a')).toBe(seq + 2);
+		}
+	});
+
+	it('creates no vault beside a deletion of the keys', async () => {
+		const res = await whileLocked(
+			'UserKeys',
+			me,
+			() =>
+				post(
+					'changes',
+					{ epochs: {}, changes: [vault('new'), item('x', 'new')] },
+					me.headers
+				),
+			async (tx) => {
+				await tx.vault.deleteMany();
+				await tx.userKeys.deleteMany();
+			}
+		);
+		expect([res.statusCode, res.json()]).toEqual([404, { code: 'K-NF' }]);
+		expect(await prisma.vault.count()).toBe(0);
+	});
+
+	it('lets 20 writers wait longer than for a connection', async () => {
+		const names = Array.from({ length: 20 }, (_, i) => `x${i}`);
+		const all = await whileLocked(
+			'UserKeys',
+			me,
+			() => Promise.all(names.map((name) => send(me, item(name, 'a')))),
+			undefined,
+			3_000
+		);
+		expect(all).toEqual(names.map((name) => [ok(name, 1)]));
+		expect(await seqOf('a')).toBe(21);
+	}, 15_000);
+
+	it('leaves connections for others while 20 accounts wait', async () => {
+		const users: User[] = [];
+		for (let i = 0; i < 20; i++) {
+			users.push(await newUser(`u${i}@example.com`, `u${i}`));
+		}
+		let writing: Promise<unknown>[] = [];
+		await prisma.$transaction(
+			async (tx) => {
+				await tx.$queryRaw`SELECT userId FROM UserKeys FOR UPDATE`;
+				writing = users.map((user, i) =>
+					send(user, item(`x${i}`, `u${i}`))
+				);
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+				const start = Date.now();
+				const res = await post(
+					'sync',
+					{ keys: 0, vaults: {} },
+					me.headers
+				);
+				expect(res.statusCode).toBe(200);
+				expect(Date.now() - start).toBeLessThan(1_000);
+			},
+			{ timeout: 30_000 }
+		);
+		expect(await Promise.all(writing)).toEqual(
+			users.map((_, i) => [ok(`x${i}`, 1)])
+		);
+	}, 20_000);
+
+	it('tries once more after a deadlock in the database', async () => {
+		await prisma.item.createMany({
+			data: Array.from({ length: 50 }, (_, i) => ({
+				id: id(`y${i}`),
+				vaultId: id('b'),
+				seq: 1,
+			})),
+		});
+		const result = await whileLocked(
+			'Vault',
+			me,
+			() => send(me, item('x', 'a')),
+			async (tx) => {
+				// Heavier than the other one, which the database then ends
+				await tx.item.updateMany({ data: { t: 1 } });
+				await tx.$queryRaw`SELECT userId FROM UserKeys FOR UPDATE`;
+			}
+		);
+		expect(result).toEqual([ok('x', 1)]);
+	});
+});
+
+describe('limits', () => {
+	it('holds 200 vaults', async () => {
+		await prisma.vault.createMany({
+			data: Array.from({ length: 197 }, (_, i) => ({
+				id: id(`v${i}`),
+				userId: me.userId,
+				key: KEY,
+				name: sealed(),
+				epoch: id('e'),
+			})),
+		});
+		const results = await send(
+			me,
+			vault('x'),
+			vault('y'),
+			remove('deleteVault', 'a', 1),
+			vault('y')
+		);
+		expect(results.map((r) => r.ok || r.code)).toEqual([
+			true,
+			'V-IP',
+			true,
+			true,
+		]);
+	});
+
+	it('holds 50,000 entries, deleted ones not counted', async () => {
+		for (let from = 0; from < 49_999; from += 10_000) {
+			await prisma.item.createMany({
+				data: Array.from(
+					{ length: Math.min(10_000, 49_999 - from) },
+					(_, i) => ({
+						id: id(`x${from + i}`),
+						vaultId: id('b'),
+						seq: 1,
+					})
+				),
+			});
+		}
+		await prisma.item.create({
+			data: {
+				id: id('gone'),
+				vaultId: id('a'),
+				seq: 1,
+				purgedAt: new Date(),
+			},
+		});
+		expect(
+			await send(
+				me,
+				item('y', 'a'),
+				item('z', 'a'),
+				item('gone', 'a', 1),
+				item('x1', 'a', 1),
+				remove('deleteItem', 'x1', 2),
+				item('gone', 'a', 1),
+				item('z', 'a')
+			)
+		).toEqual([
+			ok('y', 1),
+			no('z', 'V-IP'),
+			no('gone', 'V-IP'),
+			ok('x1', 2),
+			ok('x1', 3),
+			ok('gone', 2),
+			no('z', 'V-IP'),
+		]);
+	}, 30_000);
+});

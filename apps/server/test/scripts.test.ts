@@ -10,6 +10,7 @@ import {
 	userOf,
 } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
+import { Device, epochsOf, id, item, newUser, send } from './helpers/sync.js';
 
 beforeEach(resetDb);
 
@@ -55,6 +56,30 @@ describe('scripts', { timeout: 30_000 }, () => {
 		expect(await prisma.twoFactor.count()).toBe(1);
 		expect(await userOf(bearerOf(await signIn()))).toBeDefined();
 		expect(await userOf(other.headers)).toBeDefined();
+	});
+
+	it('after-restore gives every vault a new epoch', async () => {
+		const me = await newUser('a@example.com', 'a', 'b');
+		const other = await newUser('b@example.com', 'c');
+		await send(me, item('x', 'a'));
+		const device = new Device(me);
+		await device.sync();
+		const { code, out } = await run('after-restore');
+		expect([code, out]).toEqual([0, '3 vaults will sync as a whole\n']);
+		const before = { ...me.epochs, ...other.epochs };
+		const after = {
+			...(await epochsOf(me.userId)),
+			...(await epochsOf(other.userId)),
+		};
+		expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+		expect(
+			new Set([...Object.values(before), ...Object.values(after)]).size
+		).toBe(6);
+		const answer = await device.page();
+		expect(answer.vaults).toMatchObject([
+			{ id: id('a'), full: true, items: [{ id: id('x') }] },
+			{ id: id('b'), full: true },
+		]);
 	});
 
 	it.each(['reset-password', 'reset-2fa'])(
