@@ -110,4 +110,12 @@ describe('useItems', () => {
 		await writer.load();
 		expect(inScope.items.value).toEqual([]);
 	});
+
+	it('keeps an item visible whose folder was deleted meanwhile', async () => {
+		const store = (await openPage()).useItems();
+		await store.save(bookmark('a', 'gone'));
+		expect(store.items.value).toEqual([bookmark('a')]);
+		await store.load();
+		expect(store.items.value).toEqual([bookmark('a')]);
+	});
 });

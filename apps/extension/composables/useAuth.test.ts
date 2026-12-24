@@ -244,4 +244,51 @@ describe('useAuth', () => {
 		expect(await auth.hasVault(area())).toBe(false);
 		expect(await storedKeys()).toEqual(['unrelated']);
 	});
+
+	it('ends a session on its alarm only once it has expired', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			const { auth } = await openPopup();
+			await auth.setup(PASSWORD, area());
+			const { onSessionAlarm } = await import('../utils/session');
+			await browser.alarms.clear('session-lock');
+
+			// An alarm of an earlier expiry: the session was extended
+			await onSessionAlarm();
+			expect(await browser.storage.session.get(null)).not.toEqual({});
+			expect(await browser.alarms.getAll()).toHaveLength(1);
+
+			vi.advanceTimersByTime(15 * 60_000);
+			await onSessionAlarm();
+			expect(await browser.storage.session.get(null)).toEqual({});
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('migrates a legacy vault once when two pages unlock it', async () => {
+		await area().set({
+			'auth:verification': await encrypt('WireLock-v1', PASSWORD),
+			'items:index': [bookmark.id],
+			[`item:${bookmark.id}`]: await encrypt(
+				JSON.stringify(bookmark),
+				PASSWORD
+			),
+		});
+		const first = await openPopup();
+		const second = await openPopup();
+
+		expect(
+			await Promise.all([
+				first.auth.unlock(PASSWORD, area()),
+				second.auth.unlock(PASSWORD, area()),
+			])
+		).toEqual([true, true]);
+
+		for (const page of [first, second]) {
+			const items = page.useItems();
+			await items.load();
+			expect(items.items.value).toEqual([bookmark]);
+		}
+	});
 });

@@ -2,26 +2,25 @@ import { ref, getCurrentScope, onScopeDispose } from 'vue';
 import type { Item } from '../types/items';
 import { encryptWithKey, decryptWithKey } from '../utils/crypto';
 import { descendantIds } from '../utils/items';
+import {
+	INDEX_KEY,
+	areaName,
+	areaOf,
+	withItemsLock,
+	type StorageArea,
+} from '../utils/vault';
 import { useAuth } from './useAuth';
-import { useApp, storedMethod, areaName, areaOf } from './useApp';
+import { useApp, storedMethod } from './useApp';
 
-const INDEX_KEY = 'items:index';
 const SYNC_ITEM_LIMIT = 412;
-
-// Every access to the index, across all pages
-function withItemsLock<T>(task: () => Promise<T>): Promise<T> {
-	return navigator.locks.request('wirelock-items', task);
-}
 
 async function currentArea() {
 	const method = await storedMethod();
 	return { method, area: areaOf(method) };
 }
 
-type Area = Awaited<ReturnType<typeof currentArea>>['area'];
-
 // Call inside the items lock
-async function readStored(area: Area) {
+async function readStored(area: StorageArea) {
 	const index = await area.get<Record<string, unknown>>(INDEX_KEY);
 	const ids = (index[INDEX_KEY] as string[] | undefined) ?? [];
 	const data =
@@ -54,7 +53,7 @@ async function decryptItems(
 
 export function useItems() {
 	const items = ref<Item[]>([]);
-	const { vaultKey } = useAuth();
+	const { vaultKey, confirmVault } = useAuth();
 	const { savingMethod } = useApp();
 	let generation = 0;
 
@@ -74,14 +73,22 @@ export function useItems() {
 		if (call === generation) items.value = loaded;
 	}
 
-	async function save(item: Item) {
-		const key = requireKey();
-		const encrypted = await encryptWithKey(JSON.stringify(item), key);
+	// Call inside the items lock. The area to write to, but never with the key
+	// of another vault.
+	async function writableArea() {
+		const current = await currentArea();
+		if (!(await confirmVault(current.area)))
+			throw new Error('Not unlocked');
+		return current;
+	}
 
-		await withItemsLock(async () => {
-			const { method, area } = await currentArea();
+	async function save(item: Item) {
+		requireKey();
+
+		const saved = await withItemsLock(async () => {
+			const { method, area } = await writableArea();
 			const result = await area.get<Record<string, unknown>>(INDEX_KEY);
-			const ids = (result[INDEX_KEY] as string[] | undefined) ?? [];
+			const ids = (result['items:index'] as string[] | undefined) ?? [];
 			const isNew = !ids.includes(item.id);
 			if (
 				isNew &&
@@ -90,22 +97,31 @@ export function useItems() {
 			) {
 				throw new Error('SYNC_LIMIT_REACHED');
 			}
+			// Its folder is gone: without a parent it stays visible
+			const stored =
+				item.parentId !== null && !ids.includes(item.parentId)
+					? { ...item, parentId: null }
+					: item;
 			// One call: index and item are written together or not at all
 			await area.set({
-				[`item:${item.id}`]: encrypted,
+				[`item:${item.id}`]: await encryptWithKey(
+					JSON.stringify(stored),
+					requireKey()
+				),
 				...(isNew && { [INDEX_KEY]: [...ids, item.id] }),
 			});
+			return stored;
 		});
 
-		const idx = items.value.findIndex((i) => i.id === item.id);
-		if (idx >= 0) items.value[idx] = item;
-		else items.value.push(item);
+		const idx = items.value.findIndex((i) => i.id === saved.id);
+		if (idx >= 0) items.value[idx] = saved;
+		else items.value.push(saved);
 	}
 
 	async function remove(id: string) {
 		const key = requireKey();
 		const toDelete = await withItemsLock(async () => {
-			const { area } = await currentArea();
+			const { area } = await writableArea();
 			// From the storage: another page may have added a child
 			const stored = await readStored(area);
 			const gone = descendantIds(await decryptItems(stored, key), id);

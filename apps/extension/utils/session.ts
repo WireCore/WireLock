@@ -1,9 +1,12 @@
 import { storage } from 'wxt/utils/storage';
+import type { Wraps } from './vault';
 
 // Vault key of the unlocked session (Base64). storage.session only lives in
 // memory and is discarded when the browser quits.
 const SESSION_KEY = 'session:vaultKey';
 const SESSION_EXPIRES_KEY = 'session:expiresAt';
+// The wrapped keys of the vault the session key belongs to
+const SESSION_WRAPS_KEY = 'session:vaultWraps';
 export const SESSION_ALARM = 'session-lock';
 
 // Minutes the vault stays unlocked without input; -1 = until the browser closes
@@ -46,7 +49,21 @@ export async function saveSession(
 	else await browser.alarms.create(SESSION_ALARM, { when: expiresAt });
 }
 
-// Returns the vault key of a still valid session, otherwise null
+export async function loadSessionWraps(): Promise<Wraps> {
+	const result =
+		await browser.storage.session.get<Record<string, unknown>>(
+			SESSION_WRAPS_KEY
+		);
+	return (result['session:vaultWraps'] as Wraps | undefined) ?? {};
+}
+
+export async function saveSessionWraps(wraps: Wraps): Promise<void> {
+	await browser.storage.session.set({ [SESSION_WRAPS_KEY]: wraps });
+}
+
+// Returns the vault key of a still valid session, otherwise null and removes
+// what is left of it. Call inside the session lock: unlocked, the removal could
+// hit a session that another page has just written
 export async function loadSession(): Promise<string | null> {
 	const result = await browser.storage.session.get<Record<string, unknown>>([
 		SESSION_KEY,
@@ -64,11 +81,30 @@ export async function loadSession(): Promise<string | null> {
 	return null;
 }
 
-async function clearSession(): Promise<void> {
-	await browser.storage.session.remove([SESSION_KEY, SESSION_EXPIRES_KEY]);
+// Call inside the session lock
+export async function clearSession(): Promise<void> {
+	await browser.storage.session.remove([
+		SESSION_KEY,
+		SESSION_EXPIRES_KEY,
+		SESSION_WRAPS_KEY,
+	]);
 	await browser.alarms.clear(SESSION_ALARM);
 }
 
 export function endSession(): Promise<void> {
 	return withSessionLock(clearSession);
+}
+
+// The alarm may belong to an expiry which has been extended since
+export function onSessionAlarm(): Promise<void> {
+	return withSessionLock(async () => {
+		if (!(await loadSession())) return;
+		const result =
+			await browser.storage.session.get<Record<string, unknown>>(
+				SESSION_EXPIRES_KEY
+			);
+		const expiresAt = result['session:expiresAt'] as number;
+		if (expiresAt !== UNTIL_BROWSER_CLOSES)
+			await browser.alarms.create(SESSION_ALARM, { when: expiresAt });
+	});
 }

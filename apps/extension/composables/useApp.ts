@@ -1,16 +1,24 @@
 import { computed, ref, type Ref } from 'vue';
-import { storage } from 'wxt/utils/storage';
 import type { SavingMethod } from '../types/items';
+import {
+	PASSWORD_WRAP_KEY,
+	RECOVERY_WRAP_KEY,
+	RECOVERY_PENDING_KEY,
+	VERIFICATION_KEY,
+	INDEX_KEY,
+	savingMethodItem,
+	areaName,
+	areaOf,
+	storedArea,
+	isVaultData,
+	readWraps,
+	sameVault,
+	withVaultLock,
+	withItemsLock,
+} from '../utils/vault';
 import { useAuth } from './useAuth';
 
 export type AppState = 'loading' | 'setup' | 'locked' | 'recoveryKey' | 'open';
-
-const savingMethodItem = storage.defineItem<SavingMethod>('sync:savingMethod');
-
-const PASSWORD_WRAP_KEY = 'auth:vaultKey:password';
-const VERIFICATION_KEY = 'auth:verification';
-const RECOVERY_PENDING_KEY = 'auth:recoveryPending';
-const INDEX_KEY = 'items:index';
 
 const TICK_MS = 15_000;
 const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel'];
@@ -20,29 +28,19 @@ const _method = ref<SavingMethod | null>(null);
 const _hasVault = ref(false);
 const _loading = ref(true);
 let started: Promise<void> | undefined;
+let listening = false;
 let settingUp = false;
 let active = false;
-
-export const areaName = (method: SavingMethod | null) =>
-	method === 'browsercloud' ? 'sync' : 'local';
-export const areaOf = (method: SavingMethod | null) =>
-	method === 'browsercloud' ? browser.storage.sync : browser.storage.local;
 
 // The method as stored; another page may have changed it just now
 export async function storedMethod(): Promise<SavingMethod | null> {
 	return (await savingMethodItem.getValue()) ?? _method.value;
 }
 
-function isVaultKey(key: string): boolean {
-	return (
-		key === INDEX_KEY || key.startsWith('item:') || key.startsWith('auth:')
-	);
-}
-
 async function vaultData(method: SavingMethod | null) {
 	const all = await areaOf(method).get<Record<string, unknown>>(null);
 	return Object.fromEntries(
-		Object.entries(all).filter(([key]) => isVaultKey(key))
+		Object.entries(all).filter(([key]) => isVaultData(key))
 	);
 }
 
@@ -66,11 +64,15 @@ export function useApp() {
 		return areaOf(_method.value);
 	}
 
-	// A vault that disappeared (reset elsewhere) locks this page
-	async function checkVault() {
-		_hasVault.value = await auth.hasVault(area());
-		if (!_hasVault.value && auth.vaultKey.value) await auth.lock();
+	// Call inside the vault lock, so that no write is half done. Locks this
+	// page if its vault is gone or another one has taken its place.
+	async function checkVaultLocked() {
+		const area = await storedArea(areaOf(_method.value));
+		_hasVault.value = await auth.hasVault(area);
+		await auth.confirmVault(area);
 	}
+
+	const checkVault = () => withVaultLock(checkVaultLocked);
 
 	async function restore() {
 		if (!_method.value || auth.vaultKey.value) return;
@@ -97,7 +99,9 @@ export function useApp() {
 			if (
 				!settingUp &&
 				changedArea === areaName(_method.value) &&
-				(changes[PASSWORD_WRAP_KEY] || changes[VERIFICATION_KEY])
+				[PASSWORD_WRAP_KEY, RECOVERY_WRAP_KEY, VERIFICATION_KEY].some(
+					(key) => key in changes
+				)
 			)
 				void checkVault().catch(report);
 		});
@@ -115,17 +119,25 @@ export function useApp() {
 		}, TICK_MS);
 	}
 
-	// Once per page
-	function start(): Promise<void> {
-		started ??= (async () => {
+	async function load() {
+		if (!listening) {
 			listen();
-			_method.value = await savingMethodItem.getValue();
-			if (_method.value) {
-				await restore();
-				await checkVault();
-			}
-			_loading.value = false;
-		})();
+			listening = true;
+		}
+		_method.value = await savingMethodItem.getValue();
+		if (_method.value) {
+			await restore();
+			await checkVault();
+		}
+		_loading.value = false;
+	}
+
+	// Once per page; after a failure it can be called again
+	function start(): Promise<void> {
+		started ??= load().catch((error: unknown) => {
+			started = undefined;
+			throw error;
+		});
 		return started;
 	}
 
@@ -135,33 +147,37 @@ export function useApp() {
 		method: SavingMethod,
 		password: string
 	): Promise<'created' | 'exists'> {
-		return navigator.locks.request('wirelock-vault', async () => {
+		const result = await withVaultLock(async () => {
 			const stored = await savingMethodItem.getValue();
 			if (
 				stored &&
 				stored !== method &&
 				(await auth.hasVault(areaOf(stored)))
-			) {
-				await follow(stored);
-				return 'exists';
-			}
+			)
+				return { other: stored };
 
 			const previous = _method.value;
+			const store = () => savingMethodItem.setValue(method);
 			let created: boolean;
 			settingUp = true;
 			try {
 				_method.value = method;
-				created = await auth.setup(password, areaOf(method));
-				await savingMethodItem.setValue(method);
+				// Unlocks only once the method is stored
+				created = await auth.setup(password, areaOf(method), store);
+				if (!created) await store();
 			} catch (error) {
 				_method.value = previous;
 				throw error;
 			} finally {
 				settingUp = false;
 			}
-			await checkVault();
-			return created ? 'created' : 'exists';
+			await checkVaultLocked();
+			return created ? ('created' as const) : ('exists' as const);
 		});
+		if (typeof result === 'string') return result;
+		// Outside the vault lock, which following takes itself
+		await follow(result.other);
+		return 'exists';
 	}
 
 	async function move(method: SavingMethod) {
@@ -169,19 +185,21 @@ export function useApp() {
 		if (method === current) return;
 		const source = await vaultData(current);
 		const target = await vaultData(method);
+		const targetHasVault = await auth.hasVault(areaOf(method));
 
-		if (Object.keys(source).length > 0) {
+		if (Object.keys(source).length === 0) {
+			// Nothing to move and nothing to switch to
+			if (!targetHasVault) return;
+		} else {
 			// A copy of this vault (interrupted move) shares a wrapped key
-			const wraps = (data: typeof source) =>
-				[
-					data['auth:vaultKey:password'],
-					data['auth:vaultKey:recovery'],
-					data['auth:verification'],
-				].filter(Boolean);
-			const own = new Set(wraps(source));
-			const theirs = wraps(target);
-			if (theirs.length > 0 && !theirs.some((wrap) => own.has(wrap)))
-				throw new Error('TARGET_HAS_VAULT');
+			const theirs = await readWraps(areaOf(method));
+			const occupied = targetHasVault || theirs.recovery !== undefined;
+			const copy =
+				sameVault(await readWraps(areaOf(current)), theirs) ||
+				(VERIFICATION_KEY in source &&
+					source['auth:verification'] ===
+						target['auth:verification']);
+			if (occupied && !copy) throw new Error('TARGET_HAS_VAULT');
 
 			// Entries that only the target lists stay listed
 			const ids = [source, target].flatMap(
@@ -200,14 +218,12 @@ export function useApp() {
 		_method.value = method;
 		const keys = Object.keys(source);
 		if (keys.length > 0) await areaOf(current).remove(keys);
-		await checkVault();
+		await checkVaultLocked();
 	}
 
 	// No save may happen between reading the source and removing it
 	async function changeMethod(method: SavingMethod): Promise<void> {
-		await navigator.locks.request('wirelock-vault', () =>
-			navigator.locks.request('wirelock-items', () => move(method))
-		);
+		await withVaultLock(() => withItemsLock(() => move(method)));
 	}
 
 	async function lock(): Promise<void> {

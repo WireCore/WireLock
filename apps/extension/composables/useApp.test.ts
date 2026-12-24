@@ -265,4 +265,227 @@ describe('useApp', () => {
 			'items:index': undefined,
 		});
 	});
+
+	// Everything another device would sync: a different vault in the cloud
+	async function otherVault() {
+		await openVault('browsercloud');
+		const cloud = await browser.storage.sync.get(null);
+		fakeBrowser.reset();
+		return cloud;
+	}
+
+	const session = () => browser.storage.session.get(null);
+
+	it('locks an open page that follows the method into another vault', async () => {
+		const cloud = await otherVault();
+		const page = await openVault();
+		const items = page.useItems();
+
+		await browser.storage.sync.set(cloud);
+
+		// Even before the page has reacted, nothing foreign is written
+		await expect(items.save(bookmark)).rejects.toThrow('Not unlocked');
+		await state(page, 'locked');
+		expect(await session()).toEqual({});
+		expect(await browser.storage.sync.get(null)).toEqual(cloud);
+	});
+
+	it('does not restore a live session into another vault', async () => {
+		const cloud = await otherVault();
+		await openVault();
+		// No page is open while the other device's data arrives
+		const live = await session();
+		fakeBrowser.storage.onChanged.removeAllListeners();
+		await browser.storage.sync.set(cloud);
+		expect(await session()).toEqual(live);
+
+		const page = await openPage();
+
+		expect(page.app.state.value).toBe('locked');
+		expect(await session()).toEqual({});
+		expect(await browser.storage.sync.get(null)).toEqual(cloud);
+	});
+
+	it('locks when another vault replaces this one in place', async () => {
+		const cloud = await otherVault();
+		const page = await openVault('browsercloud');
+
+		await browser.storage.sync.set(cloud);
+
+		await state(page, 'locked');
+		expect(await session()).toEqual({});
+	});
+
+	it('stays open when another page changes password and recovery key', async () => {
+		const first = await openVault();
+		const second = await openPage();
+
+		await second.auth.createRecoveryKey(second.app.area());
+		expect(
+			await second.auth.changePassword(
+				PASSWORD,
+				'another password',
+				second.app.area()
+			)
+		).toBe(true);
+		await second.auth.createRecoveryKey(second.app.area());
+		// Waits for everything the changes have queued
+		await navigator.locks.request('wirelock-vault', () => {});
+
+		expect(first.app.state.value).toBe('open');
+		expect(second.app.state.value).not.toBe('locked');
+		expect((await openPage()).app.state.value).not.toBe('locked');
+	});
+
+	it('does not stay open without a stored method', async () => {
+		const page = await openPage();
+		const { savingMethodItem } = await import('../utils/vault');
+		const spy = vi
+			.spyOn(savingMethodItem, 'setValue')
+			.mockRejectedValue(new Error('QUOTA'));
+
+		await expect(
+			page.app.completeSetup('browsercloud', PASSWORD)
+		).rejects.toThrow('QUOTA');
+		expect(page.app.state.value).toBe('setup');
+		expect(await session()).toEqual({});
+		spy.mockRestore();
+		const written = await browser.storage.sync.get(null);
+
+		expect(await page.app.completeSetup('browsercloud', PASSWORD)).toBe(
+			'exists'
+		);
+		expect(page.app.state.value).toBe('locked');
+		expect(await browser.storage.sync.get(null)).toEqual({
+			...written,
+			savingMethod: 'browsercloud',
+		});
+		expect(await page.auth.unlock(PASSWORD, page.app.area())).toBeTruthy();
+	});
+
+	it('does not write a password change into the emptied source', async () => {
+		const first = await openVault();
+		const second = await openPage();
+
+		const [, changed] = await Promise.all([
+			first.app.changeMethod('browsercloud'),
+			second.auth.changePassword(
+				PASSWORD,
+				'another password',
+				browser.storage.local
+			),
+		]);
+
+		expect(changed).toBe(true);
+		expect(await browser.storage.local.get(null)).toEqual({});
+		await first.app.lock();
+		expect(
+			await first.auth.unlock('another password', first.app.area())
+		).toBe(true);
+	});
+
+	it('does not write a new recovery key into the emptied source', async () => {
+		const first = await openVault();
+		const second = await openPage();
+
+		await Promise.all([
+			first.app.changeMethod('browsercloud'),
+			second.auth.createRecoveryKey(browser.storage.local),
+		]);
+
+		expect(await browser.storage.local.get(null)).toEqual({});
+		expect(
+			await browser.storage.sync.get('auth:recoveryPending')
+		).not.toEqual({ 'auth:recoveryPending': undefined });
+	});
+
+	it('leaves nothing behind when a reset meets a restore', async () => {
+		const first = await openVault();
+		await browser.storage.local.remove('auth:vaultKey:recovery');
+		vi.resetModules();
+		const fresh = (await import('./useAuth')).useAuth();
+
+		const get = vi.spyOn(browser.storage.local, 'get');
+
+		const restored = fresh.restoreSession(browser.storage.local);
+		// The reset comes while the restore is at work on the recovery key
+		await vi.waitFor(
+			() =>
+				expect(get).toHaveBeenCalledWith([
+					'auth:vaultKey:recovery',
+					'auth:recoveryPending',
+				]),
+			{ interval: 1 }
+		);
+		await Promise.all([restored, first.auth.resetVault(first.app.area())]);
+
+		expect(await browser.storage.local.get(null)).toEqual({});
+	});
+
+	it('writes no recovery key when it only restores a session', async () => {
+		await openVault();
+		await browser.storage.local.remove('auth:vaultKey:recovery');
+
+		const page = await openPage();
+
+		expect(page.app.state.value).toBe('open');
+		expect(
+			await browser.storage.local.get('auth:vaultKey:recovery')
+		).toEqual({ 'auth:vaultKey:recovery': undefined });
+	});
+
+	it('does not remove a session that was created during a restore', async () => {
+		const first = await openVault();
+		await first.app.lock();
+		const second = await openPage();
+
+		// The restore reads an empty session and is held up right there
+		const get = browser.storage.session.get.bind(browser.storage.session);
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const spy = vi
+			.spyOn(browser.storage.session, 'get')
+			.mockImplementationOnce((async (keys: string[]) => {
+				const result = await get(keys);
+				await held;
+				return result;
+			}) as never);
+		const restored = second.auth.restoreSession(browser.storage.local);
+		await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+
+		const unlocked = first.auth.unlock(PASSWORD, first.app.area());
+		await Promise.race([
+			unlocked,
+			new Promise((resolve) => setTimeout(resolve, 500)),
+		]);
+		release();
+		await Promise.all([restored, unlocked]);
+
+		expect(await session()).toHaveProperty(['session:vaultKey']);
+		expect(await browser.alarms.getAll()).toHaveLength(1);
+	});
+
+	it('does not store the method when neither side has a vault', async () => {
+		const page = await openVault();
+		await browser.storage.local.clear();
+
+		await page.app.changeMethod('browsercloud');
+
+		expect(await savedMethod()).toBe('local');
+		expect(page.app.savingMethod.value).toBe('local');
+	});
+
+	it('can be started again after the storage failed', async () => {
+		vi.resetModules();
+		vi.stubGlobal('window', new EventTarget());
+		const app = (await import('./useApp')).useApp();
+		vi.spyOn(browser.storage.sync, 'get').mockRejectedValueOnce(
+			new Error('BROKEN')
+		);
+
+		await expect(app.start()).rejects.toThrow('BROKEN');
+		await app.start();
+
+		expect(app.state.value).toBe('setup');
+	});
 });
