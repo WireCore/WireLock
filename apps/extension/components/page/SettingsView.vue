@@ -44,7 +44,7 @@
 
 	const { t } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
-	const { vaultElsewhere } = useStorageMove();
+	const { vaultElsewhere, accountsBeside } = useStorageMove();
 
 	const local = computed(() => props.savingMethod === 'local');
 
@@ -56,7 +56,7 @@
 		used.value = await sync.getBytesInUse(null).catch(() => undefined);
 	}
 	// A vault in the area not in use: an old copy after a move, for example
-	const leftover = ref<SavingMethod | null>(null);
+	const leftover = ref<Awaited<ReturnType<typeof vaultElsewhere>>>(null);
 	const deleteOpen = ref(false);
 	async function findLeftover() {
 		const before = leftover.value;
@@ -66,16 +66,23 @@
 		await nextTick();
 		if (document.activeElement === document.body) heading.value?.focus();
 	}
-	const checkLeftover = () => void findLeftover().catch(report);
-	checkLeftover();
+	// Vaults set up separately, in the area in use
+	const beside = ref(false);
+	function checkOthers() {
+		findLeftover().catch(report);
+		accountsBeside()
+			.then((value) => (beside.value = value))
+			.catch(report);
+	}
+	checkOthers();
 
 	function onChanged(changes: object, changedArea: string) {
 		if (changedArea === 'sync') void readUsage();
 		if (
-			changedArea === (local.value ? 'sync' : 'local') &&
+			['local', 'sync'].includes(changedArea) &&
 			Object.keys(changes).some(isVaultData)
 		)
-			checkLeftover();
+			checkOthers();
 	}
 	browser.storage.onChanged.addListener(onChanged);
 	onUnmounted(() => browser.storage.onChanged.removeListener(onChanged));
@@ -241,20 +248,37 @@
 				<CloudUsage :used="used" />
 				<p :class="hint">{{ t('settings.itemLimit') }}</p>
 			</div>
+			<Alert v-if="beside" status="info">
+				<div class="flex flex-col items-start gap-2">
+					<span class="font-semibold">{{ t('beside.title') }}</span>
+					<span>{{ t('beside.text') }}</span>
+					<span>{{ t('beside.samePassword') }}</span>
+				</div>
+			</Alert>
 			<Alert v-if="leftover" status="warn">
 				<div class="flex flex-col items-start gap-2">
-					<span class="font-semibold">{{ t('move.left') }}</span>
+					<span class="font-semibold">
+						{{ t(leftover.copy ? 'move.leftCopy' : 'move.left') }}
+					</span>
 					<span>
 						{{
 							t(
-								leftover === 'local'
-									? 'move.aboutLocal'
-									: 'move.aboutCloud'
+								leftover.copy
+									? 'move.aboutLeftCopy'
+									: leftover.method === 'local'
+										? 'move.aboutLocal'
+										: 'move.aboutCloud'
 							)
 						}}
 					</span>
 					<Button variant="link" @click="deleteOpen = true">
-						{{ t('move.deleteOccupied') }}
+						{{
+							t(
+								leftover.copy
+									? 'move.deleteCopy'
+									: 'move.deleteOccupied'
+							)
+						}}
 					</Button>
 				</div>
 			</Alert>

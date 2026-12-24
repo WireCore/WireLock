@@ -14,7 +14,8 @@
 
 	// Steps 1 and 2; nothing is stored before `create`
 	const step = defineModel<number>('step', { required: true });
-	defineProps<{ busy: boolean; failed: boolean }>();
+	// `failed`: also why, if it is the full browser cloud
+	defineProps<{ busy: boolean; failed?: 'full' | 'other' }>();
 	const emit = defineEmits<{
 		create: [method: SavingMethod, password: string];
 	}>();
@@ -99,7 +100,15 @@
 			</Field>
 		</div>
 		<Alert status="warn">{{ t('setup.warning') }}</Alert>
-		<Alert v-if="failed" status="danger">{{ t('setup.failed') }}</Alert>
+		<Alert v-if="failed === 'full'" status="danger">
+			<div class="flex flex-col items-start gap-2">
+				<span class="font-semibold">{{ t('storage.full') }}</span>
+				<span>{{ t('storage.fullText') }}</span>
+			</div>
+		</Alert>
+		<Alert v-else-if="failed" status="danger">
+			{{ t('setup.failed') }}
+		</Alert>
 		<div class="flex gap-2">
 			<Button type="submit" :loading="busy" :disabled="!valid">
 				{{ t('setup.next') }}

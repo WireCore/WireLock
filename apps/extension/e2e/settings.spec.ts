@@ -31,9 +31,9 @@ const FULL_TEXT =
 	'Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert.';
 const TOO_LARGE =
 	'Ein einzelner Eintrag darf höchstens 8 KB groß sein. Lange Notizen passen nur lokal.';
-const COPY = 'eine Kopie deines geöffneten Tresors';
+const COPY = 'eine Kopie deiner Tresore';
 const EVERYTHING =
-	'Alles, was WireLock dort gespeichert hat, wird gelöscht, auch alle Tresore anderer Geräte.';
+	'Alle Tresore, die dort gespeichert sind, werden mit ihren Einträgen und Schlüsseln gelöscht, in der Browsercloud auch die anderer Geräte.';
 
 let userDataDir: string;
 let context: BrowserContext;
@@ -182,7 +182,7 @@ test('has a heading for the page and each section', async () => {
 		'Entsperren',
 		'Sperren',
 		'Darstellung',
-		'Tresor zurücksetzen',
+		'Tresore zurücksetzen',
 	]);
 	await expect(button('Einstellungen', nav())).toHaveAttribute(
 		'aria-current',
@@ -370,7 +370,7 @@ test('deletes only a differing copy of the open vault, after its own confirmatio
 
 	await move();
 	await expect(dialog().getByRole('alert')).toContainText(
-		'Am neuen Ort liegt eine abweichende Kopie deines Tresors. Sie kann neuere Einträge enthalten.'
+		'Am neuen Ort liegt eine abweichende Kopie deiner Tresore. Sie kann neuere Einträge enthalten.'
 	);
 	await button('Kopie löschen', dialog()).click();
 
@@ -400,7 +400,7 @@ test('asks again when a copy has appeared where everything would be deleted', as
 	await vault();
 	await toSettings();
 	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
-	await button('Vorhandenen Tresor löschen').click();
+	await button('Vorhandene Tresore löschen').click();
 	await expect(dialog()).toContainText(EVERYTHING);
 	const confirm = field('Tippe zur Bestätigung: löschen', dialog());
 	await confirm.fill('löschen');
@@ -490,6 +490,30 @@ test('says that the browser cloud is full and leads to the settings', async () =
 	await expect(settings()).toBeVisible();
 });
 
+test('counts the room kept free as used', async () => {
+	await vault('browsercloud');
+	await fillCloud();
+	// 300 bytes less than a save may use: too few for any entry
+	await page.evaluate(async () => {
+		const { sync } = chrome.storage;
+		const free = 102_400 - 1_024 - 300 - (await sync.getBytesInUse(null));
+		await sync.set({ rest: 'x'.repeat(free - 'rest'.length - 2) });
+	});
+
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.com');
+	await button('Speichern', dialog()).click();
+
+	const alert = dialog().getByRole('alert');
+	await expect(alert).toContainText(FULL);
+	await expect(alert).toContainText('99,7 von 100 KB');
+	await button('Abbrechen', dialog()).click();
+	// Changes of the account still fit
+	await toSettings();
+	await button('Neu erzeugen').click();
+	await readRecoveryKey(page);
+});
+
 test('says in the popup that the browser cloud is full', async () => {
 	await vault('browsercloud');
 	await fillCloud();
@@ -541,8 +565,10 @@ test('names why a move to the browser cloud does not work', async () => {
 	expect(await vaultKeys('sync')).toEqual([]);
 });
 
-const LEFT = 'Am anderen Speicherort liegt noch ein Tresor.';
-const EARLIER = 'ein früherer Tresor dieses Browsers';
+const LEFT = 'Am anderen Speicherort liegen noch Tresore.';
+const LEFT_COPY = 'Am anderen Speicherort liegen noch Daten deiner Tresore.';
+const EARLIER = 'frühere Tresore dieses Browsers';
+const KEEP = 'Um sie zu behalten, zieh dorthin um.';
 const DEVICES = 'auf allen Geräten';
 
 const failRemoval = () =>
@@ -554,20 +580,20 @@ test('shows a vault which a move left behind and can delete it', async () => {
 	await vault();
 	await addBookmark('Example');
 	await toSettings();
-	await expect(text(LEFT)).toHaveCount(0);
+	await expect(text(LEFT_COPY)).toHaveCount(0);
 	await failRemoval();
 
 	await move();
 
 	await expect(dialog()).toHaveCount(0);
 	await expect(page.getByText(MOVE_FAILED)).toHaveCount(0);
-	await expect(text(LEFT)).toBeVisible();
-	await expect(page.locator('main')).toContainText(EARLIER);
+	await expect(text(LEFT_COPY)).toBeVisible();
+	await expect(page.locator('main')).toContainText(KEEP);
 	// Also for whoever comes back later
 	// The reload also ends the failing removal
 	await page.reload();
-	await expect(text(LEFT)).toBeVisible();
-	await button('Vorhandenen Tresor löschen').click();
+	await expect(text(LEFT_COPY)).toBeVisible();
+	await button('Kopie löschen').click();
 	await expect(dialog()).toContainText(COPY);
 	await expect(dialog()).toContainText('Gelöscht wird nur diese Kopie');
 	await expect(dialog()).not.toContainText(DEVICES);
@@ -575,10 +601,85 @@ test('shows a vault which a move left behind and can delete it', async () => {
 	await button('Endgültig löschen', dialog()).click();
 
 	await expect(dialog()).toHaveCount(0);
-	await expect(text(LEFT)).toHaveCount(0);
+	await expect(text(LEFT_COPY)).toHaveCount(0);
 	await expect(settings()).toBeFocused();
 	expect(await vaultKeys('local')).toEqual([]);
 	expect(await vaultKeys('sync')).not.toEqual([]);
+});
+
+test('shows an entry which arrives after a move, and moving back keeps it', async () => {
+	await vault('browsercloud');
+	await addBookmark('Example');
+	const before = await stored('sync');
+	await addBookmark('Late');
+	const late = Object.fromEntries(
+		Object.entries(await stored('sync')).filter(([key]) => !(key in before))
+	);
+	await page.evaluate(
+		(keys) => chrome.storage.sync.remove(keys),
+		Object.keys(late)
+	);
+	await expect(row('Late')).toHaveCount(0);
+	await toSettings();
+	await move();
+	await expect(dialog()).toHaveCount(0);
+	await expect(text(LEFT_COPY)).toHaveCount(0);
+
+	// Another device had saved it before it learned of the move
+	await page.evaluate((data) => chrome.storage.sync.set(data), late);
+
+	await expect(text(LEFT_COPY)).toBeVisible();
+	await expect(page.locator('main')).toContainText(KEEP);
+	await button('Kopie löschen').click();
+	await expect(dialog()).toContainText(COPY);
+	await button('Abbrechen', dialog()).click();
+	await move();
+	await expect(dialog()).toHaveCount(0);
+	await expect(text(LEFT_COPY)).toHaveCount(0);
+	await all().click();
+	await expect(row('Late')).toBeVisible();
+	await expect(row('Example')).toBeVisible();
+});
+
+test('tells of other vaults with the same password and how to open them', async () => {
+	const beside = text('Hier liegen noch andere Tresore.');
+	await vault('browsercloud');
+	await addBookmark('First');
+	const first = Object.fromEntries(
+		Object.entries(await stored('sync')).filter(([key]) =>
+			key.startsWith('wl1:')
+		)
+	);
+	// A second device which has not received them sets up its own
+	await page.evaluate(() => chrome.storage.sync.clear());
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await vault('browsercloud');
+	await addBookmark('Second');
+	await toSettings();
+	await expect(beside).toHaveCount(0);
+	await page.evaluate((data) => chrome.storage.sync.set(data), first);
+
+	await expect(beside).toBeVisible();
+	await expect(page.locator('main')).toContainText(
+		'Ändere zuerst hier deins. Sperre dann WireLock und gib das alte Passwort ein.'
+	);
+	await lock();
+	await unlock(PASSWORD);
+	await all().click();
+	await expect(row('Second')).toBeVisible();
+	await expect(row('First')).toHaveCount(0);
+
+	await toSettings();
+	await openChange();
+	await fillChange(PASSWORD, NEW_PASSWORD);
+	await button('Ändern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await lock();
+	await unlock(PASSWORD);
+	await expect(beside).toBeVisible();
+	await all().click();
+	await expect(row('First')).toBeVisible();
+	await expect(row('Second')).toHaveCount(0);
 });
 
 test('notices a vault which appears in or leaves the other place', async () => {
@@ -589,13 +690,13 @@ test('notices a vault which appears in or leaves the other place', async () => {
 	await expect(text(LEFT)).toBeVisible();
 	await expect(page.locator('main')).toContainText(DEVICES);
 	await expect(page.locator('main')).not.toContainText(EARLIER);
-	await button('Vorhandenen Tresor löschen').click();
+	await button('Vorhandene Tresore löschen').click();
 	await expect(dialog()).toContainText(DEVICES);
 	await expect(dialog()).toContainText(EVERYTHING);
 	await expect(field('Tippe zur Bestätigung: löschen')).toBeFocused();
 	await button('Abbrechen', dialog()).click();
 	await expect(dialog()).toHaveCount(0);
-	await expect(button('Vorhandenen Tresor löschen')).toBeFocused();
+	await expect(button('Vorhandene Tresore löschen')).toBeFocused();
 
 	await page.evaluate(() => chrome.storage.sync.remove('wl1:account:other'));
 	await expect(text(LEFT)).toHaveCount(0);
@@ -604,7 +705,7 @@ test('notices a vault which appears in or leaves the other place', async () => {
 test('says when a move or a reset reaches other devices', async () => {
 	await vault();
 	await toSettings();
-	const gone = 'Der Tresor verschwindet dann von deinen anderen Geräten.';
+	const gone = 'Deine Tresore verschwinden dann von deinen anderen Geräten.';
 	await button('Umziehen').click();
 	await expect(dialog()).not.toContainText(gone);
 	await button('Umziehen', dialog()).click();
@@ -808,7 +909,7 @@ test('applies language and colours to all windows and keeps them', async () => {
 	await expect(page.locator('html')).not.toHaveAttribute('data-mode', /./);
 });
 
-const ALL_HERE = 'Alles, was WireLock hier gespeichert hat';
+const ALL_HERE = 'Alle Tresore, die hier gespeichert sind';
 const ALL_DEVICES = 'auch für die Tresore anderer Geräte';
 
 test('says what a reset from the lock screen deletes', async () => {
@@ -827,7 +928,10 @@ test('deletes only the open account on a reset in the settings', async () => {
 	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
 	await toSettings();
 	await button('Zurücksetzen').click();
-	await expect(dialog()).toContainText('dazu deine Schlüssel');
+	await expect(dialog()).toContainText(
+		'Alle deine Tresore werden sofort gelöscht, mit ihren Einträgen und deinen Schlüsseln.'
+	);
+	await expect(dialog()).toContainText('können zurückbleiben.');
 	await expect(dialog()).not.toContainText(ALL_HERE);
 	await expect(dialog()).not.toContainText(ALL_DEVICES);
 
@@ -843,7 +947,7 @@ test('resets the vault and leads to the setup', async () => {
 	await vault();
 	await toSettings();
 	const stays =
-		'Der Tresor am anderen Speicherort wird dabei nicht gelöscht.';
+		'Was am anderen Speicherort liegt, wird dabei nicht gelöscht.';
 
 	await button('Zurücksetzen').click();
 	await expect(field('Tippe zur Bestätigung: zurücksetzen')).toBeVisible();

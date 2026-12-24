@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed } from 'vue';
+	import { computed, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Field, NativeSelect } from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
@@ -38,12 +38,20 @@
 		set: (value: string) =>
 			(place.value = { vaultId: vault.value, parentId: value || null }),
 	});
+
+	const vaultField = useTemplateRef<{ $el: HTMLElement }>('vaultField');
+	defineExpose({
+		// WireLayer wraps the select
+		focusVault: () =>
+			vaultField.value?.$el.querySelector('select')?.focus(),
+	});
 </script>
 
 <template>
 	<div class="grid gap-3" :class="{ 'grid-cols-2': vaults.length > 1 }">
 		<Field v-if="vaults.length > 1" :label="t('vault.vault')">
 			<NativeSelect
+				ref="vaultField"
 				v-model="vault"
 				:items="vaults.map((v) => ({ value: v.id, label: v.name }))"
 				:data-autofocus="autofocus || undefined"

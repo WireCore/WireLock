@@ -164,6 +164,31 @@ test('forgets a failed setup when the step changes', async () => {
 	await expect(failure).toBeHidden();
 });
 
+test('says that the browser cloud is full and can set up locally', async () => {
+	await page.evaluate(async () => {
+		const { sync } = chrome.storage;
+		for (let i = 0; i < 13; i++)
+			await sync.set({ [`item:${i}`]: 'x'.repeat(7_750) });
+	});
+	const before = await stored('sync');
+	const choose = async (place: string) => {
+		await page.getByRole('radio', { name: place }).check({ force: true });
+		await button('Weiter').click();
+		await field('Master-Passwort').fill(PASSWORD);
+		await field('Wiederholen').fill(PASSWORD);
+		await button('Weiter').click();
+	};
+	await choose('Browsercloud');
+
+	const alert = page.getByRole('alert').filter({ hasText: '100 KB' });
+	await expect(alert).toContainText('Kein Platz mehr in der Browsercloud');
+	await expect(alert).toContainText('wurde nicht gespeichert.');
+	expect(await stored('sync')).toEqual(before);
+	await button('Zurück').click();
+	await choose('Nur in diesem Browser');
+	await readRecoveryKey(page);
+});
+
 test('stores nothing when the setup is left after the first step', async () => {
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })

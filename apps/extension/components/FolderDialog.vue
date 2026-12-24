@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, ref, shallowRef, watch } from 'vue';
+	import {
+		computed,
+		nextTick,
+		ref,
+		shallowRef,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Button,
@@ -33,6 +40,9 @@
 		refused,
 		vaultName,
 	} = usePlace();
+	const placeFields = useTemplateRef<{ focusVault: () => void }>(
+		'placeFields'
+	);
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 
@@ -66,7 +76,10 @@
 			if (vaults.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (vaults.value.length > 1) return;
+				if (vaults.value.length > 1) {
+					await nextTick();
+					return placeFields.value?.focusVault();
+				}
 			}
 			await save({
 				id,
@@ -102,6 +115,7 @@
 					<Input v-model="name" data-autofocus autocomplete="off" />
 				</Field>
 				<PlaceFields
+					ref="placeFields"
 					v-model="target"
 					:folder-label="t('folder.parent')"
 					:without="folder?.id"

@@ -20,7 +20,7 @@
 
 	const { t } = useI18n();
 	const { savingMethod } = useApp();
-	const { vaults, load, deleteVault } = useItems();
+	const { vaults, load, deleteVault, hasVaultRecord } = useItems();
 	// As stored now: another page may have renamed or filled it
 	const vault = computed(
 		() => vaults.value.find((v) => v.id === props.vault.id) ?? props.vault
@@ -32,23 +32,27 @@
 	const loaded = ref(false);
 	const busy = ref(false);
 
+	async function prepare() {
+		await load();
+		if (vaults.value.some((v) => v.id === props.vault.id))
+			loaded.value = true;
+		else await finish();
+	}
+	// It is not in the list anymore: deleted elsewhere, or it does not open
+	async function finish() {
+		if (await hasVaultRecord(props.vault.id))
+			throw new Error('Not deleted');
+		open.value = false;
+		emit('deleted');
+	}
+
 	watch(
 		open,
 		(value) => {
 			if (!value) return;
 			typed.value = failed.value = '';
 			loaded.value = false;
-			load().then(
-				() => {
-					loaded.value = true;
-					// Deleted elsewhere: nothing to ask
-					if (vaults.value.some((v) => v.id === props.vault.id))
-						return;
-					open.value = false;
-					emit('deleted');
-				},
-				() => (failed.value = 'delete.failed')
-			);
+			prepare().catch(() => (failed.value = 'delete.failed'));
 		},
 		{ immediate: true }
 	);
@@ -83,8 +87,7 @@
 				// Deleted elsewhere meanwhile: as good as done
 				if (!isCode(error, 'noVault')) throw error;
 			});
-			open.value = false;
-			emit('deleted');
+			await finish();
 		} catch (error) {
 			failed.value = isCode(error, 'inUse')
 				? 'vault.last'

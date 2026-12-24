@@ -96,15 +96,15 @@
 		"file": "WireLock – Recovery-Key\n\n{key}\n\nErstellt am {date}.\n\nMit diesem Key legst du ein neues Master-Passwort fest, wenn du deines vergessen hast. Wer ihn kennt, kommt an deine Einträge. Bewahre ihn sicher und getrennt vom Gerät auf.\n"
 	},
 	"reset": {
-		"title": "Tresor zurücksetzen?",
-		"text": "Alle Einträge und Ordner werden sofort gelöscht, dazu deine Schlüssel. Niemand kann das rückgängig machen.",
+		"title": "Tresore zurücksetzen?",
+		"text": "Alle deine Tresore werden sofort gelöscht, mit ihren Einträgen und deinen Schlüsseln. Niemand kann das rückgängig machen. Beschädigte Einträge und Einträge ohne bekannten Tresor können zurückbleiben.",
 		"confirm": "Tippe zur Bestätigung: {word}",
 		"word": "zurücksetzen",
 		"submit": "Endgültig zurücksetzen",
 		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal.",
 		"allDevices": "Das gilt auf allen Geräten.",
-		"elsewhere": "Der Tresor am anderen Speicherort wird dabei nicht gelöscht.",
-		"everything": "Alles, was WireLock hier gespeichert hat, wird sofort gelöscht. Niemand kann das rückgängig machen.",
+		"elsewhere": "Was am anderen Speicherort liegt, wird dabei nicht gelöscht.",
+		"everything": "Alle Tresore, die hier gespeichert sind, werden sofort gelöscht, mit ihren Einträgen und Schlüsseln. Niemand kann das rückgängig machen.",
 		"everyDevice": "Das gilt auch für die Tresore anderer Geräte, auf allen Geräten."
 	},
 	"common": {
@@ -227,8 +227,8 @@
 		"system": "Wie das System",
 		"light": "Hell",
 		"dark": "Dunkel",
-		"resetTitle": "Tresor zurücksetzen",
-		"resetText": "Löscht alle Einträge und Schlüssel unwiderruflich.",
+		"resetTitle": "Tresore zurücksetzen",
+		"resetText": "Löscht alle deine Tresore mit ihren Einträgen und Schlüsseln unwiderruflich.",
 		"reset": "Zurücksetzen",
 		"failed": "Das hat nicht geklappt. Versuch es noch einmal."
 	},
@@ -247,22 +247,24 @@
 		"target": "Ziel",
 		"text": "Es ziehen keine Einträge um. | {n} Eintrag zieht verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist. | {n} Einträge ziehen verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist.",
 		"failed": "Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.",
-		"occupied": "Am neuen Ort liegt eine abweichende Kopie deines Tresors. Sie kann neuere Einträge enthalten.",
-		"deleteOccupied": "Vorhandenen Tresor löschen",
-		"deleteTitle": "Vorhandenen Tresor löschen?",
-		"deleteText": "Alles, was WireLock dort gespeichert hat, wird gelöscht, auch alle Tresore anderer Geräte. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
+		"occupied": "Am neuen Ort liegt eine abweichende Kopie deiner Tresore. Sie kann neuere Einträge enthalten.",
+		"deleteOccupied": "Vorhandene Tresore löschen",
+		"deleteTitle": "Vorhandene Tresore löschen?",
+		"deleteText": "Alle Tresore, die dort gespeichert sind, werden mit ihren Einträgen und Schlüsseln gelöscht, in der Browsercloud auch die anderer Geräte. Deine geöffneten Tresore bleiben erhalten. Niemand kann das rückgängig machen.",
 		"word": "löschen",
 		"deleted": "Die Kopie wurde gelöscht. Du kannst jetzt umziehen.",
-		"left": "Am anderen Speicherort liegt noch ein Tresor.",
-		"leaves": "Der Tresor verschwindet dann von deinen anderen Geräten.",
-		"aboutCloud": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein Tresor von einem anderen Gerät. Beim Löschen verschwindet er auf allen Geräten.",
-		"aboutLocal": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein früherer Tresor dieses Browsers, dessen Einträge es vielleicht sonst nirgends mehr gibt.",
+		"left": "Am anderen Speicherort liegen noch Tresore.",
+		"leaves": "Deine Tresore verschwinden dann von deinen anderen Geräten.",
+		"aboutCloud": "Das können alte Kopien von einem abgebrochenen Umzug sein oder Tresore von einem anderen Gerät. Beim Löschen verschwinden sie auf allen Geräten.",
+		"aboutLocal": "Das können alte Kopien von einem abgebrochenen Umzug sein oder frühere Tresore dieses Browsers, deren Einträge es vielleicht sonst nirgends mehr gibt.",
 		"full": "Kein Platz mehr in der Browsercloud.",
-		"aboutCopy": "Dort liegt eine Kopie deines geöffneten Tresors. Sie kann neuere Einträge enthalten als dieser hier.",
+		"aboutCopy": "Dort liegt eine Kopie deiner Tresore oder ein Teil davon. Sie kann Einträge enthalten, die hier fehlen oder hier älter sind.",
 		"copyDevices": "Beim Löschen verschwindet sie auf allen Geräten.",
-		"deleteCopyText": "Gelöscht wird nur diese Kopie mit ihren Einträgen und Schlüsseln. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
+		"deleteCopyText": "Gelöscht wird nur diese Kopie mit ihren Einträgen und Schlüsseln. Deine geöffneten Tresore bleiben erhalten. Niemand kann das rückgängig machen.",
 		"deleteCopy": "Kopie löschen",
-		"deleteCopyTitle": "Kopie löschen?"
+		"deleteCopyTitle": "Kopie löschen?",
+		"leftCopy": "Am anderen Speicherort liegen noch Daten deiner Tresore.",
+		"aboutLeftCopy": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein. Es können auch Einträge sein, die erst nach dem Umzug dort angekommen sind. Um sie zu behalten, zieh dorthin um. Gibt es etwas in zwei Fassungen, hält der Umzug an und überschreibt nichts."
 	},
 	"storage": {
 		"full": "Kein Platz mehr in der Browsercloud",
@@ -272,5 +274,10 @@
 		"title": "Unlesbarer Eintrag",
 		"heading": "Lässt sich nicht entschlüsseln",
 		"text": "Die Daten sind beschädigt oder mit einem anderen Schlüssel gespeichert. WireLock behält sie, bis du sie selbst löschst."
+	},
+	"beside": {
+		"title": "Hier liegen noch andere Tresore.",
+		"text": "Sie wurden getrennt eingerichtet und teilen sich den Platz mit deinen. Auf dem Sperrbildschirm öffnest du sie mit ihrem Passwort.",
+		"samePassword": "Haben sie dasselbe Passwort wie deine? Ändere zuerst hier deins. Sperre dann WireLock und gib das alte Passwort ein. Oder verwende ihren Recovery-Key."
 	}
 }

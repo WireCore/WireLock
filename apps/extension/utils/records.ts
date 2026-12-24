@@ -10,6 +10,8 @@ export const ITEM = 'wl1:item:';
 // The limits of the browser cloud, in bytes
 export const SYNC_QUOTA = 102_400;
 export const SYNC_ITEM_QUOTA = 8_192;
+// Kept free for changes of an account: a full cloud must not block recovery
+export const SYNC_RESERVE = 1_024;
 
 type StorageErrorCode =
 	| 'full'
@@ -122,13 +124,17 @@ async function checkQuota(set: Record<string, unknown>): Promise<void> {
 	const { sync } = browser.storage;
 	if (sizes(set).some((size) => size > SYNC_ITEM_QUOTA))
 		throw new StorageError('itemTooLarge');
-	const replaced = await sync.get<Record<string, unknown>>(Object.keys(set));
+	const keys = Object.keys(set);
+	const replaced = await sync.get<Record<string, unknown>>(keys);
+	const changesAccount =
+		keys.length === 1 && keys[0].startsWith(ACCOUNT) && total(replaced) > 0;
+	const limit = changesAccount ? SYNC_QUOTA : SYNC_QUOTA - SYNC_RESERVE;
 	// Not every browser can tell
 	const used =
 		typeof sync.getBytesInUse === 'function'
 			? await sync.getBytesInUse(null)
 			: total(await sync.get(null));
-	if (used - total(replaced) + total(set) > SYNC_QUOTA)
+	if (used - total(replaced) + total(set) > limit)
 		throw new StorageError('full');
 }
 

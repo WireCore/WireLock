@@ -8,6 +8,7 @@ import {
 	keyOf,
 	openPage,
 	vaultData,
+	type NewItem,
 } from '../test/pages';
 import type { AccountRecord } from '@wirelock/core';
 
@@ -101,6 +102,42 @@ describe('useAuth', () => {
 
 		({ auth } = await openPopup());
 		expect(await auth.recover(recoveryKey, 'egal1234')).toBe(false);
+	});
+
+	it('recovers and renews its secrets in a full browser cloud', async () => {
+		const page = await openPopup();
+		const { auth } = page;
+		await page.app.completeSetup('browsercloud', PASSWORD, 'Private');
+		const recoveryKey = auth.pendingRecoveryKey.value!;
+		await auth.acknowledgeRecoveryKey();
+		const save = (id: string, length: number) =>
+			page
+				.add({ ...bookmark(id), title: 'x'.repeat(length) } as NewItem)
+				.then(
+					() => true,
+					(error: unknown) => {
+						expect(error).toMatchObject({ code: 'full' });
+						return false;
+					}
+				);
+		await save('last', 1);
+		let entries = 1;
+		while (await save(`b${entries}`, 4_000)) entries++;
+		// Down to the last bytes
+		let length = 1;
+		for (let more = 4_096; more >= 1; more /= 2)
+			if (await save('last', length + more)) length += more;
+
+		await page.app.lock();
+		expect(await auth.recover(recoveryKey, NEW_PASSWORD)).toBe(true);
+		await auth.acknowledgeRecoveryKey();
+		await auth.createRecoveryKey();
+		expect(auth.pendingRecoveryKey.value).not.toBeNull();
+		expect(await auth.changePassword(NEW_PASSWORD, PASSWORD)).toBe(true);
+
+		await page.app.lock();
+		expect(await auth.unlock(PASSWORD)).toBe(true);
+		expect(await page.list()).toHaveLength(entries);
 	});
 
 	it('changes the password and keeps the items readable', async () => {

@@ -3,6 +3,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	SYNC_ITEM_QUOTA,
 	SYNC_QUOTA,
+	SYNC_RESERVE,
 	StorageError,
 	readRecords,
 	writeRecords,
@@ -48,13 +49,14 @@ describe('writeRecords', () => {
 	});
 
 	it.each(['counted', 'told by the browser'])(
-		'refuses when old data and new data exceed 102,400 bytes, %s',
+		'refuses when old data and new data reach into the reserve, %s',
 		async (how) => {
 			await sync().set(filler(12));
 			if (how !== 'counted')
 				Object.assign(sync(), { getBytesInUse: async () => 96_000 });
 			const before = await all();
-			const free = SYNC_QUOTA - 96_000 - 'wl1:item:a'.length - 2;
+			const free =
+				SYNC_QUOTA - SYNC_RESERVE - 96_000 - 'wl1:item:a'.length - 2;
 
 			await expect(
 				writeRecords('browsercloud', {
@@ -75,6 +77,32 @@ describe('writeRecords', () => {
 		await writeRecords('browsercloud', data);
 		await expect(
 			writeRecords('browsercloud', filler(1, 'wl1:item:other'))
+		).rejects.toMatchObject({ code: 'full' });
+	});
+
+	it('leaves the reserve only to an account which is there', async () => {
+		const account = 'wl1:account:a';
+		// 101,008 bytes with the account
+		await sync().set({
+			...filler(12),
+			rest: 'x'.repeat(4_987),
+			[account]: 1,
+		});
+		const record = 'x'.repeat(1_000);
+		for (const set of [
+			{ 'wl1:item:a': record },
+			{ 'wl1:account:new': record },
+			{ [account]: record, 'wl1:vault:a': 1 },
+		])
+			await expect(
+				writeRecords('browsercloud', set)
+			).rejects.toMatchObject({ code: 'full' });
+
+		await writeRecords('browsercloud', { [account]: record });
+		expect((await all())[account]).toBe(record);
+		// Not beyond the limit of the browser
+		await expect(
+			writeRecords('browsercloud', { [account]: 'x'.repeat(2_000) })
 		).rejects.toMatchObject({ code: 'full' });
 	});
 

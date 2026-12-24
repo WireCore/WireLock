@@ -112,9 +112,14 @@ export function useStorageMove() {
 				.catch(report);
 			throw error;
 		}
-		// The move is done; what stays behind shows in the settings
-		await areaOf(current)
-			.remove(current === 'browsercloud' ? own : [...keys])
+		// The move is done; what stays behind shows in the settings. So does what
+		// another device has changed since it was read.
+		const copied = current === 'browsercloud' ? new Set(own) : keys;
+		await asWritten(
+			current,
+			Object.fromEntries(moving.filter(([key]) => copied.has(key)))
+		)
+			.then((unchanged) => areaOf(current).remove(unchanged))
 			.catch(report);
 		return true;
 	}
@@ -174,15 +179,41 @@ export function useStorageMove() {
 		});
 	}
 
-	// The area not in use, if it holds a vault. Waits for a running move.
-	function vaultElsewhere(): Promise<SavingMethod | null> {
+	// The area not in use, if it holds a vault. `copy`: there are records of the
+	// open account, maybe only entries which arrived after a move. Waits for a
+	// running move.
+	function vaultElsewhere(): Promise<{
+		method: SavingMethod;
+		copy: boolean;
+	} | null> {
 		return withVaultLock(async () => {
-			const other =
+			const method =
 				(await storedMethod()) === 'local' ? 'browsercloud' : 'local';
-			const { accounts } = await readRecords(areaOf(other));
-			return accounts.size > 0 ? other : null;
+			const data = await vaultData(method);
+			const copy =
+				!!auth.accountId.value && (await copyIn(data)).length > 0;
+			return copy || parseRecords(data).accounts.size > 0
+				? { method, copy }
+				: null;
 		});
 	}
 
-	return { changeMethod, deleteVaultAt, hasCopyAt, vaultElsewhere };
+	// Whether other accounts lie beside the open one
+	function accountsBeside(): Promise<boolean> {
+		return withVaultLock(async () => {
+			const id = auth.accountId.value;
+			const { accounts } = await readRecords(
+				areaOf(await storedMethod())
+			);
+			return !!id && [...accounts.keys()].some((other) => other !== id);
+		});
+	}
+
+	return {
+		changeMethod,
+		deleteVaultAt,
+		hasCopyAt,
+		vaultElsewhere,
+		accountsBeside,
+	};
 }

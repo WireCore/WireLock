@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
+	NEW_PASSWORD,
 	OLD,
 	OTHER,
 	PASSWORD,
@@ -13,6 +14,7 @@ import {
 	vaultData,
 	type NewItem,
 } from '../test/pages';
+import { SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 
 const { local, sync } = browser.storage;
 const savedMethod = async () => (await local.get('savingMethod')).savingMethod;
@@ -160,6 +162,129 @@ describe('useStorageMove', () => {
 			expect(page.app.state.value).toBe('open');
 		}
 	);
+
+	it('refuses a move which would fit only into the reserve', async () => {
+		const page = await openVault();
+		await page.add();
+		const own = await vaultData('local');
+		const size = Object.entries(own)
+			.map(([key, value]) => key.length + JSON.stringify(value).length)
+			.reduce((sum, bytes) => sum + bytes, 0);
+		// Leaves `free` bytes beside the vault
+		const fill = (free: number) => {
+			const rest = SYNC_QUOTA - size - free;
+			const records = Array.from(
+				{ length: 13 },
+				(_, i) => `filler${i + 10}`
+			);
+			const each = Math.floor(rest / records.length);
+			return sync.set(
+				Object.fromEntries(
+					records.map((key) => [
+						key,
+						'x'.repeat(each - key.length - 2),
+					])
+				)
+			);
+		};
+		await fill(SYNC_RESERVE - 100);
+
+		await expect(
+			page.move.changeMethod('browsercloud')
+		).rejects.toMatchObject({ code: 'full' });
+		expect(await vaultData('local')).toEqual(own);
+		expect(await vaultData('sync')).toEqual({});
+
+		await fill(SYNC_RESERVE);
+		await page.move.changeMethod('browsercloud');
+		expect(await vaultData('sync')).toEqual(own);
+	});
+
+	it('leaves an entry in the source which changes during the move', async () => {
+		const page = await openVault('browsercloud');
+		await page.add(bookmark('a'));
+		await page.add(bookmark('b'));
+		const before = await vaultData('sync');
+		const newer = { ...(before['wl1:item:a'] as object), d: 'newer' };
+		const set = local.set.bind(local);
+		vi.spyOn(settable('local'), 'set').mockImplementationOnce(
+			async (values) => {
+				await set(values);
+				// Another device saves it
+				await sync.set({ 'wl1:item:a': newer });
+			}
+		);
+
+		await page.move.changeMethod('local');
+
+		expect(await vaultData('local')).toEqual(before);
+		expect(await vaultData('sync')).toEqual({ 'wl1:item:a': newer });
+		expect(await page.move.vaultElsewhere()).toEqual({
+			method: 'browsercloud',
+			copy: true,
+		});
+		// Nobody can tell which one is newer: nothing is overwritten
+		await expect(
+			page.move.changeMethod('browsercloud')
+		).rejects.toMatchObject({ code: 'occupied' });
+		expect(await vaultData('local')).toEqual(before);
+		expect(await vaultData('sync')).toEqual({ 'wl1:item:a': newer });
+	});
+
+	it('shows an entry which arrives after the move, and moving back keeps it', async () => {
+		const page = await openVault('browsercloud');
+		await page.add(bookmark('a'));
+		await page.add(bookmark('late'));
+		const late = await sync.get('wl1:item:late');
+		await sync.remove('wl1:item:late');
+		await page.move.changeMethod('local');
+		expect(await page.move.vaultElsewhere()).toBeNull();
+
+		await sync.set(late);
+
+		expect(await page.move.vaultElsewhere()).toEqual({
+			method: 'browsercloud',
+			copy: true,
+		});
+		await page.move.changeMethod('browsercloud');
+		expect(await page.list()).toEqual([bookmark('a'), bookmark('late')]);
+		expect(await page.move.vaultElsewhere()).toBeNull();
+	});
+
+	it('takes entries of unknown vaults elsewhere for no vault', async () => {
+		const page = await openVault('browsercloud');
+		await sync.set({ ...ORPHANS, ...BROKEN_VAULT });
+
+		await page.move.changeMethod('local');
+
+		expect(await page.move.vaultElsewhere()).toBeNull();
+	});
+
+	it('tells of another account beside it, which the old password opens once this one has a new one', async () => {
+		await onOtherDevice(async () => {
+			await (await openVault('browsercloud')).add(bookmark('b'));
+		});
+		const page = await openVault();
+		await page.add(bookmark('a'));
+		expect(await page.move.accountsBeside()).toBe(false);
+		await page.move.changeMethod('browsercloud');
+		expect(await page.move.accountsBeside()).toBe(true);
+
+		// The same password: always the one opened last
+		await page.app.lock();
+		expect(await page.auth.unlock(PASSWORD)).toBe(true);
+		expect(await page.list()).toEqual([bookmark('a')]);
+
+		expect(await page.auth.changePassword(PASSWORD, NEW_PASSWORD)).toBe(
+			true
+		);
+		await page.app.lock();
+		expect(await page.auth.unlock(PASSWORD)).toBe(true);
+		expect(await page.list()).toEqual([bookmark('b')]);
+		await page.app.lock();
+		expect(await page.auth.unlock(NEW_PASSWORD)).toBe(true);
+		expect(await page.list()).toEqual([bookmark('a')]);
+	});
 
 	it('deletes a vault only in the area which is not in use', async () => {
 		const page = await openVault();
@@ -384,7 +509,10 @@ describe('useStorageMove', () => {
 		await page.move.changeMethod('browsercloud');
 
 		expect(page.app.savingMethod.value).toBe('browsercloud');
-		expect(await page.move.vaultElsewhere()).toBe('local');
+		expect(await page.move.vaultElsewhere()).toEqual({
+			method: 'local',
+			copy: true,
+		});
 	});
 
 	// An account B of another device, as it is stored
@@ -599,7 +727,10 @@ describe('useStorageMove', () => {
 		quiet();
 		await page.move.changeMethod('browsercloud');
 		remove.mockRestore();
-		expect(await page.move.vaultElsewhere()).toBe('local');
+		expect(await page.move.vaultElsewhere()).toEqual({
+			method: 'local',
+			copy: true,
+		});
 		// Saved in the new place, then moved back onto the stale copy
 		await page.add(bookmark('b'));
 		// Only the copy still has it

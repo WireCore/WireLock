@@ -10,6 +10,7 @@
 	import EntriesView from '@@/components/page/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp, report } from '@@/composables/useApp';
+	import { StorageError } from '@@/utils/records';
 	import type { SavingMethod } from '@@/types/items';
 
 	const { t } = useI18n();
@@ -29,12 +30,12 @@
 	const settingUp = ref(false);
 	const step = ref(0);
 	const busy = ref(false);
-	const failed = ref(false);
+	const failed = ref<'full' | 'other'>();
 	const exists = ref(false);
 
 	async function create(method: SavingMethod, password: string) {
 		busy.value = settingUp.value = true;
-		failed.value = false;
+		failed.value = undefined;
 		try {
 			exists.value =
 				(await completeSetup(
@@ -43,15 +44,18 @@
 					t('setup.vaultName')
 				)) === 'exists';
 			if (exists.value) settingUp.value = false;
-		} catch {
-			failed.value = true;
+		} catch (error) {
+			failed.value =
+				error instanceof StorageError && error.code === 'full'
+					? 'full'
+					: 'other';
 			settingUp.value = false;
 		} finally {
 			busy.value = false;
 		}
 	}
 
-	watch([state, step], () => (failed.value = false));
+	watch([state, step], () => (failed.value = undefined));
 
 	watch(state, (value) => {
 		// SetupView forgets its input when it leaves, so its step does too

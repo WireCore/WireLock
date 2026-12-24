@@ -1487,6 +1487,82 @@ test('closes the question when the vault is gone on confirming', async () => {
 	await expect(heading('Alle Einträge')).toBeFocused();
 });
 
+for (const [name, before] of [
+	['before the question', true],
+	['on confirming', false],
+] as const) {
+	test(`does not take a vault which stops opening ${name} for deleted`, async () => {
+		await addVault('Work');
+		await side('Work').click();
+		const damage = () =>
+			page.evaluate(async () => {
+				const all =
+					await chrome.storage.local.get<Record<string, object>>(
+						null
+					);
+				// Of the vault without entries
+				const used = Object.entries(all)
+					.filter(([k]) => k.startsWith('wl1:item:'))
+					.map(([, r]) => Reflect.get(r, 'v') as unknown);
+				const [key, record] = Object.entries(all).find(
+					([k]) =>
+						k.startsWith('wl1:vault:') &&
+						!used.includes(k.slice('wl1:vault:'.length))
+				)!;
+				await chrome.storage.local.set({
+					[key]: { ...record, key: 'damaged' },
+				});
+				return key;
+			});
+		await side('Privat').click();
+		await addBookmark('Example', 'example.com');
+		await side('Work').click();
+		await button('Tresor-Aktionen').click();
+		// The dialog reads what is stored when it opens
+		const reads = page.evaluate(() => {
+			const { locks } = navigator;
+			const request = locks.request.bind(locks);
+			const held: (() => void)[] = [];
+			Object.assign(window, {
+				release: () => {
+					locks.request = request;
+					held.forEach((go) => go());
+				},
+			});
+			locks.request = ((
+				name: string,
+				task: LockGrantedCallback<unknown>
+			) =>
+				new Promise<void>((go) => held.push(go)).then(() =>
+					request(name, task)
+				)) as typeof locks.request;
+		});
+		const release = () =>
+			page.evaluate(() =>
+				(window as unknown as { release(): void }).release()
+			);
+		await reads;
+		if (!before) await release();
+		await button('Tresor löschen', dialog()).click();
+		if (!before)
+			await expect(dialog()).toContainText('Der Tresor ist leer.');
+		const key = await damage();
+		if (before) await release();
+		else {
+			await field('Tippe zur Bestätigung: Work', dialog()).fill('Work');
+			await button('Endgültig löschen').click();
+		}
+
+		await expect(dialog().getByRole('alert')).toHaveText(
+			'Das Löschen hat nicht geklappt. Versuch es noch einmal.'
+		);
+		await expect(dialog()).toBeVisible();
+		expect(
+			await page.evaluate((k) => chrome.storage.local.get(k), key)
+		).toHaveProperty([key]);
+	});
+}
+
 // Both forms first see the vaults when they save
 for (const [name, start, label, save] of [
 	['folder dialog', 'Ordner anlegen', 'Name', 'Ordner anlegen'],
@@ -1520,7 +1596,7 @@ for (const [name, start, label, save] of [
 		);
 
 		await button(save, dialog()).click();
-		await expect(field('Tresor', dialog())).toBeVisible();
+		await expect(field('Tresor', dialog())).toBeFocused();
 		await expect(button(save, dialog())).toBeEnabled();
 		expect(await storedCount()).toBe(0);
 

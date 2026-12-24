@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { onMounted, ref, shallowRef, watch } from 'vue';
+	import {
+		nextTick,
+		onMounted,
+		ref,
+		shallowRef,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Button, Field, Input, Textarea } from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
@@ -69,6 +76,9 @@
 	);
 
 	const invalid = ref('');
+	const placeFields = useTemplateRef<{ focusVault: () => void }>(
+		'placeFields'
+	);
 	const failed = shallowRef<unknown>(null);
 	// The views block their way out while this is true
 	const busy = defineModel<boolean>('busy', { default: false });
@@ -112,7 +122,10 @@
 			if (vaults.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (vaults.value.length > 1) return;
+				if (vaults.value.length > 1) {
+					await nextTick();
+					return placeFields.value?.focusVault();
+				}
 			}
 			const item = entry();
 			if (item) emit('saved', await save(item));
@@ -163,7 +176,11 @@
 					/>
 				</Field>
 			</template>
-			<PlaceFields v-model="target" :folder-label="t('entry.folder')" />
+			<PlaceFields
+				ref="placeFields"
+				v-model="target"
+				:folder-label="t('entry.folder')"
+			/>
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
 				<Textarea v-model="note" :rows="3" />
 			</Field>

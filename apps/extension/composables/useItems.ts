@@ -333,6 +333,13 @@ function renameVault(id: string, input: string): Promise<void> {
 	});
 }
 
+// Also one which does not open or is damaged
+async function hasVaultRecord(id: string): Promise<boolean> {
+	const area = areaOf(await storedMethod());
+	const data = await area.get<Record<string, unknown>>(VAULT + id);
+	return Reflect.get(data, VAULT + id) !== undefined;
+}
+
 // With every entry which names it, readable or not
 function deleteVault(id: string): Promise<void> {
 	return changeVaults(async (state) => {
@@ -375,5 +382,6 @@ export function useItems() {
 		createVault,
 		renameVault,
 		deleteVault,
+		hasVaultRecord,
 	};
 }
