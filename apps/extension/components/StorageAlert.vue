@@ -62,7 +62,7 @@
 			v-else-if="code === 'noVault' && vaults.length === 0"
 			class="flex flex-col items-start gap-2"
 		>
-			<span>{{ t('vault.none') }}</span>
+			<span>{{ t(toPage ? 'vault.noneHere' : 'vault.none') }}</span>
 			<Button v-if="!toPage" variant="link" @click="askToLeave">
 				{{ t('page.open') }}
 			</Button>

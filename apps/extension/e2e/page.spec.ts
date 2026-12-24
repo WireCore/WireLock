@@ -419,6 +419,12 @@ test('keeps the input when saving or moving fails', async () => {
 	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
 	await button('Abbrechen', dialog()).click();
 
+	// A drag has no input which could stay
+	await row('Example').dragTo(side('Docs'));
+	await expect(
+		page.getByText('Das Verschieben hat nicht geklappt.', { exact: true })
+	).toBeVisible();
+
 	await button('Neu').click();
 	await field('Adresse', dialog()).fill('example.org');
 	await button('Speichern', dialog()).click();
@@ -1467,6 +1473,63 @@ test('closes the question when the vault to delete is already gone', async () =>
 	await expect(side('Privat')).toBeVisible();
 });
 
+test('closes the question when the vault is gone on confirming', async () => {
+	await addVault('Work');
+	await side('Work').click();
+	await vaultAction('Tresor löschen');
+	await expect(dialog()).toContainText('Der Tresor ist leer.');
+	await deleteVaultElsewhere('Work');
+
+	await field('Tippe zur Bestätigung: Work', dialog()).fill('Work');
+	await button('Endgültig löschen').click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Alle Einträge')).toBeFocused();
+});
+
+// Both forms first see the vaults when they save
+for (const [name, start, label, save] of [
+	['folder dialog', 'Ordner anlegen', 'Name', 'Ordner anlegen'],
+	['entry form', 'Neu', 'Adresse', 'Speichern'],
+]) {
+	test(`shows the vault before the ${name} saves after a late load`, async () => {
+		await addVault('Work');
+		await button('Sperren').click();
+		await field('Master-Passwort').fill(PASSWORD);
+		// Only the entries are read under this lock
+		await page.evaluate(() => {
+			const { locks } = navigator;
+			const request = locks.request.bind(locks);
+			Object.assign(window, {
+				repair: () => (locks.request = request),
+			});
+			locks.request = ((
+				name: string,
+				task: LockGrantedCallback<unknown>
+			) =>
+				name === 'wirelock-items'
+					? Promise.reject(new Error('gone'))
+					: request(name, task)) as typeof locks.request;
+		});
+		await button('Entsperren').click();
+		await button(start).first().click();
+		await field(label, dialog()).fill('example.com');
+		await expect(field('Tresor', dialog())).toHaveCount(0);
+		await page.evaluate(() =>
+			(window as unknown as { repair(): void }).repair()
+		);
+
+		await button(save, dialog()).click();
+		await expect(field('Tresor', dialog())).toBeVisible();
+		await expect(button(save, dialog())).toBeEnabled();
+		expect(await storedCount()).toBe(0);
+
+		await button(save, dialog()).click();
+		await expect(dialog()).toHaveCount(0);
+		expect(await storedCount()).toBe(1);
+	});
+}
+
 test('speaks of no entry when a vault or a folder cannot be saved', async () => {
 	await breakStorage();
 	await button('Neuer Tresor', nav()).click();
@@ -1492,7 +1555,7 @@ test('creates a vault for an account without one', async () => {
 	await field('Adresse', dialog()).fill('example.com');
 	await button('Speichern', dialog()).click();
 	await expect(dialog().getByRole('alert')).toHaveText(
-		'Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.'
+		'Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an.'
 	);
 	await button('Abbrechen', dialog()).click();
 

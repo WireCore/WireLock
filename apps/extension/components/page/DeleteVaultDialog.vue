@@ -71,19 +71,24 @@
 		() => loaded.value && plain(typed.value) === plain(vault.value.name)
 	);
 
+	const isCode = (error: unknown, code: string) =>
+		error instanceof StorageError && error.code === code;
+
 	async function submit() {
 		if (busy.value || !confirmed.value) return;
 		failed.value = '';
 		busy.value = true;
 		try {
-			await deleteVault(props.vault.id);
+			await deleteVault(props.vault.id).catch((error: unknown) => {
+				// Deleted elsewhere meanwhile: as good as done
+				if (!isCode(error, 'noVault')) throw error;
+			});
 			open.value = false;
 			emit('deleted');
 		} catch (error) {
-			failed.value =
-				error instanceof StorageError && error.code === 'inUse'
-					? 'vault.last'
-					: 'delete.failed';
+			failed.value = isCode(error, 'inUse')
+				? 'vault.last'
+				: 'delete.failed';
 		} finally {
 			busy.value = false;
 		}

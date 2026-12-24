@@ -147,6 +147,7 @@
 		"copied": "Copied",
 		"copyFailed": "Copying did not work.",
 		"saveFailed": "Saving did not work. Your input stays.",
+		"moveFailed": "Moving did not work.",
 		"badAddress": "This address cannot be saved.",
 		"emptyNote": "Write something in the note.",
 		"copyLinkOf": "Copy link of “{title}”"
@@ -177,7 +178,8 @@
 		"last": "The last vault cannot be deleted.",
 		"gone": "This vault no longer exists.",
 		"nextTry": "The next try saves to “{name}”.",
-		"none": "There is no vault. Create one on the full page with “New vault”."
+		"none": "There is no vault. Create one on the full page with “New vault”.",
+		"noneHere": "There is no vault. Create one with “New vault”."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",

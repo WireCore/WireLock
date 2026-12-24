@@ -64,6 +64,24 @@ describe('usePlace', () => {
 		expect(chosen().vaultId).toBe(own);
 	});
 
+	it('takes the first vault once the vaults arrive, and keeps it', async () => {
+		await openVault();
+		const { store } = await openPage();
+		const { usePlace } = await import('./usePlace');
+		const { place, changed, begin } = usePlace();
+		begin('new', { vaultId: '', parentId: null });
+
+		await store.load();
+		const [{ id: own }] = store.vaults.value;
+		expect(place.value).toEqual({ vaultId: own, parentId: null });
+		expect(changed.value).toBe(false);
+
+		// One which comes first does not take its place
+		await store.createVault('A');
+		await store.load();
+		expect(place.value.vaultId).toBe(own);
+	});
+
 	it('keeps the chosen vault when saving fails for another reason', async () => {
 		const { place, chosen, refused, store, third } = await form();
 		place.value = { vaultId: third, parentId: null };

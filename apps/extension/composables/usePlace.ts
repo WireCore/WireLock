@@ -18,9 +18,20 @@ export function usePlace() {
 			place.value.parentId !== start.value.parentId
 	);
 
+	// A place without a vault takes the first one as soon as there is one
+	function settleVault() {
+		const vaultId = vaults.value[0]?.id;
+		if (!vaultId) return;
+		if (!start.value.vaultId) start.value = { ...start.value, vaultId };
+		if (!place.value.vaultId) place.value = { ...place.value, vaultId };
+	}
+	// At once: a submit which has loaded them reads the place next
+	watch(vaults, settleVault, { flush: 'sync' });
+
 	function begin(entryId: string, { vaultId, parentId }: Place) {
 		id = entryId;
 		start.value = place.value = { vaultId, parentId };
+		settleVault();
 	}
 	// Not touched here: a move made meanwhile stays
 	watch(items, () => {

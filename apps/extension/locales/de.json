@@ -147,6 +147,7 @@
 		"copied": "Kopiert",
 		"copyFailed": "Kopieren hat nicht geklappt.",
 		"saveFailed": "Das Speichern hat nicht geklappt. Deine Eingabe bleibt stehen.",
+		"moveFailed": "Das Verschieben hat nicht geklappt.",
 		"badAddress": "Diese Adresse kann nicht gespeichert werden.",
 		"emptyNote": "Schreib etwas in die Notiz.",
 		"copyLinkOf": "Link zu „{title}“ kopieren"
@@ -177,7 +178,8 @@
 		"last": "Der letzte Tresor lässt sich nicht löschen.",
 		"gone": "Diesen Tresor gibt es nicht mehr.",
 		"nextTry": "Beim nächsten Versuch wird in „{name}“ gespeichert.",
-		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an."
+		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.",
+		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",

@@ -55,7 +55,7 @@ export function useDragMove(items: Ref<ReadableItem[]>) {
 				['itemTooLarge', 'settings.itemLimit'],
 			]);
 			notify({
-				title: t(titles.get(code) ?? 'entry.saveFailed'),
+				title: t(titles.get(code) ?? 'entry.moveFailed'),
 				description:
 					code === 'full' ? t('storage.fullText') : undefined,
 				type: 'error',

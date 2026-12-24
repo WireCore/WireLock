@@ -109,7 +109,11 @@
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
-			if (vaults.value.length === 0) await load();
+			if (vaults.value.length === 0) {
+				await load();
+				// The vault field has only just appeared: seen before saving
+				if (vaults.value.length > 1) return;
+			}
 			const item = entry();
 			if (item) emit('saved', await save(item));
 		} catch (error) {
