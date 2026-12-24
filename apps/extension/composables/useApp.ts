@@ -126,7 +126,7 @@ export function useApp() {
 		// The first input counts at once: a popup rarely lives until the tick,
 		// which takes care of the input after it
 		const onInput = () => {
-			if (active) return;
+			if (active || !auth.vaultKey.value) return;
 			active = true;
 			void auth.refreshSession().catch(report);
 		};

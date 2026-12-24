@@ -38,7 +38,6 @@ All notable changes to WireLock. The format follows
 
 ### Fixed
 
-- Using the popup extends the time until WireLock locks.
 - A failed save shows a message and keeps your input, for example when the
   browser cloud is full or a note is too long for it.
 - Addresses which would run script (`javascript:`, `data:`, `vbscript:`) are

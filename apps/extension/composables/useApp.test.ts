@@ -243,6 +243,22 @@ describe('useApp', () => {
 		expect((await openPage()).app.state.value).toBe('open');
 	});
 
+	it('extends the session after input that came before the key', async () => {
+		fakeClock();
+		const page = await openVault();
+		await page.app.lock();
+		page.win.dispatchEvent(new Event('keydown'));
+		await page.auth.unlock(PASSWORD, page.app.area());
+		vi.setSystemTime(Date.now() + 10 * 60_000);
+		page.win.dispatchEvent(new Event('keydown'));
+		await navigator.locks.request('wirelock-session', () => {});
+		closePages();
+
+		vi.setSystemTime(Date.now() + 10 * 60_000);
+
+		expect((await openPage()).app.state.value).toBe('open');
+	});
+
 	it('does not revive an expired session on input', async () => {
 		fakeClock();
 		const page = await openVault();
