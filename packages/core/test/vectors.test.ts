@@ -7,13 +7,15 @@ import {
 	openPending,
 	openVault,
 	parseBackup,
+	proofTag,
 } from '../src/index.ts';
 import { fromBase64Url, fromUtf8, toBase64Url } from '../src/bytes.ts';
 import { importAesKey, open, openWith } from '../src/envelope.ts';
 import { argon2 } from '../src/kdf.ts';
 import vectors from './vectors/vectors.json' with { type: 'json' };
 
-const { account, vault, items, backup, kdf, symmetric, asymmetric } = vectors;
+const { account, vault, items, backup, kdf, symmetric, asymmetric, proof } =
+	vectors;
 const userKey = () =>
 	importUserKey(account.privateKey, account.record.publicKey);
 
@@ -86,5 +88,14 @@ describe('vectors', () => {
 		const file = parseBackup(JSON.stringify(backup.file));
 		expect(file).toEqual(backup.file);
 		expect(await openBackup(file, backup.password)).toEqual(backup.content);
+	});
+
+	it('answers the proof of possession', async () => {
+		const tag = await proofTag(
+			await userKey(),
+			proof.serverPublicKey,
+			proof.nonce
+		);
+		expect(tag).toBe(proof.tag);
 	});
 });

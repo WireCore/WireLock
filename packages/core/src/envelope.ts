@@ -94,7 +94,10 @@ export async function open(
 	return decrypt(key, iv!, ciphertext!, aad);
 }
 
-async function x25519(privateKey: CryptoKey, publicKey: Bytes): Promise<Bytes> {
+export async function x25519(
+	privateKey: CryptoKey,
+	publicKey: Bytes
+): Promise<Bytes> {
 	let shared: Bytes;
 	try {
 		const peer = await crypto.subtle.importKey(
@@ -119,6 +122,23 @@ async function x25519(privateKey: CryptoKey, publicKey: Bytes): Promise<Bytes> {
 	return shared;
 }
 
+// 32 bytes of HKDF-SHA256
+export async function hkdf(
+	ikm: Bytes,
+	salt: Bytes,
+	info: Bytes
+): Promise<Bytes> {
+	const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, [
+		'deriveBits',
+	]);
+	const bits = await crypto.subtle.deriveBits(
+		{ name: 'HKDF', hash: 'SHA-256', salt, info },
+		key,
+		256
+	);
+	return new Uint8Array(bits);
+}
+
 // The AES key of an envelope to a public key, from either side
 async function wrapKey(
 	shared: Bytes[],
@@ -126,24 +146,8 @@ async function wrapKey(
 	sender: Bytes,
 	recipient: Bytes
 ): Promise<CryptoKey> {
-	const ikm = await crypto.subtle.importKey(
-		'raw',
-		concat(...shared),
-		'HKDF',
-		false,
-		['deriveBits']
-	);
-	const bits = await crypto.subtle.deriveBits(
-		{
-			name: 'HKDF',
-			hash: 'SHA-256',
-			salt: new Uint8Array(),
-			info: concat(utf8(WRAP_INFO), epk, sender, recipient),
-		},
-		ikm,
-		256
-	);
-	return importAesKey(new Uint8Array(bits));
+	const info = concat(utf8(WRAP_INFO), epk, sender, recipient);
+	return importAesKey(await hkdf(concat(...shared), new Uint8Array(), info));
 }
 
 // Apart from the recipient, only the sender can make such an envelope

@@ -33,6 +33,7 @@ export {
 	type NoteContent,
 	type TagContent,
 } from './item.ts';
+export { proofTag } from './proof.ts';
 export {
 	createVault,
 	openVault,

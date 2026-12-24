@@ -13,6 +13,7 @@ import { ApiError } from './lib/errors.js';
 import { registerAuthRoutes } from './routes/auth.route.js';
 import { registerInstanceRoutes } from './routes/instance.route.js';
 import { registerInviteRoutes } from './routes/invites.route.js';
+import { registerKeyRoutes } from './routes/keys.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 export async function buildApp(
@@ -55,6 +56,7 @@ export async function buildApp(
 	registerInstanceRoutes(app);
 	await registerAuthRoutes(app);
 	registerInviteRoutes(app);
+	registerKeyRoutes(app);
 	return app;
 }
 

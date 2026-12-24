@@ -13,6 +13,7 @@ import {
 	openPending,
 	openVault,
 	parseBackup,
+	proofTag,
 	randomId,
 	sealBackup,
 	sealItem,
@@ -252,6 +253,25 @@ describe('envelopes', () => {
 	it('rejects non-canonical base64url', () => {
 		expect(fromBase64Url('AA')).toEqual(new Uint8Array(1));
 		expect(() => fromBase64Url('AB')).toThrow('format');
+	});
+});
+
+describe('proof of possession', () => {
+	const b64 = (length: number) => toBase64Url(new Uint8Array(length));
+
+	it.each([
+		['a public key of low order', b64(32), b64(32), 'key'],
+		['a short public key', b64(31), b64(32), 'key'],
+		[
+			'a short nonce',
+			toBase64Url(new Uint8Array(32).fill(9, 0, 1)),
+			b64(31),
+			'format',
+		],
+	])('answers no challenge with %s', async (_, epk, nonce, code) => {
+		await expect(
+			proofTag(account.userKey, epk, nonce)
+		).rejects.toMatchObject({ code });
 	});
 });
 

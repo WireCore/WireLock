@@ -253,6 +253,31 @@ const backup = {
 	},
 };
 
+// The server's side is only the challenge; the tag is the user's answer.
+const proofServer = x25519('proof server');
+const proofNonce = fixed('proof nonce', 32);
+const proof = {
+	serverPrivateKey: b64u(proofServer.pkcs8),
+	serverPublicKey: b64u(proofServer.raw),
+	nonce: b64u(proofNonce),
+	tag: b64u(
+		hkdfSync(
+			'sha256',
+			diffieHellman({
+				privateKey: user.privateKey,
+				publicKey: proofServer.publicKey,
+			}),
+			proofNonce,
+			Buffer.concat([
+				Buffer.from('wirelock/proof/v1'),
+				proofServer.raw,
+				user.raw,
+			]),
+			32
+		)
+	),
+};
+
 const plaintext = 'wl1 test vector';
 const vectors = {
 	kdf: {
@@ -296,6 +321,7 @@ const vectors = {
 	vault: { id: vaultId, name: vaultName, record: vault },
 	items,
 	backup,
+	proof,
 };
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file
