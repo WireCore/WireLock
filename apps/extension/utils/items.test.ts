@@ -183,7 +183,12 @@ describe('folderTree', () => {
 		]);
 	});
 
-	it('ends on a cycle', () => {
-		expect(folderTree([folder('a', 'b'), folder('b', 'a')])).toEqual([]);
+	it('lists the folders of a cycle once, as a root with its children', () => {
+		const tree = folderTree([folder('a', 'b', 1), folder('b', 'a', 2)]);
+
+		expect(tree.map((n) => [n.folder.id, n.depth])).toEqual([
+			['a', 0],
+			['b', 1],
+		]);
 	});
 });

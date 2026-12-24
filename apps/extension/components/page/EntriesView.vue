@@ -18,6 +18,7 @@
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
+	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
@@ -134,10 +135,14 @@
 	const narrowNow = useMedia('(max-width: 1060px)');
 	const narrow = ref(narrowNow.value);
 	const detailOpen = ref(false);
-	watch([narrowNow, editing], () => {
-		if (editing.value) return;
+	watch([narrowNow, editing], ([, now], [, before]) => {
+		if (now) return;
+		const wasColumn = !narrow.value;
 		narrow.value = narrowNow.value;
 		if (!narrow.value) detailOpen.value = false;
+		// The column left with the end of editing: on to its row
+		else if (wasColumn && before && selectedId.value && !detailOpen.value)
+			void focus(rowOf(selectedId.value));
 	});
 	watch(detailOpen, (open) => {
 		if (!open) editing.value = undefined;
@@ -161,13 +166,57 @@
 	const rowOf = (id: string) => `[data-row="${CSS.escape(id)}"]`;
 
 	const drawer = ref(false);
+
+	// Whatever would drop changed input asks first. Locking does not: the page
+	// unmounts, and the question with it.
+	const editDirty = ref(false);
+	watch(editing, () => (editDirty.value = false));
+	const unsaved = () => !!editing.value && editDirty.value;
+	const asking = ref(false);
+	let pending: (() => void) | undefined;
+	// Where the input was, to return to
+	let lastField: HTMLElement | undefined;
+	function rememberField({ target }: FocusEvent) {
+		if (target instanceof HTMLElement && target.matches('form :read-write'))
+			lastField = target;
+	}
+	// On the document: the dialogs are portaled out of this component
+	document.addEventListener('focusin', rememberField);
+	onUnmounted(() => document.removeEventListener('focusin', rememberField));
+
+	async function guard(dirty: boolean, action: () => void, after?: string) {
+		if (!dirty) return action();
+		pending = () => {
+			action();
+			if (after) void focus(after);
+		};
+		if (drawer.value) {
+			drawer.value = false;
+			await nextTick();
+		}
+		// The question returns the focus to where it was opened from
+		if (lastField?.isConnected) lastField.focus();
+		asking.value = true;
+	}
+	function discard() {
+		asking.value = false;
+		pending?.();
+		pending = undefined;
+	}
+
 	function show(next: () => void) {
 		if (busy.value) return;
-		editing.value = undefined;
-		selectedId.value = null;
-		detailOpen.value = drawer.value = false;
-		settings.value = false;
-		next();
+		void guard(
+			unsaved(),
+			() => {
+				editing.value = undefined;
+				selectedId.value = null;
+				detailOpen.value = drawer.value = false;
+				settings.value = false;
+				next();
+			},
+			'h1'
+		);
 	}
 	const showKind = (value: Kind) =>
 		show(() => {
@@ -189,15 +238,42 @@
 
 	function pick(item: Entry) {
 		if (busy.value) return;
-		if (item.id !== editing.value?.id) editing.value = undefined;
-		selectedId.value = item.id;
-		if (narrow.value) detailOpen.value = true;
+		if (item.id === editing.value?.id) {
+			if (narrow.value) detailOpen.value = true;
+			return;
+		}
+		void guard(
+			unsaved(),
+			() => {
+				editing.value = undefined;
+				selectedId.value = item.id;
+				if (narrowNow.value) detailOpen.value = true;
+			},
+			rowOf(item.id)
+		);
+	}
+	function closeDetail() {
+		void guard(
+			unsaved(),
+			() => (detailOpen.value = false),
+			rowOf(shown.value?.id ?? '')
+		);
 	}
 	const isEditing = computed({
 		get: () => !!editing.value,
 		set: (value: boolean) => {
-			selectedId.value = shown.value?.id ?? null;
+			const id = shown.value?.id ?? null;
+			selectedId.value = id;
 			editing.value = value ? shown.value : undefined;
+			// Deleted meanwhile: the dialog must not move on to another entry
+			if (
+				!value &&
+				detailOpen.value &&
+				!items.value.some((i) => i.id === id)
+			) {
+				detailOpen.value = false;
+				void focus('h1');
+			}
 		},
 	});
 
@@ -221,13 +297,20 @@
 	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
 	const confirmOpen = ref(false);
 
-	// A new key for every use: the dialog starts empty
+	// The dialogs which read the entries only exist while open
 	const newDialog = ref(false);
-	const newCount = ref(0);
+	const newDirty = ref(false);
 	function startNew() {
 		if (busy.value) return;
-		newCount.value++;
+		newDirty.value = false;
 		newDialog.value = true;
+	}
+	function closeNew() {
+		void guard(
+			newDirty.value,
+			() => (newDialog.value = false),
+			'[data-new]'
+		);
 	}
 
 	const folderDialog = ref(false);
@@ -246,23 +329,18 @@
 
 	const moveDialog = ref(false);
 	const moving = ref<Item>();
-	const moveCount = ref(0);
 	function askMove(item: Item) {
 		moving.value = item;
-		moveCount.value++;
 		moveDialog.value = true;
 	}
 
 	const deleteDialog = ref(false);
 	const deleting = ref<Item>();
-	const deleteCount = ref(0);
 	function askDelete(item: Item) {
 		deleting.value = item;
-		deleteCount.value++;
 		deleteDialog.value = true;
 	}
 	async function deleted() {
-		editing.value = undefined;
 		detailOpen.value = false;
 		await load().catch(() => {});
 		await focus('h1');
@@ -366,7 +444,9 @@
 						:item="item"
 						:items="items"
 						:drag="drag"
-						:selected="selected?.id === item.id"
+						:selected="
+							(!narrow || detailOpen) && selected?.id === item.id
+						"
 						:sub="
 							item.type === 'bookmark'
 								? shortUrl(item.url)
@@ -396,6 +476,7 @@
 						:key="shown.id"
 						v-model:editing="isEditing"
 						v-model:busy="busy"
+						v-model:dirty="editDirty"
 						:item="shown"
 						:folder="folderName(shown.parentId)"
 						@open="open([$event])"
@@ -409,9 +490,10 @@
 
 		<Dialog
 			v-if="narrow"
-			v-model:open="detailOpen"
+			:open="detailOpen"
 			:close-on-escape="!busy"
 			:close-on-interact-outside="!busy && !editing"
+			@update:open="!$event && closeDetail()"
 		>
 			<DialogContent
 				:title="t('entry.entry')"
@@ -424,6 +506,7 @@
 					:key="shown.id"
 					v-model:editing="isEditing"
 					v-model:busy="busy"
+					v-model:dirty="editDirty"
 					:item="shown"
 					:folder="folderName(shown.parentId)"
 					@open="open([$event])"
@@ -435,27 +518,27 @@
 		</Dialog>
 
 		<NewEntryDialog
-			v-if="newCount"
-			:key="newCount"
+			v-if="newDialog"
 			v-model:open="newDialog"
+			v-model:dirty="newDirty"
 			:type="!folder && kind === 'note' ? 'note' : 'bookmark'"
 			:parent-id="folder?.id ?? null"
 			@saved="created"
+			@close="closeNew"
 		/>
 		<FolderDialog
+			v-if="folderDialog"
 			v-model:open="folderDialog"
 			:folder="editedFolder"
 			:parent-id="newParent"
 		/>
 		<MoveDialog
-			v-if="moving"
-			:key="moveCount"
+			v-if="moving && moveDialog"
 			v-model:open="moveDialog"
 			:item="moving"
 		/>
 		<DeleteDialog
-			v-if="deleting"
-			:key="deleteCount"
+			v-if="deleting && deleteDialog"
 			v-model:open="deleteDialog"
 			:item="deleting"
 			@deleted="deleted"
@@ -465,6 +548,7 @@
 			:count="links.length"
 			@confirm="open(links)"
 		/>
+		<DiscardDialog v-model:open="asking" @discard="discard" />
 		<Toaster :toaster="toaster" :close-label="t('common.close')" />
 	</div>
 </template>

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, onMounted, ref } from 'vue';
+	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -21,6 +21,8 @@
 		parentId: string | null;
 		// Without the bars of the popup: the full page brings its own padding
 		bare?: boolean;
+		// In a dialog, which places the focus itself
+		noFocus?: boolean;
 	}>();
 	const emit = defineEmits<{ saved: [item: Item]; cancel: [] }>();
 
@@ -54,15 +56,37 @@
 		set: (value: string) => (chosen.value = value || null),
 	});
 
+	const start = {
+		title: title.value,
+		url: url.value,
+		content: content.value,
+		folder: chosen.value,
+	};
+	// True while there is input which leaving the form would lose
+	const dirty = defineModel<boolean>('dirty', { default: false });
+	watch(
+		() =>
+			title.value !== start.title ||
+			url.value !== start.url ||
+			content.value !== start.content ||
+			chosen.value !== start.folder,
+		(value) => (dirty.value = value)
+	);
+
 	const invalid = ref('');
 	const failed = ref(false);
 	// The views block their way out while this is true
 	const busy = defineModel<boolean>('busy', { default: false });
 
 	function entry(): Bookmark | Note | null {
+		// Not touched here: a move made meanwhile stays
+		const now = items.value.find((i) => i.id === id);
 		const base = {
 			id,
-			parentId: chosen.value,
+			parentId:
+				now && chosen.value === start.folder
+					? now.parentId
+					: chosen.value,
 			createdAt: props.item?.createdAt ?? Date.now(),
 		};
 		if (props.type === 'note') {
@@ -111,7 +135,7 @@
 				<Field :label="t('entry.title')">
 					<Input
 						v-model="title"
-						v-focus
+						v-focus="!noFocus"
 						data-autofocus
 						autocomplete="off"
 					/>
@@ -130,7 +154,7 @@
 			>
 				<Textarea
 					v-model="content"
-					v-focus
+					v-focus="!noFocus"
 					data-autofocus
 					:rows="bare ? 8 : 12"
 				/>

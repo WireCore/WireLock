@@ -11,6 +11,7 @@
 	defineProps<{ item: Bookmark | Note; folder: string }>();
 	const editing = defineModel<boolean>('editing', { required: true });
 	const busy = defineModel<boolean>('busy', { required: true });
+	const dirty = defineModel<boolean>('dirty', { required: true });
 	const emit = defineEmits<{
 		open: [url: string];
 		move: [];
@@ -41,6 +42,7 @@
 			<EntryForm
 				:key="item.id"
 				v-model:busy="busy"
+				v-model:dirty="dirty"
 				:item="item"
 				:type="item.type"
 				:parent-id="item.parentId"

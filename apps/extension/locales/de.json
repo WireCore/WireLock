@@ -161,7 +161,7 @@
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
 		"entry": "Der Eintrag verschwindet auf allen Geräten.",
-		"folder": "Der Ordner wird mit seinem Eintrag gelöscht. | Der Ordner wird mit seinen {n} Einträgen gelöscht.",
+		"folder": "Der Ordner wird mit einem Eintrag oder Unterordner gelöscht. | Der Ordner wird mit {n} Einträgen und Unterordnern gelöscht.",
 		"emptyFolder": "Der Ordner ist leer.",
 		"final": "Das lässt sich nicht rückgängig machen.",
 		"submit": "Endgültig löschen",
@@ -173,5 +173,11 @@
 		"private": "In privatem Fenster öffnen",
 		"failed": "Öffnen hat nicht geklappt.",
 		"skipped": "Nicht alle Links konnten geöffnet werden."
+	},
+	"discard": {
+		"title": "Änderungen verwerfen?",
+		"text": "Deine Eingabe ist noch nicht gespeichert.",
+		"keep": "Weiter bearbeiten",
+		"submit": "Verwerfen"
 	}
 }

@@ -5,7 +5,7 @@ import {
 	type Page,
 	type Locator,
 } from '@playwright/test';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createVault, launchExtension, openApp, openPopup } from './helpers';
@@ -57,9 +57,11 @@ const field = (label: string, root: Page | Locator = page) =>
 	root.getByLabel(label, { exact: true });
 const nav = (root: Page = page) =>
 	root.getByRole('navigation', { name: 'Einträge und Ordner' });
-// A sidebar entry; its name ends with the number of entries
+// A sidebar entry, by its own text
 const side = (name: string, root: Page = page) =>
-	nav(root).getByRole('button', { name: new RegExp(`^${name} \\d+$`) });
+	nav(root)
+		.getByRole('button')
+		.filter({ has: root.getByText(name, { exact: true }) });
 const list = (root: Page = page) => root.getByRole('region', { name: 'Liste' });
 const row = (title: string, root: Page = page) =>
 	list(root)
@@ -214,6 +216,8 @@ test('creates a subfolder, renames, moves and deletes folders', async () => {
 	await folderAction('Unterordner anlegen');
 	await field('Name').fill('Old');
 	await button('Ordner anlegen', dialog()).click();
+	// The depth is not only the indent
+	await expect(side('Old')).toHaveAccessibleName(/^Work \/ Old 0$/);
 	await side('Old').click();
 	await addBookmark('Example', 'example.com');
 	await expect(side('Old')).toHaveText(/1$/);
@@ -235,7 +239,9 @@ test('creates a subfolder, renames, moves and deletes folders', async () => {
 	await side('Other').click();
 	await folderAction('Ordner löschen');
 	await expect(
-		page.getByText('Der Ordner wird mit seinen 3 Einträgen gelöscht.')
+		page.getByText(
+			'Der Ordner wird mit 3 Einträgen und Unterordnern gelöscht.'
+		)
 	).toBeVisible();
 	await button('Endgültig löschen').click();
 
@@ -305,6 +311,26 @@ test('keeps the input when saving or moving fails', async () => {
 	await button('Speichern', dialog()).click();
 	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
 	await expect(field('Adresse', dialog())).toHaveValue('example.org');
+});
+
+test('offers to read again when moving cannot load', async () => {
+	await addBookmark('Example', 'example.com');
+	await page.evaluate(() => {
+		const get = chrome.storage.local.get.bind(chrome.storage.local);
+		chrome.storage.local.get = () => {
+			chrome.storage.local.get = get;
+			return Promise.reject(new Error('gone'));
+		};
+	});
+
+	await button('Verschieben', detail()).click();
+	await expect(dialog().getByRole('alert')).toContainText(
+		'WireLock konnte deine Daten nicht laden.'
+	);
+	await button('Erneut versuchen', dialog()).click();
+
+	await expect(dialog().getByRole('alert')).toBeHidden();
+	await expect(button('Verschieben', dialog())).toBeEnabled();
 });
 
 test('selects the first entry when another window deletes the chosen one', async () => {
@@ -380,6 +406,13 @@ test('is usable by keyboard from creating to deleting', async () => {
 	await expect(button('Verschieben', detail())).toBeFocused();
 
 	await button('Löschen', detail()).press('Enter');
+	await press('Escape');
+	await expect(button('Löschen', detail())).toBeFocused();
+	await button('Ordner anlegen', nav()).press('Enter');
+	await press('Escape');
+	await expect(button('Ordner anlegen', nav())).toBeFocused();
+
+	await button('Löschen', detail()).press('Enter');
 	await button('Endgültig löschen').press('Enter');
 	await expect(heading('Alle Einträge')).toBeFocused();
 
@@ -411,6 +444,11 @@ test('drops the columns on small screens', async () => {
 		await expect(detail()).toBeVisible({ visible: width > 1060 });
 		await noSidewaysScroll();
 	}
+
+	// No row is marked while no detail shows
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await expect(list().locator('[aria-current]')).toHaveCount(0);
+	await page.setViewportSize({ width: 700, height: 900 });
 
 	// Detail and sidebar as dialogs
 	await list().locator('li button[data-row]').click();
@@ -447,103 +485,288 @@ test('drops the columns on small screens', async () => {
 	await expect(button('Sperren')).toBeVisible();
 });
 
-// Only for the review, against the design screens
-test('takes screenshots', async () => {
-	const dir = process.env.EVIDENCE;
-	test.skip(!dir, 'EVIDENCE names no folder');
-	// Creating 200 entries takes a while
-	test.setTimeout(300_000);
-	await mkdir(dir!, { recursive: true });
-	const shot = async (name: string) => {
-		for (const colorScheme of ['light', 'dark'] as const) {
-			await page.emulateMedia({ colorScheme });
-			// Transitions of the dialogs
-			await page.waitForTimeout(300);
-			await page.screenshot({
-				path: `${dir}/${name}-${colorScheme}.png`,
-			});
-		}
-	};
+const question = () =>
+	page.getByRole('alertdialog', { name: 'Änderungen verwerfen?' });
+const keep = () => button('Weiter bearbeiten', question());
+const discard = () => button('Verwerfen', question());
 
-	await shot('Main-leer');
-	await addFolder('Entwicklung');
-	await side('Entwicklung').click();
-	await folderAction('Unterordner anlegen');
-	await field('Name').fill('Infrastruktur');
-	await button('Ordner anlegen', dialog()).click();
-	await addFolder('Privat');
-	await addBookmark(
-		'Caddy: Reverse Proxy',
-		'https://caddyserver.com/docs/caddyfile/directives/reverse_proxy',
-		'Entwicklung / Infrastruktur'
-	);
-	await addBookmark(
-		'Web Crypto API',
-		'https://developer.mozilla.org/docs/Web/API/Web_Crypto_API',
-		'Entwicklung'
-	);
-	await addNote(
-		'Umzug web-01\n1. DNS-TTL auf 300 senken\n2. Dump ziehen und einspielen'
-	);
-	await side('Alle Einträge').click();
-	await row('Caddy: Reverse Proxy').click();
-	await shot('Main');
-	for (const width of [1000, 700]) {
-		await page.setViewportSize({ width, height: 900 });
-		await shot(`Main-${width}`);
-	}
-	await button('Menü').click();
-	await shot('Main-700-drawer');
-	await page.keyboard.press('Escape');
-	await page.setViewportSize({ width: 1440, height: 900 });
+async function editTitle(value: string, root: Locator = detail()) {
+	await button('Bearbeiten', root).click();
+	await field('Titel', root).fill(value);
+}
+
+async function twoBookmarks() {
+	await addBookmark('First', 'example.com/1');
+	await addBookmark('Second', 'example.com/2');
+	await row('First').click();
+}
+
+for (const [name, leave, arrived] of [
+	[
+		'another row',
+		() => row('Second').click(),
+		() => heading('Second', detail()),
+	],
+	['the sidebar', () => side('Notizen').click(), () => heading('Notizen')],
+	[
+		'the settings',
+		() => button('Einstellungen', nav()).click(),
+		() => page.getByText('Speichermethode'),
+	],
+] as const) {
+	test(`asks before leaving a changed form for ${name}`, async () => {
+		await twoBookmarks();
+		await editTitle('Typed');
+
+		await leave();
+		await expect(keep()).toBeFocused();
+		await expect(question()).toContainText(
+			'Deine Eingabe ist noch nicht gespeichert.'
+		);
+		await keep().click();
+		await expect(field('Titel', detail())).toBeFocused();
+		await expect(field('Titel', detail())).toHaveValue('Typed');
+
+		await leave();
+		await discard().click();
+		await expect(arrived()).toBeVisible();
+		await expect(field('Titel', detail())).toBeHidden();
+	});
+}
+
+test('asks nothing when nothing was changed', async () => {
+	await twoBookmarks();
+	await button('Bearbeiten', detail()).click();
+	await field('Titel', detail()).fill('Typed');
+	await field('Titel', detail()).fill('First');
+	await row('Second').click();
+	await expect(heading('Second', detail())).toBeVisible();
 
 	await button('Neu').click();
-	await shot('Neu');
 	await page.keyboard.press('Escape');
-	await side('Infrastruktur').click();
-	await button('Ordner-Aktionen').click();
-	await shot('Ordner-Menue');
-	await page.keyboard.press('Escape');
-	await button('Ordner anlegen', nav()).click();
-	await field('Name').fill('Monitoring');
-	await shot('Ordner-anlegen');
-	await page.keyboard.press('Escape');
-	await folderAction('Ordner löschen');
-	await expect(button('Endgültig löschen')).toBeEnabled();
-	await shot('Ordner-loeschen');
-	await page.keyboard.press('Escape');
-	await side('Alle Einträge').click();
-	await row('Caddy: Reverse Proxy').click();
-	await button('Verschieben', detail()).click();
-	await shot('Verschieben');
-	await page.keyboard.press('Escape');
+	await expect(dialog()).toHaveCount(0);
 
-	await addBookmark('Unteilbar'.repeat(30), 'example.com/' + 'a'.repeat(300));
-	await shot('Main-long-title');
-	await page.setViewportSize({ width: 700, height: 900 });
-	await shot('Main-long-title-700');
-	await page.setViewportSize({ width: 1440, height: 900 });
-
-	for (let i = 1; i <= 196; i++)
-		await addBookmark(`Link ${i}`, `example.com/${i}`);
-	await expect(side('Alle Einträge')).toHaveText(/200$/);
-	await shot('Main-200');
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await row('First').click();
+	await button('Bearbeiten', dialog()).click();
+	await page.keyboard.press('Escape');
+	await expect(dialog()).toHaveCount(0);
 });
 
-test('takes the English screenshot', async () => {
-	const dir = process.env.EVIDENCE;
-	test.skip(!dir, 'EVIDENCE names no folder');
-	await context.close();
-	await start('en-US');
-	page = await openPage();
-	await page.getByLabel('Master password').fill('correct horse battery');
-	await page.getByRole('button', { name: 'Unlock' }).click();
-	await button('New').click();
-	await field('Title').fill('Caddy: Reverse Proxy');
-	await field('Address').fill('https://caddyserver.com/docs');
-	await button('Save').click();
-	await expect(dialog()).toBeHidden();
-	await page.screenshot({ path: `${dir}/Main-en-light.png` });
-	await page.emulateMedia({ colorScheme: 'dark' });
-	await page.screenshot({ path: `${dir}/Main-en-dark.png` });
+test('discards without a question on cancel', async () => {
+	await addBookmark('Example', 'example.com');
+	await editTitle('Typed');
+	await button('Abbrechen', detail()).click();
+	await expect(heading('Example', detail())).toBeVisible();
+
+	await button('Neu').click();
+	await field('Titel', dialog()).fill('Typed');
+	await button('Abbrechen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+});
+
+test('asks before closing a changed new entry', async () => {
+	const newEntry = () => page.getByRole('dialog', { name: 'Neuer Eintrag' });
+	await button('Neu').click();
+	await newEntry().getByText('Notiz', { exact: true }).click();
+	await field('Notiz', newEntry().locator('form')).fill('Keep me');
+
+	await page.keyboard.press('Escape');
+	await keep().click();
+	await expect(field('Notiz', newEntry().locator('form'))).toBeFocused();
+	await expect(field('Notiz', newEntry().locator('form'))).toHaveValue(
+		'Keep me'
+	);
+	await button('Schließen', newEntry()).click();
+	await discard().click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Neu')).toBeFocused();
+});
+
+test('asks before closing a changed detail dialog', async () => {
+	await addBookmark('Example', 'example.com');
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await row('Example').click();
+	const entry = () => page.getByRole('dialog', { name: 'Eintrag' });
+	await editTitle('Typed', entry());
+
+	await page.keyboard.press('Escape');
+	await keep().click();
+	await expect(field('Titel', entry())).toBeFocused();
+	await button('Schließen', entry()).click();
+	await expect(question()).toBeVisible();
+	await discard().click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(row('Example')).toBeFocused();
+});
+
+test('keeps a changed form over deleting a folder and a new entry', async () => {
+	await addBookmark('Example', 'example.com');
+	await addFolder('Docs');
+	await side('Docs').click();
+	await side('Alle Einträge').click();
+	await editTitle('Typed');
+
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.org');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(field('Titel', detail())).toHaveValue('Typed');
+
+	await side('Docs').click();
+	await discard().click();
+	await row('Example').isHidden();
+	await side('Alle Einträge').click();
+	await row('Example').click();
+	await side('Docs').click();
+	await addBookmark('Inside', 'example.net');
+	await editTitle('Typed again');
+	await folderAction('Ordner löschen');
+	await button('Endgültig löschen').click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(field('Titel', detail())).toHaveValue('Typed again');
+});
+
+test('keeps a move made while editing', async () => {
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+	await editTitle('Changed');
+	await row('Example').dragTo(side('Docs'));
+	await expect(side('Docs')).toHaveText(/1$/);
+
+	await button('Speichern', detail()).click();
+
+	await expect(heading('Changed', detail())).toBeVisible();
+	await expect(side('Docs')).toHaveText(/1$/);
+});
+
+test('closes the detail dialog after cancelling a deleted entry', async () => {
+	await twoBookmarks();
+	const other = await openPage();
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await row('Second').click();
+	await button('Bearbeiten', dialog()).click();
+	await row('Second', other).click();
+	await other
+		.getByRole('complementary')
+		.getByRole('button', { name: 'Löschen' })
+		.click();
+	await button('Endgültig löschen', other).click();
+	await expect(list().getByText('Second')).toHaveCount(0);
+
+	await button('Abbrechen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Alle Einträge')).toBeFocused();
+});
+
+test('keeps the input while resizing and focuses the row after', async () => {
+	await twoBookmarks();
+	await editTitle('Typed');
+
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await expect(field('Titel', detail())).toHaveValue('Typed');
+	// The sidebar is a drawer now; it closes for the question
+	await page.setViewportSize({ width: 700, height: 900 });
+	await button('Menü').click();
+	await side('Notizen').click();
+	await keep().click();
+	await expect(field('Titel', detail())).toBeFocused();
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await button('Speichern', detail()).click();
+
+	await expect(detail()).toBeHidden();
+	await expect(row('Typed')).toBeFocused();
+});
+
+test('does not reopen the drawer after widening', async () => {
+	await page.setViewportSize({ width: 700, height: 900 });
+	await button('Menü').click();
+	await expect(nav()).toBeVisible();
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await expect(dialog()).toHaveCount(0);
+	await page.setViewportSize({ width: 700, height: 900 });
+
+	await expect(button('Menü')).toBeVisible();
+	await expect(dialog()).toHaveCount(0);
+});
+
+test('stays in the kind switch when it is used by keyboard', async () => {
+	await button('Neu').click();
+	await expect(field('Titel', dialog())).toBeFocused();
+	const bookmark = dialog().getByRole('radio', { name: 'Lesezeichen' });
+	await bookmark.focus();
+	await page.keyboard.press('ArrowRight');
+
+	await expect(dialog().getByRole('radio', { name: 'Notiz' })).toBeFocused();
+});
+
+test('follows a shown folder which another window moves or deletes', async () => {
+	await addFolder('Work');
+	await addFolder('Docs');
+	await side('Docs').click();
+	await addBookmark('Example', 'example.com');
+	const other = await openPage();
+	await side('Docs', other).click();
+	await button('Ordner-Aktionen', other).click();
+	await button('In anderen Ordner verschieben', dialog(other)).click();
+	await field('Ordner', dialog(other)).selectOption({ label: 'Work' });
+	await button('Verschieben', dialog(other)).click();
+
+	await expect(
+		detail().getByText('Work / Docs', { exact: true })
+	).toBeVisible();
+	await expect(heading('Docs')).toBeVisible();
+
+	await button('Ordner-Aktionen', other).click();
+	await button('Ordner löschen', dialog(other)).click();
+	await button('Endgültig löschen', other).click();
+
+	await expect(heading('Work')).toBeVisible();
+});
+
+test('cannot be left while it saves', async () => {
+	await twoBookmarks();
+	await editTitle('Typed');
+	await page.evaluate(() => {
+		chrome.storage.local.set = () => new Promise(() => {});
+	});
+	await button('Speichern', detail()).click();
+
+	await row('Second').click();
+	await side('Notizen').click();
+	await button('Einstellungen', nav()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(field('Titel', detail())).toHaveValue('Typed');
+	await expect(heading('Alle Einträge')).toBeVisible();
+
+	await page.reload();
+	await page.evaluate(() => {
+		chrome.storage.local.set = () => new Promise(() => {});
+	});
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.org');
+	await button('Speichern', dialog()).click();
+	await page.keyboard.press('Escape');
+
+	await expect(field('Adresse', dialog())).toHaveValue('example.org');
+	await expect(question()).toBeHidden();
+});
+
+test('takes the question away when locked', async () => {
+	await twoBookmarks();
+	await editTitle('Secret');
+	await row('Second').click();
+	await expect(question()).toBeVisible();
+	const other = await openPage();
+
+	await button('Sperren', other).click();
+
+	await expect(page.getByText('WireLock ist gesperrt')).toBeVisible();
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.locator('body')).not.toContainText(/Secret/);
 });

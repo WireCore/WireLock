@@ -11,10 +11,10 @@
 	} from '@lucide/vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
-	import { folderTree, folderUrls } from '@@/utils/items';
+	import { folderLabel, folderTree, folderUrls } from '@@/utils/items';
 	import type { Item, Kind } from '@@/types/items';
 
-	// The file name is the plan's; a component name needs two words
+	// A component name needs two words
 	defineOptions({ name: 'PageSidebar' });
 
 	const props = defineProps<{
@@ -53,6 +53,8 @@
 	const folders = computed(() =>
 		folderTree(props.items).map(({ folder, depth }) => ({
 			folder,
+			// The indent says it only to the eye
+			parents: folderLabel(props.items, folder.parentId),
 			// Deeper ones stay readable
 			indent: `${10 + Math.min(depth, 6) * 16}px`,
 			count: count(
@@ -104,7 +106,7 @@
 		</h2>
 		<ul class="flex flex-col gap-0.5">
 			<li
-				v-for="{ folder, indent, count: size } in folders"
+				v-for="{ folder, parents, indent, count: size } in folders"
 				:key="folder.id"
 			>
 				<OpenMenu :urls="folderUrls(items, folder.id)">
@@ -129,6 +131,9 @@
 							class="size-4 shrink-0"
 							aria-hidden="true"
 						/>
+						<span v-if="parents" class="sr-only">
+							{{ parents }} /
+						</span>
 						<span class="min-w-0 flex-1 truncate">
 							{{ folder.name }}
 						</span>

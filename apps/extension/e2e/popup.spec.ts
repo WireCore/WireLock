@@ -303,7 +303,9 @@ test('renames, moves and deletes folders', async () => {
 	await button('Ordner bearbeiten').click();
 	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
 	await expect(
-		popup.getByText('Der Ordner wird mit seinen 2 Einträgen gelöscht.')
+		popup.getByText(
+			'Der Ordner wird mit 2 Einträgen und Unterordnern gelöscht.'
+		)
 	).toBeVisible();
 	await button('Endgültig löschen').click();
 

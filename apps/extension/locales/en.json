@@ -161,7 +161,7 @@
 	"delete": {
 		"title": "Permanently delete “{title}”?",
 		"entry": "The entry disappears on all devices.",
-		"folder": "The folder is deleted with its entry. | The folder is deleted with its {n} entries.",
+		"folder": "The folder is deleted with one entry or subfolder. | The folder is deleted with {n} entries and subfolders.",
 		"emptyFolder": "The folder is empty.",
 		"final": "This cannot be undone.",
 		"submit": "Delete permanently",
@@ -173,5 +173,11 @@
 		"private": "Open in private window",
 		"failed": "Opening did not work.",
 		"skipped": "Not all links could be opened."
+	},
+	"discard": {
+		"title": "Discard changes?",
+		"text": "Your input has not been saved yet.",
+		"keep": "Keep editing",
+		"submit": "Discard"
 	}
 }

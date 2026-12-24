@@ -12,28 +12,32 @@ export function childrenOf(items: Item[], parentId: string | null): Item[] {
 	return items.filter((i) => i.parentId === parentId).sort(byOrder);
 }
 
-// Depth first; a folder whose parent is gone is a root
+// Depth first, every folder once. A folder whose parent is gone is a root, and
+// so is the first one of a cycle: it must stay reachable to be repaired.
 export function folderTree(items: Item[]): { folder: Folder; depth: number }[] {
 	const folders = items
 		.filter((i): i is Folder => i.type === 'folder')
 		.sort(byOrder);
 	const ids = new Set(folders.map((f) => f.id));
-	const below = (
-		parentId: string | null,
+	const seen = new Set<string>();
+	const walk = (
+		folder: Folder,
 		depth: number
-	): { folder: Folder; depth: number }[] =>
-		folders
-			.filter(
-				(f) =>
-					(f.parentId !== null && ids.has(f.parentId)
-						? f.parentId
-						: null) === parentId
-			)
-			.flatMap((folder) => [
-				{ folder, depth },
-				...below(folder.id, depth + 1),
-			]);
-	return below(null, 0);
+	): { folder: Folder; depth: number }[] => {
+		if (seen.has(folder.id)) return [];
+		seen.add(folder.id);
+		return [
+			{ folder, depth },
+			...folders
+				.filter((f) => f.parentId === folder.id)
+				.flatMap((f) => walk(f, depth + 1)),
+		];
+	};
+	const tree = folders
+		.filter((f) => f.parentId === null || !ids.has(f.parentId))
+		.flatMap((f) => walk(f, 0));
+	// What is left is in a cycle
+	return [...tree, ...folders.flatMap((f) => walk(f, 0))];
 }
 
 // Includes `id`; a Set visits every member once, so cycles end

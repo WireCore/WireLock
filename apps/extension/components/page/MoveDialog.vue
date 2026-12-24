@@ -24,18 +24,21 @@
 	const busy = ref(false);
 	// Moving needs the entry as stored now
 	const loaded = ref(false);
+	function read() {
+		failed.value = '';
+		load().then(
+			() => (loaded.value = true),
+			() => (failed.value = 'start.error')
+		);
+	}
 
 	watch(
 		open,
 		(value) => {
 			if (!value) return;
 			chosen.value = props.item.parentId;
-			failed.value = '';
 			loaded.value = false;
-			load().then(
-				() => (loaded.value = true),
-				() => (failed.value = 'entry.saveFailed')
-			);
+			read();
 		},
 		{ immediate: true }
 	);
@@ -97,7 +100,12 @@
 						data-autofocus
 					/>
 				</Field>
-				<Alert v-if="failed" status="danger">{{ t(failed) }}</Alert>
+				<Alert v-if="failed" status="danger">
+					{{ t(failed) }}
+					<Button v-if="!loaded" variant="link" @click="read">
+						{{ t('start.retry') }}
+					</Button>
+				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

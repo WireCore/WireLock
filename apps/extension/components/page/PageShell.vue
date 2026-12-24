@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+	import { watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Lock, Menu, Plus } from '@lucide/vue';
 	import {
@@ -17,6 +18,8 @@
 
 	const { t } = useI18n();
 	const small = useMedia('(max-width: 760px)');
+	// Else it opens by itself when the window shrinks again
+	watch(small, () => (drawer.value = false));
 </script>
 
 <template>
@@ -76,7 +79,12 @@
 				>
 					{{ t('common.lock') }}
 				</Button>
-				<Button size="sm" :leading-icon="Plus" @click="emit('new')">
+				<Button
+					size="sm"
+					:leading-icon="Plus"
+					data-new
+					@click="emit('new')"
+				>
 					{{ t('page.new') }}
 				</Button>
 			</header>

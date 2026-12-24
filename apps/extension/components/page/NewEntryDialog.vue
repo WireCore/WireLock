@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref } from 'vue';
+	import { reactive, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Dialog,
@@ -15,11 +15,19 @@
 		parentId: string | null;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
-	const emit = defineEmits<{ saved: [item: Item] }>();
+	// Escape and × only ask to close; the parent decides
+	const emit = defineEmits<{ saved: [item: Item]; close: [] }>();
+	const dirty = defineModel<boolean>('dirty', { required: true });
 
 	const { t } = useI18n();
 	const kind = ref(props.type);
 	const busy = ref(false);
+	// Each kind keeps its own input
+	const changed = reactive({ bookmark: false, note: false });
+	watch(
+		() => changed.bookmark || changed.note,
+		(value) => (dirty.value = value)
+	);
 
 	function saved(item: Item) {
 		open.value = false;
@@ -29,9 +37,10 @@
 
 <template>
 	<Dialog
-		v-model:open="open"
+		:open="open"
 		:close-on-escape="!busy"
 		:close-on-interact-outside="false"
+		@update:open="!$event && emit('close')"
 	>
 		<DialogContent
 			:title="t('page.newEntry')"
@@ -60,9 +69,11 @@
 					<EntryForm
 						:key="kind!"
 						v-model:busy="busy"
+						v-model:dirty="changed[kind!]"
 						:type="kind!"
 						:parent-id="parentId"
 						bare
+						no-focus
 						@saved="saved"
 						@cancel="open = false"
 					/>
