@@ -19,6 +19,8 @@
 		type: 'bookmark' | 'note';
 		preset?: { title: string; url: string };
 		parentId: string | null;
+		// Without the bars of the popup: the full page brings its own padding
+		bare?: boolean;
 	}>();
 	const emit = defineEmits<{ saved: [item: Item]; cancel: [] }>();
 
@@ -101,10 +103,18 @@
 
 <template>
 	<form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
-		<div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
+		<div
+			class="flex min-h-0 flex-1 flex-col gap-3.5"
+			:class="{ 'overflow-y-auto p-3.5': !bare }"
+		>
 			<template v-if="type === 'bookmark'">
 				<Field :label="t('entry.title')">
-					<Input v-model="title" v-focus autocomplete="off" />
+					<Input
+						v-model="title"
+						v-focus
+						data-autofocus
+						autocomplete="off"
+					/>
 				</Field>
 				<Field
 					:label="t('entry.address')"
@@ -118,7 +128,12 @@
 				:label="t('entry.note')"
 				:error="invalid ? t(invalid) : undefined"
 			>
-				<Textarea v-model="content" v-focus :rows="12" />
+				<Textarea
+					v-model="content"
+					v-focus
+					data-autofocus
+					:rows="bare ? 8 : 12"
+				/>
 			</Field>
 			<Field :label="t('entry.folder')">
 				<NativeSelect v-model="folder" :items="folders" />
@@ -127,8 +142,11 @@
 				{{ t('entry.saveFailed') }}
 			</Alert>
 		</div>
-		<div class="border-line flex shrink-0 gap-2 border-t p-2.5">
-			<Button type="submit" class="flex-1" :loading="busy">
+		<div
+			class="flex shrink-0 gap-2"
+			:class="bare ? 'mt-4' : 'border-line border-t p-2.5'"
+		>
+			<Button type="submit" :class="{ 'flex-1': !bare }" :loading="busy">
 				{{ t('common.save') }}
 			</Button>
 			<slot name="secondary" :content="content">

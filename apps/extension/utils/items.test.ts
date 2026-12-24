@@ -11,6 +11,7 @@ import {
 	domainOf,
 	folderOptions,
 	previewOf,
+	folderTree,
 } from './items';
 import type { Item } from '../types/items';
 
@@ -157,5 +158,32 @@ describe('previewOf', () => {
 	it('is the second line with text', () => {
 		expect(previewOf(note('Title\n\n second \nthird'))).toBe('second');
 		expect(previewOf(note('Title'))).toBe('');
+	});
+});
+
+describe('folderTree', () => {
+	const folder = (id: string, parentId: string | null, createdAt = 0) =>
+		({ id, type: 'folder', name: id, parentId, createdAt }) as const;
+
+	it('lists folders depth first with their depth', () => {
+		const tree = folderTree([
+			folder('b', null, 2),
+			folder('a1', 'a', 3),
+			folder('a', null, 1),
+			folder('a2', 'a1', 4),
+			folder('lost', 'gone', 5),
+		]);
+
+		expect(tree.map((n) => [n.folder.id, n.depth])).toEqual([
+			['a', 0],
+			['a1', 1],
+			['a2', 2],
+			['b', 0],
+			['lost', 0],
+		]);
+	});
+
+	it('ends on a cycle', () => {
+		expect(folderTree([folder('a', 'b'), folder('b', 'a')])).toEqual([]);
 	});
 });

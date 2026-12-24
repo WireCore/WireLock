@@ -11,7 +11,27 @@
 		"setUp": "Set up"
 	},
 	"page": {
-		"open": "Open full page"
+		"open": "Open full page",
+		"nav": "Entries and folders",
+		"all": "All entries",
+		"bookmarks": "Bookmarks",
+		"notes": "Notes",
+		"folders": "Folders",
+		"menu": "Menu",
+		"new": "New",
+		"newEntry": "New entry",
+		"kind": "Kind of entry",
+		"bookmark": "Bookmark",
+		"list": "List",
+		"emptyText": "Add the first entry yourself.",
+		"createEntry": "Create entry",
+		"emptyList": "There is no entry here yet.",
+		"folderActions": "Folder actions",
+		"folderTitle": "Folder “{name}”",
+		"openAll": "Open all links in tabs",
+		"moveFolder": "Move to another folder",
+		"move": "Move",
+		"moveTitle": "Move “{title}”"
 	},
 	"setup": {
 		"steps": "Setup",

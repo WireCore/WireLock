@@ -11,7 +11,27 @@
 		"setUp": "Einrichten"
 	},
 	"page": {
-		"open": "Vollseite öffnen"
+		"open": "Vollseite öffnen",
+		"nav": "Einträge und Ordner",
+		"all": "Alle Einträge",
+		"bookmarks": "Lesezeichen",
+		"notes": "Notizen",
+		"folders": "Ordner",
+		"menu": "Menü",
+		"new": "Neu",
+		"newEntry": "Neuer Eintrag",
+		"kind": "Art des Eintrags",
+		"bookmark": "Lesezeichen",
+		"list": "Liste",
+		"emptyText": "Leg den ersten Eintrag selbst an.",
+		"createEntry": "Eintrag anlegen",
+		"emptyList": "Hier liegt noch kein Eintrag.",
+		"folderActions": "Ordner-Aktionen",
+		"folderTitle": "Ordner „{name}“",
+		"openAll": "Alle Links in Tabs öffnen",
+		"moveFolder": "In anderen Ordner verschieben",
+		"move": "Verschieben",
+		"moveTitle": "„{title}“ verschieben"
 	},
 	"setup": {
 		"steps": "Einrichtung",

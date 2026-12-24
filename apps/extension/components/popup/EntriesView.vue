@@ -312,8 +312,8 @@
 					:class="{
 						'bg-line': drag.isOver(folder.parentId),
 					}"
-					@click="goUp"
 					v-bind="drag.target(folder.parentId)"
+					@click="goUp"
 				/>
 				<div class="flex min-w-0 flex-1 flex-col">
 					<h1

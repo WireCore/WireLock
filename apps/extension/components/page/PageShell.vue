@@ -1,0 +1,91 @@
+<script lang="ts" setup>
+	import { useI18n } from 'vue-i18n';
+	import { Lock, Menu, Plus } from '@lucide/vue';
+	import {
+		Button,
+		Drawer,
+		DrawerContent,
+		IconButton,
+	} from '@wirecore/wirelayer-vue';
+	import { useMedia } from '@@/utils/media';
+	import type { SavingMethod } from '@@/types/items';
+
+	// Own layout: the breakpoints of AppShell are not those of the design
+	defineProps<{ savingMethod: SavingMethod }>();
+	const drawer = defineModel<boolean>('drawer', { required: true });
+	const emit = defineEmits<{ lock: []; new: [] }>();
+
+	const { t } = useI18n();
+	const small = useMedia('(max-width: 760px)');
+</script>
+
+<template>
+	<div class="bg-bg text-fg flex h-screen">
+		<Drawer v-if="small" v-model:open="drawer">
+			<DrawerContent
+				:title="t('page.menu')"
+				hide-title
+				placement="left"
+				size="sm"
+				closable
+				:close-label="t('common.close')"
+			>
+				<slot name="sidebar" />
+			</DrawerContent>
+		</Drawer>
+		<div v-else class="border-line bg-card w-64 shrink-0 border-r">
+			<slot name="sidebar" />
+		</div>
+
+		<div class="flex min-w-0 flex-1 flex-col">
+			<header
+				class="border-line bg-card flex h-14 shrink-0 items-center gap-3 border-b px-4"
+			>
+				<IconButton
+					v-if="small"
+					:icon="Menu"
+					:label="t('page.menu')"
+					variant="text"
+					size="sm"
+					:aria-expanded="drawer"
+					data-menu
+					@click="drawer = true"
+				/>
+				<span class="flex-1" />
+				<span class="flex items-center gap-2 text-[13px]">
+					<span
+						class="size-2 shrink-0 rounded-full"
+						:class="
+							savingMethod === 'local' ? 'bg-muted' : 'bg-success'
+						"
+						aria-hidden="true"
+					/>
+					{{
+						t(
+							savingMethod === 'local'
+								? 'setup.local'
+								: 'setup.browsercloud'
+						)
+					}}
+				</span>
+				<Button
+					variant="text"
+					size="sm"
+					:leading-icon="Lock"
+					@click="emit('lock')"
+				>
+					{{ t('common.lock') }}
+				</Button>
+				<Button size="sm" :leading-icon="Plus" @click="emit('new')">
+					{{ t('page.new') }}
+				</Button>
+			</header>
+			<div class="flex min-h-0 flex-1">
+				<main class="min-w-0 flex-1 overflow-y-auto">
+					<slot />
+				</main>
+				<slot name="aside" />
+			</div>
+		</div>
+	</div>
+</template>

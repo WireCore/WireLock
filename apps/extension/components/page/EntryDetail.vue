@@ -1,0 +1,109 @@
+<script lang="ts" setup>
+	import { nextTick, useTemplateRef, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { ExternalLink } from '@lucide/vue';
+	import { Button } from '@wirecore/wirelayer-vue';
+	import EntryForm from '@@/components/EntryForm.vue';
+	import { copyText } from '@@/utils/clipboard';
+	import { longDate, shortUrl, titleOf } from '@@/utils/items';
+	import type { Bookmark, Item, Note } from '@@/types/items';
+
+	defineProps<{ item: Bookmark | Note; folder: string }>();
+	const editing = defineModel<boolean>('editing', { required: true });
+	const busy = defineModel<boolean>('busy', { required: true });
+	const emit = defineEmits<{
+		open: [url: string];
+		move: [];
+		delete: [];
+		saved: [item: Item];
+	}>();
+
+	const { t, locale } = useI18n();
+
+	// Where editing started
+	const root = useTemplateRef<HTMLElement>('root');
+	watch(editing, async (value) => {
+		if (value) return;
+		await nextTick();
+		root.value?.querySelector<HTMLElement>('[data-edit]')?.focus();
+	});
+
+	const copyLink = (url: string) =>
+		copyText(url, t('entry.linkCopied'), t('entry.copyFailed'));
+</script>
+
+<template>
+	<div ref="root" class="flex flex-col gap-5 wrap-anywhere">
+		<template v-if="editing">
+			<h2 class="text-xl font-semibold tracking-tight">
+				{{ t('entry.editEntry') }}
+			</h2>
+			<EntryForm
+				:key="item.id"
+				v-model:busy="busy"
+				:item="item"
+				:type="item.type"
+				:parent-id="item.parentId"
+				bare
+				@saved="emit('saved', $event)"
+				@cancel="editing = false"
+			/>
+		</template>
+		<template v-else>
+			<div class="flex flex-col gap-1.5">
+				<h2 class="text-xl leading-tight font-semibold tracking-tight">
+					{{ titleOf(item) }}
+				</h2>
+				<span
+					v-if="item.type === 'bookmark'"
+					class="text-muted font-mono text-[13px]"
+				>
+					{{ shortUrl(item.url) }}
+				</span>
+			</div>
+			<div class="flex flex-wrap gap-2">
+				<template v-if="item.type === 'bookmark'">
+					<Button
+						:leading-icon="ExternalLink"
+						@click="emit('open', item.url)"
+					>
+						{{ t('entry.open') }}
+					</Button>
+					<Button variant="soft" @click="copyLink(item.url)">
+						{{ t('entry.copyLink') }}
+					</Button>
+				</template>
+				<Button variant="outline" data-edit @click="editing = true">
+					{{ t('entry.edit') }}
+				</Button>
+			</div>
+			<p
+				v-if="item.type === 'note'"
+				class="text-[15px] leading-relaxed whitespace-pre-wrap"
+			>
+				{{ item.content }}
+			</p>
+			<dl
+				class="border-line grid grid-cols-[104px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-3 border-t pt-5"
+			>
+				<dt class="text-muted text-[13px]">{{ t('entry.folder') }}</dt>
+				<dd>{{ folder }}</dd>
+				<dt class="text-muted text-[13px]">{{ t('entry.savedOn') }}</dt>
+				<dd>{{ longDate(item.createdAt, locale) }}</dd>
+			</dl>
+			<div class="border-line flex flex-wrap gap-2 border-t pt-4">
+				<Button variant="soft" size="sm" @click="emit('move')">
+					{{ t('page.move') }}
+				</Button>
+				<Button
+					variant="text"
+					color="danger"
+					size="sm"
+					@click="emit('delete')"
+				>
+					{{ t('entry.delete') }}
+				</Button>
+			</div>
+		</template>
+	</div>
+</template>

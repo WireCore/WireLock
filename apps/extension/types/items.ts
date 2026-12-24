@@ -28,3 +28,6 @@ export interface Note {
 export type Item = Bookmark | Folder | Note;
 
 export type AddType = 'url' | 'folder' | 'note';
+
+// What the sidebar of the full page filters by
+export type Kind = 'all' | 'bookmark' | 'note';

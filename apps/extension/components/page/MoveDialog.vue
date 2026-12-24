@@ -1,0 +1,116 @@
+<script lang="ts" setup>
+	import { computed, ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		Field,
+		NativeSelect,
+	} from '@wirecore/wirelayer-vue';
+	import { useItems } from '@@/composables/useItems';
+	import { folderOptions, titleOf } from '@@/utils/items';
+	import type { Item } from '@@/types/items';
+
+	const props = defineProps<{ item: Item }>();
+	const open = defineModel<boolean>('open', { required: true });
+
+	const { t } = useI18n();
+	const { items, load, save } = useItems();
+
+	const chosen = ref<string | null>(null);
+	const failed = ref('');
+	const busy = ref(false);
+	// Moving needs the entry as stored now
+	const loaded = ref(false);
+
+	watch(
+		open,
+		(value) => {
+			if (!value) return;
+			chosen.value = props.item.parentId;
+			failed.value = '';
+			loaded.value = false;
+			load().then(
+				() => (loaded.value = true),
+				() => (failed.value = 'entry.saveFailed')
+			);
+		},
+		{ immediate: true }
+	);
+
+	// Only where `canMove` allows: never into itself
+	const folders = computed(() => [
+		{ value: '', label: t('entry.noFolder') },
+		...folderOptions(items.value, props.item.id),
+	]);
+	const folder = computed({
+		get: () =>
+			folders.value.some((f) => f.value === chosen.value)
+				? chosen.value!
+				: '',
+		set: (value: string) => (chosen.value = value || null),
+	});
+
+	async function submit() {
+		if (busy.value || !loaded.value) return;
+		const item = items.value.find((i) => i.id === props.item.id);
+		// Deleted elsewhere: nothing to move
+		if (!item) {
+			open.value = false;
+			return;
+		}
+		failed.value = '';
+		busy.value = true;
+		try {
+			await save({ ...item, parentId: chosen.value });
+			open.value = false;
+		} catch (error) {
+			const cycle = error instanceof Error && error.message === 'CYCLE';
+			if (cycle) chosen.value = null;
+			failed.value = cycle ? 'folder.cycle' : 'entry.saveFailed';
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<Dialog
+		v-model:open="open"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="!busy"
+	>
+		<DialogContent
+			:title="t('page.moveTitle', { title: titleOf(item) })"
+			:close-label="t('common.close')"
+			:closable="!busy"
+			size="md"
+			class="wrap-anywhere"
+		>
+			<form class="flex flex-col gap-4" @submit.prevent="submit">
+				<Field :label="t('entry.folder')">
+					<NativeSelect
+						v-model="folder"
+						:items="folders"
+						data-autofocus
+					/>
+				</Field>
+				<Alert v-if="failed" status="danger">{{ t(failed) }}</Alert>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
+						{{ t('common.cancel') }}
+					</Button>
+					<Button type="submit" :loading="busy" :disabled="!loaded">
+						{{ t('page.move') }}
+					</Button>
+				</div>
+			</form>
+		</DialogContent>
+	</Dialog>
+</template>

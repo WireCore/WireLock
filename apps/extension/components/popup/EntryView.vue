@@ -6,7 +6,7 @@
 	import EntryForm from '@@/components/EntryForm.vue';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
-	import { shortUrl } from '@@/utils/items';
+	import { longDate, shortUrl } from '@@/utils/items';
 	import type { Bookmark, Item } from '@@/types/items';
 
 	defineProps<{ item: Bookmark; folder: string }>();
@@ -20,10 +20,6 @@
 
 	const busy = ref(false);
 	const { t, locale } = useI18n();
-	const date = (time: number) =>
-		new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' }).format(
-			time
-		);
 </script>
 
 <template>
@@ -88,7 +84,7 @@
 				<dt class="text-muted text-[13px]">{{ t('entry.folder') }}</dt>
 				<dd>{{ folder }}</dd>
 				<dt class="text-muted text-[13px]">{{ t('entry.savedOn') }}</dt>
-				<dd>{{ date(item.createdAt) }}</dd>
+				<dd>{{ longDate(item.createdAt, locale) }}</dd>
 			</dl>
 		</main>
 		<footer class="border-line flex shrink-0 gap-2 border-t p-2.5">

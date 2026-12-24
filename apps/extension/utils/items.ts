@@ -5,14 +5,35 @@ const MAX_TITLE = 60;
 // Would run script in whatever opens the address
 const FORBIDDEN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
 
+export const byOrder = (a: Item, b: Item) =>
+	TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.createdAt - b.createdAt;
+
 export function childrenOf(items: Item[], parentId: string | null): Item[] {
-	return items
-		.filter((i) => i.parentId === parentId)
-		.sort(
-			(a, b) =>
-				TYPE_ORDER[a.type] - TYPE_ORDER[b.type] ||
-				a.createdAt - b.createdAt
-		);
+	return items.filter((i) => i.parentId === parentId).sort(byOrder);
+}
+
+// Depth first; a folder whose parent is gone is a root
+export function folderTree(items: Item[]): { folder: Folder; depth: number }[] {
+	const folders = items
+		.filter((i): i is Folder => i.type === 'folder')
+		.sort(byOrder);
+	const ids = new Set(folders.map((f) => f.id));
+	const below = (
+		parentId: string | null,
+		depth: number
+	): { folder: Folder; depth: number }[] =>
+		folders
+			.filter(
+				(f) =>
+					(f.parentId !== null && ids.has(f.parentId)
+						? f.parentId
+						: null) === parentId
+			)
+			.flatMap((folder) => [
+				{ folder, depth },
+				...below(folder.id, depth + 1),
+			]);
+	return below(null, 0);
 }
 
 // Includes `id`; a Set visits every member once, so cycles end
@@ -89,6 +110,10 @@ export function folderLabel(items: Item[], id: string | null): string {
 	return folderPath(items, id)
 		.map((f) => f.name)
 		.join(' / ');
+}
+
+export function longDate(time: number, locale: string): string {
+	return new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(time);
 }
 
 export function shortUrl(url: string): string {

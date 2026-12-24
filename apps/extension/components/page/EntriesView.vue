@@ -1,0 +1,470 @@
+<script lang="ts" setup>
+	import {
+		computed,
+		nextTick,
+		onMounted,
+		onUnmounted,
+		ref,
+		useTemplateRef,
+		watch,
+	} from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Dialog,
+		DialogContent,
+		EmptyState,
+		Toaster,
+	} from '@wirecore/wirelayer-vue';
+	import DeleteDialog from '@@/components/DeleteDialog.vue';
+	import EntryRow from '@@/components/EntryRow.vue';
+	import FolderDialog from '@@/components/FolderDialog.vue';
+	import OpenDialog from '@@/components/OpenDialog.vue';
+	import SettingsView from '@@/components/SettingsView.vue';
+	import EntryDetail from '@@/components/page/EntryDetail.vue';
+	import FolderActions from '@@/components/page/FolderActions.vue';
+	import MoveDialog from '@@/components/page/MoveDialog.vue';
+	import NewEntryDialog from '@@/components/page/NewEntryDialog.vue';
+	import PageShell from '@@/components/page/PageShell.vue';
+	import Sidebar from '@@/components/page/Sidebar.vue';
+	import { useDragMove } from '@@/composables/useDragMove';
+	import { useItems } from '@@/composables/useItems';
+	import { ASK_FROM, openLinks } from '@@/utils/links';
+	import { useMedia } from '@@/utils/media';
+	import { toaster } from '@@/utils/toast';
+	import {
+		byOrder,
+		folderLabel,
+		folderPath,
+		folderUrls,
+		previewOf,
+		shortUrl,
+	} from '@@/utils/items';
+	import type {
+		Bookmark,
+		Folder,
+		Item,
+		Kind,
+		Note,
+		SavingMethod,
+	} from '@@/types/items';
+
+	type Entry = Bookmark | Note;
+
+	defineProps<{ savingMethod: SavingMethod }>();
+	const emit = defineEmits<{ lock: [] }>();
+
+	const { t } = useI18n();
+	const { items, load, save } = useItems();
+	const drag = useDragMove(items, save);
+
+	const loaded = ref(false);
+	const failed = ref(false);
+	async function start() {
+		failed.value = false;
+		try {
+			await load();
+			loaded.value = true;
+		} catch {
+			failed.value = true;
+		}
+	}
+	onMounted(start);
+	// The toasts name entries and folders; none may follow after locking.
+	// Not `dismiss`: without its Toaster a toast would stay in the store.
+	onUnmounted(() => toaster.remove());
+
+	// What the list shows. The open folder with its parents, root first: a
+	// folder which is gone is skipped, so the nearest one above it shows.
+	const settings = ref(false);
+	const kind = ref<Kind>('all');
+	const trail = ref<string[]>([]);
+	const folder = computed(() =>
+		[...trail.value]
+			.reverse()
+			.map((id) => items.value.find((i) => i.id === id))
+			.find((i): i is Folder => i?.type === 'folder')
+	);
+	const list = computed(() =>
+		items.value
+			.filter(
+				(i): i is Entry =>
+					i.type !== 'folder' &&
+					(folder.value
+						? i.parentId === folder.value.id
+						: kind.value === 'all' || i.type === kind.value)
+			)
+			.sort(byOrder)
+	);
+	const heading = computed(
+		() =>
+			folder.value?.name ??
+			t(
+				{
+					all: 'page.all',
+					bookmark: 'page.bookmarks',
+					note: 'page.notes',
+				}[kind.value]
+			)
+	);
+	const links = computed(() =>
+		folder.value ? folderUrls(items.value, folder.value.id) : []
+	);
+	const folderName = (id: string | null) =>
+		folderLabel(items.value, id) || t('entry.noFolder');
+
+	// The chosen entry; if it is gone, the first one of the list
+	const selectedId = ref<string | null>(null);
+	const selected = computed(
+		() =>
+			items.value.find(
+				(i): i is Entry =>
+					i.id === selectedId.value && i.type !== 'folder'
+			) ?? list.value[0]
+	);
+	// The entry as it was when editing began: the form outlives a deletion
+	// by another window
+	const editing = ref<Entry>();
+	const busy = ref(false);
+	const shown = computed(() => editing.value ?? selected.value);
+
+	// Below 1060px the detail is a dialog. While editing, the layout stays:
+	// moving the form would lose its input.
+	const narrowNow = useMedia('(max-width: 1060px)');
+	const narrow = ref(narrowNow.value);
+	const detailOpen = ref(false);
+	watch([narrowNow, editing], () => {
+		if (editing.value) return;
+		narrow.value = narrowNow.value;
+		if (!narrow.value) detailOpen.value = false;
+	});
+	watch(detailOpen, (open) => {
+		if (!open) editing.value = undefined;
+	});
+	watch(items, () => {
+		if (
+			!editing.value &&
+			!items.value.some((i) => i.id === selectedId.value)
+		)
+			detailOpen.value = false;
+	});
+
+	const root = useTemplateRef<HTMLElement>('root');
+	async function focus(selector: string) {
+		await nextTick();
+		(
+			root.value?.querySelector<HTMLElement>(selector) ??
+			root.value?.querySelector('h1')
+		)?.focus();
+	}
+	const rowOf = (id: string) => `[data-row="${CSS.escape(id)}"]`;
+
+	const drawer = ref(false);
+	function show(next: () => void) {
+		if (busy.value) return;
+		editing.value = undefined;
+		selectedId.value = null;
+		detailOpen.value = drawer.value = false;
+		settings.value = false;
+		next();
+	}
+	const showKind = (value: Kind) =>
+		show(() => {
+			kind.value = value;
+			trail.value = [];
+		});
+	// Under a folder lies "all": that shows when it and its parents are gone
+	const showFolder = (id: string) =>
+		show(() => {
+			kind.value = 'all';
+			trail.value = folderPath(items.value, id).map((f) => f.id);
+		});
+	const current = computed(() =>
+		settings.value ? null : (folder.value?.id ?? kind.value)
+	);
+	function showSettings() {
+		show(() => (settings.value = true));
+	}
+
+	function pick(item: Entry) {
+		if (busy.value) return;
+		if (item.id !== editing.value?.id) editing.value = undefined;
+		selectedId.value = item.id;
+		if (narrow.value) detailOpen.value = true;
+	}
+	const isEditing = computed({
+		get: () => !!editing.value,
+		set: (value: boolean) => {
+			selectedId.value = shown.value?.id ?? null;
+			editing.value = value ? shown.value : undefined;
+		},
+	});
+
+	async function saved(item: Item) {
+		await load().catch(() => {});
+		editing.value = undefined;
+		selectedId.value = item.id;
+	}
+	async function created(item: Item) {
+		await load().catch(() => {});
+		settings.value = false;
+		// Show where it went
+		if (!list.value.some((i) => i.id === item.id)) {
+			kind.value = 'all';
+			trail.value = [];
+		}
+		selectedId.value = item.id;
+		await focus(rowOf(item.id));
+	}
+
+	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
+	const confirmOpen = ref(false);
+
+	// A new key for every use: the dialog starts empty
+	const newDialog = ref(false);
+	const newCount = ref(0);
+	function startNew() {
+		if (busy.value) return;
+		newCount.value++;
+		newDialog.value = true;
+	}
+
+	const folderDialog = ref(false);
+	const editedFolder = ref<Folder>();
+	const newParent = ref<string | null>(null);
+	async function editFolder(target?: Folder) {
+		editedFolder.value = target;
+		newParent.value = folder.value?.id ?? null;
+		if (drawer.value) {
+			drawer.value = false;
+			// The dialog returns the focus to where it was opened from
+			await focus('[data-menu]');
+		}
+		folderDialog.value = true;
+	}
+
+	const moveDialog = ref(false);
+	const moving = ref<Item>();
+	const moveCount = ref(0);
+	function askMove(item: Item) {
+		moving.value = item;
+		moveCount.value++;
+		moveDialog.value = true;
+	}
+
+	const deleteDialog = ref(false);
+	const deleting = ref<Item>();
+	const deleteCount = ref(0);
+	function askDelete(item: Item) {
+		deleting.value = item;
+		deleteCount.value++;
+		deleteDialog.value = true;
+	}
+	async function deleted() {
+		editing.value = undefined;
+		detailOpen.value = false;
+		await load().catch(() => {});
+		await focus('h1');
+	}
+
+	function folderAction(action: string) {
+		if (action === 'open') {
+			if (links.value.length < ASK_FROM) open(links.value);
+			else confirmOpen.value = true;
+		} else if (action === 'create') void editFolder();
+		else if (action === 'rename') void editFolder(folder.value);
+		else if (action === 'move') askMove(folder.value!);
+		else askDelete(folder.value!);
+	}
+	// A moved folder has other parents
+	watch(items, () => {
+		if (folder.value)
+			trail.value = folderPath(items.value, folder.value.id).map(
+				(f) => f.id
+			);
+	});
+</script>
+
+<template>
+	<div ref="root">
+		<PageShell
+			v-model:drawer="drawer"
+			:saving-method="savingMethod"
+			@lock="emit('lock')"
+			@new="startNew"
+		>
+			<template #sidebar>
+				<Sidebar
+					:items="items"
+					:current="current"
+					:drag="drag"
+					@kind="showKind"
+					@folder="showFolder"
+					@create-folder="editFolder()"
+					@settings="showSettings"
+				/>
+			</template>
+
+			<div v-if="settings" class="mx-auto w-full max-w-md p-6">
+				<SettingsView
+					:saving-method="savingMethod"
+					@close="showKind('all')"
+				/>
+			</div>
+			<section v-else :aria-label="t('page.list')">
+				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
+					<h1
+						tabindex="-1"
+						class="min-w-0 truncate text-[26px] leading-tight font-semibold tracking-tight"
+					>
+						{{ heading }}
+					</h1>
+					<span class="text-muted font-mono text-[13px]">
+						{{ list.length }}
+					</span>
+					<span class="flex-1" />
+					<FolderActions
+						v-if="folder"
+						:key="folder.id"
+						class="shrink-0"
+						:folder="folder"
+						:links="links.length"
+						@select="folderAction"
+					/>
+				</div>
+
+				<Alert v-if="failed" status="danger" class="mx-6">
+					{{ t('start.error') }}
+					<Button variant="link" @click="start">
+						{{ t('start.retry') }}
+					</Button>
+				</Alert>
+				<EmptyState
+					v-else-if="loaded && items.length === 0"
+					:title="t('popup.emptyTitle')"
+					:description="t('page.emptyText')"
+					:heading-level="2"
+					class="py-24"
+				>
+					<template #actions>
+						<Button @click="startNew">
+							{{ t('page.createEntry') }}
+						</Button>
+					</template>
+				</EmptyState>
+				<p
+					v-else-if="loaded && list.length === 0"
+					class="text-muted px-6 py-12 text-center"
+				>
+					{{ t('page.emptyList') }}
+				</p>
+				<ul v-else class="flex flex-col gap-0.5 px-3 pb-4">
+					<EntryRow
+						v-for="item in list"
+						:key="item.id"
+						:item="item"
+						:items="items"
+						:drag="drag"
+						:selected="selected?.id === item.id"
+						:sub="
+							item.type === 'bookmark'
+								? shortUrl(item.url)
+								: previewOf(item)
+						"
+						@pick="pick(item)"
+					>
+						<template #end>
+							<span
+								class="text-muted mr-2 max-w-[40%] truncate text-xs font-normal max-[760px]:hidden"
+							>
+								{{ folderName(item.parentId) }}
+							</span>
+						</template>
+					</EntryRow>
+				</ul>
+			</section>
+
+			<template #aside>
+				<aside
+					v-if="!narrow && !settings"
+					:aria-label="t('entry.entry')"
+					class="border-line w-[432px] shrink-0 overflow-y-auto border-l p-6"
+				>
+					<EntryDetail
+						v-if="shown"
+						:key="shown.id"
+						v-model:editing="isEditing"
+						v-model:busy="busy"
+						:item="shown"
+						:folder="folderName(shown.parentId)"
+						@open="open([$event])"
+						@move="askMove(shown)"
+						@delete="askDelete(shown)"
+						@saved="saved"
+					/>
+				</aside>
+			</template>
+		</PageShell>
+
+		<Dialog
+			v-if="narrow"
+			v-model:open="detailOpen"
+			:close-on-escape="!busy"
+			:close-on-interact-outside="!busy && !editing"
+		>
+			<DialogContent
+				:title="t('entry.entry')"
+				:close-label="t('common.close')"
+				:closable="!busy"
+				size="lg"
+			>
+				<EntryDetail
+					v-if="shown"
+					:key="shown.id"
+					v-model:editing="isEditing"
+					v-model:busy="busy"
+					:item="shown"
+					:folder="folderName(shown.parentId)"
+					@open="open([$event])"
+					@move="askMove(shown)"
+					@delete="askDelete(shown)"
+					@saved="saved"
+				/>
+			</DialogContent>
+		</Dialog>
+
+		<NewEntryDialog
+			v-if="newCount"
+			:key="newCount"
+			v-model:open="newDialog"
+			:type="!folder && kind === 'note' ? 'note' : 'bookmark'"
+			:parent-id="folder?.id ?? null"
+			@saved="created"
+		/>
+		<FolderDialog
+			v-model:open="folderDialog"
+			:folder="editedFolder"
+			:parent-id="newParent"
+		/>
+		<MoveDialog
+			v-if="moving"
+			:key="moveCount"
+			v-model:open="moveDialog"
+			:item="moving"
+		/>
+		<DeleteDialog
+			v-if="deleting"
+			:key="deleteCount"
+			v-model:open="deleteDialog"
+			:item="deleting"
+			@deleted="deleted"
+		/>
+		<OpenDialog
+			v-model:open="confirmOpen"
+			:count="links.length"
+			@confirm="open(links)"
+		/>
+		<Toaster :toaster="toaster" :close-label="t('common.close')" />
+	</div>
+</template>

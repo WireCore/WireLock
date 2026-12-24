@@ -7,7 +7,7 @@
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
-	import EntriesView from '@@/components/popup/EntriesView.vue';
+	import EntriesView from '@@/components/page/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp, report } from '@@/composables/useApp';
 	import type { SavingMethod } from '@@/types/items';
@@ -71,7 +71,13 @@
 </script>
 
 <template>
-	<div class="bg-bg-2 text-fg flex min-h-screen flex-col items-center">
+	<EntriesView
+		v-if="state === 'open'"
+		:key="savingMethod!"
+		:saving-method="savingMethod!"
+		@lock="lock().catch(report)"
+	/>
+	<div v-else class="bg-bg-2 text-fg flex min-h-screen flex-col items-center">
 		<header
 			class="flex w-full flex-wrap items-center justify-between gap-x-6 gap-y-3 px-7 py-5"
 		>
@@ -88,18 +94,6 @@
 		</header>
 
 		<StartState v-if="state === 'loading'" />
-
-		<!-- The popup view until the full page has its own -->
-		<main
-			v-else-if="state === 'open'"
-			class="border-line bg-card my-10 h-[600px] w-[380px] overflow-hidden rounded-[20px] border"
-		>
-			<EntriesView
-				:key="savingMethod!"
-				:saving-method="savingMethod!"
-				@lock="lock().catch(report)"
-			/>
-		</main>
 
 		<main
 			v-else
