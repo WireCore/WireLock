@@ -10,25 +10,43 @@ export const id = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 /// A new `Vault.epoch`.
 export const newEpoch = () => randomBytes(16).toString('base64url');
 
-/// Exactly `length` bytes as base64url, in the only spelling of them.
+/// How many bytes `text` is as base64url, -1 for any but their only spelling.
+function byteLength(text: string): number {
+	const value = Buffer.from(text, 'base64url');
+	return value.toString('base64url') === text ? value.length : -1;
+}
+
+/// Exactly `length` bytes as base64url.
 export const bytes = (length: number) =>
-	z.string().refine((text) => {
-		const value = Buffer.from(text, 'base64url');
-		return value.length === length && value.toString('base64url') === text;
-	});
+	z.string().refine((text) => byteLength(text) === length);
 
 // Keys and names are short: at most a few hundred characters.
 const MAX_ENVELOPE = 4096;
-const symmetric = z
-	.string()
-	.max(MAX_ENVELOPE)
-	.regex(/^wl1\.a256gcm\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/);
-const toUserKey = z
-	.string()
-	.max(MAX_ENVELOPE)
-	.regex(
-		/^wl1\.x25519a-hkdf-a256gcm\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/
-	);
+
+const NONCE = 12;
+const TAG = 16;
+
+/// `wl1.<algorithm>.<parts>`, read like `parse` in the core's `envelope.ts`:
+/// `lengths` in bytes, and the ciphertext at the end has at least its tag.
+const envelope = (algorithm: string, lengths: number[], max = MAX_ENVELOPE) =>
+	z
+		.string()
+		.max(max)
+		.refine((text) => {
+			const [version, name, ...parts] = text.split('.');
+			const ciphertext = parts.pop() ?? '';
+			return (
+				version === 'wl1' &&
+				name === algorithm &&
+				parts.map(byteLength).join() === lengths.join() &&
+				byteLength(ciphertext) >= TAG
+			);
+		});
+const symmetric = envelope('a256gcm', [NONCE]);
+const toUserKey = envelope('x25519a-hkdf-a256gcm', [32, NONCE]);
+
+/// An X25519 private key as pkcs8, encrypted.
+const WRAPPED_KEY = 48 + TAG;
 
 /// The user key under the master password or the recovery key.
 export const wrap = z.strictObject({
@@ -38,7 +56,9 @@ export const wrap = z.strictObject({
 		p: z.int().min(1).max(8),
 	}),
 	salt: bytes(16),
-	data: symmetric,
+	data: symmetric.refine(
+		(text) => byteLength(text.split('.').at(-1)!) === WRAPPED_KEY
+	),
 });
 
 export const accountRecord = z.strictObject({

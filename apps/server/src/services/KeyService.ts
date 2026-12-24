@@ -7,8 +7,74 @@ import type { z } from 'zod';
 /// A passed proof of possession counts this long for its session.
 const PROOF_MS = 2 * 60_000;
 
+/// One transaction, run once more if the database ended it to resolve a
+/// deadlock: nothing of it was kept then.
+async function transaction<T>(
+	work: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+	const run = () =>
+		prisma.$transaction(work, {
+			// The row locks are enough; the default would also lock gaps
+			// between rows, where other accounts insert theirs.
+			isolationLevel: 'ReadCommitted',
+			// `remove` can have 50,000 entries to delete.
+			timeout: 60_000,
+		});
+	return inSlot(() =>
+		run().catch((error: unknown) => {
+			if (isDeadlock(error)) return run();
+			throw error;
+		})
+	);
+}
+
+interface DriverMeta {
+	driverAdapterError?: { cause?: { kind?: string } };
+}
+
+/// Prisma has a code of its own for it, but not for `$queryRaw`.
+const isDeadlock = (error: unknown) =>
+	error instanceof Prisma.PrismaClientKnownRequestError &&
+	(error.code === 'P2034' ||
+		(error.meta as DriverMeta | undefined)?.driverAdapterError?.cause
+			?.kind === 'TransactionWriteConflict');
+
+// Who finds no free connection within 2 s fails (`database.ts`), so the
+// transactions that write wait here instead, without one: at most 5 of the 10
+// connections are theirs, and only one for each user, whose others would hold
+// theirs just to wait for the row lock.
+let slots = 5;
+const waiting: (() => void)[] = [];
+
+async function inSlot<T>(work: () => Promise<T>): Promise<T> {
+	if (slots > 0) slots--;
+	else await new Promise<void>((resolve) => waiting.push(resolve));
+	try {
+		return await work();
+	} finally {
+		const next = waiting.shift();
+		if (next) next();
+		else slots++;
+	}
+}
+
+/// The last transaction of each user that waits or runs in this process.
+const turns = new Map<string, Promise<void>>();
+
+/// Runs `work` after what came before it for this user.
+function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
+	const result = (turns.get(userId) ?? Promise.resolve()).then(work);
+	const done = () => {
+		if (turns.get(userId) === turn) turns.delete(userId);
+	};
+	const turn = result.then(done, done);
+	turns.set(userId, turn);
+	return result;
+}
+
 /// Runs `work` while the user's keys are locked, so that whatever changes or
-/// proves them happens one after the other. 404 `K-NF` without keys.
+/// proves them happens one after the other, also with several servers. Vaults
+/// and entries change only in here. 404 `K-NF` without keys.
 export function withKeys<T>(
 	userId: string,
 	work: (
@@ -16,28 +82,27 @@ export function withKeys<T>(
 		keys: { accountId: string; publicKey: string; revision: number }
 	) => Promise<T>
 ): Promise<T> {
-	return prisma.$transaction(
-		async (tx) => {
+	return inTurn(userId, () =>
+		transaction(async (tx) => {
 			const [keys] = await tx.$queryRaw<
 				{ accountId: string; publicKey: string; revision: number }[]
 			>`SELECT accountId, publicKey, revision FROM UserKeys
 				WHERE userId = ${userId} FOR UPDATE`;
 			if (!keys) throw new ApiError(404, 'K-NF');
 			return work(tx, keys);
-		},
-		{
-			// The row lock is enough; the default would also lock gaps between
-			// rows, where other accounts insert theirs.
-			isolationLevel: 'ReadCommitted',
-			// `remove` can have 50,000 entries to delete.
-			timeout: 60_000,
-		}
+		})
 	);
 }
 
 export async function get(userId: string) {
-	const keys = await prisma.userKeys.findUnique({ where: { userId } });
+	const keys = await find(prisma, userId);
 	if (!keys) throw new ApiError(404, 'K-NF');
+	return keys;
+}
+
+export async function find(db: Prisma.TransactionClient, userId: string) {
+	const keys = await db.userKeys.findUnique({ where: { userId } });
+	if (!keys) return null;
 	const { accountId, keyId, publicKey, password, recovery, pending } = keys;
 	return {
 		accountId,
@@ -52,37 +117,41 @@ export async function get(userId: string) {
 	};
 }
 
-/// The keys and their vaults, or nothing at all.
+/// New keys start above every revision that the same account had in an earlier
+/// life, so that no device takes its old ones for the current ones.
+const firstRevision = () =>
+	Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
+
+/// The keys and their vaults, or nothing at all. An account that was deleted on
+/// purpose comes back only with `again`.
 export async function create(
 	userId: string,
 	keys: {
 		accountId: string;
 		record: AccountRecord;
 		vaults: z.infer<typeof vault>[];
+		again?: true;
 	}
 ): Promise<void> {
-	const { accountId, record, vaults } = keys;
-	await prisma.$transaction(
-		async (tx) => {
-			await tx.userKeys
-				.create({ data: { userId, accountId, ...record } })
-				.catch(ifTaken(409, 'K-EX'));
-			// An id that is taken belongs to someone else. The answer is the
-			// same as for an id that is twice in the request.
-			await tx.vault
-				.createMany({
-					data: vaults.map((v) => ({
-						...v,
-						userId,
-						epoch: newEpoch(),
-					})),
-				})
-				.catch(ifTaken(400, 'V-IP'));
-			// It is back: a device must not drop its copy of it any more.
-			await tx.resetAccount.deleteMany({ where: { userId, accountId } });
-		},
-		{ isolationLevel: 'ReadCommitted' }
-	);
+	const { accountId, record, vaults, again } = keys;
+	await transaction(async (tx) => {
+		const revision = firstRevision();
+		await tx.userKeys
+			.create({ data: { userId, accountId, ...record, revision } })
+			.catch(ifTaken(409, 'K-EX'));
+		// Only now: the line above waits for a deletion that is under way.
+		const reset = await tx.resetAccount.deleteMany({
+			where: { userId, accountId },
+		});
+		if (reset.count && !again) throw new ApiError(409, 'K-RS');
+		// An id that is taken belongs to someone else. The answer is the
+		// same as for an id that is twice in the request.
+		await tx.vault
+			.createMany({
+				data: vaults.map((v) => ({ ...v, userId, epoch: newEpoch() })),
+			})
+			.catch(ifTaken(400, 'V-IP'));
+	});
 }
 
 const ifTaken = (status: number, code: string) => (error: unknown) => {

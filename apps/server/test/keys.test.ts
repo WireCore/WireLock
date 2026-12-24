@@ -1,10 +1,15 @@
 import { createPrivateKey } from 'node:crypto';
 import { importUserKey, proofTag } from '@wirelock/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import {
+	importAesKey,
+	openWith,
+	open,
+} from '../../../packages/core/src/envelope.ts';
 import { checkKdf } from '../../../packages/core/src/kdf.ts';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 import prisma from '../src/database.js';
-import { wrap } from '../src/lib/format.js';
+import { accountRecord, vault, wrap } from '../src/lib/format.js';
 import * as proofs from '../src/services/KeyProofService.js';
 import { ageSessions, bearerOf, signIn, signUp } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
@@ -79,6 +84,10 @@ async function answered(headers = me) {
 	return { challenge, answer: { id: challenge.id, tag } };
 }
 
+/// Lets the tests name revisions as 1, 2, 3.
+const restartRevision = () =>
+	prisma.userKeys.updateMany({ data: { revision: 1 } });
+
 const answer = (payload: object, headers = me) =>
 	call('POST', '/proof', payload, headers);
 
@@ -119,7 +128,7 @@ describe('POST keys/me', () => {
 		expect(await get()).toEqual({
 			accountId: ACCOUNT,
 			record,
-			revision: 1,
+			revision: expect.any(Number) as number,
 		});
 		expect(await prisma.vault.findMany()).toEqual([
 			{
@@ -137,6 +146,15 @@ describe('POST keys/me', () => {
 		expect((await post({ ...KEYS, vaults })).statusCode).toBe(201);
 		const stored = await prisma.vault.findMany();
 		expect(new Set(stored.map(({ epoch }) => epoch)).size).toBe(2);
+	});
+
+	it('starts at the seconds since 2026, above any earlier life', async () => {
+		const seconds = () => (Date.now() - Date.UTC(2026, 0, 1)) / 1000;
+		const before = Math.floor(seconds());
+		await post();
+		const { revision } = await get();
+		expect(revision).toBeGreaterThanOrEqual(before);
+		expect(revision).toBeLessThanOrEqual(seconds());
 	});
 
 	it('leaves out a pending recovery key that is not there', async () => {
@@ -259,6 +277,87 @@ it('takes the KDF values that the core takes', () => {
 	}
 });
 
+describe('envelopes', () => {
+	const IV = 'A'.repeat(16);
+	const TAG = 'A'.repeat(22);
+	const sym = `wl1.a256gcm.${IV}.${TAG}`;
+	const pub = `wl1.x25519a-hkdf-a256gcm.${record.publicKey}.${IV}.${TAG}`;
+	/// Whether the core gets as far as decrypting
+	const readable = (opening: Promise<unknown>) =>
+		opening.then(
+			() => true,
+			(error: Error) => error.message !== 'format'
+		);
+
+	it('are read as strictly as the core reads them', async () => {
+		const key = await importAesKey(new Uint8Array(32));
+		const userKey = await importUserKey(
+			vectors.account.privateKey,
+			record.publicKey
+		);
+		const none = new Uint8Array();
+		let good = 0;
+		for (const text of [sym, pub]) {
+			for (const variant of [
+				text,
+				`${text}AA`,
+				`${text}A`,
+				`${text}AAA`,
+				// Unused bits that are not zero
+				`${text.slice(0, -1)}B`,
+				text.slice(0, -1),
+				text.slice(0, -2),
+				`${text}==`,
+				`${text}.`,
+				`${text}.${TAG}`,
+				`${text} `,
+				`${text}\n`,
+				` ${text}`,
+				text.replace('wl1', 'wl2'),
+				text.replace('a256gcm', 'A256GCM'),
+				text.replace(IV, 'A'.repeat(15)),
+				text.replace(IV, 'A'.repeat(18)),
+				text.replace(IV, ''),
+				text.replace(IV, `${'A'.repeat(15)}+`),
+				text.replace(IV, `${'A'.repeat(15)}/`),
+				text.replace(IV, `${'A'.repeat(15)}_`),
+				text.replace(IV, `${'A'.repeat(15)}é`),
+				text.replace(record.publicKey, record.publicKey.slice(1)),
+				text.replace(record.publicKey, `${record.publicKey}A`),
+				text.replace(record.publicKey, 'B'.repeat(43)),
+				'',
+				'...',
+			]) {
+				const asName = await readable(open(key, variant, none));
+				const asKey = await readable(
+					openWith(userKey, record.publicKey, variant, none)
+				);
+				const { name, key: vaultKey } = vault.shape;
+				expect(
+					[
+						name.safeParse(variant).success,
+						vaultKey.safeParse(variant).success,
+						accountRecord.shape.pending.safeParse(variant).success,
+					],
+					variant
+				).toEqual([asName, asKey, asKey]);
+				if (asName || asKey) good++;
+			}
+		}
+		expect(good).toBeGreaterThan(4);
+	});
+
+	it('hold exactly a private key in a wrap', () => {
+		const fits = (length: number) =>
+			wrap.safeParse({
+				...record.password,
+				data: `wl1.a256gcm.${IV}.${Buffer.alloc(length).toString('base64url')}`,
+			}).success;
+		expect([63, 64, 65, 16].map(fits)).toEqual([false, true, false, false]);
+		expect(wrap.safeParse(record.recovery).success).toBe(true);
+	});
+});
+
 describe('proof of possession', () => {
 	beforeEach(async () => {
 		await post();
@@ -342,9 +441,16 @@ describe('proof of possession', () => {
 		expect((await count()).challenges).toBe(1);
 	});
 
-	it('refuses a public key of low order', async () => {
+	it.each([
+		['u = 0', '00'.repeat(32)],
+		['u = 1', '01' + '00'.repeat(31)],
+		[
+			'order 8',
+			'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+		],
+	])('refuses a public key of low order: %s', async (_, hex) => {
 		await prisma.userKeys.updateMany({
-			data: { publicKey: Buffer.alloc(32).toString('base64url') },
+			data: { publicKey: Buffer.from(hex, 'hex').toString('base64url') },
 		});
 		await expectCode(call('POST', '/proof/challenge'), 403, 'K-PF');
 		expect((await count()).challenges).toBe(0);
@@ -372,6 +478,7 @@ describe('PUT keys/me', () => {
 	const change = { password: NEW };
 	beforeEach(async () => {
 		await post();
+		await restartRevision();
 	});
 
 	it('changes only the parts it names', async () => {
@@ -493,6 +600,7 @@ describe('PUT keys/me/pending', () => {
 	it('only clears the pending key, without a fresh session or a proof', async () => {
 		await expectCode(clear(), 404, 'K-NF');
 		await post();
+		await restartRevision();
 		await ageSessions(60);
 		await expectCode(clear({ revision: 2, pending: null }), 409, 'S-CF');
 		for (const bad of [
@@ -576,9 +684,13 @@ describe('DELETE keys/me', () => {
 		expect(await prisma.resetAccount.count()).toBe(2);
 	});
 
-	it('forgets the reset of an account that comes back', async () => {
+	it('brings a deleted account back only with `again`', async () => {
 		await call('DELETE');
-		expect((await post()).statusCode).toBe(201);
+		await expectCode(post(), 409, 'K-RS');
+		await expectCode(post({ ...KEYS, again: false }), 400, 'V-IP');
+		expect(await count()).toMatchObject({ keys: 0, vaults: 0 });
+		expect(await prisma.resetAccount.count()).toBe(1);
+		expect((await post({ ...KEYS, again: true })).statusCode).toBe(201);
 		expect(await prisma.resetAccount.count()).toBe(0);
 		expect((await call('DELETE')).statusCode).toBe(204);
 	});
@@ -610,6 +722,7 @@ it('serves many accounts at the same time', async () => {
 			for (let round = 1; round <= 5; round++) {
 				await keys.create(user, {
 					accountId,
+					again: true,
 					record: { ...wraps, keyId: 1, pending },
 					vaults: [{ ...VAULT, id: accountId }],
 				});
@@ -617,7 +730,8 @@ it('serves many accounts at the same time', async () => {
 				const { serverPublicKey, nonce } = challenge;
 				const tag = await proofTag(userKey, serverPublicKey, nonce);
 				await proofs.verify(user, user, challenge.id, tag);
-				await keys.change(user, user, 1, { password: NEW });
+				const { revision } = await keys.get(user);
+				await keys.change(user, user, revision, { password: NEW });
 				await keys.remove(user);
 			}
 		})

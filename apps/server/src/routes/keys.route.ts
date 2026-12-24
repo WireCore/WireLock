@@ -9,6 +9,7 @@ const newKeys = z.strictObject({
 	accountId: id,
 	record: accountRecord,
 	vaults: z.array(vault).min(1).max(200),
+	again: z.literal(true).optional(),
 });
 
 const revision = z.int().positive();
