@@ -42,7 +42,7 @@
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<header
-				class="border-line bg-card flex h-14 shrink-0 items-center gap-3 border-b px-4"
+				class="border-line bg-card flex h-14 shrink-0 items-center gap-3 border-b px-4 max-[460px]:gap-2"
 			>
 				<IconButton
 					v-if="small"
@@ -58,7 +58,9 @@
 					<slot name="search" />
 				</div>
 				<span class="flex-1" />
-				<span class="flex items-center gap-2 text-[13px]">
+				<span
+					class="flex items-center gap-2 text-[13px] whitespace-nowrap"
+				>
 					<span
 						class="size-2 shrink-0 rounded-full"
 						:class="
@@ -80,7 +82,10 @@
 					:leading-icon="Lock"
 					@click="emit('lock')"
 				>
-					{{ t('common.lock') }}
+					<!-- Beside the place there is no room for it on a phone -->
+					<span class="max-[460px]:sr-only">
+						{{ t('common.lock') }}
+					</span>
 				</Button>
 				<Button
 					size="sm"

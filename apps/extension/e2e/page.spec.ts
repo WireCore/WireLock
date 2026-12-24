@@ -1706,3 +1706,13 @@ test('handles vaults by keyboard', async () => {
 	await expect(heading('Alle Einträge')).toBeFocused();
 	expect(await storedCount()).toBe(0);
 });
+
+test('keeps the header in one line on a phone', async () => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	const place = page.getByText('Nur in diesem Browser', { exact: true });
+	expect((await place.boundingBox())!.height).toBeLessThan(24);
+	await expect(button('Sperren')).toBeInViewport({ ratio: 1 });
+	// As far from the edge as the menu on the other side
+	const last = (await button('Neu').boundingBox())!;
+	expect(last.x + last.width).toBeLessThanOrEqual(360 - 16);
+});

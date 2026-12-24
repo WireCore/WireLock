@@ -4,6 +4,7 @@ import type { Item, SavingMethod, Trashed } from '../types/items';
 import { folderLabel, readable, titleOf, vaultLabel } from '../utils/items';
 import { daysLeft, trashGroup, trashRoots } from '../utils/trash';
 import { useItems } from './useItems';
+import { useRowLimit } from './useRowLimit';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -30,55 +31,57 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 	const { t, locale } = useI18n();
 	const { items, trash, vaults, load, restore } = useItems();
 
+	const roots = computed(() =>
+		trashRoots(trash.value).sort((a, b) => b.deletedAt - a.deletedAt)
+	);
+	const { limit, more } = useRowLimit([]);
+	// How many are not shown yet
+	const rest = computed(() => Math.max(0, roots.value.length - limit.value));
 	const rows = computed(() => {
 		const live = readable(items.value);
 		const date = new Intl.DateTimeFormat(locale.value, {
 			day: 'numeric',
 			month: 'long',
 		});
-		return trashRoots(trash.value)
-			.sort((a, b) => b.deletedAt - a.deletedAt)
-			.map((item) => {
-				const inside = trashGroup(trash.value, item.id).length - 1;
-				const folder =
-					item.type === 'folder'
-						? t('trash.folder', { n: inside }, inside)
-						: '';
-				const place = [
-					vaultLabel(vaults.value, item.vaultId),
-					item.type !== 'unreadable' &&
-						(folderLabel(live, item.parentId) ||
-							(!folder && t('entry.noFolder'))),
-				]
-					.filter(Boolean)
-					.join(' / ');
-				const days = daysLeft(item.deletedAt);
-				return {
-					item,
-					title:
-						item.type === 'unreadable'
-							? t('unreadable.title')
-							: titleOf(item),
-					folder,
-					place,
-					days,
-					// Nothing clears what has no vault here
-					left:
-						item.type === 'unreadable' && item.noVault
-							? ''
-							: t('trash.days', { n: days }, days),
-					deleted: t('trash.deletedOn', {
-						date: date.format(item.deletedAt),
-					}),
-				};
-			});
+		return roots.value.slice(0, limit.value).map((item) => {
+			const inside = trashGroup(trash.value, item.id).length - 1;
+			const folder =
+				item.type === 'folder'
+					? t('trash.folder', { n: inside }, inside)
+					: '';
+			const place = [
+				vaultLabel(vaults.value, item.vaultId),
+				item.type !== 'unreadable' &&
+					(folderLabel(live, item.parentId) ||
+						(!folder && t('entry.noFolder'))),
+			]
+				.filter(Boolean)
+				.join(' / ');
+			const days = daysLeft(item.deletedAt);
+			return {
+				item,
+				title:
+					item.type === 'unreadable'
+						? t('unreadable.title')
+						: titleOf(item),
+				folder,
+				place,
+				days,
+				// Nothing clears what has no vault here
+				left:
+					item.type === 'unreadable' && item.noVault
+						? ''
+						: t('trash.days', { n: days }, days),
+				deleted: t('trash.deletedOn', {
+					date: date.format(item.deletedAt),
+				}),
+			};
+		});
 	});
 
 	// Without a vault here, one by one only
 	const emptiable = computed(() =>
-		rows.value.some(
-			({ item }) => item.type !== 'unreadable' || !item.noVault
-		)
+		roots.value.some((item) => item.type !== 'unreadable' || !item.noVault)
 	);
 
 	const indexOf = (id: string) =>
@@ -92,6 +95,11 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 			Array.from(buttons ?? []).at(index) ??
 			root.value?.querySelector('h1')
 		)?.focus();
+	}
+	async function showMore() {
+		const first = limit.value;
+		more();
+		await focusRow(first);
 	}
 
 	const message = ref('');
@@ -136,6 +144,8 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 
 	return {
 		rows,
+		rest,
+		showMore,
 		emptiable,
 		message,
 		failed,

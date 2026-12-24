@@ -11,6 +11,8 @@
 	const root = useTemplateRef<HTMLElement>('root');
 	const {
 		rows,
+		rest,
+		showMore,
 		emptiable,
 		message,
 		failed,
@@ -110,6 +112,15 @@
 				</div>
 			</li>
 		</ul>
+		<Button
+			v-if="rest > 0"
+			variant="soft"
+			size="sm"
+			class="mt-3"
+			@click="showMore"
+		>
+			{{ t('search.more', { n: rest }) }}
+		</Button>
 		<!-- Always there: a new live region is not announced -->
 		<p
 			role="status"

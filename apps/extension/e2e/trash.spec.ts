@@ -15,6 +15,7 @@ import {
 	launchExtension,
 	openApp,
 	openPopup,
+	seed,
 } from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
@@ -288,6 +289,44 @@ test('the popup has the trash at the end of its list', async () => {
 	await button('Zurück', popup).click();
 	await expect(trash).toBeFocused();
 	await expect(row('Second', popup)).toBeVisible();
+});
+
+test('shows a long trash in steps', async () => {
+	await setUp();
+	await seed(
+		page,
+		Array.from({ length: 120 }, (_, i) => ({
+			id: `e${i}`,
+			type: 'note',
+			content: `Notiz ${i}`,
+			parentId: null,
+			createdAt: 1,
+		}))
+	);
+	// Deleted one by one, the first one last
+	await page.evaluate(async (now) => {
+		const all = await chrome.storage.local.get<Record<string, object>>();
+		await chrome.storage.local.set(
+			Object.fromEntries(
+				Object.entries(all)
+					.filter(([key]) => key.startsWith('wl1:item:e'))
+					.map(([key, record]) => [
+						key,
+						{ ...record, t: now - Number(key.slice(10)) },
+					])
+			)
+		);
+	}, Date.now());
+	const popup = await openPopup(context, extensionId);
+	await popup.locator('[data-row="trash"]').click();
+	await showTrash();
+	for (const root of [page, popup]) {
+		await expect(root.locator('[data-restore]')).toHaveCount(100);
+		await button('Weitere anzeigen (20)', root).press('Enter');
+		await expect(root.locator('[data-restore]')).toHaveCount(120);
+		await expect(button('Notiz 100 wiederherstellen', root)).toBeFocused();
+		await expect(root.getByText(/^Weitere anzeigen/)).toHaveCount(0);
+	}
 });
 
 test('shows what does not open in the trash', async () => {
