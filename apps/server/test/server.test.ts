@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
 import { buildApp } from '../src/server.js';
+import { auth } from '../src/lib/auth.js';
+import { totp } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
 
 const original = { ...env };
@@ -32,6 +34,101 @@ describe('log', () => {
 		expect(log()).toContain('"url":"/api/auth/sign-in/email"');
 		expect(log()).toContain('a careless line');
 		expect(log()).not.toMatch(/secret-|example\.com/);
+	});
+
+	it('holds no address, password, code or token of an account', async () => {
+		await resetDb();
+		const { app, log } = await withLog();
+		// Also what bypasses the log
+		const printed: unknown[] = [];
+		for (const stream of [process.stdout, process.stderr]) {
+			vi.spyOn(stream, 'write').mockImplementation((text) => {
+				printed.push(text);
+				return true;
+			});
+		}
+		for (const name of ['log', 'info', 'warn', 'error'] as const) {
+			vi.spyOn(console, name).mockImplementation((...args: unknown[]) => {
+				printed.push(...args);
+			});
+		}
+		const secrets = new Set(['example.com', 'password 1', 'password 2']);
+		const post = async (
+			path: string,
+			payload: object,
+			headers: Record<string, string> = {}
+		) => {
+			const res = await app.inject({
+				method: 'POST',
+				url: `/api/auth/${path}`,
+				payload,
+				headers,
+			});
+			for (const name of ['set-auth-token', 'set-two-factor-token']) {
+				const token = res.headers[name];
+				if (typeof token !== 'string') continue;
+				secrets.add(token);
+				secrets.add(token.split('.')[0]!);
+			}
+			return res;
+		};
+		const email = 'a@example.com';
+		const password = 'login password 1';
+		const bearer = (res: Awaited<ReturnType<typeof post>>) => ({
+			authorization: `Bearer ${String(res.headers['set-auth-token'])}`,
+		});
+		const up = await post('sign-up/email', { email, password });
+		await post('sign-up/email', { email, password });
+		await post('sign-in/email', { email, password: 'wrong password 2' });
+		await post('sign-in/email', { email: `b${email}`, password });
+		const on = (
+			await post('two-factor/enable', { password }, bearer(up))
+		).json<{ totpURI: string; backupCodes: string[] }>();
+		secrets.add(new URL(on.totpURI).searchParams.get('secret')!);
+		secrets.add(on.backupCodes[0]!);
+		const code = totp(on.totpURI);
+		secrets.add(code);
+		await post('two-factor/verify-totp', { code }, bearer(up));
+		const first = await post('sign-in/email', { email, password });
+		const challenge = {
+			'x-two-factor-token': String(first.headers['set-two-factor-token']),
+		};
+		await post('two-factor/verify-totp', { code: '000000' }, challenge);
+		await post(
+			'two-factor/verify-backup-code',
+			{ code: on.backupCodes[0] },
+			challenge
+		);
+		await post('email-otp/request-password-reset', { email });
+		const otp = await auth.api.createVerificationOTP({
+			body: { email, type: 'forget-password' },
+		});
+		secrets.add(otp);
+		const reset = { email, password: 'login password 2' };
+		await post('email-otp/reset-password', { ...reset, otp: 'x' });
+		const done = await post('email-otp/reset-password', { ...reset, otp });
+		expect(done.statusCode).toBe(200);
+		// A failure inside better-auth, once in a route and once in the look
+		// at the session: logged, without the values of the query.
+		await prisma.$executeRaw`ALTER TABLE Session RENAME TO Session_`;
+		try {
+			const failed = await post('sign-in/email', reset);
+			expect(failed.json()).toEqual({ code: 'IE' });
+			const session = await app.inject({
+				url: '/api/v1/invites',
+				headers: bearer(up),
+			});
+			expect(session.statusCode).toBe(500);
+			expect(session.json()).toEqual({ code: 'IE' });
+		} finally {
+			await prisma.$executeRaw`ALTER TABLE Session_ RENAME TO Session`;
+		}
+		vi.restoreAllMocks();
+		expect(log().match(/"driverCode":"1146"/g)?.length).toBeGreaterThan(1);
+		expect(printed).toEqual([]);
+		// The numbers of the log could contain the six digits by chance.
+		const text = log().replace(/"(time|responseTime)":[\d.]+/g, '');
+		for (const secret of secrets) expect(text).not.toContain(secret);
 	});
 
 	it('holds no values of a failed query', async () => {

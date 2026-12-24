@@ -3,8 +3,14 @@ import { buildApp } from '../../src/server.js';
 
 let app: Promise<FastifyInstance> | undefined;
 
-/// A request to the app, which all tests of a file share.
+let clients = 0;
+
+/// A request to the app, which all tests of a file share. Each comes from an
+/// address of its own, so the limits per address only count where a test sets
+/// `remoteAddress`.
 export async function inject(options: InjectOptions) {
 	app ??= buildApp();
-	return (await app).inject(options);
+	clients++;
+	const remoteAddress = `10.1.${clients >> 8}.${clients & 255}`;
+	return (await app).inject({ remoteAddress, ...options });
 }

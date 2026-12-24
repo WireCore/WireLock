@@ -6,9 +6,13 @@ import Fastify, {
 	type FastifyReply,
 	type FastifyRequest,
 } from 'fastify';
+import { ZodError } from 'zod';
 import prisma from './database.js';
 import { env } from './lib/env.js';
+import { ApiError } from './lib/errors.js';
+import { registerAuthRoutes } from './routes/auth.route.js';
 import { registerInstanceRoutes } from './routes/instance.route.js';
+import { registerInviteRoutes } from './routes/invites.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 export async function buildApp(
@@ -49,20 +53,25 @@ export async function buildApp(
 		}
 	});
 	registerInstanceRoutes(app);
+	await registerAuthRoutes(app);
+	registerInviteRoutes(app);
 	return app;
 }
 
 /// Errors are `{ code }`; details stay in the log.
 function sendError(
-	error: FastifyError,
+	error: FastifyError | ZodError | ApiError,
 	request: FastifyRequest,
 	reply: FastifyReply
 ): void {
-	const status = error.statusCode ?? 500;
+	// A body that does not match its schema
+	const status = error instanceof ZodError ? 400 : (error.statusCode ?? 500);
 	if (status >= 500) {
 		// With a text of its own: the log would else take the error's message.
 		request.log.error({ err: error }, 'request failed');
 		void reply.status(500).send({ code: 'IE' });
+	} else if (error instanceof ApiError) {
+		void reply.status(status).send({ code: error.code });
 	} else {
 		void reply
 			.status(status)
