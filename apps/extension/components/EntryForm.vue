@@ -1,0 +1,140 @@
+<script lang="ts" setup>
+	import { computed, onMounted, ref } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import {
+		Alert,
+		Button,
+		Field,
+		Input,
+		NativeSelect,
+		Textarea,
+	} from '@wirecore/wirelayer-vue';
+	import { useItems } from '@@/composables/useItems';
+	import { folderOptions, normalizeUrl, shortUrl } from '@@/utils/items';
+	import { vFocus } from '@@/utils/focus';
+	import type { Bookmark, Item, Note } from '@@/types/items';
+
+	const props = defineProps<{
+		item?: Bookmark | Note;
+		type: 'bookmark' | 'note';
+		preset?: { title: string; url: string };
+		parentId: string | null;
+	}>();
+	const emit = defineEmits<{ saved: [item: Item]; cancel: [] }>();
+
+	const { t } = useI18n();
+	const { items, load, save } = useItems();
+	onMounted(() =>
+		load().catch((error: unknown) => {
+			// eslint-disable-next-line no-console -- without folders the form still saves
+			console.error('[WireLock]', error);
+		})
+	);
+
+	// Stays the same when saving is tried again
+	const id = props.item?.id ?? crypto.randomUUID();
+	const bookmark = props.item?.type === 'bookmark' ? props.item : undefined;
+	const title = ref(bookmark?.title ?? props.preset?.title ?? '');
+	const url = ref(bookmark?.url ?? props.preset?.url ?? '');
+	const content = ref(props.item?.type === 'note' ? props.item.content : '');
+	const chosen = ref(props.item ? props.item.parentId : props.parentId);
+
+	const folders = computed(() => [
+		{ value: '', label: t('entry.noFolder') },
+		...folderOptions(items.value),
+	]);
+	// A folder which is gone shows as none
+	const folder = computed({
+		get: () =>
+			folders.value.some((f) => f.value === chosen.value)
+				? chosen.value!
+				: '',
+		set: (value: string) => (chosen.value = value || null),
+	});
+
+	const invalid = ref('');
+	const failed = ref(false);
+	const busy = ref(false);
+
+	function entry(): Bookmark | Note | null {
+		const base = {
+			id,
+			parentId: chosen.value,
+			createdAt: props.item?.createdAt ?? Date.now(),
+		};
+		if (props.type === 'note') {
+			const text = content.value.trim();
+			if (!text) invalid.value = 'entry.emptyNote';
+			return text ? { ...base, type: 'note', content: text } : null;
+		}
+		const href = normalizeUrl(url.value);
+		if (!href) {
+			invalid.value = 'entry.badAddress';
+			return null;
+		}
+		return {
+			...base,
+			type: 'bookmark',
+			title: title.value.trim() || shortUrl(href),
+			url: href,
+		};
+	}
+
+	async function submit() {
+		if (busy.value) return;
+		invalid.value = '';
+		failed.value = false;
+		const item = entry();
+		if (!item) return;
+		busy.value = true;
+		try {
+			await save(item);
+			emit('saved', item);
+		} catch {
+			failed.value = true;
+		} finally {
+			busy.value = false;
+		}
+	}
+</script>
+
+<template>
+	<form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+		<div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
+			<template v-if="type === 'bookmark'">
+				<Field :label="t('entry.title')">
+					<Input v-model="title" v-focus autocomplete="off" />
+				</Field>
+				<Field
+					:label="t('entry.address')"
+					:error="invalid ? t(invalid) : undefined"
+				>
+					<Input v-model="url" autocomplete="off" />
+				</Field>
+			</template>
+			<Field
+				v-else
+				:label="t('entry.note')"
+				:error="invalid ? t(invalid) : undefined"
+			>
+				<Textarea v-model="content" v-focus :rows="12" />
+			</Field>
+			<Field :label="t('entry.folder')">
+				<NativeSelect v-model="folder" :items="folders" />
+			</Field>
+			<Alert v-if="failed" status="danger">
+				{{ t('entry.saveFailed') }}
+			</Alert>
+		</div>
+		<div class="border-line flex shrink-0 gap-2 border-t p-2.5">
+			<Button type="submit" class="flex-1" :loading="busy">
+				{{ t('common.save') }}
+			</Button>
+			<slot name="secondary" :content="content">
+				<Button variant="text" @click="emit('cancel')">
+					{{ t('common.cancel') }}
+				</Button>
+			</slot>
+		</div>
+	</form>
+</template>

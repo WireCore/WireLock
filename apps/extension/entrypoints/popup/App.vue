@@ -7,7 +7,7 @@
 	import StartView from '@@/components/popup/StartView.vue';
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
-	import MainView from '@@/components/MainView.vue';
+	import EntriesView from '@@/components/popup/EntriesView.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { openPage } from '@@/utils/pages';
 
@@ -21,20 +21,15 @@
 </script>
 
 <template>
-	<!-- MainView keeps its old frame until the entries view replaces it -->
-	<div
-		v-if="state === 'open'"
-		class="min-h-[260px] w-[400px] bg-white p-6 font-sans text-gray-900 dark:bg-neutral-900 dark:text-gray-100"
-	>
-		<MainView
+	<div class="bg-bg text-fg flex h-[600px] w-[380px] flex-col">
+		<StartState v-if="state === 'loading'" />
+
+		<EntriesView
+			v-else-if="state === 'open'"
 			:key="savingMethod!"
 			:saving-method="savingMethod!"
 			@lock="lock"
 		/>
-	</div>
-
-	<div v-else class="bg-bg text-fg flex h-[600px] w-[380px] flex-col">
-		<StartState v-if="state === 'loading'" />
 
 		<StartView v-else-if="state === 'setup'" />
 

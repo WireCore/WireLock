@@ -7,6 +7,10 @@ import {
 	folderUrls,
 	titleOf,
 	normalizeUrl,
+	shortUrl,
+	domainOf,
+	folderOptions,
+	previewOf,
 } from './items';
 import type { Item } from '../types/items';
 
@@ -106,5 +110,52 @@ describe('items', () => {
 		['   ', null],
 	])('normalizes %j to %j', (input, expected) => {
 		expect(normalizeUrl(input)).toBe(expected);
+	});
+});
+
+describe('addresses as shown', () => {
+	it('drops the scheme and a trailing slash', () => {
+		expect(shortUrl('https://example.com/')).toBe('example.com');
+		expect(shortUrl('http://example.com/a/?b=1')).toBe(
+			'example.com/a/?b=1'
+		);
+	});
+
+	it('shows the host, or the whole address without one', () => {
+		expect(domainOf('https://docs.example.com/a')).toBe('docs.example.com');
+		expect(domainOf('mailto:a@example.com')).toBe('mailto:a@example.com');
+		expect(domainOf('not an address')).toBe('not an address');
+	});
+});
+
+describe('folders to choose from', () => {
+	const tree = [folder('b'), folder('a'), folder('c', 'a'), bookmark('x')];
+
+	it('are listed by path', () => {
+		expect(folderOptions(tree).map((o) => o.label)).toEqual([
+			'a',
+			'a / c',
+			'b',
+		]);
+	});
+
+	it('leave out a folder and what is inside it', () => {
+		expect(folderOptions(tree, 'a').map((o) => o.value)).toEqual(['b']);
+	});
+});
+
+describe('previewOf', () => {
+	const note = (content: string) =>
+		({
+			id: 'n',
+			type: 'note',
+			content,
+			parentId: null,
+			createdAt: 1,
+		}) as const;
+
+	it('is the second line with text', () => {
+		expect(previewOf(note('Title\n\n second \nthird'))).toBe('second');
+		expect(previewOf(note('Title'))).toBe('');
 	});
 });

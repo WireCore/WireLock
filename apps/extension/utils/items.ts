@@ -1,4 +1,4 @@
-import type { Folder, Item } from '../types/items';
+import type { Folder, Item, Note } from '../types/items';
 
 const TYPE_ORDER = { folder: 0, bookmark: 1, note: 2 };
 const MAX_TITLE = 60;
@@ -62,6 +62,45 @@ export function titleOf(item: Item): string {
 	if (item.type === 'bookmark') return item.title;
 	const line = item.content.split('\n').find((l) => l.trim()) ?? '';
 	return line.trim().slice(0, MAX_TITLE);
+}
+
+// The line below the title of a note
+export function previewOf(note: Note): string {
+	const [, second = ''] = note.content.split('\n').filter((l) => l.trim());
+	return second.trim().slice(0, MAX_TITLE);
+}
+
+// Folders to choose from, as paths; never `without` or anything inside it
+export function folderOptions(
+	items: Item[],
+	without?: string
+): { value: string; label: string }[] {
+	const gone = new Set(without ? descendantIds(items, without) : []);
+	return items
+		.filter((i) => i.type === 'folder' && !gone.has(i.id))
+		.map((folder) => ({
+			value: folder.id,
+			label: folderLabel(items, folder.id),
+		}))
+		.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export function folderLabel(items: Item[], id: string | null): string {
+	return folderPath(items, id)
+		.map((f) => f.name)
+		.join(' / ');
+}
+
+export function shortUrl(url: string): string {
+	return url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+}
+
+export function domainOf(url: string): string {
+	try {
+		return new URL(url).hostname || url;
+	} catch {
+		return url;
+	}
 }
 
 export function normalizeUrl(input: string): string | null {

@@ -1,0 +1,61 @@
+<script lang="ts" setup>
+	import { useI18n } from 'vue-i18n';
+	import { ArrowLeft, Copy, Trash2 } from '@lucide/vue';
+	import { Button, IconButton } from '@wirecore/wirelayer-vue';
+	import EntryForm from '@@/components/EntryForm.vue';
+	import { copyText } from '@@/utils/clipboard';
+	import type { Item, Note } from '@@/types/items';
+
+	defineProps<{ item?: Note; parentId: string | null }>();
+	const emit = defineEmits<{
+		back: [];
+		delete: [];
+		saved: [item: Item];
+	}>();
+
+	const { t } = useI18n();
+</script>
+
+<template>
+	<header
+		class="border-line flex h-[52px] shrink-0 items-center gap-2 border-b px-2.5"
+	>
+		<IconButton
+			:icon="ArrowLeft"
+			:label="t('common.back')"
+			variant="text"
+			size="sm"
+			@click="emit('back')"
+		/>
+		<h1 class="flex-1 text-[15px] font-semibold">
+			{{ t(item ? 'entry.note' : 'popup.newNote') }}
+		</h1>
+		<IconButton
+			v-if="item"
+			:icon="Trash2"
+			:label="t('entry.delete')"
+			variant="text"
+			size="sm"
+			@click="emit('delete')"
+		/>
+	</header>
+	<EntryForm
+		:item="item"
+		type="note"
+		:parent-id="parentId"
+		@saved="emit('saved', $event)"
+		@cancel="emit('back')"
+	>
+		<template v-if="item" #secondary="{ content }">
+			<Button
+				variant="text"
+				:leading-icon="Copy"
+				@click="
+					copyText(content, t('entry.copied'), t('entry.copyFailed'))
+				"
+			>
+				{{ t('entry.copy') }}
+			</Button>
+		</template>
+	</EntryForm>
+</template>

@@ -82,5 +82,73 @@
 		"cancel": "Cancel",
 		"submit": "Reset permanently",
 		"failed": "The reset did not work. Try again."
+	},
+	"common": {
+		"lock": "Lock",
+		"back": "Back",
+		"save": "Save",
+		"cancel": "Cancel",
+		"close": "Close"
+	},
+	"popup": {
+		"newNote": "New note",
+		"settings": "Settings",
+		"savePage": "Save page",
+		"saveThisPage": "Save this page",
+		"emptyTitle": "Nothing saved yet",
+		"emptyText": "Save the page you are on.",
+		"emptyFolder": "This folder is empty.",
+		"openAll": "Open the link in a tab | Open all {n} links in tabs",
+		"openAllTitle": "Open {n} links in tabs?",
+		"openAllSubmit": "Open"
+	},
+	"entry": {
+		"entry": "Entry",
+		"editEntry": "Edit entry",
+		"note": "Note",
+		"title": "Title",
+		"address": "Address",
+		"folder": "Folder",
+		"noFolder": "No folder",
+		"savedOn": "Saved",
+		"saved": "Saved",
+		"change": "Change",
+		"details": "Details of “{title}”",
+		"edit": "Edit",
+		"delete": "Delete",
+		"open": "Open",
+		"copyLink": "Copy link",
+		"linkCopied": "Link copied",
+		"copy": "Copy",
+		"copied": "Copied",
+		"copyFailed": "Copying did not work.",
+		"saveFailed": "The entry could not be saved. Your input stays.",
+		"badAddress": "This address cannot be saved.",
+		"emptyNote": "Write something in the note."
+	},
+	"folder": {
+		"new": "New folder",
+		"name": "Name",
+		"parent": "Inside",
+		"create": "Create folder",
+		"createSub": "Create subfolder",
+		"rename": "Rename",
+		"edit": "Edit folder",
+		"delete": "Delete folder"
+	},
+	"delete": {
+		"title": "Permanently delete “{title}”?",
+		"entry": "The entry disappears on all devices.",
+		"folder": "The folder is deleted with its entry. | The folder is deleted with its {n} entries.",
+		"emptyFolder": "The folder is empty.",
+		"final": "This cannot be undone.",
+		"submit": "Delete permanently",
+		"failed": "Deleting did not work. Try again."
+	},
+	"openMenu": {
+		"tab": "Open in tab",
+		"window": "Open in window",
+		"private": "Open in private window",
+		"failed": "Opening did not work."
 	}
 }

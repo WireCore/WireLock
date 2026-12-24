@@ -5,123 +5,558 @@ import { join } from 'node:path';
 import {
 	PASSWORD,
 	createVault,
+	failOnPageError,
 	launchExtension,
 	openApp,
-	openPopup,
 } from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
 declare const chrome: typeof import('wxt/browser').browser;
 
+const SAVE_FAILED =
+	'Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.';
+const PAGE = {
+	title: 'Worker threads',
+	url: 'https://nodejs.org/api/worker_threads.html',
+};
+
 let userDataDir: string;
 let context: BrowserContext;
 let extensionId: string;
 let popup: Page;
+let foreign: string[];
 
 async function start() {
 	const extension = await launchExtension(userDataDir);
 	context = extension.context;
 	extensionId = extension.extensionId;
-	popup = await openPopup(context, extensionId);
+	context.on('request', (request) => {
+		if (/^(https?|wss?):/.test(request.url())) foreign.push(request.url());
+	});
+}
+
+// The popup is a tab here: the current page of the browser is faked
+async function openPopup(current: { title?: string; url?: string } = PAGE) {
+	const page = await context.newPage();
+	failOnPageError(page);
+	await page.setViewportSize({ width: 380, height: 600 });
+	await page.addInitScript((tab) => {
+		const query = chrome.tabs.query.bind(chrome.tabs);
+		chrome.tabs.query = ((info: { active?: boolean }) =>
+			info.active
+				? Promise.resolve([tab])
+				: query(info)) as typeof chrome.tabs.query;
+	}, current);
+	await page.goto(`chrome-extension://${extensionId}/popup.html`);
+	return page;
 }
 
 test.beforeEach(async () => {
+	foreign = [];
 	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
 	await start();
+	const app = await openApp(context, extensionId);
+	await createVault(app);
+	await app.close();
+	popup = await openPopup();
 });
 
 test.afterEach(async () => {
 	await context.close();
 	await rm(userDataDir, { recursive: true, force: true });
+	expect(foreign).toEqual([]);
 });
 
-// A new local vault with the bookmark `Example`.
-async function createVaultWithBookmark() {
-	const app = await openApp(context, extensionId);
-	await createVault(app);
-	await app.close();
+const button = (name: string, page = popup) =>
+	page.getByRole('button', { name, exact: true });
+const field = (label: string, page = popup) =>
+	page.getByLabel(label, { exact: true });
+const text = (value: string, page = popup) =>
+	page.getByText(value, { exact: true });
+// The button of a row which opens its entry
+const row = (title: string, page = popup) =>
+	page.locator('li button:not([aria-label])').filter({
+		has: page.getByText(title, { exact: true }),
+	});
 
-	// The add button has only an icon: it is the other direct child of the
-	// header, next to the group with the lock button.
-	await popup
-		.getByTitle('Tresor sperren')
-		.locator('xpath=../following-sibling::div/button')
-		.click();
-	await popup.getByRole('button', { name: 'Andere URL' }).click();
-	await popup.getByPlaceholder('Titel (optional)').fill('Example');
-	await popup.getByPlaceholder('https://…').fill('https://example.com');
-	await popup.getByRole('button', { name: 'Hinzufügen' }).click();
-	await expect(bookmark()).toBeVisible();
+const storedItems = () =>
+	popup.evaluate(async () => {
+		const all = await chrome.storage.local.get(null);
+		return {
+			all: JSON.stringify(all),
+			ids: (all['items:index'] ?? []) as string[],
+			keys: Object.keys(all),
+		};
+	});
+
+const breakStorage = () =>
+	popup.evaluate(() => {
+		chrome.storage.local.set = () => Promise.reject(new Error('full'));
+	});
+
+async function addBookmark(title: string, url: string, folder?: string) {
+	// In an empty vault the button is called `Diese Seite speichern`
+	await popup.getByRole('button', { name: /Seite speichern$/ }).click();
+	await field('Titel').fill(title);
+	await field('Adresse').fill(url);
+	if (folder) await field('Ordner').selectOption({ label: folder });
+	await button('Speichern').click();
+	await expect(button('Neue Notiz')).toBeVisible();
 }
 
-function bookmark() {
-	return popup.getByRole('button', { name: 'Example', exact: true });
+async function addFolder(name: string, page = popup) {
+	await button('Neuer Ordner', page).click();
+	await field('Name', page).fill(name);
+	await button('Ordner anlegen', page).click();
+	await expect(row(name, page)).toBeVisible();
 }
 
-async function unlock(password: string) {
-	await popup.getByLabel('Master-Passwort', { exact: true }).fill(password);
-	await popup.getByRole('button', { name: 'Entsperren' }).click();
+async function deleteFolder(page: Page, name: string) {
+	await row(name, page).click();
+	await button('Ordner bearbeiten', page).click();
+	await page.getByRole('menuitem', { name: 'Ordner löschen' }).click();
+	await button('Endgültig löschen', page).click();
+	await expect(row(name, page)).toBeHidden();
 }
 
-function sessionStorage() {
-	return popup.evaluate(() => chrome.storage.session.get(null));
-}
+test('shows what to do in an empty vault', async () => {
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+	await button('Diese Seite speichern').click();
 
-test('creates a local vault, adds a bookmark and finds it after a browser restart', async () => {
-	await createVaultWithBookmark();
+	await expect(field('Titel')).toHaveValue(PAGE.title);
+	await expect(field('Adresse')).toHaveValue(PAGE.url);
+});
+
+test('saves the current page and keeps it after a browser restart', async () => {
+	await button('Diese Seite speichern').click();
+	await button('Speichern').click();
+
+	await expect(text('Gespeichert')).toBeVisible();
+	await expect(text('Ohne Ordner')).toBeVisible();
+	await expect(row(PAGE.title)).toBeVisible();
+	await expect(text('nodejs.org')).toBeVisible();
+
+	const stored = await storedItems();
+	expect(stored.ids).toHaveLength(1);
+	expect(stored.keys).toContain(`item:${stored.ids[0]}`);
+	expect(stored.all).not.toContain('Worker');
+	expect(stored.all).not.toContain('nodejs.org');
 
 	await context.close();
 	await start();
-	await unlock(PASSWORD);
+	popup = await openPopup();
+	await field('Master-Passwort').fill(PASSWORD);
+	await button('Entsperren').click();
+	await expect(row(PAGE.title)).toBeVisible();
+});
 
-	await expect(bookmark()).toBeVisible();
+for (const [name, current] of [
+	['the new tab page', { title: 'New Tab', url: 'chrome://newtab/' }],
+	['a page without an address', { title: 'Empty' }],
+] as const) {
+	test(`offers to save nothing on ${name}`, async () => {
+		await popup.close();
+		popup = await openPopup(current);
+
+		await expect(text('Noch nichts gespeichert')).toBeVisible();
+		await expect(button('Diese Seite speichern')).toBeHidden();
+		await expect(button('Seite speichern')).toBeHidden();
+	});
+}
+
+test('creates, edits, moves and deletes a bookmark', async () => {
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+
+	await button('Details zu „Example“').click();
+	await expect(text('example.com')).toBeVisible();
+	await expect(popup.getByRole('definition').first()).toHaveText(
+		'Ohne Ordner'
+	);
+	await button('Bearbeiten').click();
+	await expect(field('Adresse')).toHaveValue('https://example.com/');
+	await field('Titel').fill('Changed');
+	await field('Ordner').selectOption({ label: 'Docs' });
+	await button('Speichern').click();
+
+	await expect(popup.getByRole('heading', { name: 'Changed' })).toBeVisible();
+	await expect(popup.getByRole('definition').first()).toHaveText('Docs');
+	await button('Zurück').click();
+	await expect(row('Changed')).toBeHidden();
+	await row('Docs').click();
+	await expect(row('Changed')).toBeVisible();
+
+	await button('Details zu „Changed“').click();
+	await button('Löschen').click();
+	await expect(text('„Changed“ endgültig löschen?')).toBeVisible();
+	await button('Abbrechen').click();
+	await button('Löschen').click();
+	await button('Endgültig löschen').click();
+
+	await expect(popup.getByRole('heading', { name: 'Docs' })).toBeVisible();
+	await expect(row('Changed')).toBeHidden();
+	expect((await storedItems()).ids).toHaveLength(1);
+});
+
+test('opens a bookmark on click and copies its link', async () => {
+	await addBookmark('Example', 'https://example.com/path');
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+	await button('Link kopieren').click();
+	await expect
+		.poll(() => popup.evaluate(() => navigator.clipboard.readText()))
+		.toBe('https://example.com/path');
+
+	await popup.evaluate(() => {
+		chrome.tabs.create = (options) => {
+			document.body.dataset.opened = options.url;
+			return Promise.resolve({} as never);
+		};
+	});
+	await row('Example').click();
+	await expect(popup.locator('body')).toHaveAttribute(
+		'data-opened',
+		'https://example.com/path'
+	);
+});
+
+test('creates and changes a note', async () => {
+	await button('Neue Notiz').click();
+	await button('Speichern').click();
+	await expect(text('Schreib etwas in die Notiz.')).toBeVisible();
+	await field('Notiz').fill('Move web-01\nLower the TTL first');
+	await button('Speichern').click();
+
+	await expect(text('Lower the TTL first')).toBeVisible();
+	await row('Move web-01').click();
+	await field('Notiz').fill('Move web-02');
+	await button('Speichern').click();
+
+	await expect(row('Move web-02')).toBeVisible();
+	const stored = await storedItems();
+	expect(stored.ids).toHaveLength(1);
+	expect(stored.all).not.toContain('web-02');
+});
+
+test('rejects an address which would run script', async () => {
+	await button('Diese Seite speichern').click();
+	await field('Adresse').fill('javascript:alert(1)');
+	await button('Speichern').click();
+
+	await expect(
+		text('Diese Adresse kann nicht gespeichert werden.')
+	).toBeVisible();
+	await expect(field('Adresse')).toHaveValue('javascript:alert(1)');
+	expect((await storedItems()).ids).toHaveLength(0);
+});
+
+test('keeps the input when saving fails', async () => {
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Do not lose me');
+	await breakStorage();
+	await button('Speichern').click();
+
+	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(field('Notiz')).toHaveValue('Do not lose me');
+});
+
+test('shows a failed folder and a failed delete', async () => {
+	await addFolder('Docs');
+	await breakStorage();
+	await button('Neuer Ordner').click();
+	await field('Name').fill('Kept');
+	await button('Ordner anlegen').click();
+	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(field('Name')).toHaveValue('Kept');
+	await button('Abbrechen').click();
+
+	await row('Docs').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
+	await button('Endgültig löschen').click();
+	await expect(popup.getByRole('alert')).toContainText(
+		'Das Löschen hat nicht geklappt.'
+	);
+});
+
+test('renames, moves and deletes folders', async () => {
+	await addFolder('Work');
+	await addFolder('Docs');
+
+	await row('Docs').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Umbenennen' }).click();
+	await field('Name').fill('Manuals');
+	await field('Liegt in').selectOption({ label: 'Work' });
+	await button('Speichern').click();
+	await expect(popup.getByRole('heading', { name: 'Manuals' })).toBeVisible();
+	await expect(popup.locator('header').getByText('Work')).toBeVisible();
+
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Unterordner anlegen' }).click();
+	await field('Name').fill('Old');
+	await button('Ordner anlegen').click();
+	await expect(row('Old')).toBeVisible();
+
+	await button('Zurück').click();
+	await expect(popup.getByRole('heading', { name: 'Work' })).toBeVisible();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
+	await expect(
+		popup.getByText('Der Ordner wird mit seinen 2 Einträgen gelöscht.')
+	).toBeVisible();
+	await button('Endgültig löschen').click();
+
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+	expect((await storedItems()).ids).toHaveLength(0);
+});
+
+test('moves entries by dragging', async () => {
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+
+	await row('Example').dragTo(row('Docs'));
+	await expect(row('Example')).toBeHidden();
+
+	await row('Docs').click();
+	await row('Example').dragTo(button('Zurück'));
+	await expect(row('Example')).toBeHidden();
+	await button('Zurück').click();
+	await expect(row('Example')).toBeVisible();
+});
+
+test('opens a menu for links by right click and by keyboard', async () => {
+	await addBookmark('Example', 'example.com');
+	await popup.evaluate(() => {
+		chrome.windows.create = ((options: unknown) => {
+			document.body.dataset.window = JSON.stringify(options);
+			return Promise.resolve({});
+		}) as typeof chrome.windows.create;
+	});
+
+	await row('Example').click({ button: 'right' });
+	await popup
+		.getByRole('menuitem', { name: 'In privatem Fenster öffnen' })
+		.click();
+	await expect(popup.locator('body')).toHaveAttribute(
+		'data-window',
+		JSON.stringify({ url: ['https://example.com/'], incognito: true })
+	);
+
+	await row('Example').press('Shift+F10');
+	await expect(
+		popup.getByRole('menuitem', { name: 'In Fenster öffnen' })
+	).toBeVisible();
+});
+
+test('opens all links of a folder, asking from eleven on', async () => {
+	test.slow();
+	await addFolder('Docs');
+	await row('Docs').click();
+	await expect(popup.getByRole('button', { name: /in Tabs/ })).toBeHidden();
+	await button('Zurück').click();
+
+	for (let i = 1; i <= 11; i++)
+		await addBookmark(`Link ${i}`, `example.com/${i}`, 'Docs');
+	await popup.evaluate(() => {
+		chrome.tabs.create = (options) => {
+			document.body.dataset.opened =
+				(document.body.dataset.opened ?? '') + options.url + ' ';
+			return Promise.resolve({} as never);
+		};
+	});
+	const opened = async () =>
+		(await popup.locator('body').getAttribute('data-opened'))
+			?.trim()
+			.split(' ').length ?? 0;
+
+	await row('Docs').click();
+	await button('Alle 11 Links in Tabs öffnen').click();
+	await expect(text('11 Links in Tabs öffnen?')).toBeVisible();
+	expect(await opened()).toBe(0);
+	await button('Öffnen').click();
+	await expect.poll(opened).toBe(11);
+
+	await button('Details zu „Link 11“').click();
+	await button('Löschen').click();
+	await button('Endgültig löschen').click();
+	await popup.evaluate(() => delete document.body.dataset.opened);
+	await button('Alle 10 Links in Tabs öffnen').click();
+	await expect.poll(opened).toBe(10);
+});
+
+test('says when the browser refuses to open an address', async () => {
+	await addBookmark('Example', 'example.com');
+	await popup.evaluate(() => {
+		chrome.tabs.create = () => Promise.reject(new Error('refused'));
+	});
+
+	await row('Example').click();
+
+	await expect(text('Öffnen hat nicht geklappt.')).toBeVisible();
+});
+
+test('leaves a folder which another window deletes', async () => {
+	await addFolder('Outer');
+	await row('Outer').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Unterordner anlegen' }).click();
+	await field('Name').fill('Inner');
+	await button('Ordner anlegen').click();
+	await row('Inner').click();
+	const other = await openPopup();
+
+	await row('Outer', other).click();
+	await deleteFolder(other, 'Inner');
+
+	await expect(popup.getByRole('heading', { name: 'Outer' })).toBeVisible();
+
+	await deleteFolder(await openPopup(), 'Outer');
+
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+});
+
+test('saves at the start into a folder which another window deletes', async () => {
+	await addFolder('Docs');
+	await button('Neue Notiz').click();
+	await field('Ordner').selectOption({ label: 'Docs' });
+	await field('Notiz').fill('Still here');
+
+	await deleteFolder(await openPopup(), 'Docs');
+
+	await expect(field('Ordner')).toHaveValue('');
+	await button('Speichern').click();
+	await expect(row('Still here')).toBeVisible();
+});
+
+test('keeps nothing of an open form after locking', async () => {
+	await addFolder('Docs');
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('secret text');
+	const other = await openPopup();
+
+	await button('Sperren', other).click();
+
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+	await expect(popup.locator('body')).not.toContainText(/secret|Docs/);
+	await expect(popup.locator('textarea')).toHaveCount(0);
+});
+
+test('closes an open dialog and the toast when locked', async () => {
+	await button('Diese Seite speichern').click();
+	await button('Speichern').click();
+	await expect(text('Gespeichert')).toBeVisible();
+	await button(`Details zu „${PAGE.title}“`).click();
+	await button('Löschen').click();
+	const other = await openPopup();
+
+	await button('Sperren', other).click();
+
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+	await expect(popup.getByRole('alertdialog')).toHaveCount(0);
+	await expect(popup.locator('body')).not.toContainText(/Worker|Gespeichert/);
 });
 
 test('rejects a wrong password', async () => {
-	await createVaultWithBookmark();
-	await popup.getByTitle('Tresor sperren').click();
+	await button('Sperren').click();
+	await field('Master-Passwort').fill('wrong password');
+	await button('Entsperren').click();
 
-	await unlock('wrong password');
-
-	await expect(
-		popup.getByText('Das Master-Passwort stimmt nicht.')
-	).toBeVisible();
-	await expect(bookmark()).toBeHidden();
+	await expect(text('Das Master-Passwort stimmt nicht.')).toBeVisible();
+	await expect(button('Neue Notiz')).toBeHidden();
 });
 
 test('locking removes the key from the session storage', async () => {
-	await createVaultWithBookmark();
-	// The settings button has only an icon: it precedes the lock button.
-	await popup
-		.getByTitle('Tresor sperren')
-		.locator('xpath=preceding-sibling::button')
-		.click();
+	const session = () =>
+		popup.evaluate(() => chrome.storage.session.get(null));
+	await button('Einstellungen').click();
 	const timeout = popup.getByRole('spinbutton', {
 		name: /Entsperrt bleiben/,
 	});
 	await timeout.fill('5');
 	await timeout.press('Enter');
 	await expect
-		.poll(sessionStorage)
+		.poll(session)
 		.toHaveProperty(['session:vaultKey'], expect.any(String));
-	// Back to the list: the arrow is the button next to the heading.
-	await popup
-		.getByText('Einstellungen', { exact: true })
+	// The back button of the old settings has only an icon
+	await text('Einstellungen')
 		.locator('xpath=preceding-sibling::button')
 		.click();
 
-	await popup.getByTitle('Tresor sperren').click();
+	await button('Sperren').click();
 
-	await expect.poll(sessionStorage).toEqual({});
+	await expect.poll(session).toEqual({});
 });
 
-test('stores no plain text', async () => {
-	await createVaultWithBookmark();
+test('fits a long title and many entries without sideways scrolling', async () => {
+	const long = 'x'.repeat(80);
+	await seed(200, long);
+	await expect(row(long)).toBeVisible();
+	await expect(popup.locator('li')).toHaveCount(201);
+	const overflow = () =>
+		popup.evaluate(() =>
+			[...document.querySelectorAll('html, body, main, header')].some(
+				(el) => el.scrollWidth > el.clientWidth
+			)
+		);
+	expect(await overflow()).toBe(false);
 
-	const stored = await popup.evaluate(() => chrome.storage.local.get(null));
-
-	// The bookmark is there, but encrypted.
-	expect(stored['items:index']).toHaveLength(1);
-	expect(JSON.stringify(stored)).not.toContain('Example');
-	expect(JSON.stringify(stored)).not.toContain('https://example.com');
+	await button(`Details zu „${long}“`).click();
+	expect(await overflow()).toBe(false);
+	await button('Löschen').click();
+	const box = await popup.getByRole('alertdialog').boundingBox();
+	expect(box!.x + box!.width).toBeLessThanOrEqual(380);
 });
+
+// Writes entries as another page would, with the key of the session
+async function seed(count: number, firstTitle: string) {
+	await popup.evaluate(
+		async ([total, title]) => {
+			const session =
+				await chrome.storage.session.get('session:vaultKey');
+			const bytes = (b64: string) =>
+				Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+			const key = await crypto.subtle.importKey(
+				'raw',
+				bytes(session['session:vaultKey'] as string),
+				'AES-GCM',
+				false,
+				['encrypt']
+			);
+			const data: Record<string, unknown> = {};
+			const ids: string[] = [];
+			const add = async (item: { id: string }) => {
+				const iv = crypto.getRandomValues(new Uint8Array(12));
+				const sealed = new Uint8Array(
+					await crypto.subtle.encrypt(
+						{ name: 'AES-GCM', iv },
+						key,
+						new TextEncoder().encode(JSON.stringify(item))
+					)
+				);
+				ids.push(item.id);
+				data[`item:${item.id}`] = btoa(
+					String.fromCharCode(...iv, ...sealed)
+				);
+			};
+			await add({
+				id: 'folder',
+				type: 'folder',
+				name: 'y'.repeat(80),
+				parentId: null,
+				createdAt: 0,
+			} as never);
+			for (let i = 0; i < total; i++)
+				await add({
+					id: `seed-${i}`,
+					type: 'bookmark',
+					title: i === 0 ? title : `Entry ${i}`,
+					url: `https://${i === 0 ? title : 'example'}.com/${i}`,
+					parentId: null,
+					createdAt: i + 1,
+				} as never);
+			await chrome.storage.local.set({ ...data, 'items:index': ids });
+		},
+		[count, firstTitle] as const
+	);
+}

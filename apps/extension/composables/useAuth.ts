@@ -160,7 +160,7 @@ async function followRecoveryKey(fallback: StorageArea): Promise<void> {
 
 // Unlocks this page; shows a not yet acknowledged
 // recovery key again, or creates a missing one after a secret was entered.
-// Refs are set last so that the MainView does not flash up briefly.
+// Refs are set last so that the entries do not flash up briefly.
 // `passwordWrap`: the wrap which an entered secret has just opened or which was
 // just written. Without it the key comes from a session, which must still exist
 // and is not extended.

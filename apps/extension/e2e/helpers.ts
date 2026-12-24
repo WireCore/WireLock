@@ -99,5 +99,5 @@ export async function createVault(
 		.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
 		.click();
 	await page.getByRole('button', { name: 'WireLock öffnen' }).click();
-	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Sperren' })).toBeVisible();
 }

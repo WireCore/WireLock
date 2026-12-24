@@ -54,7 +54,7 @@ const field = (label: string) => page.getByLabel(label, { exact: true });
 const text = (value: string) => page.getByText(value, { exact: true });
 
 async function lock() {
-	await page.getByTitle('Tresor sperren').click();
+	await page.getByRole('button', { name: 'Sperren', exact: true }).click();
 	await expect(text('WireLock ist gesperrt')).toBeVisible();
 }
 
@@ -97,7 +97,9 @@ test('sets up a local vault in three steps', async () => {
 	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
 	await button('WireLock öffnen').click();
 
-	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Sperren', exact: true })
+	).toBeVisible();
 	expect(await vaultKeys()).toContain('auth:vaultKey:password');
 });
 
@@ -111,7 +113,9 @@ test('asks to confirm the first recovery key also after a reload', async () => {
 	await expect(button('WireLock öffnen')).toBeDisabled();
 	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
 	await button('WireLock öffnen').click();
-	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Sperren', exact: true })
+	).toBeVisible();
 });
 
 test('forgets a failed setup when the step changes', async () => {
@@ -176,6 +180,19 @@ test('asks to unlock a vault that is already there', async () => {
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 });
 
+test('treats a key shown again after a lock as resumed', async () => {
+	await setUpVault(page);
+	await expect(text(ONLY_THIS_KEY)).toBeHidden();
+
+	await page.evaluate(() =>
+		chrome.storage.session.remove('session:vaultKey')
+	);
+	await unlock(PASSWORD);
+
+	await expect(text('Recovery-Key aufbewahren')).toBeVisible();
+	await expect(text(ONLY_THIS_KEY)).toBeVisible();
+});
+
 test('marks a wrong password at the field', async () => {
 	await createVault(page);
 	await lock();
@@ -209,7 +226,9 @@ test('replaces the password with the recovery key, which then expires', async ()
 	await expect(text('Der Recovery-Key stimmt nicht.')).toBeVisible();
 	await button('Zurück').click();
 	await unlock(NEW_PASSWORD);
-	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Sperren', exact: true })
+	).toBeVisible();
 });
 
 test('says that only the new key works after a recovery in the popup', async () => {
@@ -255,12 +274,16 @@ test('resets the vault only after the word is typed', async () => {
 test('locking the full page locks an open popup', async () => {
 	await createVault(page);
 	const popup = await openPopup(context, extensionId);
-	await expect(popup.getByTitle('Tresor sperren')).toBeVisible();
+	await expect(
+		popup.getByRole('button', { name: 'Sperren', exact: true })
+	).toBeVisible();
 
 	await lock();
 
 	await expect(popup.getByText('WireLock ist gesperrt')).toBeVisible();
-	await expect(popup.getByTitle('Tresor sperren')).toBeHidden();
+	await expect(
+		popup.getByRole('button', { name: 'Sperren', exact: true })
+	).toBeHidden();
 });
 
 test('leads from the popup to one full page tab', async () => {

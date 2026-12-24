@@ -82,5 +82,73 @@
 		"cancel": "Abbrechen",
 		"submit": "Endgültig zurücksetzen",
 		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal."
+	},
+	"common": {
+		"lock": "Sperren",
+		"back": "Zurück",
+		"save": "Speichern",
+		"cancel": "Abbrechen",
+		"close": "Schließen"
+	},
+	"popup": {
+		"newNote": "Neue Notiz",
+		"settings": "Einstellungen",
+		"savePage": "Seite speichern",
+		"saveThisPage": "Diese Seite speichern",
+		"emptyTitle": "Noch nichts gespeichert",
+		"emptyText": "Speichere die Seite, auf der du gerade bist.",
+		"emptyFolder": "Dieser Ordner ist leer.",
+		"openAll": "Den Link in einem Tab öffnen | Alle {n} Links in Tabs öffnen",
+		"openAllTitle": "{n} Links in Tabs öffnen?",
+		"openAllSubmit": "Öffnen"
+	},
+	"entry": {
+		"entry": "Eintrag",
+		"editEntry": "Eintrag bearbeiten",
+		"note": "Notiz",
+		"title": "Titel",
+		"address": "Adresse",
+		"folder": "Ordner",
+		"noFolder": "Ohne Ordner",
+		"savedOn": "Gespeichert",
+		"saved": "Gespeichert",
+		"change": "Ändern",
+		"details": "Details zu „{title}“",
+		"edit": "Bearbeiten",
+		"delete": "Löschen",
+		"open": "Öffnen",
+		"copyLink": "Link kopieren",
+		"linkCopied": "Link kopiert",
+		"copy": "Kopieren",
+		"copied": "Kopiert",
+		"copyFailed": "Kopieren hat nicht geklappt.",
+		"saveFailed": "Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.",
+		"badAddress": "Diese Adresse kann nicht gespeichert werden.",
+		"emptyNote": "Schreib etwas in die Notiz."
+	},
+	"folder": {
+		"new": "Neuer Ordner",
+		"name": "Name",
+		"parent": "Liegt in",
+		"create": "Ordner anlegen",
+		"createSub": "Unterordner anlegen",
+		"rename": "Umbenennen",
+		"edit": "Ordner bearbeiten",
+		"delete": "Ordner löschen"
+	},
+	"delete": {
+		"title": "„{title}“ endgültig löschen?",
+		"entry": "Der Eintrag verschwindet auf allen Geräten.",
+		"folder": "Der Ordner wird mit seinem Eintrag gelöscht. | Der Ordner wird mit seinen {n} Einträgen gelöscht.",
+		"emptyFolder": "Der Ordner ist leer.",
+		"final": "Das lässt sich nicht rückgängig machen.",
+		"submit": "Endgültig löschen",
+		"failed": "Das Löschen hat nicht geklappt. Versuch es noch einmal."
+	},
+	"openMenu": {
+		"tab": "In Tab öffnen",
+		"window": "In Fenster öffnen",
+		"private": "In privatem Fenster öffnen",
+		"failed": "Öffnen hat nicht geklappt."
 	}
 }

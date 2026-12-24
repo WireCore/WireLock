@@ -7,7 +7,7 @@
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
-	import MainView from '@@/components/MainView.vue';
+	import EntriesView from '@@/components/popup/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
 	import type { SavingMethod } from '@@/types/items';
@@ -53,6 +53,8 @@
 		if (value !== 'setup') step.value = 0;
 		if (value === 'setup' || value === 'open')
 			settingUp.value = exists.value = false;
+		// A key shown after unlocking is resumed, not the one of this setup
+		if (value === 'locked') settingUp.value = false;
 		if (recovering.value && value !== 'loading' && value !== 'locked')
 			showRecover(false);
 	});
@@ -87,12 +89,12 @@
 
 		<StartState v-if="state === 'loading'" />
 
-		<!-- MainView keeps its popup width until the entries view replaces it -->
+		<!-- The popup view until the full page has its own -->
 		<main
 			v-else-if="state === 'open'"
-			class="border-line bg-card my-10 w-[400px] rounded-[20px] border p-6"
+			class="border-line bg-card my-10 h-[600px] w-[380px] overflow-hidden rounded-[20px] border"
 		>
-			<MainView
+			<EntriesView
 				:key="savingMethod!"
 				:saving-method="savingMethod!"
 				@lock="lock"
