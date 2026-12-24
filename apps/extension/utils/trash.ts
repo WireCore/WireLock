@@ -15,7 +15,10 @@ export const isExpired = (t: unknown, now = Date.now()): boolean =>
 	isTrashed(t) && t <= now - TRASH_DAYS * DAY_MS;
 
 export const daysLeft = (t: number, now = Date.now()): number =>
-	Math.max(1, Math.ceil(TRASH_DAYS - (now - t) / DAY_MS));
+	Math.min(
+		TRASH_DAYS,
+		Math.max(1, Math.ceil(TRASH_DAYS - (now - t) / DAY_MS))
+	);
 
 const deletedAt = (items: Trashed[], time: number) =>
 	items.filter((i) => i.deletedAt === time);

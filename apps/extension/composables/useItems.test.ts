@@ -25,7 +25,7 @@ import {
 	type NewItem,
 	type Page,
 } from '../test/pages';
-import { SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
+import { SYNC_ITEM_QUOTA, SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 
 const local = () => browser.storage.local;
 const locked = { code: 'locked' };
@@ -553,19 +553,74 @@ describe('useItems', () => {
 			});
 		});
 
-		it('a folder saved in another window comes back without its entries, which stay restorable', async () => {
+		it('a folder saved in another window comes back with everything deleted along', async () => {
 			const page = await nested();
+			await page.add(bookmark('early', 'g'));
 			const other = await openPage();
+			await page.store.moveToTrash('early');
+			const records = await raw('g', 'x');
+			vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
 			await page.store.moveToTrash('f');
+			await other.store.load();
+			const set = vi.spyOn(settable('local'), 'set');
 
-			await other.add(folder('f'));
+			await other.add({ ...folder('f'), name: 'new' } as NewItem);
 
-			expect(await page.list()).toEqual([folder('f')]);
-			await page.store.restore('g');
+			expect(set).toHaveBeenCalledOnce();
+			// What the page shows at once is what is stored
+			expect(other.store.items.value).toHaveLength(3);
+			expect(other.store.trash.value).toMatchObject([{ id: 'early' }]);
+			expect(await page.list()).toEqual([
+				{ ...folder('f'), name: 'new' },
+				folder('g', 'f'),
+				{ ...bookmark('x', 'g'), ...more },
+			]);
+			expect(await trashIds(page)).toEqual(['early']);
+			expect(await raw('g', 'x')).toEqual(records);
+		});
+
+		it('takes along what was deleted with a folder when it is saved into another vault', async () => {
+			const page = await nested();
+			await page.add(bookmark('early', 'g'));
+			const { id: work } = await page.store.createVault('Work');
+			await page.store.moveToTrash('early');
+			const early = await itemRecord('early');
+			vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
+			await page.store.moveToTrash('f');
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.save({
+				...folder('f'),
+				vaultId: work,
+			});
+
+			expect(set).toHaveBeenCalledOnce();
 			expect(await page.list()).toEqual([
 				folder('f'),
 				folder('g', 'f'),
 				{ ...bookmark('x', 'g'), ...more },
+			]);
+			expect(
+				page.store.items.value.every((i) => i.vaultId === work)
+			).toBe(true);
+			expect(await itemRecord('early')).toEqual(early);
+		});
+
+		it('saves a folder of the trash into none which lies in it by now', async () => {
+			const page = await openVault();
+			await page.add(folder('p'));
+			await page.add(folder('f', 'p'));
+			await page.add(folder('g', 'f'));
+			await page.store.moveToTrash('f');
+			// As sync may bring it from another device
+			await put({ p: { type: 'folder', name: 'p', parentId: 'g' } });
+
+			await page.add(folder('f', 'p'));
+
+			expect(await page.list()).toEqual([
+				folder('f'),
+				folder('g', 'f'),
+				folder('p', 'g'),
 			]);
 		});
 
@@ -723,10 +778,41 @@ describe('useItems', () => {
 			await fill(60);
 			await page.store.moveToTrash('f');
 			await sync.set({ 'fill:b': 'x'.repeat(100) });
+			const trashed = await sync.get(null);
+			await expect(
+				page.add({ ...folder('f'), name: 'n'.repeat(200) } as NewItem)
+			).rejects.toMatchObject({ code: 'full' });
+			expect(await sync.get(null)).toEqual(trashed);
 			await page.store.restore('f');
 			expect(await page.list()).toHaveLength(3);
 			await page.store.remove('f');
 			expect(await page.list()).toEqual([]);
+		});
+
+		it('changes nothing if an entry has no room for its time', async () => {
+			const page = await openVault('browsercloud');
+			const { sync } = browser.storage;
+			const key = 'wl1:item:b1';
+			const saveWith = async (length: number) => {
+				await page.add({
+					...bookmark(),
+					note: 'n'.repeat(length),
+				} as NewItem);
+				const record = (await sync.get(key))[key];
+				return key.length + JSON.stringify(record).length;
+			};
+			// Base64 takes 4 characters for 3 bytes
+			const room = SYNC_ITEM_QUOTA - (await saveWith(3_000));
+			const size = await saveWith(3_000 + Math.floor((room * 3) / 4) - 3);
+			expect(size).toBeLessThanOrEqual(SYNC_ITEM_QUOTA);
+			expect(size).toBeGreaterThan(SYNC_ITEM_QUOTA - 18);
+			const before = await sync.get(null);
+
+			await expect(page.store.moveToTrash('b1')).rejects.toMatchObject({
+				code: 'itemTooLarge',
+			});
+
+			expect(await sync.get(null)).toEqual(before);
 		});
 
 		it('is empty and unchangeable once the page locks', async () => {

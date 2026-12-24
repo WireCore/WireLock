@@ -180,7 +180,8 @@ async function current() {
 }
 
 // Call inside the items lock. A folder which changes its vault takes along what
-// opens inside it, all in one write: a refused one changes nothing.
+// opens inside it, and one in the trash brings back what was deleted along with
+// it, all in one write: a refused one changes nothing.
 async function write(
 	{ method, opened, records, vaults }: State,
 	item: ReadableItem
@@ -188,8 +189,18 @@ async function write(
 	const vault = vaults.get(item.vaultId);
 	if (!vault) throw new StorageError('noVault');
 	const written = [item];
-	const from = records.items.get(item.id)?.v;
-	if (item.type === 'folder' && from && from !== item.vaultId) {
+	const stored = records.items.get(item.id);
+	const from = stored?.v;
+	if (item.type === 'folder' && isTrashed(stored?.t)) {
+		const { trash } = await openItems(records, vaults, opened);
+		for (const { id } of trashGroup(trash, item.id)) {
+			const record = records.items.get(id);
+			// Without the `deletedAt` of the list
+			const content = record && (await openContent(id, record, vaults));
+			if (id !== item.id && content && content.type !== 'tag')
+				written.push({ ...content, id, vaultId: item.vaultId });
+		}
+	} else if (item.type === 'folder' && from && from !== item.vaultId) {
 		const { items } = await openItems(records, vaults, opened);
 		const all = readable(items).filter((i) => i.vaultId === from);
 		const inside = new Set(descendantIds(all, item.id));
@@ -200,7 +211,10 @@ async function write(
 	const sealed = await Promise.all(
 		written.map(async ({ id, vaultId, ...content }) => [
 			ITEM + id,
-			await sealItem(vaultId, vault.key, id, content),
+			// What comes back within its vault stays as it is
+			id !== item.id && vaultId === from
+				? { ...records.items.get(id), t: undefined }
+				: await sealItem(vaultId, vault.key, id, content),
 		])
 	);
 	await writeRecords(
@@ -236,14 +250,19 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 		)
 			fields.parentId = null;
 		// Under the lock: another page may have moved the target into it
+		const back = isTrashed(stored?.t);
 		if (
 			fields.type === 'folder' &&
 			fields.parentId !== null &&
-			before?.parentId !== fields.parentId
+			(back || before?.parentId !== fields.parentId)
 		) {
-			const { items } = await openItems(records, vaults, opened);
-			if (!canMove(readable(items), id, fields.parentId))
-				throw new StorageError('cycle');
+			const { items, trash } = await openItems(records, vaults, opened);
+			const all = [...readable(items), ...trashGroup(trash, id)];
+			if (!canMove(all, id, fields.parentId)) {
+				if (!back) throw new StorageError('cycle');
+				// As `restore` does
+				fields.parentId = null;
+			}
 		}
 		// Keeps what the caller does not know; `undefined` removes a field
 		const content = Object.fromEntries(

@@ -81,10 +81,15 @@ describe('writeRecords', () => {
 	});
 
 	it('allows a write in a full cloud which does not grow the data', async () => {
-		// 101,500 bytes: into the reserve
+		// Into the reserve
 		const rest = 'x'.repeat(5_494);
 		await sync().set({ ...filler(12), rest });
-		expect(101_500).toBeGreaterThan(SYNC_QUOTA - SYNC_RESERVE);
+		const used = Object.entries(await all()).reduce(
+			(sum, [key, value]) =>
+				sum + key.length + JSON.stringify(value).length,
+			0
+		);
+		expect(used).toBeGreaterThan(SYNC_QUOTA - SYNC_RESERVE);
 
 		await expect(
 			writeRecords('browsercloud', { rest: `${rest}x` })

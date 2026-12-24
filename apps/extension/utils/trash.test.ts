@@ -47,6 +47,8 @@ describe('the 30 days', () => {
 		expect(daysLeft(now - 29.5 * DAY, now)).toBe(1);
 		// Not cleared yet
 		expect(daysLeft(now - 40 * DAY, now)).toBe(1);
+		// By a clock which is ahead
+		expect(daysLeft(now + 5 * DAY, now)).toBe(30);
 	});
 });
 
@@ -144,6 +146,21 @@ describe('purgeExpired', () => {
 });
 
 describe('the background', () => {
+	it('sets the alarm again when the browser starts', async () => {
+		void background.main();
+		await vi.waitFor(async () =>
+			expect(await browser.alarms.get(TRASH_ALARM)).toBeDefined()
+		);
+		// Firefox does not keep it
+		await browser.alarms.clear(TRASH_ALARM);
+
+		await fakeBrowser.runtime.onStartup.trigger();
+
+		await vi.waitFor(async () =>
+			expect(await browser.alarms.get(TRASH_ALARM)).toBeDefined()
+		);
+	});
+
 	it('sets the alarm once and clears the trash on it', async () => {
 		const create = vi.spyOn(browser.alarms, 'create');
 		void background.main();

@@ -121,7 +121,9 @@ inside the same `t`; nothing else in the records changes. An entry whose folder
 is not in the trash with the same `t` was deleted by itself. Restoring removes
 `t`. 30 days after `t` the entry is deleted for good, without a key: this only
 needs the `account` of its vault. A `t` in the future has not expired, and one
-which is not a finite number does not put an entry into the trash.
+which is not a finite number does not put an entry into the trash. `t` is the
+clock of the deleting device, so a clock which is far off can shorten or
+lengthen the 30 days.
 
 ## What the format does not protect
 

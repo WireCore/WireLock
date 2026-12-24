@@ -17,5 +17,8 @@ export default defineBackground(() => {
 		if (alarm.name === SESSION_ALARM) void onSessionAlarm();
 		if (alarm.name === TRASH_ALARM) void purgeExpired().catch(report);
 	});
-	void setTrashAlarm().catch(report);
+	const start = () => void setTrashAlarm().catch(report);
+	start();
+	// Firefox forgets alarms when it quits, and only this wakes the background
+	browser.runtime.onStartup.addListener(start);
 });
