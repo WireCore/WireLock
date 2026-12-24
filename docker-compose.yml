@@ -48,6 +48,9 @@ services:
         environment:
             DATABASE_URL: mysql://wirelock:wirelock@wirelock_db:3306/wirelock
             DATABASE_URL_TEST: mysql://wirelock:wirelock@wirelock_db:3306/wirelock_test
+            PUBLIC_URL: http://localhost:8100
+            # Development only, never use this value outside the dev container.
+            BETTER_AUTH_SECRET: dev-only-secret-wirelock-0123456789abcdef
             SMTP_HOST: wirelock_maildev
             SMTP_PORT: 1025
         ports:

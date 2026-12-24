@@ -1,0 +1,192 @@
+// The server stores only ciphertext, public keys and what sync needs.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  // tsc writes the extension unchanged to dist/, which only has .js.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// Every `@db.Char(22)` is an id made by a client and differs in upper and lower
+// case. Prisma cannot say so: each migration that creates or changes such a
+// column needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
+// `test/database.test.ts` checks it.
+
+/// The migration adds the row `registration-lock`, which a sign-up locks so
+/// that only one account can be the first.
+model InstanceSetting {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// An invitation to register. The code stays readable for the admin's list.
+model InstanceInvite {
+  id        String    @id @default(uuid())
+  /// `XXXX-XXXX-XXXX`
+  code      String    @unique @db.VarChar(14)
+  /// Set: only this address can use it.
+  email     String?   @db.VarChar(255)
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+// The next five models are the tables better-auth reads and writes
+// (emailAndPassword, bearer, twoFactor, emailOTP); the field names are its own.
+model User {
+  id               String         @id
+  name             String         @db.Text
+  email            String         @unique @db.VarChar(255)
+  emailVerified    Boolean        @default(false)
+  image            String?        @db.Text
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  twoFactorEnabled Boolean        @default(false)
+  /// Not better-auth's: `admin` for the instance admin, null for the others.
+  role             String?        @db.VarChar(16)
+  sessions         Session[]
+  accounts         Account[]
+  twoFactor        TwoFactor?
+  keys             UserKeys?
+  vaults           Vault[]
+  resetAccounts    ResetAccount[]
+}
+
+model Session {
+  id            String           @id
+  expiresAt     DateTime
+  token         String           @unique @db.VarChar(255)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  ipAddress     String?          @db.Text
+  userAgent     String?          @db.Text
+  userId        String
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keyChallenges KeyChallenge[]
+  keyProof      SessionKeyProof?
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String    @db.Text
+  providerId            String    @db.Text
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?   @db.Text
+  /// The hashed login password, never the master password.
+  password              String?   @db.Text
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String   @db.Text
+  value      String   @db.Text
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier(length: 191)])
+}
+
+model TwoFactor {
+  id                      String    @id
+  secret                  String    @db.Text
+  backupCodes             String    @db.Text
+  userId                  String    @unique
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0)
+  lockedUntil             DateTime?
+}
+
+/// The account record of docs/format.md, by its parts. `accountId` is the
+/// client's id of it, not that of `User`.
+model UserKeys {
+  userId    String  @id
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId String  @db.Char(22)
+  keyId     Int
+  publicKey String  @db.VarChar(64)
+  password  Json
+  recovery  Json
+  pending   String? @db.Text
+  revision  Int     @default(1)
+}
+
+/// An open proof that a session holds the private key. Only the SHA-256 of the
+/// expected tag is stored.
+model KeyChallenge {
+  id        String   @id @default(uuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tagHash   Bytes    @db.Binary(32)
+  expiresAt DateTime
+
+  @@index([sessionId])
+}
+
+model SessionKeyProof {
+  sessionId  String   @id
+  session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  verifiedAt DateTime
+}
+
+/// `key` and `name` null: deleted, the row stays as a tombstone.
+model Vault {
+  id       String  @id @db.Char(22)
+  userId   String
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key      String? @db.Text
+  name     String? @db.Text
+  revision Int     @default(1)
+  /// Counts every change of the vault and its items.
+  seq      Int     @default(1)
+  items    Item[]
+
+  @@index([userId])
+}
+
+/// `k` and `d` null: deleted for good, the row stays as a tombstone.
+model Item {
+  id        String    @id @db.Char(22)
+  vaultId   String    @db.Char(22)
+  vault     Vault     @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  k         String?   @db.Text
+  d         String?   @db.MediumText
+  /// The client's time of deletion, any number; only ties a folder to what was
+  /// deleted with it.
+  t         Float?
+  /// When the server learned of the deletion; the 30 days count from here.
+  deletedAt DateTime?
+  purgedAt  DateTime?
+  revision  Int       @default(1)
+  /// `Vault.seq` at the last change.
+  seq       Int
+
+  @@index([vaultId, seq])
+  @@index([purgedAt, deletedAt])
+}
+
+/// Accounts the user has deleted on purpose: other devices may drop their copy.
+model ResetAccount {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId String   @db.Char(22)
+
+  @@id([userId, accountId])
+}

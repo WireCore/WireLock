@@ -17,6 +17,7 @@ export default defineConfig(
 		'docs/superpowers/**',
 		'docs/spikes/**',
 		'docs/notes/**',
+		'apps/server/src/generated/**',
 	]),
 	js.configs.recommended,
 	// Rules that know the types — they catch an un-awaited promise, which the
