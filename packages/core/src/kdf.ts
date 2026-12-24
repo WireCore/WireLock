@@ -25,14 +25,20 @@ export async function argon2(
 	params: KdfParams
 ): Promise<Bytes> {
 	checkKdf(params);
-	const key = await argon2id({
-		password: utf8(secret),
-		salt,
-		memorySize: params.m,
-		iterations: params.t,
-		parallelism: params.p,
-		hashLength: 32,
-		outputType: 'binary',
-	});
+	let key;
+	try {
+		key = await argon2id({
+			password: utf8(secret),
+			salt,
+			memorySize: params.m,
+			iterations: params.t,
+			parallelism: params.p,
+			hashLength: 32,
+			outputType: 'binary',
+		});
+	} catch {
+		// Usually not enough memory for `m`
+		throw new CoreError('kdf');
+	}
 	return new Uint8Array(key);
 }

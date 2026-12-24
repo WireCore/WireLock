@@ -18,9 +18,10 @@
 	"asymmetric": {
 		"privateKey": "MC4CAQAwBQYDK2VuBCIEIGZdBpjbyPuVr8JcOk2c8oDYelhbeZkkPKYAj9AyWJdf",
 		"publicKey": "RauljbtjmefEjMpGudsjz9BXItM6Tcv4l4qC2KNG4Do",
+		"senderPublicKey": "DyPXqycwV1b7qgWyAiCD_pJJlzmW2O_C0FMGrI1oo3A",
 		"aad": "d2lyZWxvY2svdGVzdAAAAAAEdGV4dAAAAAQAAAAH",
 		"plaintext": "wl1 test vector",
-		"envelope": "wl1.x25519-hkdf-a256gcm.uRkuwyU135l41FwIW4J9VU8EwK9MdL3KSXApbPLhozk.hNZCh_kE-ONR5atz.UOHde3Dc94tCHBG0755m82yHW7IP0wuIFrYAjvNq3A"
+		"envelope": "wl1.x25519a-hkdf-a256gcm.uRkuwyU135l41FwIW4J9VU8EwK9MdL3KSXApbPLhozk.hNZCh_kE-ONR5atz._hX-rrsI3bcIUKsbN6aY0aH611jqkNg4tIGhUxHgQg"
 	},
 	"account": {
 		"id": "mvIRMpsvyC5e_pBgYscwCA",
@@ -48,7 +49,7 @@
 				"salt": "7lFTmoPTNtjVu8sl2OOSLw",
 				"data": "wl1.a256gcm.qd3LfVJs0fbkInKx.JzumDWL4G2rCszXlkfBM5RJyR_lm7NywuTSOXD8ZtixI-69HgMnzPqrKUB7F6cuotED0wg0roJboTelX0OVAcQ"
 			},
-			"pending": "wl1.x25519-hkdf-a256gcm.eVgPSthm6y2NWnzYYgW_Iq0KleOdJ4S8kCN5m4gKHxo.E84o5Sr016FCfb74.uRPpw72NYnQIUc8O3jr6dNWZ1W0an58WjwasElFbjKZZ4q6HUiFp2jhpgq3vtXk6nH8pAXdHqw"
+			"pending": "wl1.x25519a-hkdf-a256gcm.eVgPSthm6y2NWnzYYgW_Iq0KleOdJ4S8kCN5m4gKHxo.E84o5Sr016FCfb74.ej3xz6u7ED6qxN-hvAF3tufSwbJCPPre8tr1Shb0PSA0NpoX99Z1kJjERN4u8pvA4UGrMqW0HQ"
 		}
 	},
 	"vault": {
@@ -56,7 +57,7 @@
 		"name": "Privat – 秘密",
 		"record": {
 			"account": "mvIRMpsvyC5e_pBgYscwCA",
-			"key": "wl1.x25519-hkdf-a256gcm.4e9TaALeV346BprMwWqNypRgcP574Ii5mLwNnlEnUQs.rCH_R6t-_yNjlYqn.0SQdPS2l4ps9L7e9qtVNy6AgbK4gAndDOlQ3F5ChUzgyQWZoXYgJc_okmc1Zoxc6",
+			"key": "wl1.x25519a-hkdf-a256gcm.4e9TaALeV346BprMwWqNypRgcP574Ii5mLwNnlEnUQs.rCH_R6t-_yNjlYqn.ROmYyjD9u_Mp1vXLdHXrhi78F452UmoTMvY2_hc7hrhZjaTTk5g_hLQrEyZTNIm7",
 			"name": "wl1.a256gcm.EboTzCA2U4wB7HgR.X0Aw4Zjb3o6lmNRxRXhUNBevOsB8jkTbe2bhI4QeyAn8"
 		}
 	},

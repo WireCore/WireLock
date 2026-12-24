@@ -18,30 +18,44 @@ Every change to the format needs new test vectors
 
 Anything that does not match exactly is rejected.
 
-| Envelope        | Layout                                                         |
-| --------------- | -------------------------------------------------------------- |
-| symmetric       | `wl1.a256gcm.<nonce 12>.<ciphertext+tag>`                      |
-| to a public key | `wl1.x25519-hkdf-a256gcm.<epk 32>.<nonce 12>.<ciphertext+tag>` |
+| Envelope                      | Layout                                                          |
+| ----------------------------- | --------------------------------------------------------------- |
+| symmetric                     | `wl1.a256gcm.<nonce 12>.<ciphertext+tag>`                       |
+| from a sender to a public key | `wl1.x25519a-hkdf-a256gcm.<epk 32>.<nonce 12>.<ciphertext+tag>` |
 
 Both use AES-256-GCM with a 16-byte tag. The AAD is authenticated, not stored.
 
-The key of the second envelope is 32 bytes of
-`HKDF-SHA256(salt = empty, ikm = X25519(eph, recipient), info = "wirelock/wrap/v1" || epk || recipient_public)`.
-An `ikm` of all zeros is rejected.
+The key of the second envelope is 32 bytes of HKDF-SHA256 with an empty salt
+and
+
+```
+ikm  = X25519(eph_private, recipient_public) || X25519(sender_private, recipient_public)
+info = "wirelock/wrap/v1" || epk || sender_public || recipient_public
+```
+
+The recipient computes the same `ikm` as
+`X25519(recipient_private, epk) || X25519(recipient_private, sender_public)`.
+An envelope is rejected if either half is all zeros.
+
+Apart from the recipient, only the holder of the sender's private key can make
+an envelope which opens. The expected
+sender comes from trusted context, **never from the record**. For the user's
+own vault keys and the pending recovery key, sender and recipient are the
+user's own key. So nobody can plant a vault whose key they know.
 
 ## AAD domains
 
 The AAD is `domain || 0x00`, followed by every field as
 `u32 big-endian length || bytes`.
 
-| Domain                         | Fields                                            | Used for                                           |
-| ------------------------------ | ------------------------------------------------- | -------------------------------------------------- |
-| `wirelock/user-key/v1`         | accountId, keyId, kind (`password` or `recovery`) | user key (pkcs8) under the Argon2id key            |
-| `wirelock/recovery-pending/v1` | accountId, keyId                                  | recovery key not yet acknowledged, to the user key |
-| `wirelock/vault-key/v1`        | vaultId, vaultKeyVersion                          | vault key, to the user key                         |
-| `wirelock/vault-name/v1`       | vaultId, vaultKeyVersion                          | vault name under the vault key                     |
-| `wirelock/item-key/v1`         | vaultId, vaultKeyVersion, itemId                  | item key under the vault key                       |
-| `wirelock/item/v1`             | itemId, itemKeyVersion, schemaVersion             | content under the item key                         |
+| Domain                         | Fields                                             | Used for                                           |
+| ------------------------------ | -------------------------------------------------- | -------------------------------------------------- |
+| `wirelock/user-key/v1`         | accountId, keyId, kind (`password` or `recovery`)  | user key (pkcs8) under the Argon2id key            |
+| `wirelock/recovery-pending/v1` | accountId, keyId, salt of the recovery wrap (text) | recovery key not yet acknowledged, to the user key |
+| `wirelock/vault-key/v1`        | vaultId, vaultKeyVersion                           | vault key, to the user key                         |
+| `wirelock/vault-name/v1`       | vaultId, vaultKeyVersion                           | vault name under the vault key                     |
+| `wirelock/item-key/v1`         | vaultId, vaultKeyVersion, itemId                   | item key under the vault key                       |
+| `wirelock/item/v1`             | itemId, itemKeyVersion, schemaVersion              | content under the item key                         |
 
 `keyId`, all versions and `schemaVersion` are 1. Every save of an item uses a
 new item key.
@@ -104,11 +118,14 @@ Readers check the type and these fields, and keep fields they do not know.
 
 ## What the format does not protect
 
-Someone who can change the stored records cannot read them, but can:
+Someone who can change the stored records cannot read them without a secret,
+and cannot add vaults or entries of their own, but can:
 
-- roll records back to an older state,
-- delete records,
+- roll back or delete single records, each independently of the others,
+- change what is not authenticated: the deletion time `t` of an entry and the
+  `account` of a vault,
 - see the number and size of the entries,
-- see which entry belongs to which vault, and which vault to which account,
-- add vaults and entries of their own: an envelope to a public key does not
-  show who made it.
+- see which entry belongs to which vault, and which vault to which account.
+
+A new password or recovery key does not revoke the old one: the user key stays
+the same, so a copy of an old wrap still opens with the old secret.

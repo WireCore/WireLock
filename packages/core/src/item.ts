@@ -1,6 +1,7 @@
 import { aad } from './aad.ts';
 import { fromUtf8, random, utf8 } from './bytes.ts';
 import { importAesKey, open, seal } from './envelope.ts';
+import { checkRecord, hasShape, isOptionalString, isString } from './check.ts';
 import { CoreError } from './errors.ts';
 
 interface Base {
@@ -48,18 +49,15 @@ const keyAad = (vaultId: string, itemId: string) =>
 	aad('wirelock/item-key/v1', vaultId, 1, itemId);
 const contentAad = (itemId: string) => aad('wirelock/item/v1', itemId, 1, 1);
 
-const isString = (value: unknown) => typeof value === 'string';
-const isOptionalString = (value: unknown) =>
-	value === undefined || isString(value);
 const isTags = (value: unknown) =>
 	value === undefined || (Array.isArray(value) && value.every(isString));
 
 // Unknown fields are allowed and kept
 function isContent(value: unknown): value is ItemContent {
-	if (typeof value !== 'object' || value === null) return false;
+	if (!hasShape(value, {})) return false;
 	const c = value as Record<string, unknown>;
 	if (!(c.parentId === null || isString(c.parentId))) return false;
-	if (typeof c.createdAt !== 'number') return false;
+	if (!Number.isFinite(c.createdAt)) return false;
 	switch (c.type) {
 		case 'bookmark':
 			return (
@@ -108,6 +106,12 @@ export async function openItem(
 	record: ItemRecord,
 	vaultKey: CryptoKey
 ): Promise<ItemContent> {
+	checkRecord(record, {
+		v: isString,
+		k: isString,
+		d: isString,
+		t: (t) => t === undefined || Number.isFinite(t),
+	});
 	const itemKey = await importAesKey(
 		await open(vaultKey, record.k, keyAad(record.v, itemId))
 	);

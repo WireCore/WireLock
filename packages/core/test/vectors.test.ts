@@ -35,9 +35,10 @@ describe('vectors', () => {
 		expect(fromUtf8(plaintext)).toBe(symmetric.plaintext);
 	});
 
-	it('opens the envelope to a public key', async () => {
+	it('opens the envelope from another sender', async () => {
 		const plaintext = await openWith(
 			await importUserKey(asymmetric.privateKey, asymmetric.publicKey),
+			asymmetric.senderPublicKey,
 			asymmetric.envelope,
 			fromBase64Url(asymmetric.aad)
 		);

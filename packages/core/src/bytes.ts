@@ -38,7 +38,10 @@ export function fromBase64Url(text: string): Bytes {
 		throw new CoreError('format');
 	}
 	const binary = atob(text.replaceAll('-', '+').replaceAll('_', '/'));
-	return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+	const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+	// Unused bits of the last character must be zero: one text per value
+	if (toBase64Url(bytes) !== text) throw new CoreError('format');
+	return bytes;
 }
 
 export const randomId = (): string => toBase64Url(random(16));

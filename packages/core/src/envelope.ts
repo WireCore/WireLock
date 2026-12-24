@@ -9,7 +9,7 @@ import {
 import { CoreError } from './errors.ts';
 
 const SYMMETRIC = 'a256gcm';
-const TO_PUBLIC_KEY = 'x25519-hkdf-a256gcm';
+const TO_PUBLIC_KEY = 'x25519a-hkdf-a256gcm';
 const WRAP_INFO = 'wirelock/wrap/v1';
 
 export interface UserKey {
@@ -94,13 +94,7 @@ export async function open(
 	return decrypt(key, iv!, ciphertext!, aad);
 }
 
-// The AES key of an envelope to a public key, from either side of X25519
-async function wrapKey(
-	privateKey: CryptoKey,
-	publicKey: Bytes,
-	epk: Bytes,
-	recipient: Bytes
-): Promise<CryptoKey> {
+async function x25519(privateKey: CryptoKey, publicKey: Bytes): Promise<Bytes> {
 	let shared: Bytes;
 	try {
 		const peer = await crypto.subtle.importKey(
@@ -122,15 +116,29 @@ async function wrapKey(
 	}
 	// WebCrypto rejects this itself; the format requires it
 	if (shared.every((b) => b === 0)) throw new CoreError('key');
-	const ikm = await crypto.subtle.importKey('raw', shared, 'HKDF', false, [
-		'deriveBits',
-	]);
+	return shared;
+}
+
+// The AES key of an envelope to a public key, from either side
+async function wrapKey(
+	shared: Bytes[],
+	epk: Bytes,
+	sender: Bytes,
+	recipient: Bytes
+): Promise<CryptoKey> {
+	const ikm = await crypto.subtle.importKey(
+		'raw',
+		concat(...shared),
+		'HKDF',
+		false,
+		['deriveBits']
+	);
 	const bits = await crypto.subtle.deriveBits(
 		{
 			name: 'HKDF',
 			hash: 'SHA-256',
 			salt: new Uint8Array(),
-			info: concat(utf8(WRAP_INFO), epk, recipient),
+			info: concat(utf8(WRAP_INFO), epk, sender, recipient),
 		},
 		ikm,
 		256
@@ -138,33 +146,49 @@ async function wrapKey(
 	return importAesKey(new Uint8Array(bits));
 }
 
+// Only the holder of the sender's private key can make such an envelope
 export async function sealTo(
-	publicKey: string,
+	sender: UserKey,
+	recipientPublicKey: string,
 	plaintext: Bytes,
 	aad: Bytes
 ): Promise<string> {
-	const recipient = fromBase64Url(publicKey);
+	const recipient = fromBase64Url(recipientPublicKey);
 	const eph = await crypto.subtle.generateKey('X25519', false, [
 		'deriveBits',
 	]);
 	const epk = new Uint8Array(
 		await crypto.subtle.exportKey('raw', eph.publicKey)
 	);
-	const key = await wrapKey(eph.privateKey, recipient, epk, recipient);
+	const key = await wrapKey(
+		[
+			await x25519(eph.privateKey, recipient),
+			await x25519(sender.privateKey, recipient),
+		],
+		epk,
+		fromBase64Url(sender.publicKey),
+		recipient
+	);
 	const [, , iv, ciphertext] = (await seal(key, plaintext, aad)).split('.');
 	return `wl1.${TO_PUBLIC_KEY}.${toBase64Url(epk)}.${iv}.${ciphertext}`;
 }
 
+// The expected sender comes from the caller, never from the record
 export async function openWith(
 	userKey: UserKey,
+	senderPublicKey: string,
 	envelope: string,
 	aad: Bytes
 ): Promise<Bytes> {
 	const [epk, iv, ciphertext] = parse(envelope, TO_PUBLIC_KEY, [32, 12, 16]);
+	const sender = fromBase64Url(senderPublicKey);
 	const key = await wrapKey(
-		userKey.privateKey,
+		[
+			await x25519(userKey.privateKey, epk!),
+			await x25519(userKey.privateKey, sender),
+		],
 		epk!,
-		epk!,
+		sender,
 		fromBase64Url(userKey.publicKey)
 	);
 	return decrypt(key, iv!, ciphertext!, aad);

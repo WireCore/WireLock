@@ -15,10 +15,12 @@ import {
 	withNewRecoveryKey,
 	withPassword,
 	withVaultName,
+	type AccountRecord,
 	type ItemContent,
 } from '../src/index.ts';
-import { toBase64Url } from '../src/bytes.ts';
-import { openWith } from '../src/envelope.ts';
+import { aad } from '../src/aad.ts';
+import { fromBase64Url, toBase64Url, utf8 } from '../src/bytes.ts';
+import { openWith, sealTo } from '../src/envelope.ts';
 
 vi.mock('hash-wasm', { spy: true });
 
@@ -38,6 +40,18 @@ beforeAll(async () => {
 	account = await createAccount(PASSWORD.normalize('NFC'));
 	vault = await createVault(account.id, account.userKey, 'Private');
 });
+
+// Someone who knows the user's public key, but not the private one
+async function stranger() {
+	const pair = await crypto.subtle.generateKey('X25519', true, [
+		'deriveBits',
+	]);
+	const raw = await crypto.subtle.exportKey('raw', pair.publicKey);
+	return {
+		privateKey: pair.privateKey,
+		publicKey: toBase64Url(new Uint8Array(raw)),
+	};
+}
 
 const open = (
 	kind: 'password' | 'recovery',
@@ -139,7 +153,10 @@ describe('account', () => {
 	it.each([
 		{ m: 4194304 },
 		{ m: 19455 },
+		{ m: 262145 },
+		{ t: 1 },
 		{ t: 11 },
+		{ p: 9 },
 		{ p: 0 },
 		{ m: 65536.5 },
 		{ m: '65536' as unknown as number },
@@ -177,7 +194,7 @@ describe('account', () => {
 describe('envelopes', () => {
 	const b64 = (length: number) => toBase64Url(new Uint8Array(length));
 	const sym = ['wl1', 'a256gcm', b64(12), b64(48)];
-	const asym = ['wl1', 'x25519-hkdf-a256gcm', b64(32), b64(12), b64(48)];
+	const asym = ['wl1', 'x25519a-hkdf-a256gcm', b64(32), b64(12), b64(48)];
 	const swap = (parts: string[], index: number, value: string) =>
 		parts.map((p, i) => (i === index ? value : p)).join('.');
 
@@ -200,16 +217,157 @@ describe('envelopes', () => {
 		['algorithm', swap(asym, 1, 'a256gcm')],
 		['epk length', swap(asym, 2, b64(31))],
 		['nonce length', swap(asym, 3, b64(11))],
+		['without sender', swap(asym, 1, 'x25519-hkdf-a256gcm')],
 	])('rejects malformed wraps: %s', async (_, envelope) => {
 		await expect(
-			openWith(account.userKey, envelope, new Uint8Array())
+			openWith(
+				account.userKey,
+				account.userKey.publicKey,
+				envelope,
+				new Uint8Array()
+			)
 		).rejects.toMatchObject({ code: 'format' });
 	});
 
-	it('rejects an all-zero shared secret', async () => {
+	it('rejects an all-zero shared secret in either half', async () => {
+		const { userKey } = account;
+		for (const [envelope, sender] of [
+			// X25519 with the ephemeral key, then with the sender
+			[asym.join('.'), userKey.publicKey],
+			[swap(asym, 2, userKey.publicKey), b64(32)],
+		] as const) {
+			await expect(
+				openWith(userKey, sender, envelope, new Uint8Array())
+			).rejects.toMatchObject({ code: 'key' });
+		}
+	});
+
+	it('rejects non-canonical base64url', () => {
+		expect(fromBase64Url('AA')).toEqual(new Uint8Array(1));
+		expect(() => fromBase64Url('AB')).toThrow('format');
+	});
+});
+
+describe('sender', () => {
+	const decrypt = { code: 'decrypt' };
+
+	it.each([
+		['a new', () => randomId()],
+		['an existing', () => vault.id],
+	])('rejects a foreign vault key under %s vault id', async (_, id) => {
+		const vaultId = id();
+		const key = await sealTo(
+			await stranger(),
+			account.userKey.publicKey,
+			new Uint8Array(32),
+			aad('wirelock/vault-key/v1', vaultId, 1)
+		);
 		await expect(
-			openWith(account.userKey, asym.join('.'), new Uint8Array())
-		).rejects.toMatchObject({ code: 'key' });
+			openVault(vaultId, { ...vault.record, key }, account.userKey)
+		).rejects.toMatchObject(decrypt);
+	});
+
+	it('rejects a pending recovery key from a foreign sender', async () => {
+		const { id, record, userKey } = account;
+		const pending = await sealTo(
+			await stranger(),
+			userKey.publicKey,
+			utf8(account.recoveryKey),
+			aad('wirelock/recovery-pending/v1', id, 1, record.recovery.salt)
+		);
+		await expect(
+			openPending(id, { ...record, pending }, userKey)
+		).rejects.toMatchObject(decrypt);
+	});
+
+	it('rejects an older pending beside a newer recovery wrap', async () => {
+		const { id, record, userKey } = account;
+		const renewed = await withNewRecoveryKey(id, record, userKey);
+		await expect(
+			openPending(
+				id,
+				{ ...renewed.record, pending: record.pending },
+				userKey
+			)
+		).rejects.toMatchObject(decrypt);
+	});
+});
+
+describe('untrusted input', () => {
+	const format = { code: 'format' };
+	const broken = (record: object) => [
+		null,
+		undefined,
+		'record',
+		5,
+		...Object.keys(record).map((field) => ({ ...record, [field]: 5 })),
+	];
+
+	it('rejects a broken account record', async () => {
+		const { id, record, userKey } = account;
+		const { password } = record;
+		for (const bad of [
+			...broken(record),
+			{ ...record, password: null },
+			{ ...record, password: { ...password, salt: 5 } },
+			{ ...record, password: { ...password, data: null } },
+			{ ...record, recovery: { ...record.recovery, kdf: 'x' } },
+		] as unknown as AccountRecord[]) {
+			for (const call of [
+				() => openAccount(id, bad, 'password', PASSWORD),
+				() => withPassword(id, bad, userKey, 'new'),
+				() => withNewRecoveryKey(id, bad, userKey),
+				() => openPending(id, bad, userKey),
+			]) {
+				await expect(call()).rejects.toMatchObject(format);
+			}
+		}
+	});
+
+	it('rejects a broken vault or item record', async () => {
+		for (const bad of broken(vault.record)) {
+			const record = bad as never;
+			await expect(
+				openVault(vault.id, record, account.userKey)
+			).rejects.toMatchObject(format);
+			await expect(
+				withVaultName(vault.id, record, vault.key, 'x')
+			).rejects.toMatchObject(format);
+		}
+		const item = await sealItem(vault.id, vault.key, 'i', bookmark);
+		for (const bad of [...broken(item), { ...item, t: 'x' }]) {
+			await expect(
+				openItem('i', bad as never, vault.key)
+			).rejects.toMatchObject(format);
+		}
+	});
+
+	it('rejects an empty password', async () => {
+		const { id, record, userKey } = account;
+		await expect(createAccount('')).rejects.toMatchObject(format);
+		await expect(
+			withPassword(id, record, userKey, '')
+		).rejects.toMatchObject(format);
+	});
+
+	it('reports a failing Argon2 as a KDF error', async () => {
+		vi.mocked(argon2id).mockRejectedValueOnce(new RangeError('memory'));
+		await expect(open('password', PASSWORD)).rejects.toMatchObject({
+			code: 'kdf',
+		});
+	});
+
+	it('rejects a createdAt which is not finite', async () => {
+		const stringify = vi
+			.spyOn(JSON, 'stringify')
+			.mockReturnValueOnce(
+				'{"type":"folder","parentId":null,"createdAt":1e999,"name":"x"}'
+			);
+		const item = await sealItem(vault.id, vault.key, 'i', bookmark);
+		stringify.mockRestore();
+		await expect(openItem('i', item, vault.key)).rejects.toMatchObject(
+			format
+		);
 	});
 });
 

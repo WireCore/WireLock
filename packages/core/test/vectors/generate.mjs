@@ -67,22 +67,24 @@ function x25519(label) {
 	};
 }
 
-function sealTo(label, recipient, plaintext, data) {
+function sealTo(label, sender, recipient, plaintext, data) {
 	const eph = x25519(`${label} ephemeral`);
-	const shared = diffieHellman({
-		privateKey: eph.privateKey,
-		publicKey: recipient.publicKey,
-	});
+	const shared = Buffer.concat(
+		[eph, sender].map(({ privateKey }) =>
+			diffieHellman({ privateKey, publicKey: recipient.publicKey })
+		)
+	);
 	const info = Buffer.concat([
 		Buffer.from('wirelock/wrap/v1'),
 		eph.raw,
+		sender.raw,
 		recipient.raw,
 	]);
 	const key = Buffer.from(
 		hkdfSync('sha256', shared, Buffer.alloc(0), info, 32)
 	);
 	const nonce = fixed(`${label} nonce`, 12);
-	return `wl1.x25519-hkdf-a256gcm.${b64u(eph.raw)}.${b64u(nonce)}.${b64u(gcm(key, nonce, plaintext, data))}`;
+	return `wl1.x25519a-hkdf-a256gcm.${b64u(eph.raw)}.${b64u(nonce)}.${b64u(gcm(key, nonce, plaintext, data))}`;
 }
 
 const params = { m: 65536, t: 3, p: 1 };
@@ -98,6 +100,7 @@ const argon = (secret, salt) =>
 
 const kdfSalt = fixed('kdf salt', 16);
 const symmetricKey = fixed('symmetric key', 32);
+const sender = x25519('sender');
 const recipient = x25519('recipient');
 
 const password = 'Grüße, WireLock'.normalize('NFD');
@@ -119,16 +122,19 @@ function secretWrap(kind, secret) {
 	};
 }
 
+const passwordWrap = secretWrap('password', password.normalize('NFC'));
+const recoveryWrap = secretWrap('recovery', recoveryKey.replaceAll('-', ''));
 const account = {
 	keyId: 1,
 	publicKey: b64u(user.raw),
-	password: secretWrap('password', password.normalize('NFC')),
-	recovery: secretWrap('recovery', recoveryKey.replaceAll('-', '')),
+	password: passwordWrap,
+	recovery: recoveryWrap,
 	pending: sealTo(
 		'pending',
 		user,
+		user,
 		Buffer.from(recoveryKey),
-		aad('wirelock/recovery-pending/v1', accountId, 1)
+		aad('wirelock/recovery-pending/v1', accountId, 1, recoveryWrap.salt)
 	),
 };
 
@@ -139,6 +145,7 @@ const vault = {
 	account: accountId,
 	key: sealTo(
 		'vault key',
+		user,
 		user,
 		vaultKey,
 		aad('wirelock/vault-key/v1', vaultId, 1)
@@ -235,10 +242,12 @@ const vectors = {
 	asymmetric: {
 		privateKey: b64u(recipient.pkcs8),
 		publicKey: b64u(recipient.raw),
+		senderPublicKey: b64u(sender.raw),
 		aad: b64u(aad('wirelock/test', 'text', 7)),
 		plaintext,
 		envelope: sealTo(
 			'asymmetric',
+			sender,
 			recipient,
 			plaintext,
 			aad('wirelock/test', 'text', 7)

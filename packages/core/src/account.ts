@@ -6,7 +6,9 @@ import {
 	randomId,
 	toBase64Url,
 	utf8,
+	type Bytes,
 } from './bytes.ts';
+import { checkRecord, hasShape, isOptionalString, isString } from './check.ts';
 import {
 	importAesKey,
 	open,
@@ -35,6 +37,23 @@ export interface AccountRecord {
 	pending?: string;
 }
 
+const isWrap = (value: unknown) =>
+	hasShape(value, {
+		// The values are checkKdf's business
+		kdf: (kdf) => hasShape(kdf, {}),
+		salt: isString,
+		data: isString,
+	});
+
+const checkAccount = (record: AccountRecord) =>
+	checkRecord(record, {
+		keyId: (keyId) => keyId === 1,
+		publicKey: isString,
+		password: isWrap,
+		recovery: isWrap,
+		pending: isOptionalString,
+	});
+
 // Crockford Base32
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -59,7 +78,9 @@ const normalize = (kind: Kind, secret: string) =>
 
 const userKeyAad = (id: string, kind: Kind) =>
 	aad('wirelock/user-key/v1', id, 1, kind);
-const pendingAad = (id: string) => aad('wirelock/recovery-pending/v1', id, 1);
+// Bound to the recovery wrap, so that an older one does not pass for the current
+const pendingAad = (id: string, salt: string) =>
+	aad('wirelock/recovery-pending/v1', id, 1, salt);
 
 async function wrapUserKey(
 	id: string,
@@ -67,11 +88,11 @@ async function wrapUserKey(
 	userKey: UserKey,
 	secret: string
 ): Promise<SecretWrap> {
+	const input = normalize(kind, secret);
+	if (!input) throw new CoreError('format');
 	const salt = random(16);
-	const key = await importAesKey(
-		await argon2(normalize(kind, secret), salt, DEFAULT_KDF)
-	);
-	const pkcs8 = fromBase64Url(await exportUserKey(userKey));
+	const key = await importAesKey(await argon2(input, salt, DEFAULT_KDF));
+	const pkcs8 = await privateKeyBytes(userKey);
 	return {
 		kdf: { ...DEFAULT_KDF },
 		salt: toBase64Url(salt),
@@ -85,6 +106,7 @@ export async function withPassword(
 	userKey: UserKey,
 	password: string
 ): Promise<AccountRecord> {
+	checkAccount(record);
 	return {
 		...record,
 		password: await wrapUserKey(id, 'password', userKey, password),
@@ -96,15 +118,18 @@ export async function withNewRecoveryKey(
 	record: AccountRecord,
 	userKey: UserKey
 ): Promise<{ record: AccountRecord; recoveryKey: string }> {
+	checkAccount(record);
 	const recoveryKey = generateRecoveryKey();
+	const recovery = await wrapUserKey(id, 'recovery', userKey, recoveryKey);
 	return {
 		record: {
 			...record,
-			recovery: await wrapUserKey(id, 'recovery', userKey, recoveryKey),
+			recovery,
 			pending: await sealTo(
+				userKey,
 				userKey.publicKey,
 				utf8(recoveryKey),
-				pendingAad(id)
+				pendingAad(id, recovery.salt)
 			),
 		},
 		recoveryKey,
@@ -142,8 +167,8 @@ export async function openAccount(
 	kind: Kind,
 	secret: string
 ): Promise<UserKey | null> {
+	checkAccount(record);
 	const wrap = kind === 'password' ? record.password : record.recovery;
-	if (record.keyId !== 1 || !wrap?.kdf) throw new CoreError('format');
 	checkKdf(wrap.kdf);
 	const salt = fromBase64Url(wrap.salt);
 	if (salt.length !== 16) throw new CoreError('format');
@@ -159,7 +184,7 @@ export async function openAccount(
 		if (error instanceof CoreError && error.code === 'decrypt') return null;
 		throw error;
 	}
-	return importUserKey(toBase64Url(pkcs8), record.publicKey);
+	return userKeyFrom(pkcs8, record.publicKey);
 }
 
 export async function openPending(
@@ -167,20 +192,36 @@ export async function openPending(
 	record: AccountRecord,
 	userKey: UserKey
 ): Promise<string | null> {
+	checkAccount(record);
 	if (record.pending === undefined) return null;
-	return fromUtf8(await openWith(userKey, record.pending, pendingAad(id)));
+	return fromUtf8(
+		await openWith(
+			userKey,
+			userKey.publicKey,
+			record.pending,
+			pendingAad(id, record.recovery.salt)
+		)
+	);
+}
+
+async function privateKeyBytes(userKey: UserKey): Promise<Bytes> {
+	return new Uint8Array(
+		await crypto.subtle.exportKey('pkcs8', userKey.privateKey)
+	);
 }
 
 export async function exportUserKey(userKey: UserKey): Promise<string> {
-	const pkcs8 = await crypto.subtle.exportKey('pkcs8', userKey.privateKey);
-	return toBase64Url(new Uint8Array(pkcs8));
+	return toBase64Url(await privateKeyBytes(userKey));
 }
 
 export async function importUserKey(
 	privateKey: string,
 	publicKey: string
 ): Promise<UserKey> {
-	const pkcs8 = fromBase64Url(privateKey);
+	return userKeyFrom(fromBase64Url(privateKey), publicKey);
+}
+
+async function userKeyFrom(pkcs8: Bytes, publicKey: string): Promise<UserKey> {
 	let key: CryptoKey;
 	let own: string | undefined;
 	try {
