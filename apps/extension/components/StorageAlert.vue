@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, inject, onMounted, ref } from 'vue';
+	import {
+		computed,
+		inject,
+		onMounted,
+		ref,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
@@ -40,6 +47,12 @@
 
 	// Not every browser can tell how full its cloud is
 	const used = ref<number>();
+	// The forms scroll: a message below the fold would go unseen. Again once it
+	// has grown by the usage.
+	const box = useTemplateRef<{ $el: HTMLElement }>('box');
+	const reveal = () => box.value?.$el.scrollIntoView({ block: 'nearest' });
+	onMounted(reveal);
+	watch(used, reveal, { flush: 'post' });
 	onMounted(() => {
 		const { sync } = browser.storage;
 		if (code.value !== 'full' || typeof sync.getBytesInUse !== 'function')
@@ -49,7 +62,7 @@
 </script>
 
 <template>
-	<Alert status="danger">
+	<Alert ref="box" status="danger">
 		<div v-if="code === 'full'" class="flex flex-col items-start gap-2">
 			<span class="font-semibold">{{ t('storage.full') }}</span>
 			<span>{{ t('storage.fullText') }}</span>

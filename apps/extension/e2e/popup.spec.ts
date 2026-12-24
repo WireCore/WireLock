@@ -316,6 +316,8 @@ test('keeps the input when saving fails', async () => {
 	await button('Speichern').click();
 
 	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	// Below the fold of the form, scrolled into view
+	await expect(popup.getByRole('alert')).toBeInViewport({ ratio: 1 });
 	await expect(field('Notiz')).toHaveValue('Do not lose me');
 });
 

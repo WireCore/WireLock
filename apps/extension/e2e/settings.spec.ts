@@ -504,6 +504,8 @@ test('says in the popup that the browser cloud is full', async () => {
 	await expect(popup.getByRole('alert')).toContainText(FULL_TEXT);
 	await expect(field('Notiz', popup)).toHaveValue(note);
 	expect(await stored('sync')).toEqual(before);
+	// The way out is below the fold of the form, scrolled into view
+	await expect(button('Umziehen', popup)).toBeInViewport({ ratio: 1 });
 	await button('Umziehen', popup).click();
 	await button('Weiter bearbeiten', popup).click();
 	await expect(field('Notiz', popup)).toHaveValue(note);

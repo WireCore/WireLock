@@ -23,29 +23,51 @@ Security fixes go into the latest version. Please update before reporting.
 
 ## How the data is protected today
 
-- Every entry is encrypted on its own with AES-256-GCM and a random 256-bit
-  vault key, using a fresh IV.
-- The vault key is stored only wrapped: once with a key derived from the master
-  password and once with a key derived from the recovery key (160 random bits),
-  both with PBKDF2-SHA256, 100,000 iterations and a random salt.
-- After unlocking, the vault key is kept in the browser's session storage
-  (memory only) until the lock time expires, you lock, or the browser closes.
+The storage format, `wl1`, is specified in [docs/format.md](docs/format.md) and
+implemented in `packages/core`.
 
-The design has **not been independently audited**. A new encryption format is
-planned.
+- The master password and the recovery key (160 random bits) each go through
+  Argon2id (64 MiB, 3 passes, 1 lane, a random 16-byte salt).
+- The result opens your user key, an X25519 key pair. Its private half is
+  stored only encrypted, once for the password and once for the recovery key.
+- Every vault has its own random 256-bit key, sealed to your user key in a way
+  which also proves that it came from your user key. So nobody can plant a
+  vault whose key they know. Vault names are encrypted with the vault key.
+- Every entry is encrypted on its own with AES-256-GCM and its own key, a new
+  one on every save, which is stored encrypted with the vault key. Entries are
+  cryptographically bound to their ID and vault.
+- A recovery key which you have not confirmed yet is kept, encrypted to your
+  user key, so that it can be shown again.
+- After unlocking, the private user key is kept in the browser's session
+  storage (memory only) until the lock time expires, you lock, or the browser
+  closes.
+
+The design has **not been independently audited**.
 
 ## Known limitations
 
 These are known; a report that goes beyond them is welcome.
 
-- 100,000 PBKDF2 iterations are low by current recommendations, and the master
-  password only has to be 8 characters long. Whoever obtains the stored data
-  can try passwords offline; choose a long one.
-- Changing the master password or recovering the vault does not replace the
-  vault key. Someone who has an old copy of the stored data and the old
-  password can obtain that key.
-- Entry IDs and the list of entries are not encrypted: the number of entries
-  and their approximate size are visible. An entry is not cryptographically
-  bound to its ID, so someone who can write to the storage can swap, restore or
-  delete entries unnoticed.
+- The master password only has to be 8 characters long. Whoever obtains the
+  stored data can try passwords offline; choose a long one.
+- Changing the master password, recovering or creating a new recovery key does
+  not renew the user key or the vault keys. Someone who has an old copy of the
+  stored data and the old password or recovery key can obtain the user key, and
+  with it read what is stored later, if they get hold of that too, or, with
+  write access, add entries which look like yours.
+- Someone who can write to the storage (in the browser cloud, for example) can
+  delete, hide or bring back old versions of single records unnoticed, or move
+  a vault out of your account. Without your password or recovery key they
+  cannot read your entries or add readable vaults or entries of their own.
+- Not everything is hidden: the number of vaults and entries, their approximate
+  size, and which entry belongs to which vault are visible.
+- The browser cloud can hold several accounts side by side, for example of two
+  devices which were set up separately. The password or recovery key you enter
+  decides which one opens. Resetting an open WireLock deletes only that
+  account; a reset without the password deletes everything in the `wl1` format
+  in that place.
 - The recovery key file that you can download is plain text.
+- Data written by versions up to 0.2.0 is neither read nor deleted, also not by
+  a reset. It stays in the browser with its weaker protection (PBKDF2-SHA256,
+  100,000 iterations) until you reset in the old version or remove the
+  extension.

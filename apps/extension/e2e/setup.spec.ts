@@ -42,6 +42,7 @@ test.afterEach(async () => {
 });
 
 const stored = (area: 'local' | 'sync' | 'session') =>
+	// eslint-disable-next-line security/detect-object-injection -- one of the three names above
 	page.evaluate((name) => chrome.storage[name].get(null), area);
 
 const vaultKeys = async () =>
@@ -343,6 +344,7 @@ test('saves the recovery key as a file and prints nothing but the key', async ()
 
 	const download = page.waitForEvent('download');
 	await button('Als Datei speichern').click();
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the path of the download
 	const file = await readFile(await (await download).path(), 'utf8');
 	expect(file).toContain(key);
 

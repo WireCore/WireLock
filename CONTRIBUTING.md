@@ -21,8 +21,9 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run lint && npm run
 docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
 ```
 
-Every pull request must pass lint, Prettier, the type check, the tests and the
-browser tests (the CI runs them). Add or adjust tests for what you change.
+Every pull request must pass lint (which allows no warnings), Prettier, the
+type check, the tests and the browser tests (the CI runs them). Add or adjust
+tests for what you change.
 
 ## Guidelines
 
@@ -30,8 +31,13 @@ browser tests (the CI runs them). Add or adjust tests for what you change.
   short lowercase sentences.
 - Every text of the user interface is in `apps/extension/locales/de.json` and
   `en.json`.
+- Cryptography lives in `packages/core` only. A change to the storage format
+  ([docs/format.md](docs/format.md)) needs new test vectors
+  (`node packages/core/test/vectors/generate.mjs`).
 - Vaults written by earlier versions must stay readable, from the `wl1` format
-  ([docs/format.md](docs/format.md)) on.
+  on.
+- A lint warning which cannot be fixed is disabled where it occurs, with the
+  reason.
 - The extension's permissions are `storage`, `tabs` and `alarms`, plus
   `favicon` in Chrome, and no host permissions. A change that needs more has to
   be discussed first.

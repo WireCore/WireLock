@@ -42,6 +42,7 @@ describe('useAuth', () => {
 		await auth.setup(PASSWORD, 'local', 'Private');
 		expect(auth.userKey.value).not.toBeNull();
 		expect(auth.pendingRecoveryKey.value).toMatch(
+			// eslint-disable-next-line security/detect-unsafe-regex -- fixed repeats, no backtracking
 			/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/
 		);
 

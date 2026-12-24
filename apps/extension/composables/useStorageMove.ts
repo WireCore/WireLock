@@ -1,5 +1,6 @@
 import type { SavingMethod } from '../types/items';
 import {
+	ACCOUNT,
 	ITEM,
 	VAULT,
 	StorageError,
@@ -141,6 +142,8 @@ export function useStorageMove() {
 			(records.vaults.get(vault)?.account ?? id) !== id;
 		const damaged = keysOf(here, id).filter((key) => {
 			if (!(key in data)) return false;
+			// The open account's own key: no one else's
+			if (key.startsWith(ACCOUNT)) return true;
 			if (key.startsWith(VAULT))
 				return !anothers(there, key.slice(VAULT.length));
 			const item = there.items.get(key.slice(ITEM.length));

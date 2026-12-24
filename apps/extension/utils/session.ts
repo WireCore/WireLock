@@ -65,9 +65,11 @@ export async function loadSession(): Promise<Session | null> {
 		SESSION_ACCOUNT_KEY,
 		SESSION_EXPIRES_KEY,
 	]);
+	/* eslint-disable security/detect-object-injection -- constant keys */
 	const userKey = result[SESSION_KEY] as string | undefined;
 	const accountId = result[SESSION_ACCOUNT_KEY] as string | undefined;
 	const expiresAt = result[SESSION_EXPIRES_KEY] as number | undefined;
+	/* eslint-enable security/detect-object-injection */
 	if (
 		userKey &&
 		accountId &&

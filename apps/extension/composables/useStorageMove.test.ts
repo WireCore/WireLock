@@ -191,6 +191,21 @@ describe('useStorageMove', () => {
 		expect(await sync.get(null)).toEqual({ ...OTHER, ...OLD });
 	});
 
+	it.each(['vault', 'account'])(
+		'deletes a damaged %s record of the open account with its copy',
+		async (kind) => {
+			const page = await openVault();
+			await page.add();
+			const data = await vaultData('local');
+			const damaged = await keyOf('local', `wl1:${kind}:`);
+			await sync.set({ ...data, ...OTHER, [damaged]: 'damaged' });
+
+			await page.move.deleteVaultAt('browsercloud', true);
+
+			expect(await sync.get(null)).toEqual(OTHER);
+		}
+	);
+
 	it('does not delete everything where a copy has appeared', async () => {
 		const page = await openVault();
 		await page.add();

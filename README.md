@@ -19,12 +19,12 @@
 ## About
 
 WireLock is a browser extension that keeps bookmarks and short notes encrypted.
-You choose a master password; titles, addresses, folder names and notes are
-encrypted in the browser before they are stored. You decide whether they stay
-on this device or go into the browser's own sync storage. Syncing between
-devices is untested for self-built installs and not to be relied on; it is no
-backup. In Chrome, keep the build folder where it is: loaded from another
-folder, the extension shows an empty vault.
+You choose a master password; titles, addresses, notes and the names of folders
+and vaults are encrypted in the browser before they are stored. You decide
+whether they stay on this device or go into the browser's own sync storage.
+Syncing between devices is untested for self-built installs and not to be
+relied on; it is no backup. In Chrome, keep the build folder where it is:
+loaded from another folder, the extension starts empty.
 
 There is no WireLock server and no account today. The extension is not publicly
 listed in a browser store; to use it, build it yourself (see
@@ -58,9 +58,13 @@ German.
 
 ## Features
 
-- **Bookmarks, notes and folders** – save the current tab or any address,
-  nest folders, move entries by drag and drop, edit and delete them. Deleting
-  asks first and is permanent.
+- **Bookmarks, notes and folders** – save the current tab or any address, add
+  a note to a bookmark or a title to a note, nest folders, move entries by drag
+  and drop, edit and delete them. Deleting asks first and is permanent.
+- **Several vaults** – one master password opens all of them, and they are
+  stored in the same place. Create, rename and delete them on the full page,
+  and move entries and folders between them. Every vault has its own key;
+  deleting one asks you to type its name, and the last one stays.
 - **Popup** – your folders and the entries without one, saving the current
   page, new notes, and the details of an entry. A click on a bookmark opens it.
 - **Full page** – a sidebar with all entries, bookmarks, notes and the folder
@@ -74,13 +78,17 @@ German.
   _Browser cloud_, the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
   for self-built installs: do not rely on it or treat it as a backup. You can
-  move later in the settings. Each device keeps its own choice: to use the
-  same vault on a second device, choose the browser cloud there too.
-  The browser limits sync storage tightly: 100 KB in all, roughly 200
-  bookmarks, fewer with long notes, and 8 KB per entry; the settings show how
-  much is used. A save which the browser refuses shows a message, and your
-  input stays.
-- **Recovery key** – shown when the vault is created, to set a new master
+  move all your vaults later in the settings. Each device keeps its own choice:
+  to use your vaults on a second device, choose the browser cloud there too.
+  Devices which were set up separately do not merge: their vaults lie side by
+  side, and the password decides which ones open.
+  The browser limits sync storage tightly: 100 KB in all, which is about 200
+  bookmarks (208 with a title of 40 and an address of 80 characters each), fewer
+  with long notes, and 8 KB per entry; the settings show how much is used. A
+  save which the browser refuses shows a message, and your input stays.
+- **Damaged data** – an entry which cannot be decrypted is listed as unreadable
+  and kept until you delete it.
+- **Recovery key** – shown when you set WireLock up, to set a new master
   password if you forget yours; you can copy, save or print it and create a new
   one in the settings. Without password and recovery key the data is lost.
 - **Locking** – WireLock stays unlocked until you have not used it for 15
@@ -92,8 +100,9 @@ German.
 ## Privacy
 
 - **Vault data** is stored encrypted, either on this device or in the
-  browser's sync storage. The preference which of the two you use is kept on
-  this device only.
+  browser's sync storage. How many vaults and entries there are and how large
+  they are is not hidden, see [SECURITY.md](SECURITY.md#known-limitations). The
+  preference which of the two places you use is kept on this device only.
 - **Website icons:** in Chrome, the icon of a bookmark comes from the icons the
   browser already has (`favicon` permission); the extension contacts no server
   for it. Firefox has no such source, so there you see the first letter of the
@@ -117,9 +126,9 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm ci'
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm run build -w @wirelock/extension'
 ```
 
-To try the extension in Chrome or Chromium, open `chrome://extensions`, turn on
-developer mode and load `apps/extension/.output/chrome-mv3` as an unpacked
-extension.
+To try the extension in Chrome or Chromium (133 or newer), open
+`chrome://extensions`, turn on developer mode and load
+`apps/extension/.output/chrome-mv3` as an unpacked extension.
 
 For Firefox (153 or newer), run
 `npm run build:firefox -w @wirelock/extension` in the container, open
@@ -144,6 +153,7 @@ they are there for the planned server.
 | Folder           | Content                                         |
 | ---------------- | ----------------------------------------------- |
 | `apps/extension` | The browser extension (WXT, Vue 3, Tailwind)    |
+| `packages/core`  | The cryptography and the storage format         |
 | `scripts`        | `version.mjs`: check and set the version number |
 
 ## Tests
@@ -163,14 +173,14 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, import and export, search and tags, a
-trash, and a new encryption format.
+with teams, import and export, search and tags, and a trash.
 
 ## Documentation
 
 | Document                           | Content                                  |
 | ---------------------------------- | ---------------------------------------- |
 | [SECURITY.md](SECURITY.md)         | Reporting, encryption, known limitations |
+| [docs/format.md](docs/format.md)   | The encrypted storage format             |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute                        |
 | [CHANGELOG.md](CHANGELOG.md)       | What changed in each release             |
 

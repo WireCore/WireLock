@@ -4,7 +4,7 @@
 
 Every file you edit or create is formatted with Prettier (`.prettierrc`,
 exceptions in `.prettierignore`). Before a task is finished,
-`npm run format:check` and `npm run lint` must pass.
+`npm run format:check` and `npm run lint` must pass; lint allows no warnings.
 
 ## Line endings
 

@@ -67,6 +67,7 @@ export function useApp() {
 	function listen() {
 		browser.storage.onChanged.addListener((changes, changedArea) => {
 			if (changedArea === 'session') {
+				// eslint-disable-next-line security/detect-object-injection -- a constant key
 				const session = changes[SESSION_KEY];
 				if (!session) return;
 				if (session.newValue == null) auth.forget();

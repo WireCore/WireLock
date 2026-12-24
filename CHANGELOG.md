@@ -10,7 +10,12 @@ All notable changes to WireLock. The format follows
 
 - The extension moved into a new open source repository under the AGPL, as
   `apps/extension` of a monorepo with a dev container, lint, type check, unit
-  and browser tests and CI. Existing vaults stay readable.
+  and browser tests and CI.
+- New encryption format `wl1` ([docs/format.md](docs/format.md)): Argon2id
+  instead of PBKDF2, a key per vault and per entry. Vaults of versions up to
+  0.2.0 are not read: their data stays where it is until you reset in the old
+  version or remove the extension.
+- Chrome 133 or newer is needed.
 - New WireLock icon in the browser toolbar, on the unlock screen and in the
   README.
 - New interface for popup and full page, built with WireLayer.
@@ -20,13 +25,19 @@ All notable changes to WireLock. The format follows
   counts as 15 minutes.
 - Deleting asks first.
 - Moving to the other storage location checks the copy before it switches, and
-  never overwrites a different vault there.
+  never overwrites a different version of your vaults there.
 - Each device keeps its own choice of the storage location. It used to be
   synced, so that a setup or move on one device switched the others too.
 
 ### Added
 
 - A full page with sidebar, folder tree, list, details and settings.
+- Several vaults, opened by one master password; entries and folders can be
+  moved between them.
+- Notes on bookmarks and titles on notes.
+- Messages for a full browser cloud, with how much is used, and for an entry
+  which is too large for it.
+- Entries which cannot be decrypted are shown as unreadable and can be deleted.
 - English user interface, and settings for language and colours.
 - Printing the recovery key.
 - Firefox build that starts (Firefox 153 or newer).
@@ -42,5 +53,7 @@ All notable changes to WireLock. The format follows
   browser cloud is full or a note is too long for it.
 - Addresses which would run script (`javascript:`, `data:`, `vbscript:`) are
   not saved or opened; an address without a scheme gets `https://`.
+- Two devices which set up the browser cloud separately no longer overwrite
+  each other's data.
 - Saving in two places at the same time, for example in the popup and on the
   full page, no longer drops entries from the list.
