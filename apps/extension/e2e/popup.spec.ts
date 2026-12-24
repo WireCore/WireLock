@@ -521,19 +521,9 @@ test('rejects a wrong password', async () => {
 test('locking removes the key from the session storage', async () => {
 	const session = () =>
 		popup.evaluate(() => chrome.storage.session.get(null));
-	await button('Einstellungen').click();
-	const timeout = popup.getByRole('spinbutton', {
-		name: /Entsperrt bleiben/,
-	});
-	await timeout.fill('5');
-	await timeout.press('Enter');
 	await expect
 		.poll(session)
 		.toHaveProperty(['session:vaultKey'], expect.any(String));
-	// The back button of the old settings has only an icon
-	await text('Einstellungen')
-		.locator('xpath=preceding-sibling::button')
-		.click();
 
 	await button('Sperren').click();
 
@@ -692,8 +682,14 @@ test('promises other devices only for the browser cloud', async () => {
 	await button('Abbrechen').click();
 	await button('Zurück').click();
 
-	await button('Einstellungen').click();
-	await popup.getByRole('button', { name: /^Browsercloud/ }).click();
+	const app = await openApp(context, extensionId, 'settings');
+	await button('Umziehen', app).click();
+	await app
+		.getByRole('dialog')
+		.getByRole('button', { name: 'Umziehen' })
+		.click();
+	await expect(app.getByRole('dialog')).toHaveCount(0);
+	await app.close();
 	await button('Details zu „Example“').click();
 	await button('Löschen').click();
 	await expect(devices).toBeVisible();

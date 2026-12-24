@@ -277,6 +277,43 @@ describe('useApp', () => {
 		expect(await savedMethod()).toBe('local');
 	});
 
+	it('deletes a vault only in the area which is not in use', async () => {
+		const page = await openVault();
+		await browser.storage.sync.set({
+			'auth:vaultKey:password': 'other vault',
+			'items:index': ['other'],
+			'item:other': 'sealed',
+		});
+		const source = await browser.storage.local.get(null);
+
+		await expect(page.app.deleteVaultAt('local')).rejects.toThrow(
+			'AREA_IN_USE'
+		);
+		expect(await browser.storage.local.get(null)).toEqual(source);
+
+		await page.app.deleteVaultAt('browsercloud');
+		expect(await browser.storage.sync.get(null)).toEqual({
+			savingMethod: 'local',
+		});
+		await page.app.changeMethod('browsercloud');
+		expect(page.app.savingMethod.value).toBe('browsercloud');
+	});
+
+	it('does not delete the area which a waiting move switches to', async () => {
+		const first = await openVault();
+		const second = await openPage();
+
+		const [, deleted] = await Promise.allSettled([
+			first.app.changeMethod('browsercloud'),
+			second.app.deleteVaultAt('browsercloud'),
+		]);
+
+		expect(deleted.status).toBe('rejected');
+		expect(
+			await browser.storage.sync.get('auth:vaultKey:password')
+		).not.toEqual({});
+	});
+
 	it('does not overwrite a different vault in the target', async () => {
 		const page = await openVault();
 		await browser.storage.sync.set({

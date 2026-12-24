@@ -36,7 +36,6 @@
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
-	import SettingsView from '@@/components/SettingsView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
 	import { copyText } from '@@/utils/clipboard';
@@ -68,7 +67,7 @@
 	const { items, load, save } = useItems();
 
 	type View =
-		| { name: 'list' | 'settings' }
+		| { name: 'list' }
 		| { name: 'entry'; item: Bookmark; editing: boolean }
 		| { name: 'note'; item?: Note }
 		| { name: 'save'; preset: { title: string; url: string } };
@@ -263,14 +262,8 @@
 
 <template>
 	<div ref="root" class="flex h-full min-h-0 flex-col">
-		<template v-if="view.name === 'settings'">
-			<div class="overflow-y-auto p-6">
-				<SettingsView :saving-method="savingMethod" @close="showList" />
-			</div>
-		</template>
-
 		<EntryView
-			v-else-if="view.name === 'entry'"
+			v-if="view.name === 'entry'"
 			v-model:editing="view.editing"
 			:item="latest(view.item)"
 			:folder="folderName(latest(view.item).parentId)"
@@ -365,7 +358,7 @@
 					:label="t('popup.settings')"
 					variant="text"
 					size="sm"
-					@click="view = { name: 'settings' }"
+					@click="openPage('settings')"
 				/>
 			</header>
 

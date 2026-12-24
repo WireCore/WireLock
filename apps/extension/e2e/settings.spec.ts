@@ -1,0 +1,576 @@
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page,
+} from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	createVault,
+	launchExtension,
+	openApp,
+	openPopup,
+	readRecoveryKey,
+	setUpVault,
+} from './helpers';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+const NEW_PASSWORD = 'staple battery horse';
+const MOVE_FAILED =
+	'Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.';
+const FAILED = 'Das hat nicht geklappt. Versuch es noch einmal.';
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+let page: Page;
+let foreign: string[];
+
+async function start(locale: 'de-DE' | 'en-US' = 'de-DE') {
+	const extension = await launchExtension(userDataDir, locale);
+	context = extension.context;
+	extensionId = extension.extensionId;
+	context.on('request', (request) => {
+		if (/^(https?|wss?):/.test(request.url())) foreign.push(request.url());
+	});
+}
+
+async function openPage(view?: string) {
+	const opened = await openApp(context, extensionId, view);
+	await opened.setViewportSize({ width: 1440, height: 900 });
+	return opened;
+}
+
+test.beforeEach(async () => {
+	foreign = [];
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	await start();
+	page = await openPage();
+});
+
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+	expect(foreign).toEqual([]);
+});
+
+const button = (name: string, root: Page | Locator = page) =>
+	root.getByRole('button', { name, exact: true });
+const field = (label: string, root: Page | Locator = page) =>
+	root.getByLabel(label, { exact: true });
+const text = (value: string, root: Page | Locator = page) =>
+	root.getByText(value, { exact: true });
+const heading = (name: string, root: Page = page) =>
+	root.getByRole('heading', { name, exact: true });
+const settings = (root: Page = page) => heading('Einstellungen', root);
+const nav = (root: Page = page) =>
+	root.getByRole('navigation', { name: 'Einträge und Ordner' });
+const all = () =>
+	nav()
+		.getByRole('button')
+		.filter({ has: text('Alle Einträge') });
+const dialog = (root: Page = page) =>
+	root.getByRole('dialog').or(root.getByRole('alertdialog'));
+const row = (title: string) =>
+	page
+		.locator('li button[data-row]')
+		.filter({ has: page.getByText(title, { exact: true }) });
+
+async function vault(method: 'local' | 'browsercloud' = 'local') {
+	await createVault(page, method);
+}
+
+async function toSettings() {
+	await button('Einstellungen', nav()).click();
+	await expect(settings()).toBeVisible();
+}
+
+async function addBookmark(title: string) {
+	await button('Neu').click();
+	await field('Titel', dialog()).fill(title);
+	await field('Adresse', dialog()).fill('example.com');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toBeHidden();
+}
+
+async function addNote(content: string) {
+	await button('Neu').click();
+	await text('Notiz', dialog()).click();
+	await field('Notiz', dialog().locator('form')).fill(content);
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toBeHidden();
+}
+
+async function lock() {
+	await button('Sperren').click();
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+}
+
+async function unlock(password: string) {
+	await field('Master-Passwort').fill(password);
+	await button('Entsperren').click();
+}
+
+async function move() {
+	await button('Umziehen').click();
+	await button('Umziehen', dialog()).click();
+}
+
+const stored = (area: 'local' | 'sync') =>
+	page.evaluate(
+		(name) =>
+			(name === 'local' ? chrome.storage.local : chrome.storage.sync).get(
+				null
+			),
+		area
+	);
+const vaultKeys = async (area: 'local' | 'sync') =>
+	Object.keys(await stored(area)).filter((key) =>
+		/^(auth:|items:|item:)/.test(key)
+	);
+
+const failWrites = (area: 'local' | 'sync') =>
+	page.evaluate((name) => {
+		const storage =
+			name === 'local' ? chrome.storage.local : chrome.storage.sync;
+		const set = storage.set.bind(storage);
+		Object.assign(window, { repair: () => (storage.set = set) });
+		storage.set = () => Promise.reject(new Error('QUOTA_BYTES'));
+	}, area);
+const repair = () =>
+	page.evaluate(() => (window as unknown as { repair(): void }).repair());
+
+// Writes of the vault wait until `release`, and are counted
+const holdWrites = () =>
+	page.evaluate(() => {
+		const set = chrome.storage.local.set.bind(chrome.storage.local);
+		const held: (() => void)[] = [];
+		Object.assign(window, {
+			held,
+			release: () => held.splice(0).forEach((write) => write()),
+		});
+		chrome.storage.local.set = (data: Record<string, unknown>) =>
+			new Promise<void>((resolve, reject) =>
+				held.push(() => void set(data).then(resolve, reject))
+			);
+	});
+const heldWrites = () =>
+	page.evaluate(() => (window as unknown as { held: unknown[] }).held.length);
+const release = () =>
+	page.evaluate(() => (window as unknown as { release(): void }).release());
+
+test('has a heading for the page and each section', async () => {
+	await vault();
+	await toSettings();
+
+	await expect(page.locator('h1')).toHaveText('Einstellungen');
+	await expect(page.locator('main h2')).toHaveText([
+		'Speicherort',
+		'Entsperren',
+		'Sperren',
+		'Darstellung',
+		'Tresor zurücksetzen',
+	]);
+	await expect(button('Einstellungen', nav())).toHaveAttribute(
+		'aria-current',
+		'true'
+	);
+	await expect(page.getByText(/bei jedem/)).toHaveCount(0);
+});
+
+test('follows the address, also after unlocking and with back and forward', async () => {
+	await vault();
+	await toSettings();
+	await expect(page).toHaveURL(/app\.html#settings$/);
+
+	await page.goBack();
+	await expect(heading('Alle Einträge')).toBeVisible();
+	await expect(page).toHaveURL(/app\.html$/);
+	await page.goForward();
+	await expect(settings()).toBeVisible();
+
+	await all().click();
+	await expect(page).toHaveURL(/app\.html$/);
+	// Only the hash changes, as when the popup opens the settings
+	await page.evaluate(() => (location.hash = 'settings'));
+	await expect(settings()).toBeVisible();
+
+	await lock();
+	await unlock(PASSWORD);
+	await expect(settings()).toBeVisible();
+
+	const second = await openPage('settings');
+	await expect(settings(second)).toBeVisible();
+});
+
+test('opens the settings from the popup on the full page', async () => {
+	await vault();
+	const popup = await openPopup(context, extensionId);
+
+	const closed = popup.waitForEvent('close');
+	await button('Einstellungen', popup).click();
+	await closed;
+
+	await expect(settings()).toBeVisible();
+});
+
+test('asks before the address replaces a changed form', async () => {
+	await vault();
+	await addBookmark('Example');
+	const detail = page.getByRole('complementary', { name: 'Eintrag' });
+	await button('Bearbeiten', detail).click();
+	await field('Titel', detail).fill('Typed');
+
+	await page.evaluate(() => (location.hash = 'settings'));
+	await button('Weiter bearbeiten', dialog()).click();
+	await expect(field('Titel', detail)).toHaveValue('Typed');
+	await expect(page).toHaveURL(/app\.html$/);
+
+	await page.evaluate(() => (location.hash = 'settings'));
+	await button('Verwerfen', dialog()).click();
+	await expect(settings()).toBeVisible();
+	await expect(page).toHaveURL(/#settings$/);
+
+	await page.goBack();
+	await expect(heading('Alle Einträge')).toBeVisible();
+});
+
+test('moves to the browser cloud and back and keeps the entries', async () => {
+	await vault();
+	await addBookmark('Example');
+	await toSettings();
+	await expect(
+		text('Nur in diesem Browser', page.locator('main'))
+	).toBeVisible();
+	await expect(page.getByText('von 100 KB')).toHaveCount(0);
+
+	await button('Umziehen').click();
+	await expect(dialog()).toContainText('1 Eintrag zieht verschlüsselt um.');
+	await button('Abbrechen', dialog()).click();
+	await expect(button('Umziehen')).toBeFocused();
+
+	await move();
+	await expect(dialog()).toHaveCount(0);
+	await expect(settings()).toBeFocused();
+	await expect(page.locator('main')).toContainText(
+		'Dein Browser gleicht die Einträge über dein Browserkonto ab.'
+	);
+	await expect(page.getByText(/^\d+(,\d)? von 100 KB$/)).toBeVisible();
+	expect(await vaultKeys('local')).toEqual([]);
+	await all().click();
+	await expect(row('Example')).toBeVisible();
+
+	await toSettings();
+	await move();
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.getByText('von 100 KB')).toHaveCount(0);
+	expect(await vaultKeys('sync')).toEqual([]);
+	await all().click();
+	await expect(row('Example')).toBeVisible();
+});
+
+test('shows how full the browser cloud is, also after a change', async () => {
+	await vault('browsercloud');
+	await toSettings();
+	const used = page.getByText(/ von 100 KB$/);
+	const before = await used.textContent();
+
+	await addNote('x'.repeat(5000));
+	await toSettings();
+	await expect(used).not.toHaveText(before!);
+	const after = await used.textContent();
+	const other = await openPage();
+	await button('Neu', other).click();
+	await field('Adresse', dialog(other)).fill(
+		`example.com/${'y'.repeat(1500)}`
+	);
+	await button('Speichern', dialog(other)).click();
+	await expect(dialog(other)).toHaveCount(0);
+	await expect(used).not.toHaveText(after!);
+	await expect(used).toHaveText(/^\d+(,\d)? von 100 KB$/);
+	await expect(
+		page.getByRole('progressbar', { name: 'Belegt' })
+	).toBeVisible();
+});
+
+test('leaves out the used space where the browser cannot tell it', async () => {
+	await vault('browsercloud');
+	await page.addInitScript(() => {
+		Object.assign(chrome.storage.sync, { getBytesInUse: undefined });
+	});
+	await page.reload();
+
+	await toSettings();
+
+	await expect(text('Speicherort')).toBeVisible();
+	await expect(page.getByText(/100 KB|Belegt/)).toHaveCount(0);
+});
+
+test('says that a move failed and can try again', async () => {
+	await vault();
+	await addBookmark('Example');
+	await toSettings();
+	await failWrites('sync');
+
+	await move();
+
+	await expect(dialog().getByRole('alert')).toContainText(MOVE_FAILED);
+	expect(await vaultKeys('local')).not.toEqual([]);
+	await repair();
+	await button('Umziehen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	expect(await vaultKeys('local')).toEqual([]);
+});
+
+test('deletes a vault at the target only after its own confirmation', async () => {
+	await vault();
+	await addBookmark('Example');
+	await toSettings();
+	const other = {
+		'auth:vaultKey:password': 'another',
+		'items:index': ['old'],
+		'item:old': 'sealed',
+	};
+	await page.evaluate((data) => chrome.storage.sync.set(data), other);
+
+	await move();
+	await expect(dialog().getByRole('alert')).toContainText(
+		'Am neuen Ort liegt schon ein Tresor.'
+	);
+	expect(await stored('sync')).toMatchObject(other);
+	await button('Vorhandenen Tresor löschen', dialog()).click();
+
+	await expect(dialog()).toContainText('auf allen Geräten');
+	const confirm = field('Tippe zur Bestätigung: löschen', dialog());
+	await expect(confirm).toBeFocused();
+	await expect(button('Endgültig löschen', dialog())).toBeDisabled();
+	await confirm.fill('lösche');
+	await confirm.press('Enter');
+	expect(await stored('sync')).toMatchObject(other);
+	await confirm.fill('löschen');
+	await button('Endgültig löschen', dialog()).click();
+
+	await expect(dialog()).toContainText('Der Tresor wurde gelöscht.');
+	expect(await vaultKeys('sync')).toEqual([]);
+	await expect(button('Umziehen', dialog())).toBeFocused();
+	await button('Umziehen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await all().click();
+	await expect(row('Example')).toBeVisible();
+});
+
+async function fillChange(old: string, next: string, repeat = next) {
+	await field('Bisheriges Master-Passwort').fill(old);
+	await field('Neues Master-Passwort').fill(next);
+	await field('Wiederholen').fill(repeat);
+}
+
+async function openChange() {
+	await button('Master-Passwort ändern').click();
+}
+
+test('changes the master password', async () => {
+	await vault();
+	await toSettings();
+	await openChange();
+	for (const input of await dialog().locator('input').all()) {
+		await expect(input).toHaveAttribute('type', 'password');
+		await expect(input).toHaveAttribute('autocomplete', 'off');
+	}
+	// Only the browser cloud has other devices
+	await expect(dialog()).toContainText('Dein Recovery-Key bleibt gültig.');
+	await expect(dialog()).not.toContainText('Geräten');
+
+	await fillChange(PASSWORD, 'short');
+	await expect(button('Ändern', dialog())).toBeDisabled();
+	await fillChange(PASSWORD, NEW_PASSWORD, 'something else');
+	await expect(text('Die Eingaben unterscheiden sich.')).toBeVisible();
+	await expect(button('Ändern', dialog())).toBeDisabled();
+	await fillChange('wrong password', NEW_PASSWORD);
+	await button('Ändern', dialog()).click();
+	await expect(
+		text('Das bisherige Master-Passwort stimmt nicht.')
+	).toBeVisible();
+	await expect(field('Neues Master-Passwort')).toHaveValue(NEW_PASSWORD);
+
+	await fillChange(PASSWORD, NEW_PASSWORD);
+	await failWrites('local');
+	await button('Ändern', dialog()).click();
+	await expect(dialog().getByRole('alert')).toContainText(
+		'Das Master-Passwort wurde nicht geändert.'
+	);
+	await expect(field('Bisheriges Master-Passwort')).toHaveValue(PASSWORD);
+	await repair();
+
+	await holdWrites();
+	await button('Ändern', dialog()).click();
+	await expect.poll(heldWrites).toBe(1);
+	await field('Wiederholen').press('Enter');
+	await page.keyboard.press('Escape');
+	await expect(button('Abbrechen', dialog())).toBeDisabled();
+	await expect(dialog()).toBeVisible();
+	expect(await heldWrites()).toBe(1);
+	await release();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(text('Master-Passwort geändert')).toBeVisible();
+	await expect(button('Master-Passwort ändern')).toBeFocused();
+	await lock();
+	await unlock(PASSWORD);
+	await expect(text('Das Master-Passwort stimmt nicht.')).toBeVisible();
+	await unlock(NEW_PASSWORD);
+	await expect(settings()).toBeVisible();
+});
+
+test('keeps the settings of another window after a password change', async () => {
+	await vault('browsercloud');
+	await toSettings();
+	const other = await openPage('settings');
+
+	await button('Master-Passwort ändern', other).click();
+	await field('Bisheriges Master-Passwort', other).fill(PASSWORD);
+	await field('Neues Master-Passwort', other).fill(NEW_PASSWORD);
+	await field('Wiederholen', other).fill(NEW_PASSWORD);
+	await expect(dialog(other)).toContainText(
+		'Es gilt sofort auf allen Geräten.'
+	);
+	await button('Ändern', dialog(other)).click();
+	await expect(dialog(other)).toHaveCount(0);
+
+	await expect(settings()).toBeVisible();
+	await openChange();
+	await fillChange(NEW_PASSWORD, PASSWORD);
+	await button('Ändern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await button('Neu erzeugen').click();
+	await readRecoveryKey(page);
+});
+
+test('replaces the recovery key', async () => {
+	const old = await setUpVault(page);
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+	await toSettings();
+
+	await failWrites('local');
+	await button('Neu erzeugen').click();
+	await expect(page.getByRole('alert')).toContainText(FAILED);
+	await repair();
+	await button('Neu erzeugen').click();
+
+	await expect(heading('Dein neuer Recovery-Key')).toBeVisible();
+	const next = await readRecoveryKey(page);
+	expect(next).not.toBe(old);
+	await button('Ich habe ihn abgelegt').click();
+	await expect(settings()).toBeVisible();
+	await expect(page.locator('body')).not.toContainText(next.slice(0, 9));
+
+	await lock();
+	await button('Recovery-Key verwenden').click();
+	const recover = async (key: string) => {
+		await field('Recovery-Key').fill(key);
+		await field('Neues Master-Passwort').fill(NEW_PASSWORD);
+		await field('Wiederholen').fill(NEW_PASSWORD);
+		await button('Entsperren und ändern').click();
+	};
+	await recover(old);
+	await expect(text('Der Recovery-Key stimmt nicht.')).toBeVisible();
+	await recover(next);
+	await expect(heading('Dein neuer Recovery-Key')).toBeVisible();
+});
+
+const timeout = () => field('Automatisch sperren');
+
+test('sets the time until it locks and shows the one which applies', async () => {
+	await vault();
+	await page.evaluate(() => chrome.storage.local.set({ sessionTimeout: 0 }));
+	await toSettings();
+	await expect(timeout()).toHaveValue('15');
+	await expect(timeout().locator('option')).toHaveText([
+		'Nach 5 Minuten',
+		'Nach 15 Minuten',
+		'Nach 1 Stunde',
+		'Beim Schließen des Browsers',
+	]);
+
+	await timeout().selectOption({ label: 'Nach 1 Stunde' });
+	await expect
+		.poll(async () => (await stored('local')).sessionTimeout)
+		.toBe(60);
+	const other = await openPage('settings');
+	await expect(field('Automatisch sperren', other)).toHaveValue('60');
+	await timeout().selectOption('-1');
+	await expect(field('Automatisch sperren', other)).toHaveValue('-1');
+
+	await failWrites('local');
+	await timeout().selectOption('5');
+	await expect(page.getByRole('alert')).toContainText(FAILED);
+	await expect(timeout()).toHaveValue('-1');
+});
+
+test('applies language and colours to all windows and keeps them', async () => {
+	await vault();
+	await toSettings();
+	const other = await openPage();
+	await expect(field('Sprache').locator('option').first()).toHaveText(
+		'Wie der Browser (Deutsch)'
+	);
+
+	await field('Farben').selectOption({ label: 'Dunkel' });
+	await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark');
+	await expect(other.locator('html')).toHaveAttribute('data-mode', 'dark');
+	await field('Sprache').selectOption({ label: 'English' });
+	await expect(heading('Settings')).toBeVisible();
+	await expect(heading('All entries', other)).toBeVisible();
+	await expect(other.locator('html')).toHaveAttribute('lang', 'en');
+	await expect(page.locator('main')).not.toContainText(
+		/Speicherort|Sperren|Darstellung|Farben|Ändern/
+	);
+
+	await context.close();
+	await start();
+	page = await openPage('settings');
+	await field('Master password').fill(PASSWORD);
+	await button('Unlock').click();
+	await expect(heading('Settings')).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark');
+	await expect(field('Language')).toHaveValue('en');
+	await expect(field('Colours')).toHaveValue('dark');
+
+	await field('Colours').selectOption({ label: 'Match system' });
+	await expect(page.locator('html')).not.toHaveAttribute('data-mode', /./);
+});
+
+test('resets the vault and leads to the setup', async () => {
+	await vault();
+	await toSettings();
+
+	await button('Zurücksetzen').click();
+	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+	await button('Endgültig zurücksetzen').click();
+
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	expect(await vaultKeys('local')).toEqual([]);
+});
+
+test('fits a small window', async () => {
+	await vault('browsercloud');
+	await page.setViewportSize({ width: 700, height: 900 });
+	await button('Menü').click();
+	await button('Einstellungen', nav()).click();
+
+	await expect(settings()).toBeVisible();
+	expect(
+		await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth <=
+				document.documentElement.clientWidth
+		)
+	).toBe(true);
+});

@@ -220,6 +220,16 @@ export function useApp() {
 		await withVaultLock(() => withItemsLock(() => move(method)));
 	}
 
+	// An old copy left by an interrupted move, or another vault: only on the
+	// user's request, and never the one in use
+	async function deleteVaultAt(method: SavingMethod): Promise<void> {
+		await withVaultLock(async () => {
+			if (method === (await storedMethod()))
+				throw new Error('AREA_IN_USE');
+			await areaOf(method).remove(Object.keys(await vaultData(method)));
+		});
+	}
+
 	async function lock(): Promise<void> {
 		await auth.lock();
 	}
@@ -231,6 +241,7 @@ export function useApp() {
 		start,
 		completeSetup,
 		changeMethod,
+		deleteVaultAt,
 		lock,
 	};
 }

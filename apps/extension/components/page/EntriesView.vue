@@ -22,12 +22,12 @@
 	import EntryRow from '@@/components/EntryRow.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
-	import SettingsView from '@@/components/SettingsView.vue';
 	import EntryDetail from '@@/components/page/EntryDetail.vue';
 	import FolderActions from '@@/components/page/FolderActions.vue';
 	import MoveDialog from '@@/components/page/MoveDialog.vue';
 	import NewEntryDialog from '@@/components/page/NewEntryDialog.vue';
 	import PageShell from '@@/components/page/PageShell.vue';
+	import SettingsView from '@@/components/page/SettingsView.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import { useDragMove } from '@@/composables/useDragMove';
 	import { useItems } from '@@/composables/useItems';
@@ -78,7 +78,9 @@
 
 	// What the list shows. The open folder with its parents, root first: a
 	// folder which is gone is skipped, so the nearest one above it shows.
-	const settings = ref(false);
+	// app.html#settings
+	const SETTINGS = '#settings';
+	const settings = ref(location.hash === SETTINGS);
 	const kind = ref<Kind>('all');
 	const trail = ref<string[]>([]);
 	const folder = computed(() =>
@@ -211,7 +213,15 @@
 		pending = undefined;
 	}
 
-	function show(next: () => void) {
+	function setView(value: boolean, push = true) {
+		settings.value = value;
+		if ((location.hash === SETTINGS) === value) return;
+		const url = value ? SETTINGS : location.pathname;
+		if (push) history.pushState(null, '', url);
+		else history.replaceState(null, '', url);
+	}
+
+	function show(next: () => void, toSettings = false, push = true) {
 		if (busy.value) return;
 		void guard(
 			unsaved(),
@@ -219,7 +229,7 @@
 				editing.value = undefined;
 				selectedId.value = null;
 				detailOpen.value = drawer.value = false;
-				settings.value = false;
+				setView(toSettings, push);
 				next();
 			},
 			'h1'
@@ -239,9 +249,21 @@
 	const current = computed(() =>
 		settings.value ? null : (folder.value?.id ?? kind.value)
 	);
-	function showSettings() {
-		show(() => (settings.value = true));
+	const showSettings = () => show(() => {}, true);
+	// Back, forward, or the popup opening the settings in this page
+	function followHash() {
+		const wanted = location.hash === SETTINGS;
+		if (wanted === settings.value) return;
+		// Until the change is allowed, the address says what shows
+		history.replaceState(
+			null,
+			'',
+			settings.value ? SETTINGS : location.pathname
+		);
+		show(() => {}, wanted, false);
 	}
+	window.addEventListener('hashchange', followHash);
+	onUnmounted(() => window.removeEventListener('hashchange', followHash));
 
 	function pick(item: Entry) {
 		if (busy.value) return;
@@ -291,7 +313,7 @@
 	}
 	async function created(item: Item) {
 		await load().catch(() => {});
-		settings.value = false;
+		setView(false);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
 			kind.value = 'all';
@@ -391,12 +413,11 @@
 				/>
 			</template>
 
-			<div v-if="settings" class="mx-auto w-full max-w-md p-6">
-				<SettingsView
-					:saving-method="savingMethod"
-					@close="showKind('all')"
-				/>
-			</div>
+			<SettingsView
+				v-if="settings"
+				:saving-method="savingMethod"
+				:entries="items.filter((i) => i.type !== 'folder').length"
+			/>
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
 					<h1

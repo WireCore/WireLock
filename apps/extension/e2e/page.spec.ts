@@ -319,20 +319,31 @@ test('keeps the input when saving or moving fails', async () => {
 	await expect(field('Adresse', dialog())).toHaveValue('example.org');
 });
 
-test('offers to read again when moving cannot load', async () => {
-	await addBookmark('Example', 'example.com');
+// Every read fails until the returned function is called: a late reload would
+// use up a single failure
+async function breakReading() {
 	await page.evaluate(() => {
 		const get = chrome.storage.local.get.bind(chrome.storage.local);
-		chrome.storage.local.get = () => {
-			chrome.storage.local.get = get;
-			return Promise.reject(new Error('gone'));
-		};
+		Object.assign(window, {
+			repair: () => (chrome.storage.local.get = get),
+		});
+		chrome.storage.local.get = () => Promise.reject(new Error('gone'));
 	});
+	return () =>
+		page.evaluate(() => (window as unknown as { repair(): void }).repair());
+}
+
+test('offers to read again when moving cannot load', async () => {
+	await addBookmark('Example', 'example.com');
+	// The list has read it
+	await expect(row('Example')).toBeFocused();
+	const repair = await breakReading();
 
 	await button('Verschieben', detail()).click();
 	await expect(dialog().getByRole('alert')).toContainText(
 		'WireLock konnte deine Daten nicht laden.'
 	);
+	await repair();
 	await button('Erneut versuchen', dialog()).click();
 
 	await expect(dialog().getByRole('alert')).toBeHidden();
@@ -384,7 +395,7 @@ test('keeps nothing of the page after locking', async () => {
 
 test('leads to the settings and back', async () => {
 	await button('Einstellungen', nav()).click();
-	await expect(page.getByText('Speichermethode')).toBeVisible();
+	await expect(heading('Einstellungen')).toBeVisible();
 	await side('Alle Einträge').click();
 	await expect(heading('Alle Einträge')).toBeVisible();
 });
@@ -517,7 +528,7 @@ for (const [name, leave, arrived] of [
 	[
 		'the settings',
 		() => button('Einstellungen', nav()).click(),
-		() => page.getByText('Speichermethode'),
+		() => heading('Einstellungen'),
 	],
 ] as const) {
 	test(`asks before leaving a changed form for ${name}`, async () => {
@@ -813,15 +824,12 @@ test('keeps the place of a folder whose dialog could not read the entries', asyn
 	await field('Name').fill('Child');
 	await button('Ordner anlegen', dialog()).click();
 	await side('Child').click();
-	await page.evaluate(() => {
-		const get = chrome.storage.local.get.bind(chrome.storage.local);
-		chrome.storage.local.get = ((keys: string) => {
-			chrome.storage.local.get = get;
-			return Promise.reject(new Error(`refused ${keys}`));
-		}) as typeof chrome.storage.local.get;
-	});
+	const repair = await breakReading();
+	const failed = page.waitForEvent('console', (m) => m.type() === 'error');
 
 	await folderAction('Umbenennen');
+	await failed;
+	await repair();
 	await field('Name').fill('Renamed');
 	await button('Speichern', dialog()).click();
 

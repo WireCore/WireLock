@@ -153,7 +153,12 @@
 
 		<button
 			type="button"
-			:class="[entry, 'mt-auto']"
+			:class="[
+				entry,
+				'mt-auto',
+				current === null && 'bg-line font-semibold',
+			]"
+			:aria-current="current === null || undefined"
 			@click="emit('settings')"
 		>
 			<SlidersHorizontal class="size-4" aria-hidden="true" />
