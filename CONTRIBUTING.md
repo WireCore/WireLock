@@ -18,10 +18,11 @@ quickstart.
 ```bash
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm run lint && npm run typecheck && npm run format:check'
+docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
 ```
 
-Every pull request must pass lint, Prettier, the type check and the tests (the
-CI runs them). Add or adjust tests for what you change.
+Every pull request must pass lint, Prettier, the type check, the tests and the
+browser tests (the CI runs them). Add or adjust tests for what you change.
 
 ## Guidelines
 

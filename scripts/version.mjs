@@ -18,7 +18,7 @@ export function readVersion(root, file) {
 	return readFileSync(join(root, file), 'utf8').match(VERSION_LINE)?.[2];
 }
 
-// Returns the first file's version and every file that differs from it (or from the tag).
+// Returns the first file's version and every file that is missing or invalid, or differs from it (or from the tag).
 export function checkVersions(root, tag) {
 	const versions = VERSION_FILES.map((file) => ({
 		file,
@@ -26,7 +26,9 @@ export function checkVersions(root, tag) {
 	}));
 	const version = versions[0].version;
 	const want = tag ?? version;
-	const diffs = versions.filter((v) => v.version !== want);
+	const diffs = versions.filter(
+		(v) => v.version !== want || !isValidVersion(v.version)
+	);
 	if (tag !== undefined && !isValidVersion(tag))
 		diffs.push({ file: '--tag', version: tag });
 	return { version, diffs };
@@ -55,10 +57,14 @@ function main(args) {
 			throw new Error('--tag needs a value');
 		const { version, diffs } = checkVersions(root, tag);
 		if (diffs.length) {
-			for (const d of diffs)
+			for (const d of diffs) {
+				const expected = isValidVersion(d.version)
+					? (tag ?? version)
+					: 'X.Y.Z or X.Y.Z-rc.N';
 				console.error(
-					`${d.file}: ${d.version} (expected ${tag ?? version})`
+					`${d.file}: ${d.version ?? 'no version'} (expected ${expected})`
 				);
+			}
 			process.exit(1);
 		}
 		console.log(version);

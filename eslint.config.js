@@ -13,6 +13,10 @@ export default defineConfig(
 		'**/.wxt/**',
 		'db-data/**',
 		'tmp/**',
+		'.superpowers/**',
+		'docs/superpowers/**',
+		'docs/spikes/**',
+		'docs/notes/**',
 	]),
 	js.configs.recommended,
 	// Rules that know the types — they catch an un-awaited promise, which the

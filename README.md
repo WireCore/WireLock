@@ -68,7 +68,9 @@ website icons next to bookmarks are loaded from Google. Read
   encrypted data. Syncing between devices is untested for self-built installs:
   do not rely on it or treat it as a backup. You can switch later in the settings. The browser limits sync
   storage tightly: expect room for about 200 entries at most, fewer with long
-  notes. The settings show a higher number (412), which is a known bug.
+  notes. The settings show a higher number (412), which is a known bug. In
+  browser sync storage a note longer than about 5,900 characters is currently not
+  saved and the extension shows no message.
 - **Recovery key** – shown when the vault is created, to set a new master
   password if you forget yours. Without password and recovery key the data is
   lost.
@@ -105,7 +107,9 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run build -w @wirel
 To try the extension in Chrome or Chromium, open `chrome://extensions`, turn on
 developer mode and load `apps/extension/.output/chrome-mv3` as an unpacked
 extension. `npm run build:firefox -w @wirelock/extension` builds
-`apps/extension/.output/firefox-mv2`; the Firefox build is not tested yet.
+`apps/extension/.output/firefox-mv2`; the Firefox build does not work yet: loaded
+as a temporary add-on it stops at the loading screen, because the manifest has no
+add-on ID, which `storage.sync` needs.
 
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load

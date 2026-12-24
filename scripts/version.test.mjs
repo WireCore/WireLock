@@ -92,3 +92,19 @@ test('the list of version files covers every workspace package.json', () => {
 		);
 	assert.deepEqual([...VERSION_FILES].sort(), expected.sort());
 });
+
+test('check reports a missing version', () => {
+	const dir = fixture('0.1.0');
+	writeFileSync(join(dir, VERSION_FILES[0]), '{\n\t"name": "x"\n}\n');
+	assert.deepEqual(
+		checkVersions(dir).diffs.map((d) => d.file),
+		VERSION_FILES
+	);
+});
+
+test('check reports an invalid version', () => {
+	assert.deepEqual(
+		checkVersions(fixture('1.2.3-beta')).diffs.map((d) => d.file),
+		VERSION_FILES
+	);
+});

@@ -4,7 +4,11 @@ dist/
 coverage/
 db-data/
 tmp/
-.env
+.env*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
 WIRELAYER-LUECKEN.md
 apps/server/src/generated/
 .output/
