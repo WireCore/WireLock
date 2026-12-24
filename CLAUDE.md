@@ -1,0 +1,74 @@
+# Working instructions
+
+## Formatting
+
+Every file you edit or create is formatted with Prettier (`.prettierrc`,
+exceptions in `.prettierignore`). Before a task is finished,
+`npm run format:check` and `npm run lint` must pass.
+
+## Line endings
+
+All text files use LF, see `.gitattributes`.
+
+## Environment
+
+Node and npm run in containers only, never on the host:
+
+```bash
+docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
+```
+
+## Ports
+
+Never use 8080, 8081, 8082, 1025.
+
+| Port | Service          |
+| ---- | ---------------- |
+| 8100 | server (planned) |
+| 8101 | phpMyAdmin       |
+| 8102 | maildev UI       |
+| 1027 | maildev SMTP     |
+| 8103 | WXT dev server   |
+
+## Database
+
+`docker compose up -d` also starts MariaDB (`wirelock_db`), phpMyAdmin and
+maildev. Nothing uses them yet; they are for the planned server.
+`.docker/db/init.sql` creates the test database and the shadow-database grant
+for `prisma migrate dev`; it runs only when `db-data/` is empty.
+
+## Browser test (e2e)
+
+Playwright builds the extension and drives it in Chromium, in its own
+container. Not started by `docker compose up`; never run it next to heavy jobs
+(little RAM):
+
+```bash
+docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
+```
+
+The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
+`.docker/e2e/Dockerfile`.
+
+## Version
+
+`node scripts/version.mjs check` and `node scripts/version.mjs set X.Y.Z[-rc.N]`
+(in the container). The extension manifest takes the version from
+`apps/extension/package.json`.
+
+## Rules
+
+- Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
+- Manifest permissions are exactly `storage`, `tabs`, `alarms`; never add a
+  manifest `key`.
+- Vaults written by earlier versions must stay readable.
+- Commits: short lowercase English sentences, signed off (`git commit -s`).
+- Code, identifiers and docs are English; the local `BAUPLAN.md` (not in git)
+  stays German.
+
+## Low RAM
+
+- Start agents one at a time, never several in parallel.
+- vitest `--maxWorkers=2`; never run a Docker build, vitest and Playwright at
+  the same time. Stop containers that are no longer needed.
+- The dev container has `mem_limit: 4g`. Check `free -h` before heavy steps.

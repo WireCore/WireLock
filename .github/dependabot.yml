@@ -1,0 +1,21 @@
+version: 2
+updates:
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+      groups:
+          minor-and-patch:
+              update-types: [minor, patch]
+      ignore:
+          # Pinned in .docker/e2e/Dockerfile (PLAYWRIGHT_VERSION) as well; bump
+          # both together by hand.
+          - dependency-name: '@playwright/test'
+          # typescript-eslint does not accept TypeScript 7 yet. Lift this once
+          # it does.
+          - dependency-name: typescript
+            update-types: [version-update:semver-major]
+    - package-ecosystem: github-actions
+      directory: /
+      schedule:
+          interval: weekly

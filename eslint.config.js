@@ -64,6 +64,18 @@ export default defineConfig(
 		},
 	},
 	{
+		// Command line tools: they run in Node and report on the console.
+		files: ['scripts/**/*.mjs'],
+		languageOptions: {
+			globals: { console: 'readonly', process: 'readonly' },
+		},
+		rules: {
+			'no-console': 0,
+			// The paths come from the list of version files.
+			'security/detect-non-literal-fs-filename': 0,
+		},
+	},
+	{
 		// Parsed JSON and mocks are untyped by design.
 		files: ['**/*.test.ts', '**/test/**/*.ts'],
 		rules: {

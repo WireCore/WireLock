@@ -17,7 +17,6 @@ export default defineConfig({
 		name: 'WireLock',
 		description:
 			'Encrypted bookmark and note manager protected by a master password. Sync across devices or store locally — fully private.',
-		version: '0.2.0',
 		permissions: ['storage', 'tabs', 'alarms'],
 		action: {
 			default_title: 'WireLock',
