@@ -105,10 +105,10 @@
 				</Button>
 			</div>
 			<p
-				v-if="item.type === 'note'"
+				v-if="item.type === 'note' ? item.content : item.note"
 				class="text-[15px] leading-relaxed whitespace-pre-wrap"
 			>
-				{{ item.content }}
+				{{ item.type === 'note' ? item.content : item.note }}
 			</p>
 			<dl
 				class="border-line grid grid-cols-[104px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-3 border-t pt-5"

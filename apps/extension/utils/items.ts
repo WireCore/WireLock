@@ -123,17 +123,23 @@ export function folderUrls(items: ReadableItem[], id: string): string[] {
 	);
 }
 
+const linesOf = (note: Note) =>
+	note.content
+		.split('\n')
+		.map((l) => l.trim())
+		.filter(Boolean);
+
 export function titleOf(item: ReadableItem): string {
 	if (item.type === 'folder') return item.name;
 	if (item.type === 'bookmark') return item.title;
-	const line = item.content.split('\n').find((l) => l.trim()) ?? '';
-	return line.trim().slice(0, MAX_TITLE);
+	return item.title?.trim() || (linesOf(item)[0]?.slice(0, MAX_TITLE) ?? '');
 }
 
 // The line below the title of a note
 export function previewOf(note: Note): string {
-	const [, second = ''] = note.content.split('\n').filter((l) => l.trim());
-	return second.trim().slice(0, MAX_TITLE);
+	// Under a title of its own the text starts with its first line
+	const line = linesOf(note)[note.title?.trim() ? 0 : 1];
+	return line?.slice(0, MAX_TITLE) ?? '';
 }
 
 // Folders to choose from, as paths; never `without` or anything inside it

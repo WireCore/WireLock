@@ -101,7 +101,10 @@ async function addBookmark(title: string, url: string, folder?: string) {
 
 async function addNote(content: string) {
 	await button('Neu').click();
-	await dialog().getByText('Notiz', { exact: true }).click();
+	await dialog()
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
 	await field('Notiz', dialog().locator('form')).fill(content);
 	await button('Speichern', dialog()).click();
 	await expect(dialog()).toBeHidden();
@@ -193,6 +196,101 @@ test('creates, edits, moves and deletes an entry', async () => {
 	await expect(page.getByText('Noch nichts gespeichert')).toBeHidden();
 	await expect(row('Changed')).toBeHidden();
 	expect(await storedCount()).toBe(1);
+});
+
+test('keeps a note on a bookmark, also when moved', async () => {
+	await addFolder('Docs');
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.com');
+	await field('Notiz', dialog().locator('form')).fill(
+		'first line\nsecond line'
+	);
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	const note = () => detail().getByRole('paragraph');
+	// Line breaks stay
+	await expect(note()).toHaveText('first line\nsecond line', {
+		useInnerText: true,
+	});
+
+	await button('Verschieben', detail()).click();
+	await field('Ordner', dialog()).selectOption({ label: 'Docs' });
+	await button('Verschieben', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	await expect(note()).toContainText('second line');
+
+	await button('Bearbeiten', detail()).click();
+	await field('Notiz', detail()).fill('changed');
+	await button('Speichern', detail()).click();
+	await expect(note()).toHaveText('changed');
+
+	await button('Bearbeiten', detail()).click();
+	await field('Notiz', detail()).fill('');
+	await button('Speichern', detail()).click();
+	await expect(button('Bearbeiten', detail())).toBeVisible();
+	await expect(note()).toHaveCount(0);
+});
+
+test('gives a note a title and takes it away again', async () => {
+	await button('Neu').click();
+	await dialog().getByLabel('Art des Eintrags').getByText('Notiz').click();
+	await field('Titel', dialog()).fill('Move');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	await expect(heading('Move', detail())).toBeVisible();
+	await expect(detail().getByRole('paragraph')).toHaveCount(0);
+
+	await button('Bearbeiten', detail()).click();
+	await field('Notiz', detail()).fill('web-01');
+	await button('Speichern', detail()).click();
+	await expect(row('Move')).toContainText('web-01');
+
+	await button('Bearbeiten', detail()).click();
+	await field('Titel', detail()).fill('');
+	await button('Speichern', detail()).click();
+	await expect(heading('web-01', detail())).toBeVisible();
+});
+
+test('asks before leaving a changed note field or note title', async () => {
+	await addNote('text');
+	await addBookmark('Example', 'example.com');
+	for (const [title, label] of [
+		['Example', 'Notiz'],
+		['text', 'Titel'],
+	]) {
+		await row(title).click();
+		await button('Bearbeiten', detail()).click();
+		await field(label, detail()).fill('typed');
+		await side('Alle Einträge').click();
+		await discard().click();
+		await expect(field(label, detail())).toBeHidden();
+	}
+});
+
+test('reaches the fields by keyboard in the order they show', async () => {
+	const tab = async (...fields: Locator[]) => {
+		for (const next of fields) {
+			await page.keyboard.press('Tab');
+			await expect(next).toBeFocused();
+		}
+	};
+	const form = () => dialog().locator('form');
+
+	await button('Neu').click();
+	await expect(field('Titel', form())).toBeFocused();
+	await tab(
+		field('Adresse', form()),
+		field('Ordner', form()),
+		field('Notiz', form()),
+		button('Speichern', form())
+	);
+	await dialog().getByLabel('Art des Eintrags').getByText('Notiz').click();
+	await field('Titel', form()).focus();
+	await tab(
+		field('Notiz', form()),
+		field('Ordner', form()),
+		button('Speichern', form())
+	);
 });
 
 test('opens and copies from the detail column', async () => {
@@ -588,7 +686,10 @@ test('discards without a question on cancel', async () => {
 test('asks before closing a changed new entry', async () => {
 	const newEntry = () => page.getByRole('dialog', { name: 'Neuer Eintrag' });
 	await button('Neu').click();
-	await newEntry().getByText('Notiz', { exact: true }).click();
+	await newEntry()
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
 	await field('Notiz', newEntry().locator('form')).fill('Keep me');
 
 	await page.keyboard.press('Escape');

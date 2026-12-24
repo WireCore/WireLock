@@ -110,7 +110,7 @@ async function addBookmark(title: string) {
 
 async function addNote(content: string) {
 	await button('Neu').click();
-	await text('Notiz', dialog()).click();
+	await text('Notiz', dialog().getByLabel('Art des Eintrags')).click();
 	await field('Notiz', dialog().locator('form')).fill(content);
 	await button('Speichern', dialog()).click();
 	await expect(dialog()).toBeHidden();
@@ -320,6 +320,18 @@ test('leaves out the used space where the browser cannot tell it', async () => {
 	await expect(page.getByText(/100 KB|Belegt/)).toHaveCount(0);
 });
 
+test('says that a bookmark note is too large for the browser cloud', async () => {
+	await vault('browsercloud');
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('example.com');
+	await field('Notiz', dialog().locator('form')).fill('x'.repeat(9000));
+	await button('Speichern', dialog()).click();
+	await expect(text(TOO_LARGE, dialog())).toBeVisible();
+	await expect(field('Notiz', dialog().locator('form'))).toHaveValue(
+		'x'.repeat(9000)
+	);
+});
+
 test('says that a move failed and can try again', async () => {
 	await vault();
 	await addBookmark('Example');
@@ -446,7 +458,7 @@ const fillCloud = () =>
 
 async function writeNote(content: string, root: Page = page) {
 	await button('Neu', root).click();
-	await text('Notiz', dialog(root)).click();
+	await text('Notiz', dialog(root).getByLabel('Art des Eintrags')).click();
 	await field('Notiz', dialog(root).locator('form')).fill(content);
 	await button('Speichern', dialog(root)).click();
 }

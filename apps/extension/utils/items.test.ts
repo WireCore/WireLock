@@ -14,7 +14,7 @@ import {
 	folderTree,
 	readable,
 } from './items';
-import type { ReadableItem } from '../types/items';
+import type { Note, ReadableItem } from '../types/items';
 
 const folder = (
 	id: string,
@@ -158,6 +158,17 @@ describe('items', () => {
 		expect(titleOf(bookmark('b'))).toBe('b');
 	});
 
+	it('titles a note with its own title, unless it is blank', () => {
+		const titled = (title: string) => ({
+			...(note('first') as Note),
+			title,
+		});
+		expect(titleOf(titled(' Own '))).toBe('Own');
+		expect(titleOf(titled('  '))).toBe('first');
+		expect(titleOf({ ...titled('Own'), content: '' })).toBe('Own');
+		expect(titleOf(note('  '))).toBe('');
+	});
+
 	it.each([
 		['example.com', 'https://example.com/'],
 		[' https://a.b ', 'https://a.b/'],
@@ -219,6 +230,16 @@ describe('previewOf', () => {
 	it('is the second line with text', () => {
 		expect(previewOf(note('Title\n\n second \nthird'))).toBe('second');
 		expect(previewOf(note('Title'))).toBe('');
+	});
+
+	it('is the first line with text under a title', () => {
+		const titled = (content: string, title: string) => ({
+			...note(content),
+			title,
+		});
+		expect(previewOf(titled('\n first \nsecond', 'Title'))).toBe('first');
+		expect(previewOf(titled('', 'Title'))).toBe('');
+		expect(previewOf(titled('first\nsecond', '  '))).toBe('second');
 	});
 });
 

@@ -8,10 +8,12 @@ import {
 import { resolve } from 'node:path';
 import {
 	importUserKey,
+	openItem,
 	openVault,
 	sealItem,
 	type AccountRecord,
 	type ItemContent,
+	type ItemRecord,
 	type VaultRecord,
 } from '@wirelock/core';
 
@@ -120,11 +122,8 @@ export async function createVault(
 	await expect(page.getByRole('button', { name: 'Sperren' })).toBeVisible();
 }
 
-// Writes entries as another page would, with the key of the session
-export async function seed(
-	page: Page,
-	items: { id: string; [key: string]: unknown }[]
-) {
+// The one vault of the browser, opened with the key of the session
+async function openStored(page: Page) {
 	const [session, local] = await page.evaluate(() =>
 		Promise.all([
 			chrome.storage.session.get<Record<string, string>>(null),
@@ -145,6 +144,27 @@ export async function seed(
 		stored.get(vaultKey) as VaultRecord,
 		userKey
 	);
+	return { stored, vaultId, key };
+}
+
+// What the entries say, as stored
+export async function contents(page: Page): Promise<ItemContent[]> {
+	const { stored, key } = await openStored(page);
+	return Promise.all(
+		[...stored]
+			.filter(([k]) => k.startsWith('wl1:item:'))
+			.map(([k, record]) =>
+				openItem(k.slice('wl1:item:'.length), record as ItemRecord, key)
+			)
+	);
+}
+
+// Writes entries as another page would, with the key of the session
+export async function seed(
+	page: Page,
+	items: { id: string; [key: string]: unknown }[]
+) {
+	const { vaultId, key } = await openStored(page);
 	const records = await Promise.all(
 		items.map(async ({ id, ...content }) => [
 			`wl1:item:${id}`,

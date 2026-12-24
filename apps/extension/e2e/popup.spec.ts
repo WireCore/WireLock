@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
 	PASSWORD,
+	contents,
 	createVault,
 	failOnPageError,
 	launchExtension,
@@ -238,6 +239,62 @@ test('creates and changes a note', async () => {
 	const stored = await storedItems();
 	expect(stored.ids).toHaveLength(1);
 	expect(stored.all).not.toContain('web-02');
+});
+
+test('keeps a note on a bookmark until it is emptied', async () => {
+	await button('Diese Seite speichern').click();
+	await field('Notiz').fill('  first line\nsecond line  ');
+	await button('Speichern').click();
+	await button(`Details zu „${PAGE.title}“`).click();
+	// Line breaks stay
+	await expect(popup.getByRole('paragraph')).toHaveText(
+		'first line\nsecond line',
+		{ useInnerText: true }
+	);
+	expect(await contents(popup)).toMatchObject([
+		{ note: 'first line\nsecond line' },
+	]);
+
+	await button('Bearbeiten').click();
+	await expect(field('Notiz')).toHaveValue('first line\nsecond line');
+	await field('Notiz').fill('changed');
+	await button('Speichern').click();
+	await expect(popup.getByRole('paragraph')).toHaveText('changed');
+
+	await button('Bearbeiten').click();
+	await field('Notiz').fill('  ');
+	await button('Speichern').click();
+	await expect(button('Link kopieren')).toBeVisible();
+	await expect(popup.getByRole('paragraph')).toHaveCount(0);
+	expect((await contents(popup))[0]).not.toHaveProperty('note');
+});
+
+test('gives a note a title, which may stand alone', async () => {
+	await button('Neue Notiz').click();
+	await field('Titel').fill('  ');
+	await button('Speichern').click();
+	await expect(text('Schreib etwas in die Notiz.')).toBeVisible();
+	await field('Titel').fill(' Move ');
+	await button('Speichern').click();
+	await expect(row('Move')).toBeVisible();
+	expect(await contents(popup)).toMatchObject([
+		{ title: 'Move', content: '' },
+	]);
+
+	await row('Move').click();
+	await expect(field('Titel')).toHaveValue('Move');
+	await expect(button('Kopieren')).toBeDisabled();
+	await field('Notiz').fill('web-01\nweb-02');
+	await button('Speichern').click();
+	// The first line of the text is below the title
+	await expect(row('Move')).toContainText('web-01');
+	await expect(row('Move')).not.toContainText('web-02');
+
+	await row('Move').click();
+	await field('Titel').fill('');
+	await button('Speichern').click();
+	await expect(row('web-01')).toContainText('web-02');
+	expect((await contents(popup))[0]).not.toHaveProperty('title');
 });
 
 test('rejects an address which would run script', async () => {

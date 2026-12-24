@@ -55,6 +55,7 @@
 			<Button
 				variant="text"
 				:leading-icon="Copy"
+				:disabled="!content"
 				@click="
 					copyText(content, t('entry.copied'), t('entry.copyFailed'))
 				"

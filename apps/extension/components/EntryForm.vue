@@ -45,9 +45,10 @@
 	// Stays the same when saving is tried again
 	const id = props.item?.id ?? randomId();
 	const bookmark = props.item?.type === 'bookmark' ? props.item : undefined;
-	const title = ref(bookmark?.title ?? props.preset?.title ?? '');
+	const title = ref(props.item?.title ?? props.preset?.title ?? '');
 	const url = ref(bookmark?.url ?? props.preset?.url ?? '');
 	const content = ref(props.item?.type === 'note' ? props.item.content : '');
+	const note = ref(bookmark?.note ?? '');
 	const chosen = ref(props.item ? props.item.parentId : props.parentId);
 
 	const folders = computed(() => [
@@ -67,6 +68,7 @@
 		title: title.value,
 		url: url.value,
 		content: content.value,
+		note: note.value,
 		folder: chosen.value,
 	};
 	// True while there is input which leaving the form would lose
@@ -76,6 +78,7 @@
 			title.value !== start.title ||
 			url.value !== start.url ||
 			content.value !== start.content ||
+			note.value !== start.note ||
 			chosen.value !== start.folder,
 		(value) => (dirty.value = value)
 	);
@@ -99,8 +102,12 @@
 		};
 		if (props.type === 'note') {
 			const text = content.value.trim();
-			if (!text) invalid.value = 'entry.emptyNote';
-			return text ? { ...base, type: 'note', content: text } : null;
+			const own = title.value.trim() || undefined;
+			if (!text && !own) {
+				invalid.value = 'entry.emptyNote';
+				return null;
+			}
+			return { ...base, type: 'note', title: own, content: text };
 		}
 		const href = normalizeUrl(url.value);
 		if (!href) {
@@ -112,6 +119,7 @@
 			type: 'bookmark',
 			title: title.value.trim() || shortUrl(href),
 			url: href,
+			note: note.value.trim() || undefined,
 		};
 	}
 
@@ -155,20 +163,27 @@
 					<Input v-model="url" autocomplete="off" />
 				</Field>
 			</template>
-			<Field
-				v-else
-				:label="t('entry.note')"
-				:error="invalid ? t(invalid) : undefined"
-			>
-				<Textarea
-					v-model="content"
-					v-focus="!noFocus"
-					data-autofocus
-					:rows="bare ? 8 : 12"
-				/>
-			</Field>
+			<template v-else>
+				<Field :label="t('entry.title')">
+					<Input v-model="title" autocomplete="off" />
+				</Field>
+				<Field
+					:label="t('entry.note')"
+					:error="invalid ? t(invalid) : undefined"
+				>
+					<Textarea
+						v-model="content"
+						v-focus="!noFocus"
+						data-autofocus
+						:rows="bare ? 8 : 12"
+					/>
+				</Field>
+			</template>
 			<Field :label="t('entry.folder')">
 				<NativeSelect v-model="folder" :items="folders" />
+			</Field>
+			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
+				<Textarea v-model="note" :rows="3" />
 			</Field>
 			<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
 		</div>

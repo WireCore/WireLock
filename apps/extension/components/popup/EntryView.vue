@@ -93,6 +93,12 @@
 					{{ shortUrl(item.url) }}
 				</span>
 			</div>
+			<p
+				v-if="item.note"
+				class="text-[15px] leading-relaxed whitespace-pre-wrap"
+			>
+				{{ item.note }}
+			</p>
 			<dl
 				class="border-line grid grid-cols-[90px_minmax(0,1fr)] items-baseline gap-3 border-t pt-4"
 			>
