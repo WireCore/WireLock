@@ -44,8 +44,9 @@ implemented in `packages/core`.
   holds no keys of your account. When it is restored, its content is checked like
   any foreign file and encrypted anew.
 - Entries in the trash stay encrypted in the storage until they are deleted for
-  good: after 30 days, also while WireLock is locked, or when you empty the
-  trash.
+  good: when you empty the trash, or after 30 days, also while WireLock is
+  locked. The latter covers only the account opened last on this device; the
+  trash of another account is cleared once that one has been opened.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -55,12 +56,14 @@ The design has **not been independently audited**.
 ### Permissions
 
 There are no host permissions. [README.md](README.md#privacy) lists all
-permissions; two of them deserve a closer look:
+permissions; three of them deserve a closer look:
 
 - `contextMenus` adds _Save to WireLock_ to the menu of pages and links. The
   browser stores the texts of the menu, so they never name a vault or folder.
-  WireLock gets the address of the page or link only when you click, and keeps
-  it only in memory until you save it.
+  The menu gives WireLock the address of the page or link only when you click,
+  and WireLock keeps it only in memory until you save it.
+- `tabs` lets the popup read the address and title of the current page when it
+  opens, without a click in the menu.
 - `bookmarks` is optional. The browser asks you when you import from it.
   WireLock only reads the bookmarks and gives the permission back right after.
 

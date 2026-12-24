@@ -140,10 +140,14 @@ Readers check the type and these fields, and keep fields they do not know.
 An entry with a `t` is in the trash. Deleting a folder gives it and everything
 inside the same `t`; nothing else in the records changes. An entry whose folder
 is not in the trash with the same `t` was deleted by itself. Restoring removes
-`t`. 30 days after `t` the entry is deleted for good, without a key: this only
-needs the `account` of its vault. A `t` in the future has not expired, and one
-which is not a finite number does not put an entry into the trash. `t` is the
-clock of the deleting device, so a clock which is far off can shorten or
+`t`. 30 days after `t` the entry has expired. A device deletes what has expired
+for good, without a key: this only needs the `account` of its vault. It does so
+only for the account opened last on it; the trash of another one is cleared once
+that one has been opened. A `t` in the future has not expired. One which is not
+a finite number does not put an entry into the trash. One which is finite but no
+date (beyond 8.64e15 in either direction) does, but never expires: the entry
+stays there until it is restored or deleted. A backup holds it with 8.64e15. `t`
+is the clock of the deleting device, so a clock which is far off can shorten or
 lengthen the 30 days.
 
 ## Backup file
@@ -199,8 +203,9 @@ Whoever knows the password can make such a file, so its content is untrusted:
   form above, a name which is not blank and a list `items`. Otherwise the whole
   file is rejected.
 - A single entry is left out if its ID has another form or appeared before, its
-  type or a field of it does not fit, `t` is no finite number, `createdAt` is no
-  date, its address cannot be saved or the name of a folder or tag is blank.
+  type or a field of it does not fit, `t` or `createdAt` is no date (a number
+  from -8.64e15 to 8.64e15), its address cannot be saved or the name of a folder
+  or tag is blank.
 - An entry whose `t` is more than 30 days ago is left out.
 - Names of vaults are cut to 60 characters, those of tags to 40.
 - Unknown fields are dropped. A folder which is missing, in another vault or in
