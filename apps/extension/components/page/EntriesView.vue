@@ -25,6 +25,7 @@
 	import NothingFound from '@@/components/NothingFound.vue';
 	import DeleteVaultDialog from '@@/components/page/DeleteVaultDialog.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
+	import DuplicatesView from '@@/components/page/DuplicatesView.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
@@ -49,6 +50,7 @@
 	import { useMedia } from '@@/utils/media';
 	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
 	import { trashRoots } from '@@/utils/trash';
+	import { duplicateGroups } from '@@/utils/url';
 	import {
 		readable,
 		byOrder,
@@ -108,9 +110,14 @@
 
 	// What the list shows. The open folder with its parents, root first: a
 	// folder which is gone is skipped, so the nearest one above it shows.
-	// app.html#settings, app.html#trash, app.html#tags and app.html#transfer show
-	// instead of the list
-	const SECTIONS = ['settings', 'trash', 'tags', 'transfer'] as const;
+	// app.html#settings, app.html#trash and so on show instead of the list
+	const SECTIONS = [
+		'settings',
+		'trash',
+		'tags',
+		'transfer',
+		'duplicates',
+	] as const;
 	type Section = (typeof SECTIONS)[number] | null;
 	const hashSection = (): Section =>
 		SECTIONS.find((name) => location.hash === `#${name}`) ?? null;
@@ -182,6 +189,9 @@
 			(section.value === 'trash' ? t('trash.title') : undefined) ??
 			(section.value === 'tags' ? t('tags.title') : undefined) ??
 			(section.value === 'transfer' ? t('transfer.title') : undefined) ??
+			(section.value === 'duplicates'
+				? t('duplicates.heading')
+				: undefined) ??
 			(query.value.trim() ? t('search.heading') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
@@ -410,8 +420,10 @@
 			trail.value = folderPath(items.value, id).map((f) => f.id);
 		});
 	const current = computed(() => {
-		if (section.value)
-			return section.value === 'settings' ? null : section.value;
+		if (section.value === 'settings') return null;
+		// It is reached from there
+		if (section.value === 'duplicates') return 'transfer';
+		if (section.value) return section.value;
 		return folder.value?.id ?? vault.value?.id ?? kind.value;
 	});
 	const showSettings = () => show(() => {}, 'settings');
@@ -426,18 +438,34 @@
 	async function finished(title: string, description?: string) {
 		showKind('all');
 		await focus('h1');
-		if (!gone) notify({ title, description, type: 'success' });
+		if (gone) return;
+		const n = duplicateGroups(items.value).length;
+		notify({
+			title,
+			description: [description, n > 0 && t('duplicates.title', { n }, n)]
+				.filter(Boolean)
+				.join(' '),
+			type: 'success',
+			...(n > 0 && {
+				// With an action it would stay until closed
+				duration: 8000,
+				action: {
+					label: t('duplicates.show'),
+					onClick: () => void openSection('duplicates'),
+				},
+			}),
+		});
 	}
 	const imported = (added: number) =>
 		finished(t('transfer.imported', { n: added }, added));
 	const restored = (result: string) => finished(t('backup.restored'), result);
-	// From a dialog, which was opened from what is not there any more
-	async function openTrash() {
+	// From what is not there any more then: a dialog, a message or a view
+	async function openSection(to: Section) {
 		// With changed input, the question takes the focus and returns it
 		const dirty = unsaved();
 		// The dialog holds the focus until it is gone
 		await nextTick();
-		showTrash();
+		show(() => {}, to);
 		if (!dirty) void focus('h1');
 	}
 	// Back, forward, or the popup opening a section in this page
@@ -734,6 +762,11 @@
 				:asked="asked"
 				@imported="imported"
 				@restored="restored"
+				@duplicates="openSection('duplicates')"
+			/>
+			<DuplicatesView
+				v-else-if="section === 'duplicates' && loaded"
+				v-model:busy="busy"
 			/>
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
@@ -933,7 +966,7 @@
 			v-model:open="deleteDialog"
 			:item="deleting"
 			@deleted="deleted"
-			@open-trash="openTrash"
+			@open-trash="openSection('trash')"
 		/>
 		<OpenDialog
 			v-model:open="confirmOpen"

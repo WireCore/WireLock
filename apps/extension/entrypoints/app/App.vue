@@ -18,39 +18,47 @@
 	const { state, savingMethod, completeSetup, lock } = useApp();
 	const { pendingRecoveryKey, keyReplaced } = useAuth();
 
-	// app.html#recover; other views show the entries
+	// app.html#recover and app.html#setup show instead of the lock screen; other
+	// views show the entries
 	const hash = ref(location.hash);
 	window.addEventListener('hashchange', () => (hash.value = location.hash));
 	const recovering = computed(() => hash.value === '#recover');
-	function showRecover(show: boolean) {
-		history.replaceState(null, '', show ? '#recover' : location.pathname);
+	// Another vault next to those which are there
+	const adding = computed(() => hash.value === '#setup');
+	function showLocked(view: '#recover' | '#setup' | '') {
+		history.replaceState(null, '', view || location.pathname);
 		hash.value = location.hash;
+		failed.value = undefined;
 	}
 
 	// The setup runs in this page: its steps stay above the key
-	const settingUp = ref(false);
+	const settingUp = ref<'first' | 'beside'>();
 	const step = ref(0);
 	const busy = ref(false);
-	const failed = ref<'full' | 'other'>();
+	const failed = ref<'full' | 'passwordUsed' | 'other'>();
 	const exists = ref(false);
 
 	async function create(method: SavingMethod, password: string) {
-		busy.value = settingUp.value = true;
+		const beside = state.value === 'locked';
+		busy.value = true;
+		settingUp.value = beside ? 'beside' : 'first';
 		failed.value = undefined;
 		try {
-			exists.value =
-				(await completeSetup(
-					method,
-					password,
-					t('setup.vaultName')
-				)) === 'exists';
-			if (exists.value) settingUp.value = false;
+			const result = await completeSetup(
+				method,
+				password,
+				t('setup.vaultName'),
+				beside
+			);
+			exists.value = result === 'exists';
+			if (result === 'passwordUsed') failed.value = result;
+			if (result !== 'created') settingUp.value = undefined;
 		} catch (error) {
 			failed.value =
 				error instanceof StorageError && error.code === 'full'
 					? 'full'
 					: 'other';
-			settingUp.value = false;
+			settingUp.value = undefined;
 		} finally {
 			busy.value = false;
 		}
@@ -61,26 +69,38 @@
 	watch(state, (value) => {
 		// SetupView forgets its input when it leaves, so its step does too
 		if (value !== 'setup') step.value = 0;
-		if (value === 'setup' || value === 'open')
-			settingUp.value = exists.value = false;
+		if (value === 'setup' || value === 'open') exists.value = false;
 		// A key shown after unlocking is resumed, not the one of this setup
-		if (value === 'locked') settingUp.value = false;
+		if (value !== 'recoveryKey') settingUp.value = undefined;
 		// A new vault starts with its entries, not with the settings of the old
+		if (value === 'setup' && location.hash) showLocked('');
+	});
+	// Neither waits for the next lock, also if the address changes while open
+	watch([state, recovering, adding], ([value]) => {
 		if (
-			(value === 'setup' && location.hash) ||
-			(recovering.value && value !== 'loading' && value !== 'locked')
+			(recovering.value || adding.value) &&
+			value !== 'loading' &&
+			value !== 'locked'
 		)
-			showRecover(false);
+			showLocked('');
 	});
 
 	const stepIndex = computed(() => {
 		if (state.value === 'setup') return step.value;
-		return state.value === 'recoveryKey' && settingUp.value ? 2 : null;
+		if (state.value === 'locked') return adding.value ? 0 : null;
+		return state.value === 'recoveryKey' && settingUp.value
+			? steps.value.length - 1
+			: null;
 	});
 	const steps = computed(() =>
-		['setup.location', 'password.label', 'recover.key'].map((key) => ({
-			label: t(key),
-		}))
+		[
+			// The place is that of the vaults which are there
+			...(state.value === 'locked' || settingUp.value === 'beside'
+				? []
+				: ['setup.location']),
+			'password.label',
+			'recover.key',
+		].map((key) => ({ label: t(key) }))
 	);
 </script>
 
@@ -111,7 +131,11 @@
 		<main
 			v-else
 			class="border-line bg-card mx-4 mt-10 mb-12 flex w-[calc(100%-2rem)] flex-col gap-6 rounded-[20px] border p-8"
-			:class="stepIndex === 0 ? 'max-w-[560px]' : 'max-w-[480px]'"
+			:class="
+				state === 'setup' && step === 0
+					? 'max-w-[560px]'
+					: 'max-w-[480px]'
+			"
 		>
 			<SetupView
 				v-if="state === 'setup'"
@@ -129,6 +153,16 @@
 				:resumed="!settingUp"
 			/>
 
+			<SetupView
+				v-else-if="adding"
+				:step="1"
+				:busy="busy"
+				:failed="failed"
+				:beside="savingMethod!"
+				@update:step="showLocked('')"
+				@create="create"
+			/>
+
 			<template v-else-if="recovering">
 				<div class="flex flex-col gap-1.5">
 					<h1 class="text-[26px] font-semibold tracking-tight">
@@ -142,7 +176,7 @@
 				<Button
 					variant="text"
 					class="self-start"
-					@click="showRecover(false)"
+					@click="showLocked('')"
 				>
 					{{ t('setup.back') }}
 				</Button>
@@ -151,7 +185,8 @@
 			<UnlockForm
 				v-else
 				:notice="exists ? t('unlock.exists') : undefined"
-				@recover="showRecover(true)"
+				@recover="showLocked('#recover')"
+				@create="showLocked('#setup')"
 			/>
 		</main>
 	</div>

@@ -491,6 +491,8 @@ describe('vaults and items', () => {
 		{ ...bookmark, parentId: 5 },
 		{ ...bookmark, createdAt: '1' },
 		{ ...bookmark, tags: [1] },
+		{ ...bookmark, keep: false },
+		{ ...bookmark, keep: 1 },
 		{ type: 'note', parentId: null, createdAt: 1 },
 		{ type: 'folder', parentId: null, createdAt: 1 },
 		{ type: 'tag', parentId: null, createdAt: 1, name: 'x' },
@@ -498,6 +500,11 @@ describe('vaults and items', () => {
 		await expect(roundTrip(content)).rejects.toMatchObject({
 			code: 'format',
 		});
+	});
+
+	it('opens a bookmark which is kept beside another one', async () => {
+		const content = { ...bookmark, keep: true };
+		expect(await roundTrip(content)).toEqual(content);
 	});
 
 	it('keeps unknown fields of known content', async () => {

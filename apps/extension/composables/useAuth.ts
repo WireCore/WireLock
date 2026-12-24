@@ -175,6 +175,22 @@ async function find(
 	return null;
 }
 
+// Whether it opens any account. A damaged one opens with none.
+async function isPasswordUsed(
+	area: StorageArea,
+	password: string
+): Promise<boolean> {
+	const { accounts } = await readRecords(area);
+	for (const [id, record] of accounts)
+		if (
+			await openAccount(id, record, 'password', password).catch(
+				() => null
+			)
+		)
+			return true;
+	return false;
+}
+
 // Unlocks this page and shows a not yet acknowledged recovery key again.
 // Refs are set last so that the entries do not flash up briefly.
 // `entered`: a secret has just opened or created the account. Otherwise it
@@ -234,26 +250,30 @@ async function followRecoveryKey(): Promise<void> {
 }
 
 export function useAuth() {
-	// False if there is an account already.
+	// Creates nothing if there is an account already, with `beside` only if the
+	// password opens one: unlocking could not tell them apart.
 	// `beforeUnlock` runs once account and vault are written. The caller holds
 	// the vault lock.
 	async function setup(
 		password: string,
 		method: SavingMethod,
 		vaultName: string,
-		beforeUnlock?: () => Promise<void>
-	): Promise<boolean> {
+		beforeUnlock?: () => Promise<void>,
+		beside = false
+	): Promise<'created' | 'exists' | 'passwordUsed'> {
 		const area = areaOf(method);
+		if (beside && (await isPasswordUsed(area, password)))
+			return 'passwordUsed';
 		const { id, record, userKey } = await createAccount(password);
 		const vault = await createVault(id, userKey, vaultName);
-		if (await hasVault(area)) return false;
+		if (!beside && (await hasVault(area))) return 'exists';
 		await writeRecords(method, {
 			[ACCOUNT + id]: record,
 			[VAULT + vault.id]: vault.record,
 		});
 		await beforeUnlock?.();
 		await activate({ accountId: id, userKey }, area, true);
-		return true;
+		return 'created';
 	}
 
 	async function unlock(attempt: string): Promise<boolean> {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ReadableItem } from '../types/items';
+import type { Bookmark, ReadableItem } from '../types/items';
 import { bookmark, folder } from '../test/pages';
-import { findSame, urlKey } from './url';
+import { duplicateGroups, findSame, urlKey } from './url';
 
 const PAGE = 'https://example.com/a?b=1&c=2';
 
@@ -60,5 +60,56 @@ describe('findSame', () => {
 		expect(
 			findSame(items, 'https://example.com/a#top').map((i) => i.id)
 		).toEqual(['new', 'old']);
+	});
+});
+
+describe('duplicateGroups', () => {
+	const at = (id: string, url: string, createdAt: number, keep?: true) =>
+		({
+			...bookmark(id),
+			vaultId: id,
+			url,
+			createdAt,
+			...(keep && { keep }),
+		}) as Bookmark;
+	const ids = (items: ReadableItem[]) =>
+		duplicateGroups(items).map((group) => group.map((i) => i.id));
+
+	const all: ReadableItem[] = [
+		{ ...folder('f'), vaultId: 'v' },
+		at('new', 'https://www.example.com/a#top', 5),
+		at('alone', 'https://example.com/b', 9),
+		at('old', 'http://example.com/a/', 1),
+		at('x', 'https://x.example/', 7),
+		at('y', 'https://x.example/?utm_source=x', 7),
+	];
+
+	it('finds the same address, the older entry first, the newest group first', () => {
+		expect(ids(all)).toEqual([
+			['x', 'y'],
+			['old', 'new'],
+		]);
+		expect(ids([...all].reverse())).toEqual(ids(all));
+		expect(ids([])).toEqual([]);
+	});
+
+	it('leaves out what is kept, until another one comes', () => {
+		const kept = [
+			at('a', 'https://a.example/', 1, true),
+			at('b', 'https://a.example/', 2, true),
+		];
+		expect(ids(kept)).toEqual([]);
+		expect(ids([...kept, at('c', 'https://a.example/', 3)])).toEqual([
+			['a', 'b', 'c'],
+		]);
+	});
+
+	it('is quick with 5,000 entries', () => {
+		const many = Array.from({ length: 5_000 }, (_, i) =>
+			at(`i${i}`, `https://${i % 2_500}.example/`, i)
+		);
+		const start = performance.now();
+		expect(duplicateGroups(many)).toHaveLength(2_500);
+		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 });

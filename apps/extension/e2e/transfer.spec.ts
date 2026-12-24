@@ -1395,3 +1395,263 @@ test('says when there is not enough memory for a backup', async () => {
 	await button('Backup speichern').click();
 	await expect(alert().filter({ hasText: message })).toBeVisible();
 });
+
+const A = 'https://a.example/';
+const duplicates = () => button('Doppelte Einträge ansehen');
+const group = (title: string) => page.getByRole('region', { name: title });
+const choices = (title: string) => group(title).getByRole('radio');
+const tag = (id: string, name: string, color = 'red') => ({
+	id,
+	type: 'tag',
+	name,
+	color,
+	parentId: null,
+	createdAt: 1,
+});
+const NONE_TWICE = 'Keine Adresse ist doppelt gespeichert';
+async function openDuplicates() {
+	await openTransfer();
+	await duplicates().click();
+}
+
+test('merges an address which is saved twice, across vaults', async () => {
+	await createVault(page);
+	const [first] = await vaultIds(page);
+	await button('Neuer Tresor').click();
+	await dialog().getByLabel('Name', { exact: true }).fill('Arbeit');
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	const second = (await vaultIds(page)).find((id) => id !== first)!;
+	const day = (n: number) => Date.UTC(2026, 11, n, 12);
+	await seed(
+		page,
+		[
+			tag('t', 'Doku'),
+			bookmark('a', A, { createdAt: day(3), note: 'Alt', tags: ['t'] }),
+			bookmark('b', 'https://b.example/', { createdAt: day(1) }),
+			bookmark('b2', 'http://www.b.example', { createdAt: day(2) }),
+			bookmark('single', 'https://c.example/'),
+		],
+		first
+	);
+	await seed(
+		page,
+		[
+			{ ...bookmark('f', ''), type: 'folder', name: 'Frontend' },
+			tag('u', 'Web', 'blue'),
+			bookmark('a2', A, {
+				title: 'Neuer',
+				createdAt: day(22),
+				parentId: 'f',
+				note: 'Neu',
+				tags: ['u'],
+			}),
+		],
+		second
+	);
+
+	await openTransfer();
+	await expect(text('2 Adressen sind doppelt gespeichert')).toBeVisible();
+	await duplicates().focus();
+	await page.keyboard.press('Enter');
+	await expect(heading('2 Adressen sind doppelt gespeichert')).toBeFocused();
+	await expect(page).toHaveURL(/#duplicates$/);
+	await expect(page.getByRole('heading', { level: 2 })).toContainText([
+		'Seite a',
+		'Seite b',
+	]);
+
+	// The older one is chosen already
+	await expect(choices('Seite a')).toHaveCount(2);
+	await expect(choices('Seite a').nth(0)).toBeChecked();
+	await expect(choices('Seite a').nth(0)).toHaveAccessibleName(
+		'Privat / Ohne Ordner'
+	);
+	await expect(choices('Seite a').nth(0)).toHaveAccessibleDescription(
+		/3\. Dezember 2026, 1 Tag, Notiz$/
+	);
+	await expect(choices('Seite a').nth(1)).toHaveAccessibleName(
+		'Arbeit / Frontend'
+	);
+	await expect(choices('Seite a').nth(1)).toHaveAccessibleDescription(
+		/Neuer.*22\. Dezember 2026, 1 Tag, Notiz$/
+	);
+	await expect(
+		page.getByRole('radiogroup', { name: /Seite a/ })
+	).toBeVisible();
+
+	// By keyboard
+	await choices('Seite a').nth(0).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(choices('Seite a').nth(1)).toBeChecked();
+	await page.keyboard.press('Tab');
+	await expect(button('Zusammenführen: Seite a')).toBeFocused();
+	await page.keyboard.press('Enter');
+
+	await expect(toast('Zusammengeführt')).toContainText('Papierkorb');
+	await expect(heading('Seite b')).toBeFocused();
+	await expect(heading('1 Adresse ist doppelt gespeichert')).toBeVisible();
+	const merged = await contents(page, second);
+	expect(merged).toContainEqual(
+		expect.objectContaining({
+			title: 'Neuer',
+			parentId: 'f',
+			createdAt: day(22),
+			note: 'Neu\n\nAlt',
+			tags: ['u', expect.any(String)],
+		})
+	);
+	expect(merged).toContainEqual(
+		expect.objectContaining({ type: 'tag', name: 'Doku', color: 'red' })
+	);
+
+	await button('Zusammenführen: Seite b').click();
+	await expect(heading(NONE_TWICE)).toBeFocused();
+	await expect(page.getByRole('radio')).toHaveCount(0);
+	await button(/^Papierkorb/).click();
+	await expect(page.locator('[data-restore]')).toHaveCount(2);
+	await openTransfer();
+	await expect(duplicates()).toHaveCount(0);
+});
+
+test('keeps both, and asks again about a third one', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', A), bookmark('a2', A, { createdAt: 2 })]);
+	await openDuplicates();
+	await expect(button('Alle behalten: Seite a')).toHaveCount(0);
+	await button('Beide behalten: Seite a').click();
+	await expect(toast('Beide Einträge bleiben')).toBeVisible();
+	await expect(heading(NONE_TWICE)).toBeFocused();
+	await page.reload();
+	await expect(heading(NONE_TWICE)).toBeVisible();
+
+	await seed(page, [bookmark('a3', A, { createdAt: 3 })]);
+	await expect(heading('1 Adresse ist doppelt gespeichert')).toBeVisible();
+	await expect(choices('Seite a')).toHaveCount(3);
+	await button('Alle behalten: Seite a').click();
+	await expect(toast('Alle Einträge bleiben')).toBeVisible();
+	await expect(heading(NONE_TWICE)).toBeFocused();
+});
+
+test('leads to the duplicates after an import which has some', async () => {
+	await createVault(page);
+	await openTransfer();
+	await choose('one.html', file(1));
+	await button('1 Eintrag importieren').click();
+	await expect(toast('1 Eintrag importiert')).toBeVisible();
+	await expect(toast('doppelt gespeichert')).toHaveCount(0);
+
+	await openTransfer();
+	await choose(
+		'twice.html',
+		`<DL><p><DT><A HREF="${A}">Eins</A><DT><A HREF="${A}#top">Zwei</A></DL>`
+	);
+	await button('2 Einträge importieren').click();
+	const message = toast('2 Einträge importiert');
+	await expect(message).toContainText('1 Adresse ist doppelt gespeichert');
+	await message.getByRole('button', { name: 'Ansehen' }).click();
+	await expect(heading('1 Adresse ist doppelt gespeichert')).toBeFocused();
+	await expect(page).toHaveURL(/#duplicates$/);
+});
+
+test('merges nothing if the entries have changed meanwhile', async () => {
+	await createVault(page);
+	await seed(page, [
+		bookmark('a', A),
+		bookmark('a2', A, { createdAt: 2 }),
+		bookmark('b', 'https://b.example/'),
+		bookmark('b2', 'https://b.example/', { createdAt: 5 }),
+	]);
+	await openDuplicates();
+	await expect(heading('2 Adressen sind doppelt gespeichert')).toBeFocused();
+	// Another window deletes one right before the click
+	await button('Zusammenführen: Seite b').evaluate((el) => {
+		void chrome.storage.local.remove('wl1:item:b2');
+		(el as HTMLButtonElement).click();
+	});
+	await expect(toast('Die Einträge haben sich geändert')).toBeVisible();
+	await expect(heading('Seite a')).toBeFocused();
+	await expect(group('Seite b')).toHaveCount(0);
+	expect(await contents(page)).toHaveLength(3);
+});
+
+test('blocks the duplicates while they are written', async () => {
+	await createVault(page);
+	await seed(page, [bookmark('a', A), bookmark('a2', A, { createdAt: 2 })]);
+	await openDuplicates();
+	await holdWrites();
+	const merge = button('Zusammenführen: Seite a');
+	await merge.click();
+	await expect(merge).toHaveAttribute('aria-busy', 'true');
+	await merge.click({ force: true });
+	await expect(button('Beide behalten: Seite a')).toBeDisabled();
+	await expect(choices('Seite a').nth(1)).toBeDisabled();
+	await page.evaluate(() => (location.hash = '#settings'));
+	await expect(merge).toBeVisible();
+	await letWrite();
+	await expect(heading(NONE_TWICE)).toBeFocused();
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { writes: number }).writes
+		)
+	).toBe(1);
+	await button('Einstellungen').click();
+	await expect(heading('Einstellungen')).toBeVisible();
+});
+
+test('says why duplicates cannot be merged or kept', async () => {
+	await createVault(page);
+	await seed(page, [
+		bookmark('a', A, { note: 'x'.repeat(3_500) }),
+		bookmark('a2', A, { createdAt: 2, note: 'y'.repeat(3_500) }),
+	]);
+	await button('Einstellungen').click();
+	await button('Umziehen').click();
+	await button('Umziehen', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	const cloud = () =>
+		page.evaluate(async () =>
+			JSON.stringify(await chrome.storage.sync.get())
+		);
+	const before = await cloud();
+	await openDuplicates();
+	const merge = button('Zusammenführen: Seite a');
+	await merge.click();
+	await expect(alert()).toContainText('Die gemeinsame Notiz ist zu groß');
+	await expect(alert()).toContainText('Es wurde nichts geändert.');
+	await expect(merge).toBeFocused();
+	expect(await cloud()).toBe(before);
+
+	await page.evaluate(async () => {
+		const { sync } = chrome.storage;
+		for (let i = 0; i < 12; i++)
+			await sync.set({ [`fill:${i}`]: 'x'.repeat(7_400) });
+		const free = 102_400 - 1_024 - (await sync.getBytesInUse(null));
+		for (let left = free; left > 20; left -= 7_000)
+			await sync.set({
+				[`more:${left}`]: 'x'.repeat(Math.min(left, 7_000) - 16),
+			});
+	});
+	await button('Beide behalten: Seite a').click();
+	await expect(alert()).toContainText('Kein Platz mehr in der Browsercloud');
+	await expect(merge).toBeEnabled();
+});
+
+test('shows many duplicates in steps', async () => {
+	await createVault(page);
+	await seed(
+		page,
+		Array.from({ length: 240 }, (_, i) =>
+			bookmark(`${i}`, `https://${i >> 1}.example/`, { createdAt: i + 1 })
+		)
+	);
+	await openDuplicates();
+	await expect(
+		heading('120 Adressen sind doppelt gespeichert')
+	).toBeFocused();
+	await expect(page.getByRole('radiogroup')).toHaveCount(100);
+	await button('Weitere anzeigen (20)').click();
+	await expect(page.getByRole('radiogroup')).toHaveCount(120);
+	// The newest are at the top
+	await expect(heading('Seite 38')).toBeFocused();
+});

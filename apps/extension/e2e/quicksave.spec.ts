@@ -305,6 +305,21 @@ test('unlocked here before the page arrives: saves', async () => {
 	expect(await bookmarks()).toHaveLength(1);
 });
 
+test('a new vault beside the locked one: drops the page', async () => {
+	await button('Sperren', app).click();
+	await expect(text('WireLock ist gesperrt', app)).toBeVisible();
+	await quickSave('save-default');
+	await expect(heading('Zum Speichern entsperren')).toBeVisible();
+	// A window which the browser does not close
+	await popup.evaluate(() => (window.close = () => {}));
+	await button('Neuen Tresor anlegen').click();
+	await expect(heading('Neuen Tresor anlegen', app)).toBeVisible();
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await field('Master-Passwort').fill(PASSWORD);
+	await button('Entsperren').click();
+	await expectNothingSaved();
+});
+
 test('set up while the page waits: saves nothing', async () => {
 	await app.evaluate(async () => {
 		await chrome.storage.session.clear();

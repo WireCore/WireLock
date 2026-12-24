@@ -228,6 +228,132 @@ test('asks to unlock a vault that is already there', async () => {
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 });
 
+const NEW_VAULT = 'Neuen Tresor anlegen';
+const heading = (name: string) =>
+	page.getByRole('heading', { name, exact: true });
+async function fillPassword(password: string) {
+	await field('Master-Passwort').fill(password);
+	await field('Wiederholen').fill(password);
+	await button('Weiter').click();
+}
+
+for (const method of ['browsercloud', 'local'] as const)
+	test(`sets up a vault beside another one: ${method}`, async () => {
+		const area = method === 'local' ? 'local' : 'sync';
+		const vaults = async () =>
+			Object.fromEntries(
+				Object.entries(await stored(area)).filter(([key]) =>
+					key.startsWith('wl1:')
+				)
+			);
+		await createVault(page, method);
+		await lock();
+		const before = await vaults();
+
+		await button(NEW_VAULT).click();
+		await expect(heading(NEW_VAULT)).toBeVisible();
+		await expect(field('Master-Passwort')).toBeFocused();
+		await expect(page.getByRole('radio')).toHaveCount(0);
+		await expect(page.getByText('Speicherort')).toHaveCount(0);
+		await expect(
+			page.getByText('behält sein eigenes Passwort')
+		).toBeVisible();
+		await button('Zurück').click();
+		await expect(text('WireLock ist gesperrt')).toBeVisible();
+		await expect(field('Master-Passwort')).toBeFocused();
+
+		await button(NEW_VAULT).click();
+		await fillPassword(PASSWORD);
+		await expect(
+			text(
+				'Dieses Passwort öffnet schon einen Tresor. Nimm ein anderes oder entsperre damit.'
+			)
+		).toBeVisible();
+		await expect(field('Master-Passwort')).toHaveAttribute(
+			'aria-invalid',
+			'true'
+		);
+		await expect(field('Wiederholen')).toHaveValue(PASSWORD);
+		expect(await vaults()).toEqual(before);
+
+		await fillPassword(NEW_PASSWORD);
+		await readRecoveryKey(page);
+		await expect(text(ONLY_THIS_KEY)).toBeHidden();
+		await expect(page).not.toHaveURL(/#/);
+		await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+		await button('WireLock öffnen').click();
+		await expect(heading('Alle Einträge')).toBeVisible();
+		const after = await vaults();
+		expect(after).toMatchObject(before);
+		expect(Object.keys(after)).toHaveLength(4);
+
+		await lock();
+		await unlock(PASSWORD);
+		await expect(heading('Alle Einträge')).toBeVisible();
+	});
+
+test('keeps the input when there is no room for another vault', async () => {
+	await createVault(page, 'browsercloud');
+	await lock();
+	await page.evaluate(async () => {
+		const { sync } = chrome.storage;
+		for (let i = 0; i < 13; i++)
+			await sync.set({ [`item:${i}`]: 'x'.repeat(7_700) });
+	});
+	const before = await stored('sync');
+	await button(NEW_VAULT).click();
+	await fillPassword(NEW_PASSWORD);
+	await expect(
+		page.getByRole('alert').filter({ hasText: '100 KB' })
+	).toContainText('Kein Platz mehr in der Browsercloud');
+	await expect(field('Master-Passwort')).toHaveValue(NEW_PASSWORD);
+	expect(await stored('sync')).toEqual(before);
+	expect(await stored('session')).toEqual({});
+	await button('Zurück').click();
+	await unlock(PASSWORD);
+	await expect(heading('Alle Einträge')).toBeVisible();
+});
+
+test('leads from the locked popup to a new vault', async () => {
+	await createVault(page);
+	await lock();
+	const popup = await openPopup(context, extensionId);
+	await popup.getByRole('button', { name: NEW_VAULT }).click();
+	await expect.poll(() => popup.isClosed()).toBe(true);
+	await expect(heading(NEW_VAULT)).toBeVisible();
+	await expect(page).toHaveURL(/#setup$/);
+
+	// Also in a page which is not open yet
+	await page.close();
+	page = await openApp(context, extensionId, 'setup');
+	await expect(heading(NEW_VAULT)).toBeVisible();
+});
+
+test('sets up nothing beside an open vault', async () => {
+	const other = await openApp(context, extensionId, 'setup');
+	// Nothing is there yet: the first setup
+	await expect(
+		other.getByText('Wo sollen deine Einträge liegen?')
+	).toBeVisible();
+	await other.close();
+
+	await createVault(page);
+	const second = await openApp(context, extensionId, 'setup');
+	await expect(
+		second.getByRole('heading', { name: 'Alle Einträge' })
+	).toBeVisible();
+	await expect(second).not.toHaveURL(/#/);
+	await page.evaluate(() => (location.hash = '#setup'));
+	await expect(heading('Alle Einträge')).toBeVisible();
+	await expect(page).not.toHaveURL(/#/);
+
+	// Nor does it wait for the next lock
+	await lock();
+	await expect(heading(NEW_VAULT)).toBeHidden();
+	await expect(second.getByText('WireLock ist gesperrt')).toBeVisible();
+	await second.close();
+});
+
 test('treats a key shown again after a lock as resumed', async () => {
 	await setUpVault(page);
 	await expect(text(ONLY_THIS_KEY)).toBeHidden();

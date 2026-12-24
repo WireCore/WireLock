@@ -231,7 +231,7 @@ function fitting(content: ItemContent): ItemContent | null {
 		const { title, content: text } = content;
 		return { ...base, type, title, content: text, tags };
 	}
-	const { title, note } = content;
+	const { title, note, keep } = content;
 	const url = normalizeUrl(content.url);
 	if (!url) return null;
 	return {
@@ -241,6 +241,7 @@ function fitting(content: ItemContent): ItemContent | null {
 		url,
 		note,
 		tags,
+		keep,
 	};
 }
 

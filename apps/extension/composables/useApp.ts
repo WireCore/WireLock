@@ -75,7 +75,8 @@ export function useApp() {
 			if (!Object.keys(changes).some((key) => key.startsWith(ACCOUNT)))
 				return;
 			void auth.followRecoveryKey().catch(report);
-			void checkVault().catch(report);
+			// Another page may have opened a new account instead
+			void checkVault().then(restore).catch(report);
 		});
 		savingMethodItem.watch((method) => void follow(method).catch(report));
 		// The first input counts at once: a popup rarely lives until the tick,
@@ -121,14 +122,17 @@ export function useApp() {
 	}
 
 	// Creates nothing next to a vault that is already there: the browser cloud
-	// of a second device may arrive after its setup screen was opened
+	// of a second device may arrive after its setup screen was opened.
+	// `beside`: next to the vaults which are there, wherever they are now.
 	async function completeSetup(
-		method: SavingMethod,
+		chosen: SavingMethod,
 		password: string,
-		vaultName: string
-	): Promise<'created' | 'exists'> {
+		vaultName: string,
+		beside = false
+	): Promise<'created' | 'exists' | 'passwordUsed'> {
 		const result = await withVaultLock(async () => {
 			const stored = await savingMethodItem.getValue();
+			const method = (beside && stored) || chosen;
 			if (
 				stored &&
 				stored !== method &&
@@ -137,13 +141,19 @@ export function useApp() {
 				return { other: stored };
 
 			const store = () => savingMethodItem.setValue(method);
-			let created: boolean;
+			let done: Awaited<ReturnType<typeof auth.setup>>;
 			settingUp = true;
 			try {
 				_method.value = method;
 				// Unlocks only once the method is stored
-				created = await auth.setup(password, method, vaultName, store);
-				if (!created) await store();
+				done = await auth.setup(
+					password,
+					method,
+					vaultName,
+					store,
+					beside
+				);
+				if (done === 'exists') await store();
 			} catch (error) {
 				// The method may be stored already, with a vault to unlock
 				_method.value = await savingMethodItem.getValue();
@@ -153,7 +163,7 @@ export function useApp() {
 				settingUp = false;
 			}
 			await checkVaultLocked();
-			return created ? ('created' as const) : ('exists' as const);
+			return done;
 		});
 		if (typeof result === 'string') return result;
 		// Outside the vault lock, which following takes itself

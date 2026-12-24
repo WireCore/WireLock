@@ -9,7 +9,7 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Bookmark, Lock, TriangleAlert } from '@lucide/vue';
+	import { Bookmark, Copy, Lock, TriangleAlert } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
@@ -31,7 +31,9 @@
 		type ImportNode,
 	} from '@@/utils/bookmarksHtml';
 	import { askBookmarks } from '@@/utils/browserBookmarks';
+	import { readable } from '@@/utils/items';
 	import { MAX_TAG_NAME } from '@@/utils/tags';
+	import { duplicateGroups } from '@@/utils/url';
 
 	const MAX_FILE = 50 * 1024 * 1024;
 
@@ -42,12 +44,14 @@
 	const emit = defineEmits<{
 		imported: [added: number];
 		restored: [result: string];
+		duplicates: [];
 	}>();
 	// Leaving the view waits while this is true
 	const busy = defineModel<boolean>('busy', { required: true });
 
 	const { t } = useI18n();
-	const { vaults } = useItems();
+	const { items, vaults } = useItems();
+	const twice = computed(() => duplicateGroups(readable(items.value)).length);
 
 	const file = shallowRef<{ name: string; nodes: ImportNode[] }>();
 	const backup = shallowRef<{ name: string; file: BackupFile }>();
@@ -181,6 +185,21 @@
 		>
 			{{ t('transfer.title') }}
 		</h1>
+		<div v-if="twice > 0" class="border-line border-t pt-7" :class="row">
+			<Copy class="text-muted size-[18px] shrink-0" aria-hidden="true" />
+			<span class="min-w-0 flex-[1_1_260px] font-semibold">
+				{{ t('duplicates.title', { n: twice }, twice) }}
+			</span>
+			<Button
+				variant="soft"
+				size="sm"
+				:aria-label="t('duplicates.showLabel')"
+				:disabled="busy"
+				@click="emit('duplicates')"
+			>
+				{{ t('duplicates.show') }}
+			</Button>
+		</div>
 
 		<section :class="section">
 			<div class="flex flex-col gap-0.5">

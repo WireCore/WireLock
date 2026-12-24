@@ -778,4 +778,147 @@ describe('useApp', () => {
 		expect(await session()).toEqual({});
 		await state(page, 'locked');
 	});
+
+	describe('a vault beside another one', () => {
+		const OWN = 'my own password';
+
+		// What another device has set up, on a device which only knows the place
+		async function lockedBeside(method: 'local' | 'browsercloud') {
+			const other = await openVault(method);
+			await other.add();
+			await other.app.lock();
+			closePages();
+			return openPage();
+		}
+		const area = (method: 'local' | 'browsercloud') =>
+			method === 'local' ? 'local' : 'sync';
+
+		it.each(['browsercloud', 'local'] as const)(
+			'is set up and opened, the other one stays as it is: %s',
+			async (method) => {
+				const page = await lockedBeside(method);
+				const before = await vaultData(area(method));
+
+				expect(
+					await page.app.completeSetup(method, OWN, 'Private', true)
+				).toBe('created');
+
+				expect(page.app.state.value).toBe('recoveryKey');
+				await page.auth.acknowledgeRecoveryKey();
+				const after = await vaultData(area(method));
+				expect(after).toMatchObject(before);
+				expect(Object.keys(after)).toHaveLength(
+					Object.keys(before).length + 2
+				);
+				expect(await page.list()).toEqual([]);
+				const { accountId } =
+					await local.get<Record<string, string>>('accountId');
+				expect(accountId).toBe(page.auth.accountId.value);
+				expect(before).not.toHaveProperty(`wl1:account:${accountId}`);
+
+				// Each password opens its own
+				await page.app.lock();
+				await page.auth.unlock(PASSWORD);
+				expect(await page.list()).toEqual([bookmark()]);
+				await page.app.lock();
+				await page.auth.unlock(OWN);
+				expect(await page.list()).toEqual([]);
+			}
+		);
+
+		it('is not set up with a password which opens one already', async () => {
+			const page = await lockedBeside('browsercloud');
+			await page.app.completeSetup('browsercloud', OWN, 'Private', true);
+			await page.app.lock();
+			// Tried first, and damaged
+			await browser.storage.sync.set({
+				'wl1:account:!': { keyId: 1, publicKey: 'p', password: 5 },
+			});
+			const before = await browser.storage.sync.get(null);
+			for (const password of [PASSWORD, OWN])
+				expect(
+					await page.app.completeSetup(
+						'browsercloud',
+						password,
+						'Private',
+						true
+					)
+				).toBe('passwordUsed');
+			expect(await browser.storage.sync.get(null)).toEqual(before);
+			expect(page.app.state.value).toBe('locked');
+			expect(await session()).toEqual({});
+		});
+
+		it('is set up beside one which is damaged', async () => {
+			const page = await lockedBeside('local');
+			const key = await keyOf('local', 'wl1:account:');
+			const record = (await vaultData('local'))[key] as AccountRecord;
+			const damaged = { [key]: { ...record, password: 5 } };
+			await local.set(damaged);
+			expect(
+				await page.app.completeSetup('local', PASSWORD, 'Private', true)
+			).toBe('created');
+			expect(await vaultData('local')).toMatchObject(damaged);
+		});
+
+		it('stays locked if the browser cloud has no room', async () => {
+			const page = await lockedBeside('browsercloud');
+			const { sync } = browser.storage;
+			for (let i = 0; i < 13; i++)
+				await sync.set({ [`fill:${i}`]: 'x'.repeat(7_700) });
+			const before = await sync.get(null);
+			await expect(
+				page.app.completeSetup('browsercloud', OWN, 'Private', true)
+			).rejects.toMatchObject({ code: 'full' });
+			expect(await sync.get(null)).toEqual(before);
+			expect(page.app.state.value).toBe('locked');
+			expect(page.app.savingMethod.value).toBe('browsercloud');
+		});
+
+		it('goes where the vaults are now', async () => {
+			const page = await lockedBeside('local');
+			// Another page has moved them; this one has not noticed yet
+			const data = await vaultData('local');
+			await browser.storage.sync.set(data);
+			await local.remove(Object.keys(data));
+			await local.set({ savingMethod: 'browsercloud' });
+			expect(
+				await page.app.completeSetup('local', OWN, 'Private', true)
+			).toBe('created');
+			expect(await vaultData('local')).toEqual({});
+			expect(await vaultData('sync')).toMatchObject(data);
+			expect(await savedMethod()).toBe('browsercloud');
+			expect(page.app.savingMethod.value).toBe('browsercloud');
+		});
+
+		it('opens in other pages too, which show nothing of the other one', async () => {
+			const page = await lockedBeside('local');
+			const second = await openPage();
+			expect(second.app.state.value).toBe('locked');
+			await page.app.completeSetup('local', OWN, 'Private', true);
+			await state(second, 'recoveryKey');
+			expect(second.auth.accountId.value).toBe(page.auth.accountId.value);
+			await page.auth.acknowledgeRecoveryKey();
+			await state(second, 'open');
+			expect(await second.list()).toEqual([]);
+		});
+
+		it('takes the place of the other one in a page which has just opened it', async () => {
+			const page = await lockedBeside('local');
+			const second = await openPage();
+			// The setup waits for the vault lock behind the unlock
+			const unlocked = second.auth.unlock(PASSWORD);
+			await page.app.completeSetup('local', OWN, 'Private', true);
+			await unlocked;
+			await vi.waitFor(() =>
+				expect(second.auth.accountId.value).not.toBe(null)
+			);
+			await vi.waitFor(() =>
+				expect(second.auth.accountId.value).toBe(
+					page.auth.accountId.value
+				)
+			);
+			expect(second.store.items.value).toEqual([]);
+		});
+	});
 });

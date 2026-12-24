@@ -15,6 +15,8 @@ export interface BookmarkContent extends Base {
 	url: string;
 	note?: string;
 	tags?: string[];
+	// Stays beside others with the same address
+	keep?: true;
 }
 
 export interface NoteContent extends Base {
@@ -64,7 +66,8 @@ export function isContent(value: unknown): value is ItemContent {
 				isString(c.title) &&
 				isString(c.url) &&
 				isOptionalString(c.note) &&
-				isTags(c.tags)
+				isTags(c.tags) &&
+				(c.keep === undefined || c.keep === true)
 			);
 		case 'note':
 			return (

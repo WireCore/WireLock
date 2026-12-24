@@ -10,18 +10,23 @@
 		RadioCard,
 		RadioGroup,
 	} from '@wirecore/wirelayer-vue';
+	import { vFocus } from '@@/utils/focus';
 	import type { SavingMethod } from '@@/types/items';
 
 	// Steps 1 and 2; nothing is stored before `create`
 	const step = defineModel<number>('step', { required: true });
-	// `failed`: also why, if it is the full browser cloud
-	defineProps<{ busy: boolean; failed?: 'full' | 'other' }>();
+	const props = defineProps<{
+		busy: boolean;
+		failed?: 'full' | 'passwordUsed' | 'other';
+		// Where there are vaults already: only step 2, for another one there
+		beside?: SavingMethod;
+	}>();
 	const emit = defineEmits<{
 		create: [method: SavingMethod, password: string];
 	}>();
 
 	const { t } = useI18n();
-	const method = ref<SavingMethod | null>(null);
+	const method = ref(props.beside ?? null);
 	const password = ref('');
 	const repeat = ref('');
 
@@ -74,21 +79,27 @@
 	<form v-else class="flex flex-col gap-6" @submit.prevent="submit">
 		<div class="flex flex-col gap-1.5">
 			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
-				{{ t('setup.passwordTitle') }}
+				{{ t(beside ? 'unlock.newVault' : 'setup.passwordTitle') }}
 			</h1>
 			<p class="text-muted text-[15px] text-pretty">
-				{{ t('setup.passwordText') }}
+				{{ t(beside ? 'setup.besideText' : 'setup.passwordText') }}
 			</p>
 		</div>
 		<div class="flex flex-col gap-4">
 			<Field
 				:label="t('password.label')"
 				:helper-text="t('password.minLength')"
+				:error="
+					failed === 'passwordUsed'
+						? t('setup.passwordUsed')
+						: undefined
+				"
 			>
 				<PasswordInput
 					v-model="password"
+					v-focus
 					autocomplete="off"
-					autofocus
+					:invalid="failed === 'passwordUsed'"
 				/>
 			</Field>
 			<Field
@@ -106,7 +117,7 @@
 				<span>{{ t('storage.fullText') }}</span>
 			</div>
 		</Alert>
-		<Alert v-else-if="failed" status="danger">
+		<Alert v-else-if="failed === 'other'" status="danger">
 			{{ t('setup.failed') }}
 		</Alert>
 		<div class="flex gap-2">

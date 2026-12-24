@@ -23,7 +23,8 @@ type StorageErrorCode =
 	| 'inUse'
 	| 'noVault'
 	| 'tagExists'
-	| 'differs';
+	| 'differs'
+	| 'changed';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;

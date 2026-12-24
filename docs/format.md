@@ -108,12 +108,16 @@ The records as they are kept in `storage.local` or `storage.sync`:
 The content of an item (the JSON in `d`) has `type`, `parentId` (a folder's ID
 or `null`), `createdAt` and, per type:
 
-| Type       | Fields                           |
-| ---------- | -------------------------------- |
-| `bookmark` | `title`, `url`, `note?`, `tags?` |
-| `note`     | `content`, `title?`, `tags?`     |
-| `folder`   | `name`                           |
-| `tag`      | `name`, `color`                  |
+| Type       | Fields                                    |
+| ---------- | ----------------------------------------- |
+| `bookmark` | `title`, `url`, `note?`, `tags?`, `keep?` |
+| `note`     | `content`, `title?`, `tags?`              |
+| `folder`   | `name`                                    |
+| `tag`      | `name`, `color`                           |
+
+`keep` is `true` or missing. It says that the user wants the bookmark beside
+others with the same address: they count as duplicates only if one of them is
+without it. It goes when the bookmark gets another address.
 
 A tag belongs to one vault: entries of that vault name it by its ID in `tags`,
 and its `parentId` is `null`. Names are at most 40 characters long. Two names

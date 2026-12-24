@@ -26,6 +26,10 @@
 	void takeQuickSave().then((page) => {
 		if (!dropped) quickSave.value = page;
 	});
+	function dropPage() {
+		dropped = true;
+		quickSave.value = null;
+	}
 	const keepsPage = (value: AppState, before: AppState) =>
 		value === 'locked'
 			? before === 'loading'
@@ -34,10 +38,13 @@
 	const recovering = ref(false);
 	watch(state, (value, before) => {
 		if (value !== 'locked') recovering.value = false;
-		if (keepsPage(value, before)) return;
-		dropped = true;
-		quickSave.value = null;
+		if (!keepsPage(value, before)) dropPage();
 	});
+
+	function createVault() {
+		dropPage();
+		void openPage('setup');
+	}
 </script>
 
 <template>
@@ -90,6 +97,7 @@
 			<UnlockForm
 				:page="quickSave ?? undefined"
 				@recover="recovering = true"
+				@create="createVault"
 			/>
 		</main>
 	</div>

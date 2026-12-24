@@ -12,7 +12,7 @@
 
 	// `page` waits to be saved
 	defineProps<{ notice?: string; page?: { title: string; url: string } }>();
-	const emit = defineEmits<{ recover: [] }>();
+	const emit = defineEmits<{ recover: []; create: [] }>();
 
 	const { t } = useI18n();
 	const { unlock } = useAuth();
@@ -80,8 +80,13 @@
 				{{ t(page ? 'quickSave.unlockSubmit' : 'unlock.submit') }}
 			</Button>
 		</form>
-		<Button variant="link" class="self-center" @click="emit('recover')">
-			{{ t('unlock.useRecoveryKey') }}
-		</Button>
+		<div class="flex flex-col items-center gap-3">
+			<Button variant="link" @click="emit('recover')">
+				{{ t('unlock.useRecoveryKey') }}
+			</Button>
+			<Button variant="link" @click="emit('create')">
+				{{ t('unlock.newVault') }}
+			</Button>
+		</div>
 	</div>
 </template>

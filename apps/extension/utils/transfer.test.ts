@@ -598,6 +598,21 @@ describe('planRestore', () => {
 		}
 	);
 
+	it('restores that two entries are kept', () => {
+		const content = one(
+			link(B, 'https://b.example/', { keep: true }),
+			link(id('two'), 'https://b.example/', { keep: true })
+		);
+		expect(run(content).items).toMatchObject([
+			{ id: B, keep: true },
+			{ id: id('two'), keep: true },
+		]);
+		expect(run(content, holding(content), 'replace')).toMatchObject({
+			items: [],
+			kept: 2,
+		});
+	});
+
 	it('takes an empty list of tags for none', () => {
 		const none = one(link(B, 'https://b.example/'), text(N));
 		const empty = one(

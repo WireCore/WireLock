@@ -33,6 +33,7 @@ import { readable, tagsOf, unreadableOf } from '../utils/items';
 import { SYNC_ITEM_QUOTA, SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 import { MAX_TAG_NAME } from '../utils/tags';
 import { trashRoots } from '../utils/trash';
+import { duplicateGroups } from '../utils/url';
 
 const local = () => browser.storage.local;
 const locked = { code: 'locked' };
@@ -1372,6 +1373,253 @@ describe('useItems', () => {
 			await expect(tag(b, 'Doku')).rejects.toMatchObject({
 				code: 'noVault',
 			});
+		});
+	});
+
+	describe('duplicates', () => {
+		const URL = 'https://example.com/a';
+		const mark = (id: string, more: Partial<Bookmark> = {}) =>
+			({
+				...bookmark(id),
+				url: URL,
+				...more,
+			}) as Omit<Bookmark, 'vaultId'>;
+		// The vaults "Private" (a) and "Work" (b)
+		async function open(method?: 'browsercloud') {
+			const page = await openVault(method);
+			const { id: b } = await page.store.createVault('Work');
+			await page.store.load();
+			const a = page.store.vaults.value.find((v) => v.id !== b)!.id;
+			const saveIn = (vaultId: string, item: NewItem) =>
+				page.store.save({ ...item, vaultId });
+			const tag = async (vaultId: string, name: string, color: string) =>
+				(await page.store.saveTag({ vaultId, name, color })).id;
+			const get = async (id: string) => {
+				await page.store.load();
+				return readable(page.store.items.value).find(
+					(i) => i.id === id
+				) as Bookmark;
+			};
+			const groups = async () => {
+				await page.store.load();
+				return duplicateGroups(readable(page.store.items.value)).map(
+					(group) => group.map((i) => i.id)
+				);
+			};
+			return { page, a, b, saveIn, tag, get, groups };
+		}
+
+		it('merges notes and tags into the chosen one', async () => {
+			const { page, a, b, saveIn, tag, get } = await open();
+			await saveIn(a, folder('f'));
+			const doku = await tag(a, 'Doku', 'blue');
+			const own = await tag(a, 'Vue', 'red');
+			const there = await tag(b, 'doku', 'pink');
+			const more = await tag(b, 'Neu', 'mauve');
+			const chosen = mark('x', {
+				title: 'Chosen',
+				note: 'First',
+				parentId: 'f',
+				createdAt: 5,
+				tags: [doku, 'unknown'],
+			});
+			await saveIn(a, chosen);
+			await saveIn(a, mark('y', { note: ' First\n', tags: [own, doku] }));
+			await saveIn(
+				b,
+				mark('z', {
+					url: 'http://www.example.com/a/#top',
+					note: 'Second',
+					tags: [there, more],
+				})
+			);
+			await saveIn(b, mark('blank', { note: ' ' }));
+			const before = await vaultData('local');
+			const set = vi.spyOn(settable('local'), 'set');
+			const remove = vi.spyOn(local(), 'remove');
+
+			await page.store.mergeDuplicates('x', ['y', 'z', 'blank']);
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(remove).not.toHaveBeenCalled();
+			const { tags, ...merged } = await get('x');
+			expect(merged).toEqual({
+				...chosen,
+				tags: undefined,
+				vaultId: a,
+				note: 'First\n\nSecond',
+			});
+			const added = page.store.tags.value.find(
+				(t) => t.vaultId === a && t.name === 'Neu'
+			);
+			expect(added).toMatchObject({ color: 'mauve' });
+			expect(tags).toEqual([doku, 'unknown', own, added!.id]);
+			// The others as they were, but for one common time
+			const trashed = page.store.trash.value;
+			expect(trashed.map((i) => i.id).sort()).toEqual([
+				'blank',
+				'y',
+				'z',
+			]);
+			const [{ deletedAt }] = trashed;
+			const after = await vaultData('local');
+			for (const id of ['y', 'z', 'blank'])
+				expect(after[`wl1:item:${id}`]).toEqual({
+					...(before[`wl1:item:${id}`] as object),
+					t: deletedAt,
+				});
+		});
+
+		it('takes two tags of the same name for one', async () => {
+			const { page, a, saveIn, get } = await open();
+			const label = { type: 'tag', name: 'Doku', color: 'red' };
+			await put({ t1: label, t2: { ...label, name: 'doku' } }, {}, a);
+			await saveIn(a, mark('x', { tags: ['t2'] }));
+			await saveIn(a, mark('y', { tags: ['t1'] }));
+			await page.store.mergeDuplicates('x', ['y']);
+			expect((await get('x')).tags).toEqual(['t2']);
+		});
+
+		it('adds no empty fields and keeps unknown ones', async () => {
+			const { page, a, saveIn, get } = await open();
+			await put({ x: { ...mark('x'), later: 1 } }, {}, a);
+			await saveIn(a, mark('y'));
+			await page.store.mergeDuplicates('x', ['y']);
+			expect(await get('x')).toEqual({
+				...mark('x'),
+				vaultId: a,
+				later: 1,
+			});
+		});
+
+		it('a merged note which is too large changes nothing', async () => {
+			const { page, a, saveIn } = await open('browsercloud');
+			await saveIn(a, mark('x', { note: 'x'.repeat(3_500) }));
+			await saveIn(a, mark('y', { note: 'y'.repeat(3_500) }));
+			const before = await vaultData('sync');
+			await expect(
+				page.store.mergeDuplicates('x', ['y'])
+			).rejects.toMatchObject({ code: 'itemTooLarge' });
+			expect(await vaultData('sync')).toEqual(before);
+		});
+
+		it('both kept do not show again, a third one does', async () => {
+			const { page, a, b, saveIn, groups } = await open();
+			await saveIn(a, mark('x'));
+			await saveIn(b, mark('y', { createdAt: 2 }));
+			expect(await groups()).toEqual([['x', 'y']]);
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.keepDuplicates(['x', 'y']);
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await groups()).toEqual([]);
+			await saveIn(a, mark('z', { createdAt: 3 }));
+			expect(await groups()).toEqual([['x', 'y', 'z']]);
+		});
+
+		it('an entry stays kept until its address changes', async () => {
+			const { page, a, b, saveIn, get } = await open();
+			await saveIn(a, folder('f'));
+			await saveIn(a, mark('x'));
+			await saveIn(a, mark('y'));
+			await page.store.keepDuplicates(['x', 'y']);
+			const kept = { keep: true };
+
+			await saveIn(a, mark('x', { title: 'Changed' }));
+			expect(await get('x')).toMatchObject(kept);
+			await page.store.moveItem('x', { vaultId: a, parentId: 'f' });
+			await page.store.moveItem('x', { vaultId: b, parentId: null });
+			expect(await get('x')).toMatchObject(kept);
+			await page.store.moveToTrash('x');
+			await page.store.restore('x');
+			expect(await get('x')).toMatchObject(kept);
+			// Still the same page
+			const same = 'http://www.example.com/a/';
+			await saveIn(b, mark('x', { url: same }));
+			expect(await get('x')).toMatchObject(kept);
+
+			// The form passes the entry as it was
+			const other = 'https://example.com/b';
+			await page.store.save({ ...(await get('x')), url: other });
+			expect(await get('x')).not.toHaveProperty('keep');
+		});
+
+		it('merges what is stored now, and nothing which is no duplicate any more', async () => {
+			const { page, a, saveIn, get } = await open();
+			for (const id of ['x', 'y', 'z']) await saveIn(a, mark(id));
+			const unchanged = async (task: () => Promise<void>) => {
+				const before = await vaultData('local');
+				await expect(task()).rejects.toMatchObject({
+					code: 'changed',
+				});
+				expect(await vaultData('local')).toEqual(before);
+			};
+			const { mergeDuplicates, keepDuplicates } = page.store;
+
+			// The chosen one is gone or in the trash
+			await unchanged(() => mergeDuplicates('gone', ['y', 'z']));
+			await page.store.moveToTrash('x');
+			await unchanged(() => mergeDuplicates('x', ['y', 'z']));
+			await unchanged(() => mergeDuplicates('y', ['x', 'gone']));
+			await unchanged(() => keepDuplicates(['x', 'y']));
+			await page.store.restore('x');
+
+			// Another address by now
+			await saveIn(a, mark('z', { url: 'https://z.example/' }));
+			await unchanged(() => mergeDuplicates('x', ['z']));
+			await unchanged(() => keepDuplicates(['x', 'y', 'z']));
+
+			// Another window has changed the note; what is left is merged
+			await saveIn(a, mark('y', { note: 'Newer' }));
+			await mergeDuplicates('x', ['y', 'z', 'gone']);
+			expect(await get('x')).toMatchObject({ note: 'Newer' });
+			expect(await get('z')).toMatchObject({ url: 'https://z.example/' });
+		});
+
+		it('merges and keeps nothing after locking or if there is no room', async () => {
+			const { page, a, b, saveIn, tag } = await open('browsercloud');
+			await saveIn(a, mark('x'));
+			await saveIn(b, mark('y', { tags: [await tag(b, 'New', 'red')] }));
+			const { sync } = browser.storage;
+			const used = JSON.stringify(await sync.get(null)).length;
+			await sync.set({
+				fill: 'x'.repeat(SYNC_QUOTA - SYNC_RESERVE - used),
+			});
+			const before = await sync.get(null);
+			const { mergeDuplicates, keepDuplicates } = page.store;
+			await expect(mergeDuplicates('x', ['y'])).rejects.toMatchObject({
+				code: 'full',
+			});
+			await expect(keepDuplicates(['x', 'y'])).rejects.toMatchObject({
+				code: 'full',
+			});
+			expect(await sync.get(null)).toEqual(before);
+			await page.auth.lock();
+			await expect(mergeDuplicates('x', ['y'])).rejects.toMatchObject(
+				locked
+			);
+			await expect(keepDuplicates(['x', 'y'])).rejects.toMatchObject(
+				locked
+			);
+			expect(await sync.get(null)).toEqual(before);
+		});
+
+		it('keep comes back from a backup', async () => {
+			const { page, a, saveIn, groups } = await open();
+			const [x, y] = [randomId(), randomId()];
+			await saveIn(a, mark(x));
+			await saveIn(a, mark(y));
+			await page.store.keepDuplicates([x, y]);
+			const { content } = await page.store.backupContent();
+			await page.auth.resetVault();
+			await page.app.completeSetup('local', PASSWORD, 'Private');
+			await page.store.restoreBackup(content, 'keep');
+			expect(await groups()).toEqual([]);
+			expect(page.store.items.value).toMatchObject([
+				{ keep: true },
+				{ keep: true },
+			]);
 		});
 	});
 

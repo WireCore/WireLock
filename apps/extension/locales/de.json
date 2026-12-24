@@ -51,7 +51,9 @@
 		"warning": "Vergisst du dein Master-Passwort, brauchst du den Recovery-Key aus dem nächsten Schritt.",
 		"failed": "Der Tresor konnte nicht angelegt werden. Versuch es noch einmal.",
 		"next": "Weiter",
-		"back": "Zurück"
+		"back": "Zurück",
+		"besideText": "Der vorhandene Tresor bleibt unverändert und behält sein eigenes Passwort. Nimm für den neuen ein anderes, am besten einen langen Satz, den du sonst nirgends benutzt.",
+		"passwordUsed": "Dieses Passwort öffnet schon einen Tresor. Nimm ein anderes oder entsperre damit."
 	},
 	"password": {
 		"label": "Master-Passwort",
@@ -66,7 +68,8 @@
 		"wrong": "Das Master-Passwort stimmt nicht.",
 		"failed": "Entsperren hat nicht geklappt. Versuch es noch einmal.",
 		"useRecoveryKey": "Recovery-Key verwenden",
-		"exists": "Auf diesem Speicherort liegt schon ein Tresor."
+		"exists": "Auf diesem Speicherort liegt schon ein Tresor.",
+		"newVault": "Neuen Tresor anlegen"
 	},
 	"recover": {
 		"key": "Recovery-Key",
@@ -472,5 +475,23 @@
 		"skipped": "{n} beschädigter Eintrag wurde ausgelassen. | {n} beschädigte Einträge wurden ausgelassen.",
 		"stopped": "Es wurde noch keine Datei gespeichert. Speichere noch einmal, wenn das Backup ohne die unlesbaren Einträge in Ordnung ist.",
 		"noMemory": "Der Arbeitsspeicher reicht gerade nicht, um das Passwort zu verarbeiten. Schließ andere Tabs und versuch es noch einmal."
+	},
+	"duplicates": {
+		"heading": "Doppelte Einträge",
+		"title": "Keine Adresse ist doppelt gespeichert | {n} Adresse ist doppelt gespeichert | {n} Adressen sind doppelt gespeichert",
+		"text": "Beim Zusammenführen bleibt der gewählte Ort. Notizen und Tags beider Einträge werden übernommen.",
+		"show": "Ansehen",
+		"showLabel": "Doppelte Einträge ansehen",
+		"place": "Welcher Ort bleibt für „{title}“?",
+		"tags": "{n} Tag | {n} Tags",
+		"merge": "Zusammenführen",
+		"both": "Beide behalten",
+		"all": "Alle behalten",
+		"merged": "Zusammengeführt",
+		"trashed": "Der andere Eintrag liegt im Papierkorb. | Die anderen Einträge liegen im Papierkorb.",
+		"kept": "Beide Einträge bleiben | Alle Einträge bleiben",
+		"changed": "Die Einträge haben sich geändert",
+		"changedText": "Es wurde nichts gespeichert. Hier steht der jetzige Stand.",
+		"tooLarge": "Die gemeinsame Notiz ist zu groß: Ein einzelner Eintrag darf höchstens 8 KB groß sein. Es wurde nichts geändert."
 	}
 }

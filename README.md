@@ -87,6 +87,10 @@ German.
   are skipped. The export writes the bookmarks of all unlocked vaults into an
   HTML file other browsers can read, after asking for the master password. This
   file is **not encrypted**, and notes of their own are not in it.
+- **Duplicates** – _Import and export_ says when addresses are saved twice, in
+  any unlocked vault. Choose the entry which stays: it gets the notes and tags
+  of the others, which go to the trash. Or keep them all, and WireLock does not
+  ask again until another one is added.
 - **Encrypted backup** – all unlocked vaults with folders, tags and the trash in
   one file, protected with a password of its own. Restoring it needs only the
   file and this password, also after a reset or on another device, and you
@@ -109,7 +113,9 @@ German.
   move all your vaults later in the settings. Each device keeps its own choice:
   to use your vaults on a second device, choose the browser cloud there too.
   Devices which were set up separately do not merge: their vaults lie side by
-  side and share the space, and the password decides which ones open. If both
+  side and share the space, and the password decides which ones open. _Create a
+  new vault_ on the lock screen sets up one of your own beside those which are
+  there, with a password which opens none of them yet. If both
   have the same password, WireLock opens the ones this device opened last. To
   open the others, change the password of the open ones in the settings, lock
   and enter the old password, or use the recovery key of the others. The
