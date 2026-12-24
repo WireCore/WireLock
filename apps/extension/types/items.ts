@@ -17,6 +17,8 @@ export type ReadableItem = Bookmark | Folder | Note;
 export interface Unreadable extends Stored {
 	type: 'unreadable';
 	parentId: null;
+	// In the trash: its vault is not there (yet), so emptying leaves it
+	noVault?: boolean;
 }
 
 export type Item = ReadableItem | Unreadable;

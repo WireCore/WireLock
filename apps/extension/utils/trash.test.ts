@@ -172,6 +172,11 @@ describe('trashBytes', () => {
 			0
 		);
 		expect(await trashBytes()).toBe(size);
+		// Not the entry which is being saved
+		const one =
+			'wl1:item:future'.length +
+			JSON.stringify(gone['wl1:item:future']).length;
+		expect(await trashBytes('future')).toBe(size - one);
 	});
 });
 

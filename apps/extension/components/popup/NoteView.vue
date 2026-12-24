@@ -15,6 +15,7 @@
 	}>();
 
 	const busy = ref(false);
+	const dirty = defineModel<boolean>('dirty', { default: false });
 	const { t } = useI18n();
 </script>
 
@@ -45,6 +46,7 @@
 	</header>
 	<EntryForm
 		v-model:busy="busy"
+		v-model:dirty="dirty"
 		:item="item"
 		type="note"
 		:place="item ?? place"

@@ -327,9 +327,13 @@
 	const showSettings = () => show(() => {}, 'settings');
 	const showTrash = () => show(() => {}, 'trash');
 	// From a dialog, which was opened from what is not there any more
-	function openTrash() {
+	async function openTrash() {
+		// With changed input, the question takes the focus and returns it
+		const dirty = unsaved();
+		// The dialog holds the focus until it is gone
+		await nextTick();
 		showTrash();
-		void focus('h1');
+		if (!dirty) void focus('h1');
 	}
 	// Back, forward, or the popup opening a section in this page
 	function followHash() {
@@ -466,12 +470,18 @@
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
-	async function deleted(trashed?: { id: string; title: string }) {
-		detailOpen.value = false;
+	// Without an `id`: a vault
+	async function deleted(id?: string, title?: string) {
+		// What was opened while it was deleted stays, and keeps the focus
+		const elsewhere = () =>
+			!!editing.value ||
+			newDialog.value ||
+			(!!id && detailOpen.value && selectedId.value !== id);
+		if (!elsewhere()) detailOpen.value = false;
 		await load().catch(() => {});
-		await focus('h1');
-		if (trashed && !gone)
-			notifyTrashed(t, trashed.title, () => void undo(trashed.id));
+		if (!elsewhere()) await focus('h1');
+		if (id && title !== undefined && !gone)
+			notifyTrashed(t, title, () => void undo(id));
 	}
 	async function undo(id: string) {
 		try {

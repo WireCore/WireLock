@@ -190,6 +190,7 @@
 				:dirty="dirty"
 				:vault="vaultName"
 				entry
+				:entry-id="item?.id"
 			/>
 		</div>
 		<div

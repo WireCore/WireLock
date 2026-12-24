@@ -126,8 +126,13 @@ async function openItems(
 	for (const item of all) {
 		if (!item) continue;
 		const t = records.items.get(item.id)?.t;
-		if (isTrashed(t)) trash.push({ ...item, deletedAt: t });
-		else items.push(item);
+		if (!isTrashed(t)) items.push(item);
+		else if (
+			item.type === 'unreadable' &&
+			!records.vaults.has(item.vaultId)
+		)
+			trash.push({ ...item, noVault: true, deletedAt: t });
+		else trash.push({ ...item, deletedAt: t });
 	}
 	return { items, trash };
 }
@@ -315,15 +320,15 @@ async function moveItem(id: string, to: Place): Promise<void> {
 	show(account, written);
 }
 
-// With everything inside. The records stay as they are, but for the time. The
+// With everything inside, and tells whether it moved anything. The records stay as they are, but for the time. The
 // list follows with the next load, not at once: a dialog has to close before
 // the view it returns the focus to changes
-async function moveToTrash(id: string): Promise<void> {
-	await withItemsLock(async () => {
+async function moveToTrash(id: string): Promise<boolean> {
+	return withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
 		const stored = records.items.get(id);
 		// Another page was faster
-		if (!stored || isTrashed(stored.t)) return;
+		if (!stored || isTrashed(stored.t)) return false;
 		const { items } = await openItems(records, vaults, opened);
 		const all = readable(items);
 		if (!all.some((i) => i.id === id)) throw new Error('No such entry');
@@ -337,16 +342,18 @@ async function moveToTrash(id: string): Promise<void> {
 				])
 			)
 		);
+		return true;
 	});
 }
 
-// With what was deleted along with it. The list follows as after `moveToTrash`.
-async function restore(id: string): Promise<void> {
-	await withItemsLock(async () => {
+// With what was deleted along with it, and tells whether it had to leave its
+// folder. The list follows as after `moveToTrash`.
+async function restore(id: string): Promise<boolean> {
+	return withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
 		const stored = records.items.get(id);
 		// Another page was faster
-		if (stored && !isTrashed(stored.t)) return;
+		if (stored && !isTrashed(stored.t)) return false;
 		const { items, trash } = await openItems(records, vaults, opened);
 		const group = trashGroup(trash, id);
 		if (!stored || group.length === 0) throw new Error('No such entry');
@@ -361,15 +368,13 @@ async function restore(id: string): Promise<void> {
 		const content = await openContent(id, stored, vaults);
 		const parentId =
 			content && content.type !== 'tag' ? content.parentId : null;
-		if (
-			content &&
-			vault &&
+		const dropped =
 			parentId !== null &&
 			(!records.items.has(parentId) ||
 				isGone(records, parentId, stored.v) ||
 				// Another device may have moved it into this one
-				!canMove(readable([...items, ...group]), id, parentId))
-		)
+				!canMove(readable([...items, ...group]), id, parentId));
+		if (content && vault && dropped)
 			restored.set(
 				ITEM + id,
 				await sealItem(stored.v, vault.key, id, {
@@ -378,6 +383,7 @@ async function restore(id: string): Promise<void> {
 				})
 			);
 		await writeRecords(method, Object.fromEntries(restored));
+		return dropped;
 	});
 }
 

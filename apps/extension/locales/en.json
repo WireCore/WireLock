@@ -180,7 +180,7 @@
 		"nextTry": "The next try saves to “{name}”.",
 		"none": "There is no vault. Create one on the full page with “New vault”.",
 		"noneHere": "There is no vault. Create one with “New vault”.",
-		"deleteTrash": "Its trash is deleted too."
+		"deleteTrash": "Its trash is deleted too; one of them is in it. | Its trash is deleted too; {n} of them are in it."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -310,6 +310,8 @@
 		"full": "No space left in the browser cloud. This no longer fits into the trash.",
 		"tooLarge": "The entry is too large for the trash.",
 		"open": "Open trash",
-		"holds": "The trash holds {size} KB. If you empty it, the entry fits again."
+		"holds": "The trash holds {size} KB. If you empty it, the entry fits again.",
+		"unreadable": "one unreadable entry | {n} unreadable entries",
+		"tooLargeInside": "An entry in it is too large for the trash. Move or delete it on its own first."
 	}
 }

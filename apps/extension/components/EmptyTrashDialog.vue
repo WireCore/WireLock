@@ -23,8 +23,9 @@
 	const { trash, load, emptyTrash } = useItems();
 	const { savingMethod } = useApp();
 
-	// What the question names, and only that goes
-	const shown = ref<Trashed[]>([]);
+	// What the question names, and only that goes. `inside`: of a folder, as
+	// counted then
+	const shown = ref<{ item: Trashed; inside: number }[]>([]);
 	const failed = ref(false);
 	const busy = ref(false);
 
@@ -41,9 +42,16 @@
 			shown.value = [];
 			load().then(
 				() => {
-					shown.value = trashRoots(trash.value).filter(
-						(i) => !props.item || i.id === props.item.id
-					);
+					shown.value = trashRoots(trash.value)
+						.filter((i) =>
+							props.item
+								? i.id === props.item.id
+								: i.type !== 'unreadable' || !i.noVault
+						)
+						.map((item) => ({
+							item,
+							inside: trashGroup(trash.value, item.id).length - 1,
+						}));
 					// Another window was faster
 					if (shown.value.length === 0) finish();
 				},
@@ -53,7 +61,6 @@
 		{ immediate: true }
 	);
 
-	const inside = (id: string) => trashGroup(trash.value, id).length - 1;
 	const title = computed(() => {
 		const { item } = props;
 		if (!item) return t('trash.emptyTitle');
@@ -67,26 +74,24 @@
 	const description = computed(() => {
 		const list = shown.value;
 		if (list.length === 0) return undefined;
-		if (props.item)
-			return finalText(
-				t,
-				savingMethod.value,
-				list[0],
-				inside(list[0].id)
-			);
-		const folders = list.filter((i) => i.type === 'folder');
-		const entries = list.length - folders.length;
+		if (props.item) {
+			const [{ item, inside }] = list;
+			return finalText(t, savingMethod.value, item, inside);
+		}
+		const folders = list.flatMap(({ item, inside }) =>
+			item.type === 'folder' ? [{ name: item.name, n: inside }] : []
+		);
+		const broken = list.filter((i) => i.item.type === 'unreadable').length;
+		const entries = list.length - folders.length - broken;
 		const what = new Intl.ListFormat(locale.value).format([
 			...(entries ? [t('trash.entries', { n: entries }, entries)] : []),
-			...folders.map(({ id, name }) => {
-				const n = inside(id);
-				return t('trash.folderNamed', { name, n }, n);
-			}),
+			...folders.map((f) => t('trash.folderNamed', f, f.n)),
+			...(broken ? [t('trash.unreadable', { n: broken }, broken)] : []),
 		]);
 		return t(
 			'trash.emptying',
 			{ what: what.charAt(0).toUpperCase() + what.slice(1) },
-			entries + folders.length
+			list.length
 		);
 	});
 
@@ -95,7 +100,7 @@
 		failed.value = false;
 		busy.value = true;
 		try {
-			await emptyTrash(shown.value.map((i) => i.id));
+			await emptyTrash(shown.value.map(({ item }) => item.id));
 			finish();
 		} catch {
 			failed.value = true;

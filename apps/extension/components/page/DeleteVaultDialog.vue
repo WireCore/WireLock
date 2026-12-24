@@ -60,10 +60,13 @@
 	const description = computed(() => {
 		if (!loaded.value) return undefined;
 		const { size } = vault.value;
+		// Part of `size`
+		const trashed = trash.value.filter(
+			(i) => i.vaultId === props.vault.id
+		).length;
 		return [
 			t('vault.deleteText', { n: size }, size),
-			trash.value.some((i) => i.vaultId === props.vault.id) &&
-				t('vault.deleteTrash'),
+			trashed && t('vault.deleteTrash', { n: trashed }, trashed),
 			savingMethod.value === 'browsercloud' && t('reset.allDevices'),
 			t('delete.final'),
 		]

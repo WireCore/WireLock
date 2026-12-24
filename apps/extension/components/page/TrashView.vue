@@ -9,8 +9,17 @@
 
 	const { t } = useI18n();
 	const root = useTemplateRef<HTMLElement>('root');
-	const { rows, message, failed, bringBack, asking, asked, ask, done } =
-		useTrashList(root);
+	const {
+		rows,
+		emptiable,
+		message,
+		failed,
+		bringBack,
+		asking,
+		asked,
+		ask,
+		done,
+	} = useTrashList(root);
 </script>
 
 <template>
@@ -28,7 +37,7 @@
 				</p>
 			</div>
 			<Button
-				v-if="rows.length > 0"
+				v-if="emptiable"
 				variant="outline"
 				size="sm"
 				:leading-icon="Trash2"
@@ -84,6 +93,7 @@
 						variant="soft"
 						size="sm"
 						data-restore
+						:aria-label="t('trash.restoreOf', { title })"
 						@click="bringBack(item, title)"
 					>
 						{{ t('trash.restore') }}
@@ -92,6 +102,7 @@
 						variant="text"
 						color="danger"
 						size="sm"
+						:aria-label="t('trash.removeOf', { title })"
 						@click="ask(item)"
 					>
 						{{ t('delete.submit') }}
@@ -99,7 +110,12 @@
 				</div>
 			</li>
 		</ul>
-		<p role="status" class="text-muted pt-3 text-[13px] empty:hidden">
+		<!-- Always there: a new live region is not announced -->
+		<p
+			role="status"
+			class="text-muted text-[13px]"
+			:class="{ 'pt-3': message }"
+		>
 			{{ message }}
 		</p>
 		<p v-if="rows.length === 0" class="text-muted py-12 text-center">

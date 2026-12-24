@@ -26,6 +26,7 @@
 		dirty?: boolean;
 		vault?: string;
 		entry?: boolean;
+		entryId?: string;
 	}>();
 
 	const { t, locale } = useI18n();
@@ -62,7 +63,7 @@
 		const missing =
 			error instanceof StorageError ? error.missing : undefined;
 		if (!props.entry || missing === undefined) return;
-		trashBytes().then((bytes) => {
+		trashBytes(props.entryId).then((bytes) => {
 			if (bytes >= missing) holds.value = bytes;
 		}, report);
 	});

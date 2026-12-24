@@ -454,7 +454,8 @@ describe('useItems', () => {
 			expect(Date.now() - times[0]).toBeLessThan(DAY);
 
 			set.mockClear();
-			await page.store.restore('f');
+			// It keeps its folder
+			expect(await page.store.restore('f')).toBe(false);
 
 			expect(set).toHaveBeenCalledOnce();
 			expect(await page.list()).toEqual(before);
@@ -498,7 +499,8 @@ describe('useItems', () => {
 					});
 				}
 
-				await page.store.restore('x');
+				// Says that the folder was dropped
+				expect(await page.store.restore('x')).toBe(true);
 
 				const restored = { ...bookmark('x'), ...more };
 				expect(await page.list()).toContainEqual(restored);
@@ -764,6 +766,43 @@ describe('useItems', () => {
 			// Not in the trash
 			await page.store.emptyTrash(['live']);
 			expect(await storedIds()).toEqual(['live', 'y']);
+		});
+
+		it('says whether it moved anything to the trash', async () => {
+			const page = await openVault();
+			await page.add(bookmark('a'));
+			const other = await openPage();
+			expect(await page.store.moveToTrash('a')).toBe(true);
+			// Already there
+			expect(await other.store.moveToTrash('a')).toBe(false);
+			await page.store.emptyTrash(['a']);
+			// Gone for good
+			expect(await other.store.moveToTrash('a')).toBe(false);
+		});
+
+		it('tells which entries of the trash have no vault here', async () => {
+			const page = await nested();
+			const record = (await itemRecord('x')) as object;
+			await page.store.moveToTrash('f');
+			await local().set({
+				'wl1:item:early': { ...record, v: 'missing', t: 5 },
+				'wl1:item:broken': { ...record, d: 'damaged', t: 5 },
+			});
+			await page.store.load();
+
+			const noVault = Object.fromEntries(
+				page.store.trash.value.map((i) => [
+					i.id,
+					i.type === 'unreadable' && !!i.noVault,
+				])
+			);
+			expect(noVault).toEqual({
+				f: false,
+				g: false,
+				x: false,
+				early: true,
+				broken: false,
+			});
 		});
 
 		it('empties only vaults of the open account', async () => {

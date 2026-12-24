@@ -180,7 +180,7 @@
 		"nextTry": "Beim nächsten Versuch wird in „{name}“ gespeichert.",
 		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.",
 		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an.",
-		"deleteTrash": "Auch sein Papierkorb wird gelöscht."
+		"deleteTrash": "Auch sein Papierkorb wird gelöscht, darin liegt eines davon. | Auch sein Papierkorb wird gelöscht, darin liegen {n} davon."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -310,6 +310,8 @@
 		"full": "Kein Platz mehr in der Browsercloud. In den Papierkorb passt das nicht mehr.",
 		"tooLarge": "Für den Papierkorb ist der Eintrag zu groß.",
 		"open": "Papierkorb öffnen",
-		"holds": "Im Papierkorb liegen {size} KB. Wenn du ihn leerst, passt der Eintrag wieder."
+		"holds": "Im Papierkorb liegen {size} KB. Wenn du ihn leerst, passt der Eintrag wieder.",
+		"unreadable": "ein unlesbarer Eintrag | {n} unlesbare Einträge",
+		"tooLargeInside": "Ein Eintrag darin ist zu groß für den Papierkorb. Verschiebe oder lösche ihn zuerst einzeln."
 	}
 }

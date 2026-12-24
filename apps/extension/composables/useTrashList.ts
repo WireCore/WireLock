@@ -70,6 +70,13 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 			});
 	});
 
+	// Without a vault here, one by one only
+	const emptiable = computed(() =>
+		rows.value.some(
+			({ item }) => item.type !== 'unreadable' || !item.noVault
+		)
+	);
+
 	const indexOf = (id: string) =>
 		rows.value.findIndex(({ item }) => item.id === id);
 	// The row which has moved up, else the heading
@@ -93,12 +100,10 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 		failed.value = false;
 		const index = indexOf(item.id);
 		try {
-			await restore(item.id);
+			const dropped = await restore(item.id);
 			await load();
-			const now = items.value.find((i) => i.id === item.id);
-			const moved = item.parentId && now?.parentId !== item.parentId;
 			message.value = t(
-				moved ? 'trash.restoredLoose' : 'trash.restored',
+				dropped ? 'trash.restoredLoose' : 'trash.restored',
 				{ title }
 			);
 			await focusRow(index);
@@ -125,5 +130,15 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 		await focusRow(askedAt);
 	}
 
-	return { rows, message, failed, bringBack, asking, asked, ask, done };
+	return {
+		rows,
+		emptiable,
+		message,
+		failed,
+		bringBack,
+		asking,
+		asked,
+		ask,
+		done,
+	};
 }

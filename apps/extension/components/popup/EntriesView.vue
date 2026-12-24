@@ -264,10 +264,18 @@
 		} else shown.item = now;
 	});
 
+	// Whether the open note has changed input, also as it was when its deletion
+	// was asked for
+	const noteDirty = ref(false);
+	let dirtyBefore = false;
+
 	// A toast would cover the fields of the view which opens
 	watch(
 		() => view.value.name,
-		() => toast.dismiss()
+		() => {
+			toast.dismiss();
+			noteDirty.value = false;
+		}
 	);
 
 	async function saved(item: ReadableItem) {
@@ -323,17 +331,28 @@
 	const deleteDialog = ref(false);
 	const deleting = ref<Item>();
 	function askDelete(item: Item) {
+		dirtyBefore = noteDirty.value;
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
-	async function deleted(trashed?: { id: string; title: string }) {
+	async function deleted(id: string, title?: string) {
 		await load().catch(() => {});
-		left = '';
-		showList();
+		// Only the view of the deleted entry closes, and no form which was
+		// opened or typed into while it was deleted
+		const now = view.value;
+		if (
+			(now.name === 'entry' && now.item.id === id && !now.editing) ||
+			(now.name === 'note' &&
+				now.item?.id === id &&
+				(dirtyBefore || !noteDirty.value))
+		) {
+			left = '';
+			showList();
+		}
 		// After the watcher which closes toasts
 		await nextTick();
-		if (trashed && !gone)
-			notifyTrashed(t, trashed.title, () => void undo(trashed.id));
+		if (title !== undefined && !gone)
+			notifyTrashed(t, title, () => void undo(id));
 	}
 	async function undo(id: string) {
 		try {
@@ -364,6 +383,7 @@
 
 		<NoteView
 			v-else-if="view.name === 'note'"
+			v-model:dirty="noteDirty"
 			:item="view.item && latest(view.item)"
 			:place="newPlace"
 			@back="showList"

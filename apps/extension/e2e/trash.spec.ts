@@ -170,7 +170,7 @@ test('a folder goes to the trash after asking and comes back as a whole', async 
 	await showTrash();
 	await expect(trashed('Messe')).toContainText('Ordner mit 2 Einträgen');
 	await expect(trashed('One')).toHaveCount(0);
-	await button('Wiederherstellen', trashed('Messe')).click();
+	await button('Messe wiederherstellen', trashed('Messe')).click();
 	await expect(text('„Messe“ liegt wieder am alten Platz.')).toBeVisible();
 	await side('Messe').click();
 	await expect(row('One')).toBeVisible();
@@ -194,21 +194,27 @@ test('the trash shows the days left, restores and deletes for good', async () =>
 	await expect(trashed('First')).toContainText('gelöscht am');
 
 	// Newest first: the next row takes the focus
-	await button('Wiederherstellen', trashed('First')).press('Enter');
+	await button('First wiederherstellen', trashed('First')).press('Enter');
 	await expect(trashed('First')).toHaveCount(0);
-	await expect(button('Wiederherstellen', trashed('Second'))).toBeFocused();
+	await expect(
+		button('Second wiederherstellen', trashed('Second'))
+	).toBeFocused();
 
-	await button('Endgültig löschen', trashed('Second')).press('Enter');
+	await button('Second endgültig löschen', trashed('Second')).press('Enter');
 	await expect(dialog()).toContainText('„Second“ endgültig löschen?');
 	await expect(dialog()).toContainText('nicht rückgängig');
 	await button('Abbrechen', dialog()).click();
-	await expect(button('Endgültig löschen', trashed('Second'))).toBeFocused();
-	await button('Endgültig löschen', trashed('Second')).press('Enter');
+	await expect(
+		button('Second endgültig löschen', trashed('Second'))
+	).toBeFocused();
+	await button('Second endgültig löschen', trashed('Second')).press('Enter');
 	await button('Endgültig löschen', dialog()).click();
 	await expect(trashed('Second')).toHaveCount(0);
-	await expect(button('Wiederherstellen', trashed('Third'))).toBeFocused();
+	await expect(
+		button('Third wiederherstellen', trashed('Third'))
+	).toBeFocused();
 
-	await button('Wiederherstellen', trashed('Third')).click();
+	await button('Third wiederherstellen', trashed('Third')).click();
 	await expect(text(EMPTY)).toBeVisible();
 	await expect(heading('Papierkorb')).toBeFocused();
 	await expect(button('Papierkorb leeren')).toHaveCount(0);
@@ -302,11 +308,14 @@ test('shows what does not open in the trash', async () => {
 
 	await showTrash();
 	await expect(trashed(UNREADABLE)).toHaveCount(2);
-	await button('Wiederherstellen', trashed(UNREADABLE).first()).click();
+	await button(
+		`${UNREADABLE} wiederherstellen`,
+		trashed(UNREADABLE).first()
+	).click();
 	await expect(trashed(UNREADABLE)).toHaveCount(1);
 	await button('Papierkorb leeren').click();
 	await expect(dialog()).toContainText(
-		'Ein Eintrag wird endgültig gelöscht.'
+		'Ein unlesbarer Eintrag wird endgültig gelöscht.'
 	);
 	await button('Endgültig löschen', dialog()).click();
 	await expect(text(EMPTY)).toBeVisible();
@@ -342,7 +351,9 @@ test('says that deleting a vault deletes its trash too', async () => {
 	await button('Tresor-Aktionen').click();
 	await button('Tresor löschen', dialog()).click();
 
-	await expect(dialog()).toContainText('Auch sein Papierkorb wird gelöscht.');
+	await expect(dialog()).toContainText(
+		'Der Tresor wird mit einem Eintrag oder Ordner gelöscht. Auch sein Papierkorb wird gelöscht, darin liegt eines davon.'
+	);
 });
 
 // Fills the browser cloud until `free` bytes of what a save may use are left
@@ -426,6 +437,224 @@ test('offers to delete for good what does not fit into the trash', async () => {
 	await button('Papierkorb öffnen', dialog()).click();
 	await expect(heading('Papierkorb')).toBeFocused();
 	await expect(trashed('Second')).toBeVisible();
+});
+
+// Writes of this page wait until `release`
+const holdWrites = (root: Page) =>
+	root.evaluate(() => {
+		const set = chrome.storage.local.set.bind(chrome.storage.local);
+		const held: (() => void)[] = [];
+		Object.assign(window, {
+			release: () => {
+				chrome.storage.local.set = set;
+				held.forEach((write) => write());
+			},
+		});
+		chrome.storage.local.set = (data: Record<string, unknown>) =>
+			new Promise<void>((resolve, reject) =>
+				held.push(() => void set(data).then(resolve, reject))
+			);
+	});
+const release = (root: Page) =>
+	root.evaluate(() => (window as unknown as { release(): void }).release());
+
+test('says that a restored entry has lost its folder', async () => {
+	await setUp();
+	await button('Neuer Tresor', nav()).click();
+	await field('Name', dialog()).fill('Work');
+	await button('Tresor anlegen', dialog()).click();
+	await side('Privat').click();
+	await addFolder('Docs');
+	await addBookmark('First', 'Docs');
+	await side('Docs').click();
+	await deleteEntry('First');
+	await button('Ordner-Aktionen').click();
+	await button('In anderen Tresor oder Ordner verschieben', dialog()).click();
+	await field('Tresor', dialog()).selectOption({ label: 'Work' });
+	await button('Verschieben', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+
+	await showTrash();
+	const region = page.getByRole('region', { name: 'Papierkorb' });
+	// The live region is there before it has anything to say
+	await expect(region.getByRole('status')).toHaveCount(1);
+	await button('First wiederherstellen').click();
+
+	await expect(region.getByRole('status')).toHaveText(
+		'„First“ liegt jetzt ohne Ordner.'
+	);
+});
+
+test('empties nothing whose vault is not here', async () => {
+	await setUp();
+	await addBookmark('First');
+	await addBookmark('Early');
+	await deleteEntry('Early');
+	// Its vault has not arrived
+	await page.evaluate(async () => {
+		const all = await chrome.storage.local.get(null);
+		for (const [key, value] of Object.entries(all))
+			if (key.startsWith('wl1:item:') && 't' in (value as object))
+				await chrome.storage.local.set({
+					[key]: { ...(value as object), v: 'missing' },
+				});
+	});
+	await showTrash();
+	await expect(trashed(UNREADABLE)).toBeVisible();
+	await expect(button('Papierkorb leeren')).toHaveCount(0);
+
+	await side('Alle Einträge').click();
+	await deleteEntry('First');
+	await showTrash();
+	await button('Papierkorb leeren').click();
+	await expect(dialog()).toContainText(
+		'Ein Eintrag wird endgültig gelöscht.'
+	);
+	await button('Endgültig löschen', dialog()).click();
+
+	await expect(trashed('First')).toHaveCount(0);
+	await expect(trashed(UNREADABLE)).toBeVisible();
+});
+
+for (const where of ['popup', 'full page'])
+	test(`cancelling the question for a folder keeps it in the ${where}`, async () => {
+		await setUp();
+		await addFolder('Docs');
+		await addBookmark('First', 'Docs');
+		let root = page;
+		if (where === 'popup') {
+			root = await openPopup(context, extensionId);
+			await row('Docs', root).click();
+		} else await side('Docs').click();
+		const trigger = button(
+			where === 'popup' ? 'Ordner bearbeiten' : 'Ordner-Aktionen',
+			root
+		);
+		const ask = async () => {
+			await trigger.click();
+			await (
+				where === 'popup'
+					? root.getByRole('menuitem', { name: 'Ordner löschen' })
+					: button('Ordner löschen', dialog(root))
+			).click();
+			await expect(dialog(root)).toContainText('Ordner „Docs“ löschen?');
+		};
+
+		await ask();
+		await button('Abbrechen', dialog(root)).click();
+		await expect(dialog(root)).toHaveCount(0);
+		await expect(trigger).toBeFocused();
+		await ask();
+		await root.keyboard.press('Escape');
+		await expect(dialog(root)).toHaveCount(0);
+		await expect(trigger).toBeFocused();
+
+		await expect(heading('Docs', root)).toBeVisible();
+		await expect(row('First', root)).toBeVisible();
+	});
+
+for (const where of ['popup', 'full page'])
+	test(`keeps a form opened while an entry is deleted in the ${where}`, async () => {
+		await setUp();
+		await addBookmark('First');
+		let root = page;
+		if (where === 'popup') {
+			root = await openPopup(context, extensionId);
+			await button('Details zu „First“', root).click();
+		}
+		await holdWrites(root);
+		await button('Löschen', root).click();
+		await button('Bearbeiten', root).click();
+		await field('Titel', root).fill('Typed');
+
+		await release(root);
+
+		await expect(toast('First', root)).toBeVisible();
+		await expect(field('Titel', root)).toHaveValue('Typed');
+	});
+
+test('keeps a note typed while it is deleted in the popup', async () => {
+	await setUp();
+	await writeNote('Old text');
+	await expect(dialog()).toBeHidden();
+	const popup = await openPopup(context, extensionId);
+	await row('Old text', popup).click();
+	await holdWrites(popup);
+	await button('Löschen', popup).click();
+	await field('Notiz', popup).fill('Typed');
+
+	await release(popup);
+
+	await expect(toast('Old text', popup)).toBeVisible();
+	await expect(field('Notiz', popup)).toHaveValue('Typed');
+});
+
+test('returns to the field when the way to the trash is not taken', async () => {
+	await setUp('browsercloud');
+	await addFolder('Docs');
+	await addBookmark('Inside', 'Docs');
+	await addBookmark('Gone');
+	await deleteEntry('Gone');
+	await side('Docs').click();
+	const detail = page.getByRole('complementary');
+	await button('Bearbeiten', detail).click();
+	const title = field('Titel', detail);
+	await title.fill('Typed');
+	await leaveFree(0);
+	await deleteShownFolder();
+	await button('In den Papierkorb', dialog()).click();
+	await button('Papierkorb öffnen', dialog()).click();
+
+	await button('Weiter bearbeiten').click();
+
+	await expect(title).toBeFocused();
+	await expect(title).toHaveValue('Typed');
+});
+
+// Makes the record of each entry so large that a time stamp does not fit
+const pad = () =>
+	page.evaluate(async () => {
+		const { sync } = chrome.storage;
+		for (const [key, value] of Object.entries(await sync.get(null))) {
+			if (!key.startsWith('wl1:item:')) continue;
+			const size = key.length + JSON.stringify(value).length;
+			await sync.set({
+				[key]: {
+					...(value as object),
+					pad: 'x'.repeat(8_192 - size - ',"pad":""'.length - 5),
+				},
+			});
+		}
+	});
+
+test('says that an entry is too large for the trash', async () => {
+	await setUp('browsercloud');
+	await addBookmark('First');
+	await pad();
+
+	await deleteShownEntry('First');
+
+	await expect(dialog()).toContainText(
+		'Für den Papierkorb ist der Eintrag zu groß.'
+	);
+	await expect(button('Papierkorb öffnen', dialog())).toHaveCount(0);
+	await button('Endgültig löschen', dialog()).click();
+	await expect(row('First')).toHaveCount(0);
+});
+
+test('says that an entry in a folder is too large for the trash', async () => {
+	await setUp('browsercloud');
+	await addFolder('Docs');
+	await addBookmark('First', 'Docs');
+	await pad();
+	await side('Docs').click();
+	await deleteShownFolder();
+	await button('In den Papierkorb', dialog()).click();
+
+	await expect(dialog()).toContainText(
+		'Ein Eintrag darin ist zu groß für den Papierkorb. Verschiebe oder lösche ihn zuerst einzeln.'
+	);
+	await expect(button('Endgültig löschen', dialog())).toBeVisible();
 });
 
 async function deleteShownEntry(title: string) {

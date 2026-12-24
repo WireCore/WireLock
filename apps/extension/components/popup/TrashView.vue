@@ -12,8 +12,17 @@
 
 	const { t } = useI18n();
 	const root = useTemplateRef<HTMLElement>('root');
-	const { rows, message, failed, bringBack, asking, asked, ask, done } =
-		useTrashList(root);
+	const {
+		rows,
+		emptiable,
+		message,
+		failed,
+		bringBack,
+		asking,
+		asked,
+		ask,
+		done,
+	} = useTrashList(root);
 </script>
 
 <template>
@@ -35,12 +44,7 @@
 			>
 				{{ t('trash.title') }}
 			</h1>
-			<Button
-				v-if="rows.length > 0"
-				variant="text"
-				size="sm"
-				@click="ask()"
-			>
+			<Button v-if="emptiable" variant="text" size="sm" @click="ask()">
 				{{ t('trash.emptyShort') }}
 			</Button>
 		</header>
@@ -89,7 +93,12 @@
 					/>
 				</li>
 			</ul>
-			<p role="status" class="text-muted pt-2 text-[13px] empty:hidden">
+			<!-- Always there: a new live region is not announced -->
+			<p
+				role="status"
+				class="text-muted text-[13px]"
+				:class="{ 'pt-2': message }"
+			>
 				{{ message }}
 			</p>
 			<p v-if="rows.length === 0" class="text-muted py-12 text-center">

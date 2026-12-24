@@ -56,13 +56,14 @@ async function ownRecords() {
 	return { method, own };
 }
 
-// What emptying the trash would free
-export async function trashBytes(): Promise<number> {
+// What emptying the trash would free, not counting the entry `except`, which is
+// about to be saved
+export async function trashBytes(except?: string): Promise<number> {
 	const { own } = await ownRecords();
 	return bytesOf(
 		Object.fromEntries(
 			own
-				.filter(([, { t }]) => isTrashed(t))
+				.filter(([id, { t }]) => id !== except && isTrashed(t))
 				.map(([id, record]) => [ITEM + id, record])
 		)
 	);

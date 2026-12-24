@@ -21,7 +21,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{
 		// `trashed` if it can be brought back
-		deleted: [trashed?: { id: string; title: string }];
+		deleted: [id: string, trashed?: string];
 		openTrash: [];
 	}>();
 
@@ -59,7 +59,11 @@
 			if (!value) return;
 			failed.value = loaded.value = false;
 			refused.value = undefined;
-			shown.value = props.item.type === 'unreadable';
+			// At once where the list knows already: the focus returns to where it
+			// is now
+			shown.value =
+				props.item.type === 'unreadable' ||
+				(props.item.type === 'folder' && inside.value > 0);
 			load().then(
 				() => {
 					loaded.value = true;
@@ -73,6 +77,13 @@
 		},
 		{ immediate: true }
 	);
+
+	const refusal = computed(() => {
+		if (refused.value === 'full') return t('trash.full');
+		return item.value.type === 'folder' && inside.value
+			? t('trash.tooLargeInside')
+			: t('trash.tooLarge');
+	});
 
 	const heading = computed(() => {
 		if (final.value) return t('delete.title', { title: title.value });
@@ -95,15 +106,18 @@
 		busy.value = true;
 		const { id } = props.item;
 		// The list may lose it before the answer
-		const trashed = final.value ? undefined : { id, title: title.value };
+		const named = title.value;
+		const trashing = !final.value;
 		try {
-			await (trashed ? moveToTrash(id) : remove(id));
+			let moved = false;
+			if (trashing) moved = await moveToTrash(id);
+			else await remove(id);
 			open.value = false;
-			emit('deleted', trashed);
+			emit('deleted', id, moved ? named : undefined);
 		} catch (error) {
 			shown.value = true;
 			if (
-				trashed &&
+				trashing &&
 				error instanceof StorageError &&
 				(error.code === 'full' || error.code === 'itemTooLarge')
 			)
@@ -137,7 +151,7 @@
 			class="wrap-anywhere"
 		>
 			<Alert v-if="refused" status="warn">
-				{{ t(refused === 'full' ? 'trash.full' : 'trash.tooLarge') }}
+				{{ refusal }}
 			</Alert>
 			<Alert v-if="failed" status="danger">
 				{{ t('delete.failed') }}
