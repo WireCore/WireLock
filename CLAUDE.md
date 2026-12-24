@@ -13,12 +13,17 @@ All text files use LF, see `.gitattributes`.
 ## Structure (`apps/extension`)
 
 - `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
-  full page: setup, entries, `#settings`, `#recover`), `background.ts`
-  (locks on the session alarm).
+  full page: entries, `#settings`, `#tags`, `#trash`, `#transfer`,
+  `#duplicates`; while locked `#recover` and `#setup`), `background.ts` (locks
+  on the session alarm, clears the expired trash, context menu, shortcut and
+  the page waiting to be saved).
 - `components/popup`, `components/page`, shared ones in `components/`.
-- `composables/` (`useApp` state, `useAuth` accounts and session, `useItems`
-  vaults and entries, one store per page, `useStorageMove`), `utils/`
-  (`records.ts` is the only writer of `wl1:` records),
+- `composables/`: `useApp` state, `useAuth` accounts and session, `useItems`
+  vaults and entries (one store per page), `useStorageMove`, `useSearch`,
+  `useTrashList`, `useImport`, `usePlace` (vault and folder of a form),
+  `useRowLimit` (100 rows at first), `useDragMove`.
+- `utils/`: `records.ts` is the only writer of `wl1:` records, `transfer.ts`
+  plans imports and restores, `trash.ts` has the 30 days. Texts are in
   `locales/{de,en}.json`.
 - `e2e/` Playwright, `test/` setup and helpers of the unit tests, which replace
   Argon2id by a fast function.
