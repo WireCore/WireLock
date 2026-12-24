@@ -202,7 +202,7 @@ test('opens a bookmark on click and copies its link', async () => {
 	await addBookmark('Example', 'https://example.com/path');
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 
-	await button('Link kopieren').click();
+	await button('Link zu „Example“ kopieren').click();
 	await expect
 		.poll(() => popup.evaluate(() => navigator.clipboard.readText()))
 		.toBe('https://example.com/path');
@@ -370,6 +370,14 @@ test('opens all links of a folder, asking from eleven on', async () => {
 			?.trim()
 			.split(' ').length ?? 0;
 
+	await row('Docs').click({ button: 'right' });
+	await popup.getByRole('menuitem', { name: 'In Tab öffnen' }).click();
+	await expect(text('11 Links in Tabs öffnen?')).toBeVisible();
+	expect(await opened()).toBe(0);
+	await button('Öffnen').click();
+	await expect.poll(opened).toBe(11);
+	await popup.evaluate(() => delete document.body.dataset.opened);
+
 	await row('Docs').click();
 	await button('Alle 11 Links in Tabs öffnen').click();
 	await expect(text('11 Links in Tabs öffnen?')).toBeVisible();
@@ -490,7 +498,18 @@ test('locking removes the key from the session storage', async () => {
 
 test('fits a long title and many entries without sideways scrolling', async () => {
 	const long = 'x'.repeat(80);
-	await seed(200, long);
+	await seed([
+		folderItem('folder', 'y'.repeat(80)),
+		link('seed-0', long, `https://${long}.com/0`, 1),
+		...Array.from({ length: 199 }, (_: unknown, i) =>
+			link(
+				`seed-${i + 1}`,
+				`Entry ${i + 1}`,
+				'https://example.com',
+				i + 2
+			)
+		),
+	]);
 	await expect(row(long)).toBeVisible();
 	await expect(popup.locator('li')).toHaveCount(201);
 	const overflow = () =>
@@ -508,55 +527,247 @@ test('fits a long title and many entries without sideways scrolling', async () =
 	expect(box!.x + box!.width).toBeLessThanOrEqual(380);
 });
 
-// Writes entries as another page would, with the key of the session
-async function seed(count: number, firstTitle: string) {
-	await popup.evaluate(
-		async ([total, title]) => {
-			const session =
-				await chrome.storage.session.get('session:vaultKey');
-			const bytes = (b64: string) =>
-				Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-			const key = await crypto.subtle.importKey(
-				'raw',
-				bytes(session['session:vaultKey'] as string),
-				'AES-GCM',
-				false,
-				['encrypt']
-			);
-			const data: Record<string, unknown> = {};
-			const ids: string[] = [];
-			const add = async (item: { id: string }) => {
-				const iv = crypto.getRandomValues(new Uint8Array(12));
-				const sealed = new Uint8Array(
-					await crypto.subtle.encrypt(
-						{ name: 'AES-GCM', iv },
-						key,
-						new TextEncoder().encode(JSON.stringify(item))
-					)
-				);
-				ids.push(item.id);
-				data[`item:${item.id}`] = btoa(
-					String.fromCharCode(...iv, ...sealed)
-				);
-			};
-			await add({
-				id: 'folder',
-				type: 'folder',
-				name: 'y'.repeat(80),
-				parentId: null,
-				createdAt: 0,
-			} as never);
-			for (let i = 0; i < total; i++)
-				await add({
-					id: `seed-${i}`,
-					type: 'bookmark',
-					title: i === 0 ? title : `Entry ${i}`,
-					url: `https://${i === 0 ? title : 'example'}.com/${i}`,
-					parentId: null,
-					createdAt: i + 1,
-				} as never);
-			await chrome.storage.local.set({ ...data, 'items:index': ids });
-		},
-		[count, firstTitle] as const
+test('keeps no toast after locking', async () => {
+	await button('Diese Seite speichern').click();
+	await button('Speichern').click();
+	await expect(text('Gespeichert')).toBeVisible();
+	await holdToasts();
+	expect(await toastCount()).toBe(1);
+
+	await button('Sperren').click();
+
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+	await expect.poll(toastCount).toBe(0);
+});
+
+test('returns the focus to what was left', async () => {
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+	await expect(row('Example')).toBeFocused();
+
+	await button('Details zu „Example“').click();
+	await button('Zurück').press('Enter');
+	await expect(row('Example')).toBeFocused();
+
+	await row('Docs').press('Enter');
+	await expect(button('Zurück')).toBeFocused();
+	await button('Zurück').press('Enter');
+	await expect(row('Docs')).toBeFocused();
+
+	await button('Details zu „Example“').click();
+	await button('Löschen').click();
+	await button('Endgültig löschen').click();
+	await expect(
+		popup.getByRole('heading', { name: 'WireLock' })
+	).toBeFocused();
+});
+
+test('cannot be left while it saves', async () => {
+	await addFolder('Docs');
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Slow');
+	await holdStorage();
+	await button('Speichern').click();
+
+	await expect(button('Zurück')).toBeDisabled();
+	await expect(button('Abbrechen')).toBeDisabled();
+	await release();
+	await expect(row('Slow')).toBeVisible();
+
+	await row('Docs').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Umbenennen' }).click();
+	await expect(field('Name')).toBeFocused();
+	await field('Name').fill('Manuals');
+	await button('Speichern').click();
+	await expect(button('Abbrechen')).toBeDisabled();
+	await popup.keyboard.press('Escape');
+	await popup.mouse.click(5, 5);
+	await expect(popup.getByRole('dialog')).toBeVisible();
+	await release();
+	await expect(popup.getByRole('dialog')).toBeHidden();
+
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
+	await button('Endgültig löschen').click();
+	await expect(button('Abbrechen')).toBeDisabled();
+	await popup.keyboard.press('Escape');
+	await expect(popup.getByRole('alertdialog')).toBeVisible();
+	await release();
+	await expect(popup.getByRole('alertdialog')).toBeHidden();
+});
+
+test('opens the addresses it can and says that some are missing', async () => {
+	await seed([
+		folderItem('f', 'Old'),
+		{ ...link('a', 'A', 'example.com/a', 1), parentId: 'f' },
+		{ ...link('b', 'B', 'javascript:alert(1)', 2), parentId: 'f' },
+		{ ...link('c', 'C', 'https://example.com/c', 3), parentId: 'f' },
+	]);
+	await popup.evaluate(() => {
+		chrome.tabs.create = (options) => {
+			document.body.dataset.opened =
+				(document.body.dataset.opened ?? '') +
+				`${options.url} ${options.active}\n`;
+			return Promise.resolve({} as never);
+		};
+		chrome.windows.create = ((options: unknown) => {
+			document.body.dataset.window = JSON.stringify(options);
+			return Promise.resolve({ id: 1 });
+		}) as typeof chrome.windows.create;
+	});
+	await row('Old').click();
+
+	await button('Alle 3 Links in Tabs öffnen').click();
+
+	await expect(
+		text('Nicht alle Links konnten geöffnet werden.')
+	).toBeVisible();
+	// None comes to the front: the popup stays and shows the message
+	await expect(popup.locator('body')).toHaveAttribute(
+		'data-opened',
+		'https://example.com/a false\nhttps://example.com/c false\n'
 	);
+
+	await button('Zurück').click();
+	await row('Old').click({ button: 'right' });
+	await popup.getByRole('menuitem', { name: 'In Fenster öffnen' }).click();
+	await expect(popup.locator('body')).toHaveAttribute(
+		'data-window',
+		/^\{"url":\["https:\/\/example\.com\/a","https:\/\/example\.com\/c"\]/
+	);
+});
+
+test('promises other devices only for the browser cloud', async () => {
+	const devices = popup.getByText('auf allen Geräten');
+	await addBookmark('Example', 'example.com');
+	await button('Details zu „Example“').click();
+	await button('Löschen').click();
+	await expect(text('Das lässt sich nicht rückgängig machen.')).toBeVisible();
+	await expect(devices).toBeHidden();
+	await button('Abbrechen').click();
+	await button('Zurück').click();
+
+	await button('Einstellungen').click();
+	await popup.getByRole('button', { name: /^Browsercloud/ }).click();
+	await button('Details zu „Example“').click();
+	await button('Löschen').click();
+	await expect(devices).toBeVisible();
+});
+
+test('does not show an entry which was deleted while it was edited', async () => {
+	await addBookmark('Example', 'example.com');
+	await button('Details zu „Example“').click();
+	await button('Bearbeiten').click();
+	const other = await openPopup();
+	await button('Details zu „Example“', other).click();
+	await button('Löschen', other).click();
+	await button('Endgültig löschen', other).click();
+	await expect(text('Noch nichts gespeichert', other)).toBeVisible();
+
+	await button('Abbrechen').click();
+
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+});
+
+const link = (id: string, title: string, url: string, createdAt: number) => ({
+	id,
+	type: 'bookmark',
+	title,
+	url,
+	parentId: null,
+	createdAt,
+});
+const folderItem = (id: string, name: string, createdAt = 0) => ({
+	id,
+	type: 'folder',
+	name,
+	parentId: null,
+	createdAt,
+});
+
+// Writes entries as another page would, with the key of the session
+async function seed(items: { id: string; [key: string]: unknown }[]) {
+	await popup.evaluate(async (list) => {
+		const session = await chrome.storage.session.get('session:vaultKey');
+		const bytes = (b64: string) =>
+			Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+		const key = await crypto.subtle.importKey(
+			'raw',
+			bytes(session['session:vaultKey'] as string),
+			'AES-GCM',
+			false,
+			['encrypt']
+		);
+		const data: Record<string, unknown> = {};
+		for (const item of list) {
+			const iv = crypto.getRandomValues(new Uint8Array(12));
+			const sealed = new Uint8Array(
+				await crypto.subtle.encrypt(
+					{ name: 'AES-GCM', iv },
+					key,
+					new TextEncoder().encode(JSON.stringify(item))
+				)
+			);
+			data[`item:${item.id}`] = btoa(
+				String.fromCharCode(...iv, ...sealed)
+			);
+		}
+		await chrome.storage.local.set({
+			...data,
+			'items:index': list.map((i) => i.id),
+		});
+	}, items);
+}
+
+// The store of the toasts, which outlives the views
+const holdToasts = () =>
+	popup.evaluate(() => {
+		type Node = {
+			component?: { props: { toaster?: object }; subTree: Node };
+			children?: unknown;
+		};
+		const app = document.querySelector('#app') as unknown as {
+			_vnode: Node;
+		};
+		const find = (node: Node | undefined): object | undefined => {
+			if (!node || typeof node !== 'object') return;
+			const store = node.component?.props.toaster;
+			if (store) return store;
+			const children: unknown[] = Array.isArray(node.children)
+				? node.children
+				: [];
+			for (const child of [node.component?.subTree, ...children]) {
+				const found = find(child as Node);
+				if (found) return found;
+			}
+		};
+		Object.assign(window, { toasts: find(app._vnode) });
+	});
+const toastCount = () =>
+	popup.evaluate(() =>
+		(
+			window as unknown as { toasts: { getCount(): number } }
+		).toasts.getCount()
+	);
+
+// Saving waits until `release`
+const holdStorage = () =>
+	popup.evaluate(() => {
+		const set = chrome.storage.local.set.bind(chrome.storage.local);
+		chrome.storage.local.set = (data: Record<string, unknown>) =>
+			new Promise<void>((resolve, reject) =>
+				Object.assign(window, {
+					release: () => set(data).then(resolve, reject),
+				})
+			);
+	});
+// Once the write is waiting
+async function release() {
+	await popup.waitForFunction(() => 'release' in window);
+	await popup.evaluate(() => {
+		const held = window as unknown as { release?: () => void };
+		held.release!();
+		delete held.release;
+	});
 }

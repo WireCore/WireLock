@@ -232,6 +232,53 @@ describe('useAuth', () => {
 		expect(await auth.unlock(PASSWORD, area())).toBe(true);
 	});
 
+	// Holds the session lock, as a refresh in another page would
+	function holdSession() {
+		let release!: () => void;
+		const done = navigator.locks.request(
+			'wirelock-session',
+			() => new Promise<void>((resolve) => (release = resolve))
+		);
+		return async () => {
+			// The lock may be granted only now
+			await vi.waitFor(() => expect(release).toBeDefined());
+			release();
+			await done;
+		};
+	}
+
+	it.each(['lock', 'resetVault'] as const)(
+		'%s shows nothing as locked before the session is gone',
+		async (action) => {
+			const { auth } = await openPopup();
+			await auth.setup(PASSWORD, area());
+			const release = holdSession();
+
+			const locking = auth[action](area());
+			// Long enough for all that does not need the session
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(auth.vaultKey.value).not.toBeNull();
+
+			await release();
+			await locking;
+			expect(auth.vaultKey.value).toBeNull();
+			expect(await browser.storage.session.get(null)).toEqual({});
+		}
+	);
+
+	it('locks and reports when the session cannot be ended', async () => {
+		const { auth } = await openPopup();
+		await auth.setup(PASSWORD, area());
+		const remove = vi
+			.spyOn(browser.storage.session, 'remove')
+			.mockRejectedValue(new Error('broken'));
+
+		await expect(auth.lock()).rejects.toThrow('broken');
+
+		expect(auth.vaultKey.value).toBeNull();
+		remove.mockRestore();
+	});
+
 	it('resets the vault completely', async () => {
 		const { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());

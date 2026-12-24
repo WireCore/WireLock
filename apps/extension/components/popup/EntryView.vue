@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft, ExternalLink, Pencil, Trash2 } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
@@ -17,6 +18,7 @@
 		saved: [item: Item];
 	}>();
 
+	const busy = ref(false);
 	const { t, locale } = useI18n();
 	const date = (time: number) =>
 		new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' }).format(
@@ -33,6 +35,7 @@
 			v-focus
 			:icon="ArrowLeft"
 			:label="t('common.back')"
+			:disabled="busy"
 			variant="text"
 			size="sm"
 			@click="editing ? (editing = false) : emit('back')"
@@ -60,6 +63,7 @@
 
 	<EntryForm
 		v-if="editing"
+		v-model:busy="busy"
 		:item="item"
 		type="bookmark"
 		:parent-id="item.parentId"

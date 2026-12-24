@@ -93,6 +93,16 @@ function forget() {
 	_keyReplaced.value = false;
 }
 
+// The key leaves the session first: a popup which closes on seeing the lock
+// screen must not leave it behind
+async function endSessionAndForget(): Promise<void> {
+	try {
+		await endSession();
+	} finally {
+		forget();
+	}
+}
+
 async function lockMinutes(): Promise<number> {
 	return normalizeTimeout(await sessionTimeout.getValue());
 }
@@ -362,8 +372,7 @@ export function useAuth() {
 				const all = await area.get<Record<string, unknown>>(null);
 				const keys = Object.keys(all).filter(isVaultData);
 				if (keys.length > 0) await area.remove(keys);
-				forget();
-				await endSession();
+				await endSessionAndForget();
 			})
 		);
 	}
@@ -392,8 +401,7 @@ export function useAuth() {
 
 	// Locks immediately, regardless of the session timeout
 	async function lock(): Promise<void> {
-		forget();
-		await endSession();
+		await endSessionAndForget();
 	}
 
 	async function setSessionTimeout(minutes: number): Promise<void> {

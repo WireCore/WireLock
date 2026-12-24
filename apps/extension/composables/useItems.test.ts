@@ -118,4 +118,26 @@ describe('useItems', () => {
 		await store.load();
 		expect(store.items.value).toEqual([bookmark('a')]);
 	});
+
+	it('refuses a move into a folder which has become its own child', async () => {
+		const folder = (id: string, parentId: string | null = null): Item => ({
+			id,
+			type: 'folder',
+			name: id,
+			parentId,
+			createdAt: 1,
+		});
+		const { useItems } = await openPage();
+		const store = useItems();
+		await store.save(folder('a'));
+		await store.save(folder('b'));
+		// Another page moves b into a; this one does not know yet
+		const other = (await openPage()).useItems();
+		await other.save(folder('b', 'a'));
+		const before = await browser.storage.local.get(null);
+
+		await expect(store.save(folder('a', 'b'))).rejects.toThrow('CYCLE');
+
+		expect(await browser.storage.local.get(null)).toEqual(before);
+	});
 });

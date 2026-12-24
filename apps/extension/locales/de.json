@@ -124,7 +124,8 @@
 		"copyFailed": "Kopieren hat nicht geklappt.",
 		"saveFailed": "Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.",
 		"badAddress": "Diese Adresse kann nicht gespeichert werden.",
-		"emptyNote": "Schreib etwas in die Notiz."
+		"emptyNote": "Schreib etwas in die Notiz.",
+		"copyLinkOf": "Link zu „{title}“ kopieren"
 	},
 	"folder": {
 		"new": "Neuer Ordner",
@@ -134,7 +135,8 @@
 		"createSub": "Unterordner anlegen",
 		"rename": "Umbenennen",
 		"edit": "Ordner bearbeiten",
-		"delete": "Ordner löschen"
+		"delete": "Ordner löschen",
+		"cycle": "Ein Ordner kann nicht in sich selbst verschoben werden."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -149,6 +151,7 @@
 		"tab": "In Tab öffnen",
 		"window": "In Fenster öffnen",
 		"private": "In privatem Fenster öffnen",
-		"failed": "Öffnen hat nicht geklappt."
+		"failed": "Öffnen hat nicht geklappt.",
+		"skipped": "Nicht alle Links konnten geöffnet werden."
 	}
 }

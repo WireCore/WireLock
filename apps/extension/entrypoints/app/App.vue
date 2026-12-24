@@ -9,7 +9,7 @@
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
 	import EntriesView from '@@/components/popup/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp } from '@@/composables/useApp';
+	import { useApp, report } from '@@/composables/useApp';
 	import type { SavingMethod } from '@@/types/items';
 
 	const { t } = useI18n();
@@ -97,7 +97,7 @@
 			<EntriesView
 				:key="savingMethod!"
 				:saving-method="savingMethod!"
-				@lock="lock"
+				@lock="lock().catch(report)"
 			/>
 		</main>
 

@@ -8,6 +8,7 @@
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
+	import { useApp } from '@@/composables/useApp';
 	import { descendantIds, titleOf } from '@@/utils/items';
 	import type { Item } from '@@/types/items';
 
@@ -17,6 +18,7 @@
 
 	const { t } = useI18n();
 	const { items, load, remove } = useItems();
+	const { savingMethod } = useApp();
 
 	const failed = ref(false);
 	// The count must be right before it can be confirmed
@@ -40,13 +42,15 @@
 	const description = computed(() => {
 		if (!loaded.value) return undefined;
 		const count = descendantIds(items.value, props.item.id).length - 1;
-		const what =
-			props.item.type !== 'folder'
-				? t('delete.entry')
-				: count === 0
-					? t('delete.emptyFolder')
-					: t('delete.folder', { n: count }, count);
-		return `${what} ${t('delete.final')}`;
+		let what = '';
+		if (props.item.type === 'folder')
+			what = count
+				? t('delete.folder', { n: count }, count)
+				: t('delete.emptyFolder');
+		// Only the browser cloud has other devices
+		else if (savingMethod.value === 'browsercloud')
+			what = t('delete.entry');
+		return `${what} ${t('delete.final')}`.trim();
 	});
 
 	async function submit() {
@@ -66,10 +70,17 @@
 </script>
 
 <template>
-	<Dialog v-model:open="open" role="alertdialog">
+	<Dialog
+		v-model:open="open"
+		role="alertdialog"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="false"
+	>
 		<DialogContent
 			:title="t('delete.title', { title: titleOf(item) })"
 			:description="description"
+			:close-label="t('common.close')"
+			:closable="!busy"
 			size="sm"
 			class="wrap-anywhere"
 		>
@@ -77,7 +88,7 @@
 				{{ t('delete.failed') }}
 			</Alert>
 			<template #footer>
-				<Button variant="text" @click="open = false">
+				<Button variant="text" :disabled="busy" @click="open = false">
 					{{ t('common.cancel') }}
 				</Button>
 				<Button

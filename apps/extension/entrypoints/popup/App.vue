@@ -8,7 +8,7 @@
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import EntriesView from '@@/components/popup/EntriesView.vue';
-	import { useApp } from '@@/composables/useApp';
+	import { useApp, report } from '@@/composables/useApp';
 	import { openPage } from '@@/utils/pages';
 
 	const { t } = useI18n();
@@ -28,7 +28,7 @@
 			v-else-if="state === 'open'"
 			:key="savingMethod!"
 			:saving-method="savingMethod!"
-			@lock="lock"
+			@lock="lock().catch(report)"
 		/>
 
 		<StartView v-else-if="state === 'setup'" />

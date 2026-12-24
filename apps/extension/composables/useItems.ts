@@ -1,7 +1,7 @@
 import { ref, getCurrentScope, onScopeDispose } from 'vue';
 import type { Item } from '../types/items';
 import { encryptWithKey, decryptWithKey } from '../utils/crypto';
-import { descendantIds } from '../utils/items';
+import { canMove, descendantIds } from '../utils/items';
 import {
 	INDEX_KEY,
 	areaName,
@@ -83,7 +83,7 @@ export function useItems() {
 	}
 
 	async function save(item: Item) {
-		requireKey();
+		const key = requireKey();
 
 		const saved = await withItemsLock(async () => {
 			const { method, area } = await writableArea();
@@ -102,6 +102,16 @@ export function useItems() {
 				item.parentId !== null && !ids.includes(item.parentId)
 					? { ...item, parentId: null }
 					: item;
+			// Under the lock: another page may have moved the target into it
+			if (stored.type === 'folder' && stored.parentId !== null) {
+				const all = await decryptItems(await readStored(area), key);
+				const before = all.find((i) => i.id === stored.id);
+				if (
+					before?.parentId !== stored.parentId &&
+					!canMove(all, stored.id, stored.parentId)
+				)
+					throw new Error('CYCLE');
+			}
 			// One call: index and item are written together or not at all
 			await area.set({
 				[`item:${item.id}`]: await encryptWithKey(

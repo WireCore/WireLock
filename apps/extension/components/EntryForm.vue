@@ -54,7 +54,8 @@
 
 	const invalid = ref('');
 	const failed = ref(false);
-	const busy = ref(false);
+	// The views block their way out while this is true
+	const busy = defineModel<boolean>('busy', { default: false });
 
 	function entry(): Bookmark | Note | null {
 		const base = {
@@ -131,7 +132,7 @@
 				{{ t('common.save') }}
 			</Button>
 			<slot name="secondary" :content="content">
-				<Button variant="text" @click="emit('cancel')">
+				<Button variant="text" :disabled="busy" @click="emit('cancel')">
 					{{ t('common.cancel') }}
 				</Button>
 			</slot>

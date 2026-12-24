@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft, Copy, Trash2 } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
@@ -13,6 +14,7 @@
 		saved: [item: Item];
 	}>();
 
+	const busy = ref(false);
 	const { t } = useI18n();
 </script>
 
@@ -23,6 +25,7 @@
 		<IconButton
 			:icon="ArrowLeft"
 			:label="t('common.back')"
+			:disabled="busy"
 			variant="text"
 			size="sm"
 			@click="emit('back')"
@@ -34,12 +37,14 @@
 			v-if="item"
 			:icon="Trash2"
 			:label="t('entry.delete')"
+			:disabled="busy"
 			variant="text"
 			size="sm"
 			@click="emit('delete')"
 		/>
 	</header>
 	<EntryForm
+		v-model:busy="busy"
 		:item="item"
 		type="note"
 		:parent-id="parentId"

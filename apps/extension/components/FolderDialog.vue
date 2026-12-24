@@ -11,7 +11,7 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
-	import { canMove, folderOptions } from '@@/utils/items';
+	import { folderOptions } from '@@/utils/items';
 	import type { Folder } from '@@/types/items';
 
 	const props = defineProps<{ folder?: Folder; parentId: string | null }>();
@@ -23,7 +23,7 @@
 	let id = '';
 	const name = ref('');
 	const chosen = ref<string | null>(null);
-	const failed = ref(false);
+	const failed = ref('');
 	const busy = ref(false);
 
 	watch(
@@ -35,7 +35,7 @@
 			chosen.value = props.folder
 				? props.folder.parentId
 				: props.parentId;
-			failed.value = false;
+			failed.value = '';
 			load().catch((error: unknown) => {
 				// eslint-disable-next-line no-console -- without folders the dialog still saves
 				console.error('[WireLock]', error);
@@ -58,22 +58,22 @@
 
 	async function submit() {
 		if (busy.value || !name.value.trim()) return;
-		failed.value = false;
+		failed.value = '';
 		busy.value = true;
 		try {
 			await save({
 				id,
 				type: 'folder',
 				name: name.value.trim(),
-				// Another window may have moved the parent into this folder
-				parentId: canMove(items.value, id, chosen.value)
-					? chosen.value
-					: null,
+				parentId: chosen.value,
 				createdAt: props.folder?.createdAt ?? Date.now(),
 			});
 			open.value = false;
-		} catch {
-			failed.value = true;
+		} catch (error) {
+			failed.value =
+				error instanceof Error && error.message === 'CYCLE'
+					? 'folder.cycle'
+					: 'entry.saveFailed';
 		} finally {
 			busy.value = false;
 		}
@@ -81,25 +81,33 @@
 </script>
 
 <template>
-	<Dialog v-model:open="open">
+	<Dialog
+		v-model:open="open"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="!busy"
+	>
 		<DialogContent
 			:title="t(folder ? 'folder.rename' : 'folder.new')"
 			:close-label="t('common.close')"
 			size="sm"
-			closable
+			:closable="!busy"
 		>
 			<form class="flex flex-col gap-4" @submit.prevent="submit">
 				<Field :label="t('folder.name')">
-					<Input v-model="name" autocomplete="off" />
+					<Input v-model="name" data-autofocus autocomplete="off" />
 				</Field>
 				<Field :label="t('folder.parent')">
 					<NativeSelect v-model="parent" :items="folders" />
 				</Field>
 				<Alert v-if="failed" status="danger">
-					{{ t('entry.saveFailed') }}
+					{{ t(failed) }}
 				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
-					<Button variant="text" @click="open = false">
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
 						{{ t('common.cancel') }}
 					</Button>
 					<Button

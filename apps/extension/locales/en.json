@@ -124,7 +124,8 @@
 		"copyFailed": "Copying did not work.",
 		"saveFailed": "The entry could not be saved. Your input stays.",
 		"badAddress": "This address cannot be saved.",
-		"emptyNote": "Write something in the note."
+		"emptyNote": "Write something in the note.",
+		"copyLinkOf": "Copy link of “{title}”"
 	},
 	"folder": {
 		"new": "New folder",
@@ -134,7 +135,8 @@
 		"createSub": "Create subfolder",
 		"rename": "Rename",
 		"edit": "Edit folder",
-		"delete": "Delete folder"
+		"delete": "Delete folder",
+		"cycle": "A folder cannot be moved into itself."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -149,6 +151,7 @@
 		"tab": "Open in tab",
 		"window": "Open in window",
 		"private": "Open in private window",
-		"failed": "Opening did not work."
+		"failed": "Opening did not work.",
+		"skipped": "Not all links could be opened."
 	}
 }

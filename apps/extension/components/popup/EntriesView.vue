@@ -5,6 +5,7 @@
 		onMounted,
 		onUnmounted,
 		ref,
+		useTemplateRef,
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
@@ -24,8 +25,6 @@
 	import {
 		Alert,
 		Button,
-		Dialog,
-		DialogContent,
 		IconButton,
 		Menu,
 		Toaster,
@@ -34,6 +33,7 @@
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
+	import OpenDialog from '@@/components/OpenDialog.vue';
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
@@ -42,7 +42,7 @@
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
-	import { openTabs } from '@@/utils/tabs';
+	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { notify, toast, toaster } from '@@/utils/toast';
 	import {
 		canMove,
@@ -62,9 +62,6 @@
 		Note,
 		SavingMethod,
 	} from '@@/types/items';
-
-	// From this many links on, opening them all asks first
-	const ASK_FROM = 11;
 
 	defineProps<{ savingMethod: SavingMethod }>();
 	const emit = defineEmits<{ lock: [] }>();
@@ -93,7 +90,10 @@
 	const path = computed(() => folderPath(items.value, folderId.value));
 	const show = (id: string | null) =>
 		(trail.value = folderPath(items.value, id).map((f) => f.id));
-	const goUp = () => show(folder.value?.parentId ?? null);
+	function goUp() {
+		left = folderId.value ?? '';
+		show(folder.value?.parentId ?? null);
+	}
 
 	const rows = computed(() => childrenOf(items.value, folderId.value));
 	const links = computed(() =>
@@ -141,13 +141,34 @@
 	let gone = false;
 	onUnmounted(() => {
 		gone = true;
-		toast.dismiss();
+		// Not `dismiss`: without its Toaster a toast would stay in the store,
+		// and with it the entry of its action
+		toaster.remove();
 	});
 
 	const savePage = () =>
 		current.value && (view.value = { name: 'save', preset: current.value });
 
+	// What was opened or saved; on the way back the focus returns to its row
+	let left = '';
+	const root = useTemplateRef<HTMLElement>('root');
+	watch([() => view.value.name, folderId], async ([name], [, before]) => {
+		if (name !== 'list') return;
+		// Into a folder: its back button takes the focus
+		if (folderId.value && folderId.value !== before && !left) return;
+		const id = left;
+		left = '';
+		await nextTick();
+		const row = id
+			? root.value?.querySelector<HTMLElement>(
+					`[data-row="${CSS.escape(id)}"]`
+				)
+			: null;
+		(row ?? root.value?.querySelector('h1'))?.focus();
+	});
+
 	function showItem(item: Item, editing = false) {
+		left = item.type === 'folder' ? '' : item.id;
 		if (item.type === 'folder') show(item.id);
 		else if (item.type === 'note') view.value = { name: 'note', item };
 		else view.value = { name: 'entry', item, editing };
@@ -157,7 +178,9 @@
 	const latest = <T extends Item>(item: T) =>
 		(items.value.find((i) => i.id === item.id) as T | undefined) ?? item;
 
-	watch(items, () => {
+	// Also when editing ends: the entry may be gone by then
+	const editing = () => view.value.name === 'entry' && view.value.editing;
+	watch([items, editing], () => {
 		const shown = view.value;
 		if (
 			shown.name === 'entry' &&
@@ -176,6 +199,7 @@
 	async function saved(item: Item) {
 		await load().catch(() => {});
 		const stored = latest(item);
+		left = stored.id;
 		if (view.value.name === 'entry')
 			view.value = {
 				name: 'entry',
@@ -199,19 +223,11 @@
 		});
 	}
 
-	// The browser refuses some addresses, e.g. of old entries
-	const openUrls = (urls: string[]) =>
-		openTabs(urls).catch(() =>
-			notify({ title: t('openMenu.failed'), type: 'error' })
-		);
+	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
 	const copyLink = (url: string) =>
 		copyText(url, t('entry.linkCopied'), t('entry.copyFailed'));
 
 	const confirmOpen = ref(false);
-	function openAll() {
-		confirmOpen.value = false;
-		void openUrls(links.value);
-	}
 
 	const folderDialog = ref(false);
 	const editedFolder = ref<Folder>();
@@ -239,8 +255,9 @@
 		deleteDialog.value = true;
 	}
 	async function deleted() {
-		showList();
 		await load().catch(() => {});
+		left = '';
+		showList();
 	}
 
 	// Drag and drop; by keyboard the folder field of the forms does the same
@@ -268,14 +285,18 @@
 		if (!canMove(items.value, item.id, target)) return;
 		try {
 			await save({ ...item, parentId: target });
-		} catch {
-			notify({ title: t('entry.saveFailed'), type: 'error' });
+		} catch (error) {
+			const cycle = error instanceof Error && error.message === 'CYCLE';
+			notify({
+				title: t(cycle ? 'folder.cycle' : 'entry.saveFailed'),
+				type: 'error',
+			});
 		}
 	}
 </script>
 
 <template>
-	<div class="flex h-full min-h-0 flex-col">
+	<div ref="root" class="flex h-full min-h-0 flex-col">
 		<template v-if="view.name === 'settings'">
 			<div class="overflow-y-auto p-6">
 				<SettingsView :saving-method="savingMethod" @close="showList" />
@@ -288,7 +309,7 @@
 			:item="latest(view.item)"
 			:folder="folderName(latest(view.item).parentId)"
 			@back="showList"
-			@open="openUrls([latest(view.item).url])"
+			@open="open([latest(view.item).url])"
 			@delete="askDelete(latest(view.item))"
 			@saved="saved"
 		/>
@@ -331,7 +352,10 @@
 					@drop="drop($event, folder.parentId)"
 				/>
 				<div class="flex min-w-0 flex-1 flex-col">
-					<h1 class="truncate text-[15px] font-semibold">
+					<h1
+						tabindex="-1"
+						class="truncate text-[15px] font-semibold"
+					>
 						{{ folder.name }}
 					</h1>
 					<span
@@ -355,7 +379,9 @@
 				class="border-line flex h-[52px] shrink-0 items-center gap-2 border-b pr-2.5 pl-3.5"
 			>
 				<img src="/icon/128.png" alt="" class="size-[26px]" />
-				<h1 class="flex-1 text-[15px] font-bold">{{ t('appName') }}</h1>
+				<h1 tabindex="-1" class="flex-1 text-[15px] font-bold">
+					{{ t('appName') }}
+				</h1>
 				<IconButton
 					:icon="FilePlus"
 					:label="t('popup.newNote')"
@@ -486,10 +512,11 @@
 								>
 									<button
 										type="button"
+										:data-row="item.id"
 										class="focus-visible:outline-fg flex h-[52px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] text-left focus-visible:outline-2"
 										@click="
 											item.type === 'bookmark'
-												? openUrls([item.url])
+												? open([item.url])
 												: showItem(item)
 										"
 									>
@@ -531,7 +558,11 @@
 									<template v-if="item.type === 'bookmark'">
 										<IconButton
 											:icon="Copy"
-											:label="t('entry.copyLink')"
+											:label="
+												t('entry.copyLinkOf', {
+													title: item.title,
+												})
+											"
 											variant="text"
 											size="sm"
 											@click="copyLink(item.url)"
@@ -573,7 +604,7 @@
 					:leading-icon="ExternalLink"
 					@click="
 						links.length < ASK_FROM
-							? openAll()
+							? open(links)
 							: (confirmOpen = true)
 					"
 				>
@@ -604,21 +635,11 @@
 			:item="deleting"
 			@deleted="deleted"
 		/>
-		<Dialog v-model:open="confirmOpen" role="alertdialog">
-			<DialogContent
-				:title="t('popup.openAllTitle', { n: links.length })"
-				size="sm"
-			>
-				<template #footer>
-					<Button variant="text" @click="confirmOpen = false">
-						{{ t('common.cancel') }}
-					</Button>
-					<Button @click="openAll">
-						{{ t('popup.openAllSubmit') }}
-					</Button>
-				</template>
-			</DialogContent>
-		</Dialog>
+		<OpenDialog
+			v-model:open="confirmOpen"
+			:count="links.length"
+			@confirm="open(links)"
+		/>
 		<Toaster :toaster="toaster" :close-label="t('common.close')" />
 	</div>
 </template>

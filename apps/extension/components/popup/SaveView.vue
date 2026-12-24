@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft } from '@lucide/vue';
 	import { IconButton } from '@wirecore/wirelayer-vue';
@@ -11,6 +12,7 @@
 	}>();
 	const emit = defineEmits<{ back: []; saved: [item: Item] }>();
 
+	const busy = ref(false);
 	const { t } = useI18n();
 </script>
 
@@ -21,6 +23,7 @@
 		<IconButton
 			:icon="ArrowLeft"
 			:label="t('common.back')"
+			:disabled="busy"
 			variant="text"
 			size="sm"
 			@click="emit('back')"
@@ -28,6 +31,7 @@
 		<h1 class="text-[15px] font-semibold">{{ t('popup.savePage') }}</h1>
 	</header>
 	<EntryForm
+		v-model:busy="busy"
 		type="bookmark"
 		:preset="preset"
 		:parent-id="parentId"
