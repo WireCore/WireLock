@@ -181,6 +181,12 @@ export function folderLabel(items: ReadableItem[], id: string | null): string {
 		.join(' / ');
 }
 
+// `folderLabel` of every folder, by id
+export const labelsOf = (items: ReadableItem[]) =>
+	new Map(
+		[...foldersOf(items).keys()].map((id) => [id, folderLabel(items, id)])
+	);
+
 // Shown only where there are several
 export const vaultLabel = (vaults: Vault[], id: string) =>
 	vaults.length > 1 ? (vaults.find((v) => v.id === id)?.name ?? '') : '';

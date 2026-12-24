@@ -10,11 +10,11 @@
 		LockKeyhole,
 		Plus,
 		SlidersHorizontal,
-		Tag,
 		Trash2,
 	} from '@lucide/vue';
-	import { IconButton } from '@wirecore/wirelayer-vue';
+	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
+	import TagToggles from '@@/components/TagToggles.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { folderLabel, folderTree, folderUrls } from '@@/utils/items';
 	import type { ReadableItem, Kind, Unreadable, Vault } from '@@/types/items';
@@ -29,7 +29,7 @@
 		vaults: Vault[];
 		// How much lies in the trash, a folder with its content as one
 		trashed: number;
-		tags: number;
+		tags: { key: string; name: string; color: string }[];
 		// The kind, `trash`, `tags`, the vault id or the folder id shown; null in the
 		// settings
 		current: string | null;
@@ -45,6 +45,9 @@
 		trash: [];
 		tags: [];
 	}>();
+
+	// Of the tags the filter is set to
+	const filter = defineModel<string[]>('filter', { required: true });
 
 	const { t } = useI18n();
 
@@ -141,19 +144,6 @@
 				{{ trashed }}
 			</span>
 		</button>
-		<button
-			type="button"
-			:class="[entry, chosen('tags')]"
-			:aria-current="current === 'tags' || undefined"
-			@click="emit('tags')"
-		>
-			<Tag class="size-4" aria-hidden="true" />
-			<span class="min-w-0 flex-1">{{ t('tags.title') }}</span>
-			<span class="text-muted font-mono text-[11px] font-normal">
-				{{ tags }}
-			</span>
-		</button>
-
 		<div class="text-muted mt-3 flex items-center pl-2.5">
 			<h2 class="flex-1 text-xs font-semibold">{{ t('page.vaults') }}</h2>
 			<IconButton
@@ -246,6 +236,25 @@
 			<FolderPlus class="size-4" aria-hidden="true" />
 			{{ t('folder.create') }}
 		</button>
+
+		<div class="text-muted mt-3 flex items-center pl-2.5">
+			<h2 class="flex-1 text-xs font-semibold">{{ t('tags.title') }}</h2>
+			<Button
+				variant="text"
+				size="sm"
+				:class="current === 'tags' && 'bg-line'"
+				:aria-current="current === 'tags' || undefined"
+				@click="emit('tags')"
+			>
+				{{ t('search.manage') }}
+			</Button>
+		</div>
+		<TagToggles
+			v-if="tags.length > 0"
+			v-model="filter"
+			:choices="tags"
+			class="shrink-0 px-2.5 py-1"
+		/>
 
 		<button
 			type="button"

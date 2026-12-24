@@ -51,6 +51,8 @@ const text = (value: string, root: Page | Locator = page) =>
 	root.getByText(value, { exact: true });
 const heading = (name: string, root: Page = page) =>
 	root.getByRole('heading', { name, exact: true });
+// The heading of the view; the sidebar has one of the same name
+const title = () => page.getByRole('heading', { name: 'Tags', level: 1 });
 const dialog = (root: Page = page) =>
 	root.getByRole('dialog').or(root.getByRole('alertdialog'));
 const nav = () =>
@@ -117,8 +119,8 @@ test('tags are made, given, changed and deleted with the keyboard', async () => 
 	await setUp();
 	// A tag which has not arrived
 	await seed(page, [{ ...bookmark('First'), tags: ['unknown'] }]);
-	await side('Tags').press('Enter');
-	await expect(heading('Tags')).toBeVisible();
+	await button('Verwalten', nav()).press('Enter');
+	await expect(title()).toBeVisible();
 	await expect(text('Es gibt noch keine Tags.')).toBeVisible();
 
 	await field('Name').pressSequentially('Doku');
@@ -170,7 +172,7 @@ test('tags are made, given, changed and deleted with the keyboard', async () => 
 	);
 	await button('Löschen', dialog()).press('Enter');
 	await expect(tagRow('Node')).toHaveCount(0);
-	await expect(heading('Tags')).toBeFocused();
+	await expect(title()).toBeFocused();
 
 	await side('Alle Einträge').press('Enter');
 	await row('First').press('Enter');
@@ -255,13 +257,13 @@ test.describe('a form saves what was changed in it', () => {
 	});
 
 	async function deleteDoku() {
-		await side('Tags').click();
+		await button('Verwalten', nav()).click();
 		await button('Tag Doku löschen').click();
 		await button('Löschen', dialog()).click();
 		await expect(tagRow('Doku')).toHaveCount(0);
 	}
 	async function renameDoku() {
-		await side('Tags').click();
+		await button('Verwalten', nav()).click();
 		await button('Tag Doku umbenennen').click();
 		await field('Name', dialog()).fill('Handbuch');
 		await button('Speichern', dialog()).click();
@@ -357,7 +359,7 @@ test('counts the trash when a tag is deleted', async () => {
 			[key]: { ...(record as object), t: Date.now() },
 		});
 	});
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	await expect(tagRow('Doku')).toContainText('1 Eintrag');
 	await expect(button('Farbe von Vue ändern, jetzt Neutral')).toBeVisible();
 
@@ -375,7 +377,7 @@ test('counts the trash when a tag is deleted', async () => {
 test('focuses the heading when the tag was gone before it is deleted', async () => {
 	await setUp();
 	await seed(page, [tag('a', 'Doku'), tag('b', 'Vue')]);
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	await button('Tag Doku löschen').click();
 	await page.evaluate(() => chrome.storage.local.remove('wl1:item:a'));
 	await expect(page.locator('[data-remove="a"]')).toHaveCount(0);
@@ -383,7 +385,7 @@ test('focuses the heading when the tag was gone before it is deleted', async () 
 	await button('Löschen', dialog()).click();
 
 	await expect(dialog()).toHaveCount(0);
-	await expect(heading('Tags')).toBeFocused();
+	await expect(title()).toBeFocused();
 });
 
 test('names the tags of a vault before it is deleted', async () => {
@@ -417,7 +419,7 @@ test('names the tags of a vault before it is deleted', async () => {
 test('the names stay when the form changes the vault', async () => {
 	await setUp();
 	await addVault('Work');
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	await addTag('Doku');
 
 	await button('Neu').click();
@@ -436,7 +438,7 @@ test('the names stay when the form changes the vault', async () => {
 	await expect(dialog()).toHaveCount(0);
 	await expect(text('Doku', detail())).toBeVisible();
 	await expect(text('Offen', detail())).toBeVisible();
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	// One in each vault, which now have headings
 	await expect(tagRow('Doku')).toHaveCount(2);
 	await expect(heading('Privat')).toBeVisible();
@@ -478,7 +480,7 @@ test('the popup makes a tag with a colour from its form', async () => {
 
 	await button('Speichern', popup).press('Enter');
 	await expect(text('Node', popup.getByRole('definition'))).toBeVisible();
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	await expect(tagRow('Node')).toContainText('1 Eintrag');
 });
 
@@ -515,7 +517,7 @@ test('asks before it drops a tag which is only typed', async () => {
 
 test('keeps the input when a tag cannot be saved', async () => {
 	await setUp('browsercloud');
-	await side('Tags').click();
+	await button('Verwalten', nav()).click();
 	await addTag('Doku');
 	await field('Name').fill(' DOKU ');
 	await button('Tag anlegen').click();

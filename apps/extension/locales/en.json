@@ -347,5 +347,25 @@
 		"blue": "Blue",
 		"purple": "Purple",
 		"pink": "Pink"
+	},
+	"search": {
+		"label": "Search",
+		"placeholder": "Title, address, note or tag",
+		"empty": "Clear search",
+		"heading": "Search",
+		"byTags": "Filter by tags, several possible",
+		"manage": "Manage",
+		"withAll": "With all tags:",
+		"removeTag": "Remove tag {name} from the filter",
+		"clearFilter": "Clear filter",
+		"count": "{n} result | {n} results",
+		"none": "Nothing found",
+		"local": "Only this device is searched, in all unlocked vaults.",
+		"clear": "Clear search and filter",
+		"filterTitle": "Filter by tags",
+		"reset": "Clear",
+		"filterText": "Shown is what has all chosen tags.",
+		"show": "Show {n} entry | Show {n} entries",
+		"more": "Show more ({n})"
 	}
 }

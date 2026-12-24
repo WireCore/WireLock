@@ -22,6 +22,7 @@
 		Info,
 		Lock,
 		Settings,
+		SlidersHorizontal,
 		Trash2,
 	} from '@lucide/vue';
 	import {
@@ -31,19 +32,24 @@
 		ChipGroup,
 		IconButton,
 		Menu,
+		SearchField,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
+	import ActiveTags from '@@/components/ActiveTags.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
+	import NothingFound from '@@/components/NothingFound.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
+	import TagFilterView from '@@/components/popup/TagFilterView.vue';
 	import TagFormView from '@@/components/popup/TagFormView.vue';
 	import TrashView from '@@/components/popup/TrashView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
+	import { useSearch } from '@@/composables/useSearch';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
@@ -55,6 +61,7 @@
 		childrenOf,
 		domainOf,
 		folderLabel,
+		labelsOf,
 		folderPath,
 		folderUrls,
 		previewOf,
@@ -78,15 +85,18 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, trash, vaults, load, restore } = useItems();
+	const { items: stored, trash, tags, vaults, load, restore } = useItems();
 	const items = computed(() => readable(stored.value));
+	const { query, tagKeys, choices, searching, results, limit, more, clear } =
+		useSearch(items, tags);
 
 	type View =
 		| { name: 'list' }
 		| { name: 'entry'; item: Bookmark | Unreadable; editing: boolean }
 		| { name: 'note'; item?: Note }
 		| { name: 'save'; preset: { title: string; url: string } }
-		| { name: 'trash' };
+		| { name: 'trash' }
+		| { name: 'filter' };
 	const view = ref<View>({ name: 'list' });
 	const showList = () => (view.value = { name: 'list' });
 
@@ -138,25 +148,36 @@
 
 	// What does not open has no folder: it shows at the top
 	const rows = computed((): Item[] =>
-		folderId.value
-			? childrenOf(items.value, folderId.value)
-			: [
-					...childrenOf(inVault(items.value), null),
-					...inVault(unreadableOf(stored.value)),
-				]
+		searching.value
+			? results.value
+			: folderId.value
+				? childrenOf(items.value, folderId.value)
+				: [
+						...childrenOf(inVault(items.value), null),
+						...inVault(unreadableOf(stored.value)),
+					]
 	);
 	// The rows name the vault only where they are of several
 	const rowVault = (item: Item) =>
 		folderId.value || vault.value
 			? ''
 			: vaultLabel(vaults.value, item.vaultId);
+	// Results of the search name their place
+	const subOf = (item: Item) => {
+		if (searching.value && item.type !== 'unreadable')
+			return placeName(item);
+		if (item.type === 'bookmark') return domainOf(item.url);
+		return item.type === 'note' ? previewOf(item) : undefined;
+	};
 	const links = computed(() =>
 		folderId.value ? folderUrls(items.value, folderId.value) : []
 	);
+	// Once per change: per row it would walk all entries again for each one
+	const folderLabels = computed(() => labelsOf(items.value));
 	const placeName = ({ vaultId, parentId }: Place) =>
 		[
 			vaultLabel(vaults.value, vaultId),
-			folderLabel(items.value, parentId) || t('entry.noFolder'),
+			folderLabels.value.get(parentId ?? '') || t('entry.noFolder'),
 		]
 			.filter(Boolean)
 			.join(' / ');
@@ -227,6 +248,8 @@
 
 	// What was opened or saved; on the way back the focus returns to its row
 	let left = '';
+	// Its place among the results, for the case that it is not one any more
+	let leftAt = 0;
 	const root = useTemplateRef<HTMLElement>('root');
 	watch([() => view.value.name, folderId], async ([name], [, before]) => {
 		if (name !== 'list') return;
@@ -242,16 +265,31 @@
 		root.value?.querySelector<HTMLElement>(
 			`[data-row="${CSS.escape(id)}"]`
 		);
+	const nextRow = () => {
+		const next = searching.value
+			? results.value[Math.min(leftAt, results.value.length - 1)]
+			: undefined;
+		return next && rowOf(next.id);
+	};
 	const focusRow = (id: string) =>
-		((id && rowOf(id)) || root.value?.querySelector('h1'))?.focus();
+		(
+			(id && (rowOf(id) || nextRow())) ||
+			root.value?.querySelector('h1')
+		)?.focus();
 
 	function showTrash() {
 		left = 'trash';
 		view.value = { name: 'trash' };
 	}
 
+	function showFilter() {
+		left = 'filter';
+		view.value = { name: 'filter' };
+	}
+
 	function showItem(item: Item, editing = false) {
 		left = item.type === 'folder' ? '' : item.id;
+		leftAt = results.value.findIndex((i) => i.id === item.id);
 		if (item.type === 'folder') show(item.id);
 		else if (item.type === 'note') view.value = { name: 'note', item };
 		else view.value = { name: 'entry', item, editing };
@@ -327,6 +365,8 @@
 	}
 
 	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
+	const pick = (item: Item) =>
+		item.type === 'bookmark' ? open([item.url]) : showItem(item);
 	const copyLink = (url: string) =>
 		copyText(url, t('entry.linkCopied'), t('entry.copyFailed'));
 
@@ -367,7 +407,8 @@
 				now.item?.id === id &&
 				(dirtyBefore || !noteDirty.value))
 		) {
-			left = '';
+			// Among results, on to the next one
+			left = searching.value ? id : '';
 			showList();
 		}
 		// After the watcher which closes toasts
@@ -428,6 +469,21 @@
 		/>
 
 		<TrashView v-else-if="view.name === 'trash'" @back="showList" />
+
+		<TagFilterView
+			v-else-if="view.name === 'filter'"
+			v-model="tagKeys"
+			:choices="choices"
+			:results="results"
+			:limit="limit"
+			:items="items"
+			:drag="drag"
+			:place-name="placeName"
+			@more="more"
+			@back="showList"
+			@pick="pick"
+			@copy="copyLink"
+		/>
 
 		<template v-else>
 			<header
@@ -505,7 +561,7 @@
 			</header>
 
 			<div
-				v-if="!folder && current && stored.length > 0"
+				v-if="!folder && !searching && current && stored.length > 0"
 				class="border-line bg-bg-2 flex shrink-0 items-center gap-2.5 border-b py-3 pr-2.5 pl-3.5"
 			>
 				<div class="flex min-w-0 flex-1 flex-col">
@@ -525,25 +581,68 @@
 				</Button>
 			</div>
 
-			<ChipGroup
-				v-if="!folder && vaults.length > 1"
-				:model-value="[vault?.id ?? 'all']"
-				:multiple="false"
-				:label="t('vault.vault')"
-				class="max-h-[88px] shrink-0 overflow-y-auto px-2.5 py-1.5"
-				@update:model-value="vaultId = $event[0] ?? vaultId"
+			<SearchField
+				v-if="!folder && stored.length > 0"
+				v-model="query"
+				as="div"
+				:label="t('search.label')"
+				:placeholder="t('search.placeholder')"
+				:clear-label="t('search.empty')"
+				class="shrink-0 px-2.5 pt-2.5 pb-1"
+			/>
+			<div
+				v-if="
+					!folder &&
+					(vaults.length > 1 || choices.length > 0 || searching)
+				"
+				class="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5"
 			>
-				<Chip value="all">{{ t('vault.all') }}</Chip>
-				<Chip
-					v-for="{ id, name } in vaults"
-					:key="id"
-					:value="id"
-					:class="{ 'bg-line': drag.isOver(null, id) }"
-					v-bind="drag.target(null, id)"
+				<ChipGroup
+					v-if="!searching && vaults.length > 1"
+					:model-value="[vault?.id ?? 'all']"
+					:multiple="false"
+					:label="t('vault.vault')"
+					class="max-h-[88px] min-w-0 flex-1 overflow-y-auto"
+					@update:model-value="vaultId = $event[0] ?? vaultId"
 				>
-					<span class="max-w-40 truncate">{{ name }}</span>
-				</Chip>
-			</ChipGroup>
+					<Chip value="all">{{ t('vault.all') }}</Chip>
+					<Chip
+						v-for="{ id, name } in vaults"
+						:key="id"
+						:value="id"
+						:class="{ 'bg-line': drag.isOver(null, id) }"
+						v-bind="drag.target(null, id)"
+					>
+						<span class="max-w-40 truncate">{{ name }}</span>
+					</Chip>
+				</ChipGroup>
+				<span v-if="searching" class="text-muted px-1 text-xs">
+					{{ t('search.count', { n: rows.length }, rows.length) }}
+				</span>
+				<IconButton
+					v-if="choices.length > 0"
+					:icon="SlidersHorizontal"
+					:label="t('search.filterTitle')"
+					variant="outline"
+					size="sm"
+					class="ml-auto shrink-0"
+					data-row="filter"
+					@click="showFilter"
+				/>
+			</div>
+			<ActiveTags
+				v-if="!folder"
+				v-model="tagKeys"
+				:choices="choices"
+				class="shrink-0 px-3.5 pb-1.5"
+			/>
+			<p role="status" class="sr-only">
+				{{
+					searching
+						? t('search.count', { n: rows.length }, rows.length)
+						: ''
+				}}
+			</p>
 
 			<main
 				class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1"
@@ -585,6 +684,11 @@
 					</div>
 				</div>
 
+				<NothingFound
+					v-else-if="loaded && searching && rows.length === 0"
+					@clear="clear"
+				/>
+
 				<template v-else-if="loaded">
 					<p
 						v-if="rows.length === 0"
@@ -594,30 +698,25 @@
 					</p>
 					<ul>
 						<EntryRow
-							v-for="item in rows"
+							v-for="item in searching
+								? rows.slice(0, limit)
+								: rows"
 							:key="item.id"
 							:item="item"
 							:items="items"
 							:drag="drag"
-							:sub="
-								item.type === 'bookmark'
-									? domainOf(item.url)
-									: item.type === 'note'
-										? previewOf(item)
-										: undefined
-							"
-							@pick="
-								item.type === 'bookmark'
-									? open([item.url])
-									: showItem(item)
-							"
+							:sub="subOf(item)"
+							@pick="pick(item)"
 						>
 							<template
-								v-if="item.type === 'folder' || rowVault(item)"
+								v-if="
+									item.type === 'folder' ||
+									(!searching && rowVault(item))
+								"
 								#end
 							>
 								<span
-									v-if="rowVault(item)"
+									v-if="!searching && rowVault(item)"
 									class="text-muted max-w-[40%] truncate text-xs"
 								>
 									{{ rowVault(item) }}
@@ -661,7 +760,16 @@
 						</EntryRow>
 					</ul>
 					<Button
-						v-if="!folder"
+						v-if="searching && rows.length > limit"
+						variant="soft"
+						size="sm"
+						class="mt-1 shrink-0 self-start"
+						@click="more"
+					>
+						{{ t('search.more', { n: rows.length - limit }) }}
+					</Button>
+					<Button
+						v-if="!folder && !searching"
 						variant="text"
 						size="sm"
 						class="mt-1 self-start"
@@ -676,6 +784,7 @@
 					v-if="
 						loaded &&
 						!folder &&
+						!searching &&
 						(stored.length > 0 || trash.length > 0)
 					"
 					type="button"

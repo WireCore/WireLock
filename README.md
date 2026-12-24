@@ -61,6 +61,10 @@ German.
 - **Bookmarks, notes and folders** – save the current tab or any address, add
   a note to a bookmark or a title to a note, nest folders, move entries by drag
   and drop, edit and delete them.
+- **Search and tags** – give bookmarks and notes coloured tags. The search in
+  the popup and on the full page finds words in titles, addresses, note texts
+  and tag names across all unlocked vaults, and a filter shows what has all
+  chosen tags. It runs only in the open page; nothing about it is stored.
 - **Trash** – what you delete goes to the trash, with an undo right after; a
   folder with something in it asks first and comes back as a whole. In the
   popup and on the full page you can restore it, delete it for good or empty
@@ -187,7 +191,7 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, import and export, and search and tags.
+with teams, and import and export.
 
 ## Documentation
 

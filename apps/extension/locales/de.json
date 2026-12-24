@@ -347,5 +347,25 @@
 		"blue": "Blau",
 		"purple": "Violett",
 		"pink": "Pink"
+	},
+	"search": {
+		"label": "Suchen",
+		"placeholder": "Titel, Adresse, Notiz oder Tag",
+		"empty": "Suche leeren",
+		"heading": "Suche",
+		"byTags": "Nach Tags filtern, mehrere möglich",
+		"manage": "Verwalten",
+		"withAll": "Mit allen Tags:",
+		"removeTag": "Tag {name} aus dem Filter nehmen",
+		"clearFilter": "Filter aufheben",
+		"count": "{n} Treffer | {n} Treffer",
+		"none": "Nichts gefunden",
+		"local": "Gesucht wird nur auf diesem Gerät, in allen entsperrten Tresoren.",
+		"clear": "Suche und Filter leeren",
+		"filterTitle": "Nach Tags filtern",
+		"reset": "Aufheben",
+		"filterText": "Gezeigt wird, was alle gewählten Tags trägt.",
+		"show": "{n} Eintrag anzeigen | {n} Einträge anzeigen",
+		"more": "Weitere anzeigen ({n})"
 	}
 }

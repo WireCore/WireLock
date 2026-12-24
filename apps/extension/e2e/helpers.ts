@@ -122,8 +122,16 @@ export async function createVault(
 	await expect(page.getByRole('button', { name: 'Sperren' })).toBeVisible();
 }
 
-// The one vault of the browser, opened with the key of the session
-async function openStored(page: Page) {
+// The ids of the stored vaults
+export const vaultIds = (page: Page) =>
+	page.evaluate(async () =>
+		Object.keys(await chrome.storage.local.get(null))
+			.filter((k) => k.startsWith('wl1:vault:'))
+			.map((k) => k.slice('wl1:vault:'.length))
+	);
+
+// The vault `id`, else the first one, opened with the key of the session
+async function openStored(page: Page, id?: string) {
 	const [session, local] = await page.evaluate(() =>
 		Promise.all([
 			chrome.storage.session.get<Record<string, string>>(null),
@@ -135,9 +143,9 @@ async function openStored(page: Page) {
 		`wl1:account:${session['session:accountId']}`
 	) as AccountRecord;
 	const userKey = await importUserKey(session['session:userKey'], publicKey);
-	const vaultKey = [...stored.keys()].find((k) =>
-		k.startsWith('wl1:vault:')
-	)!;
+	const vaultKey = id
+		? `wl1:vault:${id}`
+		: [...stored.keys()].find((k) => k.startsWith('wl1:vault:'))!;
 	const vaultId = vaultKey.slice('wl1:vault:'.length);
 	const { key } = await openVault(
 		vaultId,
@@ -166,9 +174,10 @@ export const alertOf = (page: Page) =>
 // Writes entries as another page would, with the key of the session
 export async function seed(
 	page: Page,
-	items: { id: string; [key: string]: unknown }[]
+	items: { id: string; [key: string]: unknown }[],
+	vault?: string
 ) {
-	const { vaultId, key } = await openStored(page);
+	const { vaultId, key } = await openStored(page, vault);
 	const records = await Promise.all(
 		items.map(async ({ id, ...content }) => [
 			`wl1:item:${id}`,

@@ -16,9 +16,12 @@
 		Dialog,
 		DialogContent,
 		EmptyState,
+		SearchField,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
+	import ActiveTags from '@@/components/ActiveTags.vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
+	import NothingFound from '@@/components/NothingFound.vue';
 	import DeleteVaultDialog from '@@/components/page/DeleteVaultDialog.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
@@ -36,6 +39,7 @@
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import VaultDialog from '@@/components/page/VaultDialog.vue';
 	import { useDragMove } from '@@/composables/useDragMove';
+	import { useSearch } from '@@/composables/useSearch';
 	import { useItems } from '@@/composables/useItems';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { useMedia } from '@@/utils/media';
@@ -44,7 +48,7 @@
 	import {
 		readable,
 		byOrder,
-		folderLabel,
+		labelsOf,
 		folderPath,
 		folderUrls,
 		previewOf,
@@ -122,9 +126,26 @@
 			? undefined
 			: vaults.value.find((v) => v.id === vaultId.value)
 	);
+	const { query, tagKeys, choices, searching, results, limit, more, clear } =
+		useSearch(items, tags);
+	// Every vault and folder is searched: the chosen place gives way
+	watch(searching, (on) => {
+		if (!on) return;
+		vaultId.value = null;
+		trail.value = [];
+		if (section.value) setView(null);
+	});
+
 	// What does not open has no kind and no folder: it shows in "all" and its
 	// vault
-	const list = computed((): (Entry | Unreadable)[] => [
+	const list = computed((): (Entry | Unreadable)[] => {
+		if (searching.value)
+			return (results.value as Entry[]).filter(
+				(i) => kind.value === 'all' || i.type === kind.value
+			);
+		return placed.value;
+	});
+	const placed = computed((): (Entry | Unreadable)[] => [
 		...items.value
 			.filter(
 				(i): i is Entry =>
@@ -147,6 +168,7 @@
 			// Until the entries are read
 			(section.value === 'trash' ? t('trash.title') : undefined) ??
 			(section.value === 'tags' ? t('tags.title') : undefined) ??
+			(query.value.trim() ? t('search.heading') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
 			t(
@@ -160,8 +182,10 @@
 	const links = computed(() =>
 		folder.value ? folderUrls(items.value, folder.value.id) : []
 	);
+	// Once per change: per row it would walk all entries again for each one
+	const folderLabels = computed(() => labelsOf(items.value));
 	const folderName = (id: string | null) =>
-		folderLabel(items.value, id) || t('entry.noFolder');
+		folderLabels.value.get(id ?? '') || t('entry.noFolder');
 	const vaultName = (id: string) => vaultLabel(vaults.value, id);
 	const placeName = (item: Entry | Unreadable) =>
 		[
@@ -189,11 +213,22 @@
 					i.id === selectedId.value && i.type !== 'folder'
 			) ?? list.value[0]
 	);
+	const indexOf = (id: string) => list.value.findIndex((i) => i.id === id);
+	// Where the edited or deleted result was, and what is there now: the store
+	// changes before the view hears of it
+	let actedAt = -1;
+	const nextRow = () =>
+		list.value[Math.min(actedAt, list.value.length - 1)]?.id ?? '';
 	// The entry as it was when editing began: the form outlives a deletion
 	// by another window
 	const editing = ref<Entry>();
 	const busy = ref(false);
 	const shown = computed(() => editing.value ?? selected.value);
+	// The detail follows: what no longer matches is not shown beside the results
+	watch([query, tagKeys], () => {
+		if (!editing.value && indexOf(selectedId.value ?? '') < 0)
+			selectedId.value = null;
+	});
 
 	// Below 1060px the detail is a dialog. While editing, the layout stays:
 	// moving the form would lose its input.
@@ -295,6 +330,7 @@
 				editing.value = undefined;
 				selectedId.value = null;
 				detailOpen.value = drawer.value = false;
+				if (to) clear();
 				setView(to, push);
 				next();
 			},
@@ -309,6 +345,7 @@
 		});
 	const showVault = (id: string) =>
 		show(() => {
+			clear();
 			kind.value = 'all';
 			vaultId.value = id;
 			trail.value = [];
@@ -316,6 +353,7 @@
 	// Under a folder lies "all": that shows when it and its parents are gone
 	const showFolder = (id: string) =>
 		show(() => {
+			clear();
 			kind.value = 'all';
 			vaultId.value = null;
 			trail.value = folderPath(items.value, id).map((f) => f.id);
@@ -381,6 +419,7 @@
 		set: (value: boolean) => {
 			const id = shown.value?.id ?? null;
 			selectedId.value = id;
+			if (value) actedAt = indexOf(id ?? '');
 			editing.value = value ? (shown.value as Entry) : undefined;
 			// Deleted meanwhile: the dialog must not move on to another entry
 			if (
@@ -398,12 +437,20 @@
 		await load().catch(() => {});
 		editing.value = undefined;
 		selectedId.value = item.id;
+		// It does not match the search any more
+		if (searching.value && indexOf(item.id) < 0) {
+			const next = nextRow();
+			selectedId.value = next;
+			detailOpen.value = false;
+			await focus(rowOf(next));
+		}
 	}
 	async function created(item: ReadableItem) {
 		await load().catch(() => {});
 		setView(null);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
+			clear();
 			kind.value = 'all';
 			vaultId.value = null;
 			trail.value = [];
@@ -469,6 +516,7 @@
 	const deleteDialog = ref(false);
 	const deleting = ref<Item>();
 	function askDelete(item: Item) {
+		actedAt = indexOf(item.id);
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
@@ -480,11 +528,12 @@
 			newDialog.value ||
 			(!!id && detailOpen.value && selectedId.value !== id);
 		if (!elsewhere()) detailOpen.value = false;
+		const next = searching.value && !!id && actedAt >= 0;
 		await load().catch(() => {});
 		await nextTick();
 		// Not left without the focus either, if what had it is gone
 		if (!elsewhere() || document.activeElement === document.body)
-			await focus('h1');
+			await focus(next ? rowOf(nextRow()) : 'h1');
 		if (id && title !== undefined && !gone)
 			notifyTrashed(t, title, () => void undo(id));
 	}
@@ -543,14 +592,31 @@
 			@lock="emit('lock')"
 			@new="startNew"
 		>
+			<template #search>
+				<SearchField
+					v-model="query"
+					as="div"
+					:label="t('search.label')"
+					:placeholder="t('search.placeholder')"
+					:clear-label="t('search.empty')"
+				/>
+				<p role="status" class="sr-only">
+					{{
+						searching
+							? t('search.count', { n: list.length }, list.length)
+							: ''
+					}}
+				</p>
+			</template>
 			<template #sidebar>
 				<Sidebar
+					v-model:filter="tagKeys"
 					:items="items"
 					:unreadable="unreadable"
 					:vaults="vaults"
 					:current="current"
 					:trashed="trashRoots(trash).length"
-					:tags="tags.length"
+					:tags="choices"
 					:drag="drag"
 					@kind="showKind"
 					@vault="showVault"
@@ -603,6 +669,12 @@
 					/>
 				</div>
 
+				<ActiveTags
+					v-model="tagKeys"
+					:choices="choices"
+					class="px-6 pb-3"
+				/>
+
 				<Alert v-if="failed" status="danger" class="mx-6">
 					{{ t('start.error') }}
 					<Button variant="link" @click="start">
@@ -622,6 +694,10 @@
 						</Button>
 					</template>
 				</EmptyState>
+				<NothingFound
+					v-else-if="loaded && searching && list.length === 0"
+					@clear="clear"
+				/>
 				<p
 					v-else-if="loaded && list.length === 0"
 					class="text-muted px-6 py-12 text-center"
@@ -630,7 +706,7 @@
 				</p>
 				<ul v-else class="flex flex-col gap-0.5 px-3 pb-4">
 					<EntryRow
-						v-for="item in list"
+						v-for="item in searching ? list.slice(0, limit) : list"
 						:key="item.id"
 						:item="item"
 						:items="items"
@@ -649,13 +725,19 @@
 					>
 						<template v-if="placeName(item)" #end>
 							<span
-								class="text-muted mr-2 max-w-[40%] truncate text-xs font-normal max-[760px]:hidden"
+								class="text-muted mr-2 max-w-[40%] truncate text-xs font-normal"
+								:class="!searching && 'max-[760px]:hidden'"
 							>
 								{{ placeName(item) }}
 							</span>
 						</template>
 					</EntryRow>
 				</ul>
+				<div v-if="searching && list.length > limit" class="px-6 pb-4">
+					<Button variant="soft" size="sm" @click="more">
+						{{ t('search.more', { n: list.length - limit }) }}
+					</Button>
+				</div>
 			</section>
 
 			<template #aside>
