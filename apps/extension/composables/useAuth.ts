@@ -219,9 +219,9 @@ async function followRecoveryKey(): Promise<void> {
 			areaOf(await storedMethod()),
 			accountId
 		);
-		const pending = record
-			? await pendingOf({ accountId, userKey }, record)
-			: null;
+		// The account is gone: the check of the vault locks this page
+		if (!record) return;
+		const pending = await pendingOf({ accountId, userKey }, record);
 		// It may have been locked meanwhile
 		if (_accountId.value === accountId) _pendingRecoveryKey.value = pending;
 	});

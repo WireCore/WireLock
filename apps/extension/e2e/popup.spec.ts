@@ -262,6 +262,36 @@ test('keeps the input when saving fails', async () => {
 	await expect(field('Notiz')).toHaveValue('Do not lose me');
 });
 
+test('saves although the entries could not be read before', async () => {
+	await button('Sperren').click();
+	await field('Master-Passwort').fill(PASSWORD);
+	// Only the entries are read under this lock
+	await popup.evaluate(() => {
+		const { locks } = navigator;
+		const request = locks.request.bind(locks);
+		Object.assign(window, { repair: () => (locks.request = request) });
+		locks.request = ((name: string, task: LockGrantedCallback<unknown>) =>
+			name === 'wirelock-items'
+				? Promise.reject(new Error('gone'))
+				: request(name, task)) as typeof locks.request;
+	});
+	await button('Entsperren').click();
+	await expect(popup.getByRole('alert')).toBeVisible();
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Do not lose me');
+	await button('Speichern').click();
+	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+
+	await popup.evaluate(() =>
+		(window as unknown as { repair(): void }).repair()
+	);
+	await button('Speichern').click();
+
+	await button('Erneut versuchen').click();
+	await expect(row('Do not lose me')).toBeVisible();
+	expect((await storedItems()).ids).toHaveLength(1);
+});
+
 test('shows a failed folder and a failed delete', async () => {
 	await addFolder('Docs');
 	await breakStorage();

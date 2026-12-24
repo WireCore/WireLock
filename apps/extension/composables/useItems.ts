@@ -134,14 +134,16 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 		const vault = vaults.get(vaultId);
 		if (!vault) throw new Error('No such vault');
 
-		// Its folder is gone: without a parent it stays visible
-		if (
-			fields.parentId !== null &&
-			records.items.get(fields.parentId)?.v !== vaultId
-		)
-			fields.parentId = null;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
+		// No such folder in this vault. One which the entry has already may still
+		// arrive through sync.
+		if (
+			fields.parentId !== null &&
+			records.items.get(fields.parentId)?.v !== vaultId &&
+			!(stored?.v === vaultId && before?.parentId === fields.parentId)
+		)
+			fields.parentId = null;
 		// Under the lock: another page may have moved the target into it
 		if (
 			fields.type === 'folder' &&

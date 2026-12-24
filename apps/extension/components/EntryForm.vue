@@ -37,7 +37,7 @@
 	const items = computed(() => readable(stored.value));
 	onMounted(() =>
 		load().catch((error: unknown) => {
-			// eslint-disable-next-line no-console -- without folders the form still saves
+			// eslint-disable-next-line no-console -- submitting reads again if there is no vault yet
 			console.error('[WireLock]', error);
 		})
 	);
@@ -119,11 +119,12 @@
 		if (busy.value) return;
 		invalid.value = '';
 		failed.value = false;
-		const item = entry();
-		if (!item) return;
 		busy.value = true;
 		try {
-			emit('saved', await save(item));
+			// The first load has failed or is not done
+			if (vaults.value.length === 0) await load();
+			const item = entry();
+			if (item) emit('saved', await save(item));
 		} catch {
 			failed.value = true;
 		} finally {

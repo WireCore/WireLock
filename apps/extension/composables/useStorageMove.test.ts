@@ -23,6 +23,15 @@ async function failSwitch() {
 		new Error('BROKEN')
 	);
 }
+// Another order of the fields, as a browser may return them
+const reverse = (value: unknown): unknown =>
+	typeof value === 'object' && value !== null
+		? Object.fromEntries(
+				Object.entries(value)
+					.reverse()
+					.map(([key, part]) => [key, reverse(part)])
+			)
+		: value;
 const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
 
 describe('useStorageMove', () => {
@@ -51,18 +60,68 @@ describe('useStorageMove', () => {
 		expect(await second.list()).toEqual([bookmark()]);
 	});
 
-	it('takes damaged entries and entries without their vault along', async () => {
+	// None of these has an account which this version reads
+	const LATE_VAULT = {
+		'wl1:vault:late': { account: 'late', key: 'k', name: 'n' },
+		'wl1:item:late': { v: 'late', k: 'k', d: 'd' },
+	};
+	const LATER_VERSION = {
+		...LATE_VAULT,
+		'wl1:account:late': { keyId: 2, publicKey: 'p' },
+	};
+	it.each([
+		['a vault without its account', LATE_VAULT, 'browsercloud', 'local'],
+		['a vault without its account', LATE_VAULT, 'local', 'browsercloud'],
+		['an unknown account', LATER_VERSION, 'browsercloud', 'local'],
+		['an unknown account', LATER_VERSION, 'local', 'browsercloud'],
+	] as const)('leaves %s where it is: %#', async (_, foreign, from, to) => {
+		const page = await openVault(from);
+		await page.add();
+		const [source, target] =
+			from === 'local'
+				? (['local', 'sync'] as const)
+				: (['sync', 'local'] as const);
+		const own = await vaultData(source);
+		await browser.storage[source].set(foreign);
+
+		await page.move.changeMethod(to);
+
+		expect(await vaultData(source)).toEqual(foreign);
+		expect(await vaultData(target)).toEqual(own);
+		expect(await page.list()).toEqual([bookmark()]);
+	});
+
+	// They can belong to this device or to another one
+	const ORPHANS = {
+		'wl1:item:x': 'damaged',
+		'wl1:item:y': { v: 'late', k: 'k', d: 'd' },
+		'wl1:item:z': { v: 'broken', k: 'k', d: 'd' },
+	};
+	const BROKEN_VAULT = { 'wl1:vault:broken': 'damaged' };
+
+	it('takes entries without a readable vault along from this device', async () => {
 		const page = await openVault();
-		const damaged = {
-			'wl1:item:x': 'damaged',
-			'wl1:item:y': { v: 'late', k: 'k', d: 'd' },
-		};
-		await local.set(damaged);
+		const own = await vaultData('local');
+		await local.set({ ...ORPHANS, ...BROKEN_VAULT });
 
 		await page.move.changeMethod('browsercloud');
 
-		expect(await vaultData('sync')).toMatchObject(damaged);
-		expect(await vaultData('local')).toEqual({});
+		expect(await vaultData('sync')).toEqual({ ...own, ...ORPHANS });
+		expect(await vaultData('local')).toEqual(BROKEN_VAULT);
+	});
+
+	it('copies entries without a readable vault from the cloud and leaves them there', async () => {
+		const page = await openVault('browsercloud');
+		const own = await vaultData('sync');
+		await sync.set({ ...ORPHANS, ...BROKEN_VAULT });
+
+		await page.move.changeMethod('local');
+
+		expect(await vaultData('local')).toEqual({ ...own, ...ORPHANS });
+		expect(await vaultData('sync')).toEqual({
+			...ORPHANS,
+			...BROKEN_VAULT,
+		});
 	});
 
 	it.each([
@@ -150,7 +209,7 @@ describe('useStorageMove', () => {
 		await page.add();
 		// Synced ahead of their account
 		const target = {
-			'wl1:item:b1': { v: 'late', k: 'k', d: 'd' },
+			'wl1:item:b1': (await vaultData('local'))['wl1:item:b1'],
 			'wl1:item:other': { v: 'late', k: 'k', d: 'd' },
 		};
 		await sync.set(target);
@@ -161,27 +220,6 @@ describe('useStorageMove', () => {
 		);
 
 		expect(await sync.get(null)).toEqual(target);
-	});
-
-	it('leaves no record missing when writing the previous data back fails', async () => {
-		const page = await openVault();
-		await page.add();
-		const target = { 'wl1:item:b1': { v: 'late', k: 'k', d: 'd' } };
-		await sync.set(target);
-		await failSwitch();
-		quiet();
-		const set = sync.set.bind(sync);
-		// The copy is written, writing back after it fails
-		vi.spyOn(settable('sync'), 'set')
-			.mockImplementationOnce(set)
-			.mockRejectedValue(new Error('GONE'));
-
-		await expect(page.move.changeMethod('browsercloud')).rejects.toThrow(
-			'BROKEN'
-		);
-
-		expect(await vaultData('sync')).toHaveProperty(['wl1:item:b1']);
-		expect(await page.list()).toEqual([bookmark()]);
 	});
 
 	it('does not switch when the copy does not read back as written', async () => {
@@ -205,14 +243,6 @@ describe('useStorageMove', () => {
 
 	it('accepts a copy whose fields come back in another order', async () => {
 		const page = await openVault();
-		const reverse = (value: unknown): unknown =>
-			typeof value === 'object' && value !== null
-				? Object.fromEntries(
-						Object.entries(value)
-							.reverse()
-							.map(([key, part]) => [key, reverse(part)])
-					)
-				: value;
 		const set = sync.set.bind(sync);
 		vi.spyOn(settable('sync'), 'set').mockImplementationOnce((values) =>
 			set(reverse(values) as Record<string, unknown>)
@@ -249,6 +279,47 @@ describe('useStorageMove', () => {
 		expect(page.app.savingMethod.value).toBe('local');
 	});
 
+	it.each([
+		['password', 'wl1:account:', { password: 'newer' }],
+		['vault', 'wl1:vault:', { name: 'newer' }],
+		['entry', 'wl1:item:', { d: 'newer' }],
+	])(
+		'does not overwrite a newer %s of the same account',
+		async (_, prefix, newer) => {
+			const page = await openVault();
+			await page.add();
+			const data = await vaultData('local');
+			const key = await keyOf('local', prefix);
+			await sync.set({
+				...data,
+				[key]: { ...(data[key] as object), ...newer },
+			});
+			const target = await sync.get(null);
+			const set = vi.spyOn(sync, 'set');
+
+			await expect(
+				page.move.changeMethod('browsercloud')
+			).rejects.toMatchObject({ code: 'occupied' });
+
+			expect(set).not.toHaveBeenCalled();
+			expect(await vaultData('local')).toEqual(data);
+			expect(await sync.get(null)).toEqual(target);
+			expect(page.app.savingMethod.value).toBe('local');
+		}
+	);
+
+	it('takes an identical copy for its own, whatever the order of fields', async () => {
+		const page = await openVault();
+		await page.add();
+		const data = await vaultData('local');
+		await sync.set(reverse(data) as Record<string, unknown>);
+
+		await page.move.changeMethod('browsercloud');
+
+		expect(await vaultData('sync')).toEqual(data);
+		expect(await vaultData('local')).toEqual({});
+	});
+
 	it('finishes an interrupted move without dropping entries of the copy', async () => {
 		const page = await openVault();
 		await page.add(bookmark('a'));
@@ -261,15 +332,13 @@ describe('useStorageMove', () => {
 		remove.mockRestore();
 		expect(await page.move.vaultElsewhere()).toBe('local');
 		// Saved in the new place, then moved back onto the stale copy
-		const changed = { ...bookmark('a'), title: 'Changed' } as NewItem;
-		await page.add(changed);
 		await page.add(bookmark('b'));
 		// Only the copy still has it
 		await sync.remove('wl1:item:c');
 		await page.move.changeMethod('local');
 
 		expect(await page.list()).toEqual([
-			changed,
+			bookmark('a'),
 			bookmark('b'),
 			bookmark('c'),
 		]);
@@ -282,11 +351,7 @@ describe('useStorageMove', () => {
 				await openVault('browsercloud', 'another')
 			).add(bookmark('b'));
 		});
-		const foreign = {
-			...(await vaultData('sync')),
-			// Perhaps of the other device, still arriving
-			'wl1:item:late': { v: 'late', k: 'k', d: 'd' },
-		};
+		const foreign = await vaultData('sync');
 		await sync.clear();
 		const page = await openVault('browsercloud');
 		await page.add(bookmark('a'));

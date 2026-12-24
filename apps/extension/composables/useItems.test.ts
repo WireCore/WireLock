@@ -182,6 +182,30 @@ describe('useItems', () => {
 		expect(await page.list()).toEqual([bookmark('a')]);
 	});
 
+	it('keeps the folder of an entry which is saved before the folder arrives', async () => {
+		const page = await openVault();
+		await page.add(folder('f'));
+		await page.add(bookmark('a', 'f'));
+		const record = await itemRecord('f');
+		await local().remove('wl1:item:f');
+		const changed = { ...bookmark('a', 'f'), title: 'Changed' } as NewItem;
+
+		await page.add(changed);
+		await local().set({ 'wl1:item:f': record });
+
+		expect(await page.list()).toEqual([changed, folder('f')]);
+	});
+
+	it('takes a changed folder which is not there for none', async () => {
+		const page = await openVault();
+		await page.add(folder('f'));
+		await page.add(bookmark('a', 'f'));
+
+		expect(await page.add(bookmark('a', 'gone'))).toMatchObject({
+			parentId: null,
+		});
+	});
+
 	it('takes a folder of another vault for none', async () => {
 		const page = await openVault();
 		await page.add(folder('f'));

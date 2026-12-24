@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { isRef } from 'vue';
+import { isRef, watch } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { AccountRecord } from '@wirelock/core';
 import {
@@ -29,6 +29,7 @@ async function pass(minutes: number) {
 const fakeClock = () =>
 	vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
 
+const { local } = browser.storage;
 const savedMethod = async () =>
 	(await browser.storage.local.get('savingMethod')).savingMethod;
 
@@ -383,8 +384,29 @@ describe('useApp', () => {
 		await first.add();
 		vi.resetModules();
 		const fresh = (await import('./useAuth')).useAuth();
+		const key = await keyOf('local', 'wl1:account:');
 
-		await Promise.all([fresh.restoreSession(), first.auth.resetVault()]);
+		// The restore has confirmed the session and is held up at its second
+		// read of the account, just before it unlocks
+		const get = local.get.bind(local);
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let reads = 0;
+		vi.spyOn(local, 'get').mockImplementation((async (keys: string) => {
+			const result = await get(keys);
+			if (keys === key && ++reads === 2) await held;
+			return result;
+		}) as never);
+		const restored = fresh.restoreSession();
+		await vi.waitFor(() => expect(reads).toBe(2));
+
+		let done = false;
+		const reset = first.auth.resetVault().then(() => (done = true));
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		// It waits for the restore
+		expect(done).toBe(false);
+		release();
+		await Promise.all([restored, reset]);
 
 		expect(await vaultData('local')).toEqual({});
 		expect(await session()).toEqual({});
@@ -577,6 +599,22 @@ describe('useApp', () => {
 		);
 		await state(page, 'locked');
 		expect(await session()).toEqual({});
+	});
+
+	it('does not open for a moment when the account goes while a recovery key shows', async () => {
+		const page = await openPage();
+		await page.app.completeSetup('local', PASSWORD, 'Private');
+		// What the setup has queued
+		await checked();
+		const states: string[] = [];
+		watch(page.app.state, (now) => states.push(now), { flush: 'sync' });
+
+		await browser.storage.local.remove(
+			await keyOf('local', 'wl1:account:')
+		);
+		await state(page, 'setup');
+
+		expect(states).not.toContain('open');
 	});
 
 	it('locks when the public key of the account changes', async () => {

@@ -1,5 +1,6 @@
 import type { SavingMethod } from '../types/items';
 import {
+	ITEM,
 	StorageError,
 	keysOf,
 	parseRecords,
@@ -70,43 +71,44 @@ export function useStorageMove() {
 		if (there.size > 0 && !there.has(accountId))
 			throw new StorageError('occupied');
 
-		// Another account in the same cloud belongs to another device: it stays,
-		// and so does what may be its own. Alone, damaged records come along.
-		const keys = new Set(
-			from.accounts.size > 1
-				? keysOf(from, accountId)
-				: Object.keys(source)
-		);
-		const moving = Object.fromEntries(
-			Object.entries(source).filter(([key]) => keys.has(key))
+		// Whatever names another account stays, readable or not: it may belong to
+		// another device
+		const own = keysOf(from, accountId);
+		// So may these. The cloud keeps them for it, this device takes a copy.
+		const orphans = [...from.items]
+			.filter(([, item]) => !from.vaults.has(item.v))
+			.map(([id]) => ITEM + id);
+		const keys = new Set([...own, ...orphans]);
+		const moving = Object.entries(source).filter(([key]) => keys.has(key));
+		// Nobody can tell which of two versions is the newer one
+		if (
+			moving.some(
+				([key, value]) =>
+					key in target &&
+					canonical(Reflect.get(target, key)) !== canonical(value)
+			)
+		)
+			throw new StorageError('occupied');
+		const missing = Object.fromEntries(
+			moving.filter(([key]) => !(key in target))
 		);
 		try {
-			await writeRecords(method, moving);
-			if ((await asWritten(method, moving)).length !== keys.size)
-				throw new StorageError('differs');
+			await writeRecords(method, missing);
+			const written = await asWritten(method, Object.fromEntries(moving));
+			if (written.length !== keys.size) throw new StorageError('differs');
 			// Other pages switch over before the source disappears
 			await savingMethodItem.setValue(method);
 		} catch (error) {
-			// The target gets back what it held. Only what is still as written:
-			// anything else may come from another device.
-			await asWritten(method, moving)
-				.then((written) =>
-					writeRecords(
-						method,
-						Object.fromEntries(
-							Object.entries(target).filter(([key]) =>
-								written.includes(key)
-							)
-						),
-						written.filter((key) => !(key in target))
-					)
-				)
+			// Only what is still as written: anything else may come from another
+			// device
+			await asWritten(method, missing)
+				.then((written) => writeRecords(method, {}, written))
 				.catch(report);
 			throw error;
 		}
 		// The move is done; what stays behind shows in the settings
 		await areaOf(current)
-			.remove([...keys])
+			.remove(current === 'browsercloud' ? own : [...keys])
 			.catch(report);
 		return true;
 	}
