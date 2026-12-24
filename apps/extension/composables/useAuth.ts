@@ -17,19 +17,19 @@ import {
 	endSession,
 } from '../utils/session';
 
-// Vault-Key, mit dem Masterpasswort verschlüsselt
+// Vault key, encrypted with the master password
 const PASSWORD_WRAP_KEY = 'auth:vaultKey:password';
-// Vault-Key, mit dem Wiederherstellungsschlüssel verschlüsselt
+// Vault key, encrypted with the recovery key
 const RECOVERY_WRAP_KEY = 'auth:vaultKey:recovery';
-// Noch nicht bestätigter Wiederherstellungsschlüssel, mit dem Vault-Key
-// verschlüsselt – damit er nach Schließen des Popups erneut angezeigt wird
+// Not yet acknowledged recovery key, encrypted with the vault key,
+// so it is shown again after the popup was closed
 const RECOVERY_PENDING_KEY = 'auth:recoveryPending';
 
-// Legacy (v1): Items direkt mit dem Masterpasswort verschlüsselt
+// Legacy (v1): items encrypted directly with the master password
 const VERIFICATION_KEY = 'auth:verification';
 const VERIFICATION_PLAINTEXT = 'WireLock-v1';
 
-// Singletons: bleiben für die Lifetime des Popup-Kontexts im Speicher
+// Singletons: stay in memory for the lifetime of the popup context
 const _vaultKey = ref<CryptoKey | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
 
@@ -39,11 +39,11 @@ async function getString(
 	area: StorageArea,
 	key: string
 ): Promise<string | undefined> {
-	const result = (await area.get(key)) as Record<string, unknown>;
+	const result = await area.get<Record<string, unknown>>(key);
 	return result[key] as string | undefined;
 }
 
-// Liefert den Vault-Key (Base64) oder null, wenn das Geheimnis falsch ist
+// Returns the vault key (Base64), or null if the secret is wrong
 async function unwrap(
 	area: StorageArea,
 	wrapKey: string,
@@ -58,7 +58,7 @@ async function unwrap(
 	}
 }
 
-// Neuen Wiederherstellungsschlüssel erzeugen; ersetzt einen bestehenden
+// Creates a new recovery key, replacing an existing one
 async function writeRecoveryKey(
 	vaultKey: CryptoKey,
 	area: StorageArea
@@ -74,16 +74,16 @@ async function writeRecoveryKey(
 	return recoveryKey;
 }
 
-// Vault-Key in die Session laden; einen noch unbestätigten
-// Wiederherstellungsschlüssel erneut anzeigen bzw. fehlenden erzeugen.
-// Refs werden erst am Ende gesetzt, damit die MainView nicht kurz aufblitzt.
+// Loads the vault key into the session; shows a not yet acknowledged
+// recovery key again, or creates a missing one.
+// Refs are set last so that the MainView does not flash up briefly.
 async function activate(vaultKeyB64: string, area: StorageArea) {
 	const vaultKey = await importVaultKey(vaultKeyB64);
 
-	const result = (await area.get([
+	const result = await area.get<Record<string, unknown>>([
 		RECOVERY_WRAP_KEY,
 		RECOVERY_PENDING_KEY,
-	])) as Record<string, unknown>;
+	]);
 	const pending = result[RECOVERY_PENDING_KEY] as string | undefined;
 
 	let recoveryKey: string | null = null;
@@ -93,7 +93,7 @@ async function activate(vaultKeyB64: string, area: StorageArea) {
 		try {
 			recoveryKey = await decryptWithKey(pending, vaultKey);
 		} catch {
-			// Beschädigt: kann in den Einstellungen neu erzeugt werden
+			// Corrupted: can be regenerated in the settings
 		}
 	}
 
@@ -101,21 +101,18 @@ async function activate(vaultKeyB64: string, area: StorageArea) {
 	_vaultKey.value = vaultKey;
 }
 
-// v1 → v2: Vault-Key erzeugen und alle Items damit neu verschlüsseln
+// v1 → v2: create a vault key and re-encrypt all items with it
 async function migrateLegacy(password: string, area: StorageArea) {
 	const vaultKeyB64 = generateVaultKey();
 	const vaultKey = await importVaultKey(vaultKeyB64);
 
-	const indexResult = (await area.get('items:index')) as Record<
-		string,
-		unknown
-	>;
+	const indexResult = await area.get<Record<string, unknown>>('items:index');
 	const ids: string[] =
 		(indexResult['items:index'] as string[] | undefined) ?? [];
 	const itemKeys = ids.map((id) => `item:${id}`);
 	const itemData =
 		itemKeys.length > 0
-			? ((await area.get(itemKeys)) as Record<string, unknown>)
+			? await area.get<Record<string, unknown>>(itemKeys)
 			: {};
 
 	const toWrite: Record<string, string> = {};
@@ -126,14 +123,14 @@ async function migrateLegacy(password: string, area: StorageArea) {
 				const plaintext = await decrypt(encrypted, password);
 				toWrite[key] = await encryptWithKey(plaintext, vaultKey);
 			} catch {
-				// Beschädigten Eintrag überspringen
+				// Skip the corrupted item
 			}
 		}
 	}
 	toWrite[PASSWORD_WRAP_KEY] = await encrypt(vaultKeyB64, password);
 
-	// Ein einziger set-Aufruf; der Legacy-Verifier wird erst danach entfernt.
-	// Bricht es dazwischen ab, gewinnt beim nächsten Entsperren der v2-Pfad.
+	// A single set call; the legacy verifier is only removed afterwards.
+	// If it aborts in between, the v2 path wins on the next unlock.
 	await area.set(toWrite);
 	await area.remove(VERIFICATION_KEY);
 
@@ -142,10 +139,10 @@ async function migrateLegacy(password: string, area: StorageArea) {
 
 export function useAuth() {
 	async function hasVault(area: StorageArea): Promise<boolean> {
-		const result = (await area.get([
+		const result = await area.get<Record<string, unknown>>([
 			PASSWORD_WRAP_KEY,
 			VERIFICATION_KEY,
-		])) as Record<string, unknown>;
+		]);
 		return !!result[PASSWORD_WRAP_KEY] || !!result[VERIFICATION_KEY];
 	}
 
@@ -168,7 +165,7 @@ export function useAuth() {
 			return true;
 		}
 
-		// Legacy-Tresor
+		// Legacy vault
 		const token = await getString(area, VERIFICATION_KEY);
 		if (!token) return false;
 		try {
@@ -197,7 +194,7 @@ export function useAuth() {
 		await area.set({
 			[PASSWORD_WRAP_KEY]: await encrypt(vaultKeyB64, newPwd),
 		});
-		// Benutzten Schlüssel ersetzen
+		// Replace the used key
 		_pendingRecoveryKey.value = await writeRecoveryKey(vaultKey, area);
 		_vaultKey.value = vaultKey;
 		return true;
@@ -229,9 +226,9 @@ export function useAuth() {
 		_pendingRecoveryKey.value = null;
 	}
 
-	// Letzter Ausweg: alle Einträge und Schlüssel unwiderruflich löschen
+	// Last resort: irrevocably delete all items and keys
 	async function resetVault(area: StorageArea): Promise<void> {
-		const all = (await area.get(null)) as Record<string, unknown>;
+		const all = await area.get<Record<string, unknown>>(null);
 		const keys = Object.keys(all).filter(
 			(key) =>
 				key === 'items:index' ||
@@ -244,19 +241,19 @@ export function useAuth() {
 		await endSession();
 	}
 
-	// Hält den Tresor nach dem Schließen des Popups für die eingestellte
-	// Dauer entsperrt; wird regelmäßig aufgerufen, solange das Popup offen ist
+	// Keeps the vault unlocked for the configured time after the popup is
+	// closed; called periodically while the popup is open
 	async function refreshSession(): Promise<void> {
 		const minutes = await sessionTimeout.getValue();
 		const vaultKey = _vaultKey.value;
 		if (!vaultKey || minutes <= 0) return endSession();
 		const vaultKeyB64 = await exportVaultKey(vaultKey);
-		// Zwischenzeitlich gesperrt: Sitzung nicht wieder anlegen
+		// Locked in the meantime: do not recreate the session
 		if (_vaultKey.value !== vaultKey) return;
 		await saveSession(vaultKeyB64, minutes);
 	}
 
-	// Entsperrt aus einer noch gültigen Sitzung, ohne Passwort
+	// Unlocks from a still valid session, without the password
 	async function restoreSession(area: StorageArea): Promise<boolean> {
 		const vaultKeyB64 = await loadSession();
 		if (!vaultKeyB64) return false;
@@ -264,7 +261,7 @@ export function useAuth() {
 		return true;
 	}
 
-	// Sofort sperren, unabhängig von der Sitzungsdauer
+	// Locks immediately, regardless of the session timeout
 	async function lock(): Promise<void> {
 		_vaultKey.value = null;
 		_pendingRecoveryKey.value = null;

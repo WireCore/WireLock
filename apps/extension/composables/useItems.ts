@@ -19,14 +19,14 @@ export function useItems(savingMethod: SavingMethod) {
 	async function load() {
 		if (!vaultKey.value) throw new Error('Not unlocked');
 
-		const result = (await area().get(INDEX_KEY)) as Record<string, unknown>;
+		const result = await area().get<Record<string, unknown>>(INDEX_KEY);
 		const ids: string[] = (result[INDEX_KEY] as string[] | undefined) ?? [];
 
 		if (ids.length === 0) return;
 
-		const data = (await area().get(
+		const data = await area().get<Record<string, unknown>>(
 			ids.map((id) => `item:${id}`)
-		)) as Record<string, unknown>;
+		);
 
 		const loaded: Item[] = [];
 		for (const id of ids) {
@@ -36,10 +36,10 @@ export function useItems(savingMethod: SavingMethod) {
 					loaded.push(
 						JSON.parse(
 							await decryptWithKey(encrypted, vaultKey.value)
-						)
+						) as Item
 					);
 				} catch {
-					// Beschädigten Eintrag überspringen
+					// Skip the corrupted item
 				}
 			}
 		}
@@ -49,7 +49,7 @@ export function useItems(savingMethod: SavingMethod) {
 	async function save(item: Item) {
 		if (!vaultKey.value) throw new Error('Not unlocked');
 
-		const result = (await area().get(INDEX_KEY)) as Record<string, unknown>;
+		const result = await area().get<Record<string, unknown>>(INDEX_KEY);
 		const ids: string[] = (result[INDEX_KEY] as string[] | undefined) ?? [];
 
 		if (!ids.includes(item.id)) {
@@ -77,7 +77,7 @@ export function useItems(savingMethod: SavingMethod) {
 	async function remove(id: string) {
 		const toDelete = collectDescendants(id);
 
-		const result = (await area().get(INDEX_KEY)) as Record<string, unknown>;
+		const result = await area().get<Record<string, unknown>>(INDEX_KEY);
 		const ids: string[] = (
 			(result[INDEX_KEY] as string[] | undefined) ?? []
 		).filter((i: string) => !toDelete.includes(i));

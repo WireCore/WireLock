@@ -24,15 +24,18 @@
 		lock,
 	} = useAuth();
 
-	// Sitzung verlängern, solange das Popup entsperrt geöffnet ist; die
-	// eingestellte Dauer läuft so erst ab dem Schließen
+	// Extend the session while the popup is open and unlocked, so the
+	// configured time only starts when it is closed
 	const SESSION_REFRESH_MS = 15_000;
 	let sessionTimer: ReturnType<typeof setInterval> | undefined;
 	watch(vaultKey, (key) => {
 		clearInterval(sessionTimer);
 		if (!key) return;
-		refreshSession();
-		sessionTimer = setInterval(refreshSession, SESSION_REFRESH_MS);
+		void refreshSession();
+		sessionTimer = setInterval(
+			() => void refreshSession(),
+			SESSION_REFRESH_MS
+		);
 	});
 
 	function area() {
@@ -45,9 +48,10 @@
 	onMounted(async () => {
 		savingMethod.value = await savingMethodItem.getValue();
 		if (savingMethod.value) {
-			// Sitzung ist nur Komfort: schlägt sie fehl, wird nach dem Passwort gefragt
+			// The session is only a convenience: if it fails, ask for the password
 			await restoreSession(area()!).catch((e) =>
-				console.error('[WireLock] Sitzung nicht wiederherstellbar:', e)
+				// eslint-disable-next-line no-console -- only trace of a failed session restore; the user just sees the unlock screen
+				console.error('[WireLock] Could not restore the session:', e)
 			);
 			authMode.value = (await hasVault(area()!)) ? 'unlock' : 'setup';
 		}

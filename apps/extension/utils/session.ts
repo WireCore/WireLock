@@ -1,13 +1,13 @@
 import { storage } from 'wxt/utils/storage';
 
-// Vault-Key der entsperrten Sitzung (Base64). storage.session liegt nur im
-// Arbeitsspeicher und wird beim Beenden des Browsers verworfen.
+// Vault key of the unlocked session (Base64). storage.session only lives in
+// memory and is discarded when the browser quits.
 const SESSION_KEY = 'session:vaultKey';
 const SESSION_EXPIRES_KEY = 'session:expiresAt';
 export const SESSION_ALARM = 'session-lock';
 
-// Minuten, die der Tresor nach dem Schließen des Popups entsperrt bleibt;
-// 0 = Passwort bei jedem Öffnen abfragen
+// Minutes the vault stays unlocked after the popup is closed;
+// 0 = ask for the password every time it is opened
 export const sessionTimeout = storage.defineItem<number>(
 	'local:sessionTimeout',
 	{ fallback: 0 }
@@ -22,16 +22,16 @@ export async function saveSession(
 		[SESSION_KEY]: vaultKeyB64,
 		[SESSION_EXPIRES_KEY]: expiresAt,
 	});
-	// Löscht den Schlüssel im Background, auch wenn das Popup nicht mehr geöffnet wird
+	// Deletes the key in the background even if the popup is never opened again
 	await browser.alarms.create(SESSION_ALARM, { when: expiresAt });
 }
 
-// Liefert den Vault-Key einer noch gültigen Sitzung, sonst null
+// Returns the vault key of a still valid session, otherwise null
 export async function loadSession(): Promise<string | null> {
-	const result = (await browser.storage.session.get([
+	const result = await browser.storage.session.get<Record<string, unknown>>([
 		SESSION_KEY,
 		SESSION_EXPIRES_KEY,
-	])) as Record<string, unknown>;
+	]);
 	const vaultKeyB64 = result[SESSION_KEY] as string | undefined;
 	const expiresAt = result[SESSION_EXPIRES_KEY] as number | undefined;
 	if (vaultKeyB64 && expiresAt && expiresAt > Date.now()) return vaultKeyB64;

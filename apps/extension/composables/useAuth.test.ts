@@ -15,7 +15,7 @@ const bookmark: Item = {
 	createdAt: 1,
 };
 
-// Simuliert ein frisch geöffnetes Popup: Modul-Singletons werden zurückgesetzt
+// Simulates a freshly opened popup: module singletons are reset
 async function openPopup() {
 	vi.resetModules();
 	const { useAuth } = await import('./useAuth');
@@ -34,7 +34,7 @@ describe('useAuth', () => {
 		fakeBrowser.reset();
 	});
 
-	it('richtet einen Tresor ein und entsperrt nur mit dem richtigen Passwort', async () => {
+	it('sets up a vault and unlocks only with the correct password', async () => {
 		let { auth } = await openPopup();
 		expect(await auth.hasVault(area())).toBe(false);
 		await auth.setup(PASSWORD, area());
@@ -51,7 +51,7 @@ describe('useAuth', () => {
 		expect(auth.vaultKey.value).not.toBeNull();
 	});
 
-	it('zeigt einen unbestätigten Wiederherstellungsschlüssel nach erneutem Öffnen wieder an', async () => {
+	it('shows an unacknowledged recovery key again after reopening', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		const recoveryKey = auth.pendingRecoveryKey.value;
@@ -68,18 +68,18 @@ describe('useAuth', () => {
 		expect(auth.pendingRecoveryKey.value).toBeNull();
 	});
 
-	it('stellt mit dem Wiederherstellungsschlüssel ein neues Passwort ohne Datenverlust her', async () => {
+	it('sets a new password with the recovery key without losing data', async () => {
 		let { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		const recoveryKey = auth.pendingRecoveryKey.value!;
 		await auth.acknowledgeRecoveryKey(area());
 		await useItems('local').save(bookmark);
 
-		({ auth, useItems } = await openPopup());
+		({ auth } = await openPopup());
 		expect(await auth.recover('AAAA-BBBB', NEW_PASSWORD, area())).toBe(
 			false
 		);
-		// Kleinschreibung und Leerzeichen werden toleriert
+		// Lower case and spaces are tolerated
 		expect(
 			await auth.recover(
 				` ${recoveryKey.toLowerCase().replaceAll('-', ' ')} `,
@@ -87,7 +87,7 @@ describe('useAuth', () => {
 				area()
 			)
 		).toBe(true);
-		// Benutzter Schlüssel wird ersetzt
+		// The used key is replaced
 		const newRecoveryKey = auth.pendingRecoveryKey.value;
 		expect(newRecoveryKey).not.toBeNull();
 		expect(newRecoveryKey).not.toBe(recoveryKey);
@@ -103,7 +103,7 @@ describe('useAuth', () => {
 		expect(await auth.recover(recoveryKey, 'egal1234', area())).toBe(false);
 	});
 
-	it('ändert das Passwort, Einträge bleiben lesbar', async () => {
+	it('changes the password and keeps the items readable', async () => {
 		let { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		await useItems('local').save(bookmark);
@@ -123,7 +123,7 @@ describe('useAuth', () => {
 		expect(items.items.value).toEqual([bookmark]);
 	});
 
-	it('migriert einen Legacy-Tresor (v1) beim ersten Entsperren', async () => {
+	it('migrates a legacy vault (v1) on first unlock', async () => {
 		await area().set({
 			'auth:verification': await encrypt('WireLock-v1', PASSWORD),
 			'items:index': [bookmark.id],
@@ -151,7 +151,7 @@ describe('useAuth', () => {
 		expect(items.items.value).toEqual([bookmark]);
 	});
 
-	it('bleibt ohne Sitzungsdauer nach erneutem Öffnen gesperrt', async () => {
+	it('stays locked after reopening without a session timeout', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		await auth.refreshSession();
@@ -161,7 +161,7 @@ describe('useAuth', () => {
 		expect(auth.vaultKey.value).toBeNull();
 	});
 
-	it('bleibt für die eingestellte Sitzungsdauer entsperrt', async () => {
+	it('stays unlocked for the configured session timeout', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {
 			let { auth, useItems } = await openPopup();
@@ -175,7 +175,7 @@ describe('useAuth', () => {
 			const items = useItems('local');
 			await items.load();
 			expect(items.items.value).toEqual([bookmark]);
-			// Popup offen: Sitzung wird verlängert
+			// Popup open: the session is extended
 			await auth.refreshSession();
 
 			vi.advanceTimersByTime(9 * 60_000);
@@ -192,7 +192,7 @@ describe('useAuth', () => {
 		}
 	});
 
-	it('beendet die Sitzung bei Dauer 0 und beim Zurücksetzen', async () => {
+	it('ends the session for timeout 0 and on reset', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		await auth.setSessionTimeout(10);
@@ -207,7 +207,7 @@ describe('useAuth', () => {
 		expect(await auth.restoreSession(area())).toBe(false);
 	});
 
-	it('sperrt sofort und beendet die Sitzung', async () => {
+	it('locks immediately and ends the session', async () => {
 		let { auth } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		await auth.setSessionTimeout(10);
@@ -222,7 +222,7 @@ describe('useAuth', () => {
 		expect(await auth.unlock(PASSWORD, area())).toBe(true);
 	});
 
-	it('setzt den Tresor vollständig zurück', async () => {
+	it('resets the vault completely', async () => {
 		const { auth, useItems } = await openPopup();
 		await auth.setup(PASSWORD, area());
 		await useItems('local').save(bookmark);

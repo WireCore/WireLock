@@ -1,10 +1,10 @@
 <script lang="ts" setup>
 	import { ref, computed, onMounted } from 'vue';
 	import { useItems } from '@@/composables/useItems';
-	import AddMenu, { type AddType } from '@@/components/AddMenu.vue';
+	import AddMenu from '@@/components/AddMenu.vue';
 	import SettingsView from '@@/components/SettingsView.vue';
 	import FaviconImg from '@@/components/FaviconImg.vue';
-	import type { SavingMethod, Folder, Item } from '@@/types/items';
+	import type { AddType, SavingMethod, Folder, Item } from '@@/types/items';
 	import {
 		UserCircleIcon,
 		FolderIcon,
@@ -26,7 +26,7 @@
 
 	const showSettings = ref(false);
 
-	// Ordner-Navigation
+	// Folder navigation
 	const stack = ref<{ id: string; name: string }[]>([]);
 	const currentFolderId = computed(() => stack.value.at(-1)?.id ?? null);
 	const currentItems = computed(() =>
@@ -39,17 +39,17 @@
 			})
 	);
 
-	// Formular
+	// Add form
 	const addType = ref<AddType | null>(null);
 	const urlInput = ref('');
 	const titleInput = ref('');
 	const folderName = ref('');
 	const noteContent = ref('');
 
-	// Expandierte Notiz
+	// Expanded note
 	const expandedNoteId = ref<string | null>(null);
 
-	// Bearbeitung
+	// Editing
 	const editingItemId = ref<string | null>(null);
 	const editTitle = ref('');
 	const editUrl = ref('');
@@ -96,7 +96,7 @@
 		cancelEdit();
 	}
 
-	// Kontextmenü
+	// Context menu
 	const contextMenu = ref<{
 		style: { top?: string; bottom?: string; left: string };
 		urls: string[];
@@ -229,7 +229,7 @@
 	}
 
 	function openBookmark(url: string) {
-		browser.tabs.create({ url });
+		void browser.tabs.create({ url });
 	}
 
 	function toggleNote(id: string) {
@@ -312,7 +312,7 @@
 
 <template>
 	<div class="flex flex-col gap-3">
-		<!-- Settings-Ansicht -->
+		<!-- Settings view -->
 		<SettingsView
 			v-if="showSettings"
 			:saving-method="props.savingMethod"
@@ -321,7 +321,7 @@
 		/>
 
 		<template v-else>
-			<!-- Header: User-Icon + Sperren + Add-Button -->
+			<!-- Header: user icon + lock + add button -->
 			<div class="flex items-center justify-between">
 				<div class="flex items-center gap-1.5">
 					<button
@@ -387,7 +387,7 @@
 				</template>
 			</nav>
 
-			<!-- Inline-Formular -->
+			<!-- Inline form -->
 			<form
 				v-if="addType"
 				class="flex flex-col gap-2 rounded-xl border border-gray-100 bg-gray-50 p-3 dark:border-neutral-800 dark:bg-neutral-800/50"
@@ -446,7 +446,7 @@
 				</div>
 			</form>
 
-			<!-- Eintrags-Liste -->
+			<!-- Item list -->
 			<div class="max-h-[360px] overflow-y-auto">
 				<div
 					v-if="currentItems.length === 0"
@@ -468,7 +468,7 @@
 					@dragleave="onItemDragLeave(item)"
 					@drop="onItemDrop($event, item)"
 				>
-					<!-- Edit-Formular -->
+					<!-- Edit form -->
 					<form
 						v-if="editingItemId === item.id"
 						class="flex flex-col gap-2 py-2"
@@ -524,7 +524,7 @@
 						</div>
 					</form>
 
-					<!-- Normale Zeile -->
+					<!-- Regular row -->
 					<div
 						v-else
 						class="flex items-center gap-2 py-2 transition-opacity"
@@ -533,7 +533,7 @@
 						@dragstart="onDragStart($event, item.id)"
 						@dragend="onDragEnd"
 					>
-						<!-- Ordner -->
+						<!-- Folder -->
 						<template v-if="item.type === 'folder'">
 							<FolderIcon
 								class="h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-400"
@@ -566,7 +566,7 @@
 							</button>
 						</template>
 
-						<!-- Notiz -->
+						<!-- Note -->
 						<template v-else>
 							<DocumentTextIcon
 								class="h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-400"
@@ -593,7 +593,7 @@
 						</button>
 					</div>
 
-					<!-- Expandierte Notiz -->
+					<!-- Expanded note -->
 					<div
 						v-if="
 							item.type === 'note' &&
@@ -609,7 +609,7 @@
 		</template>
 	</div>
 
-	<!-- Kontextmenü-Backdrop -->
+	<!-- Context menu backdrop -->
 	<div
 		v-if="contextMenu"
 		class="fixed inset-0 z-30"
@@ -617,7 +617,7 @@
 		@contextmenu.prevent="closeContextMenu"
 	/>
 
-	<!-- Kontextmenü -->
+	<!-- Context menu -->
 	<div
 		v-if="contextMenu"
 		class="fixed z-40 w-44 rounded-xl border border-gray-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-800"

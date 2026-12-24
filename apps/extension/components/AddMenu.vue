@@ -7,8 +7,7 @@
 		FolderIcon,
 		DocumentTextIcon,
 	} from '@heroicons/vue/24/outline';
-
-	export type AddType = 'url' | 'folder' | 'note';
+	import type { AddType } from '@@/types/items';
 
 	const emit = defineEmits<{
 		select: [type: AddType];

@@ -26,3 +26,5 @@ export interface Note {
 }
 
 export type Item = Bookmark | Folder | Note;
+
+export type AddType = 'url' | 'folder' | 'note';

@@ -1,10 +1,8 @@
 import { SESSION_ALARM, endSession } from '@@/utils/session';
 
 export default defineBackground(() => {
-	console.log('Hello background!', { id: browser.runtime.id });
-
-	// Sitzung abgelaufen: Tresor sperren
+	// Session expired: lock the vault
 	browser.alarms.onAlarm.addListener((alarm) => {
-		if (alarm.name === SESSION_ALARM) endSession();
+		if (alarm.name === SESSION_ALARM) void endSession();
 	});
 });

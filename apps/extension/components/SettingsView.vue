@@ -86,10 +86,7 @@
 			const sourceArea = area(props.savingMethod);
 			const targetArea = area(newMethod);
 
-			const allData = (await sourceArea.get(null)) as Record<
-				string,
-				unknown
-			>;
+			const allData = await sourceArea.get<Record<string, unknown>>(null);
 
 			const toMigrate: Record<string, unknown> = {};
 			const keysToDelete: string[] = [];
@@ -163,7 +160,7 @@
 
 	const creatingRecoveryKey = ref(false);
 
-	// Ersetzt den bisherigen Schlüssel; App.vue zeigt danach den neuen an
+	// Replaces the current key; App.vue then shows the new one
 	async function regenerateRecoveryKey() {
 		if (creatingRecoveryKey.value) return;
 		creatingRecoveryKey.value = true;
@@ -176,7 +173,8 @@
 
 	async function logStorageData() {
 		const data = await area(props.savingMethod).get(null);
-		console.log('[WireLock] Storage-Inhalt:', data);
+		// eslint-disable-next-line no-console -- the diagnostics button exists to print to the console
+		console.log('[WireLock] Storage contents:', data);
 	}
 </script>
 
@@ -195,7 +193,7 @@
 
 		<hr class="border-gray-100 dark:border-neutral-800" />
 
-		<!-- Speichermethode wechseln -->
+		<!-- Change saving method -->
 		<div class="flex flex-col gap-2">
 			<span
 				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"
@@ -259,7 +257,7 @@
 
 		<hr class="border-gray-100 dark:border-neutral-800" />
 
-		<!-- Passwort ändern -->
+		<!-- Change password -->
 		<div class="flex flex-col gap-2">
 			<span
 				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"
@@ -366,7 +364,7 @@
 
 		<hr class="border-gray-100 dark:border-neutral-800" />
 
-		<!-- Diagnose -->
+		<!-- Diagnostics -->
 		<div class="flex flex-col gap-2">
 			<span
 				class="text-xs font-medium uppercase tracking-wide text-gray-400 dark:text-neutral-400"

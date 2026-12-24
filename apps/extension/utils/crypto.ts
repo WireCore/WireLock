@@ -22,12 +22,8 @@ export async function encrypt(
 	plaintext: string,
 	password: string
 ): Promise<string> {
-	const salt = crypto.getRandomValues(
-		new Uint8Array(16)
-	) as Uint8Array<ArrayBuffer>;
-	const iv = crypto.getRandomValues(
-		new Uint8Array(12)
-	) as Uint8Array<ArrayBuffer>;
+	const salt = crypto.getRandomValues(new Uint8Array(16));
+	const iv = crypto.getRandomValues(new Uint8Array(12));
 	const key = await deriveKey(password, salt);
 
 	const ciphertext = await crypto.subtle.encrypt(
@@ -50,10 +46,10 @@ export async function decrypt(
 ): Promise<string> {
 	const combined = Uint8Array.from(atob(encryptedBase64), (c) =>
 		c.charCodeAt(0)
-	) as Uint8Array<ArrayBuffer>;
+	);
 
-	const salt = combined.slice(0, 16) as Uint8Array<ArrayBuffer>;
-	const iv = combined.slice(16, 28) as Uint8Array<ArrayBuffer>;
+	const salt = combined.slice(0, 16);
+	const iv = combined.slice(16, 28);
 	const ciphertext = combined.slice(28);
 
 	const key = await deriveKey(password, salt);
@@ -72,18 +68,16 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
-	return Uint8Array.from(atob(b64), (c) =>
-		c.charCodeAt(0)
-	) as Uint8Array<ArrayBuffer>;
+	return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
-// Zufälliger Vault-Key (256 Bit), Base64-kodiert zum Wrappen mit encrypt()
+// Random vault key (256 bit), Base64-encoded for wrapping with encrypt()
 export function generateVaultKey(): string {
 	return toBase64(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-// Extrahierbar, damit der Vault-Key mit neuem Passwort/Wiederherstellungsschlüssel
-// erneut gewrappt werden kann
+// Extractable so that the vault key can be wrapped again with a new
+// password or recovery key
 export function importVaultKey(vaultKeyBase64: string): Promise<CryptoKey> {
 	return crypto.subtle.importKey(
 		'raw',
@@ -102,9 +96,7 @@ export async function encryptWithKey(
 	plaintext: string,
 	key: CryptoKey
 ): Promise<string> {
-	const iv = crypto.getRandomValues(
-		new Uint8Array(12)
-	) as Uint8Array<ArrayBuffer>;
+	const iv = crypto.getRandomValues(new Uint8Array(12));
 
 	const ciphertext = await crypto.subtle.encrypt(
 		{ name: 'AES-GCM', iv },
@@ -138,7 +130,7 @@ export async function decryptWithKey(
 
 const BASE32_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
-// 160 Bit Zufall als Crockford-Base32, z.B. "ABCD-EFGH-…" (8 Blöcke à 4 Zeichen)
+// 160 random bits as Crockford Base32, e.g. "ABCD-EFGH-…" (8 blocks of 4)
 export function generateRecoveryKey(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(20));
 	let bits = 0;
@@ -155,7 +147,7 @@ export function generateRecoveryKey(): string {
 	return out.match(/.{4}/g)!.join('-');
 }
 
-// Eingabe tolerant machen: Groß-/Kleinschreibung, Leerzeichen und Bindestriche ignorieren
+// Tolerant input: ignore case, spaces and hyphens
 export function normalizeRecoveryKey(input: string): string {
 	return input.toUpperCase().replace(/[^0-9A-Z]/g, '');
 }
