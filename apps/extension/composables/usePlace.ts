@@ -6,7 +6,7 @@ import { useItems } from './useItems';
 
 // The vault and the folder which a form chooses for an entry
 export function usePlace() {
-	const { items: stored, vaults } = useItems();
+	const { items: stored, vaults, load } = useItems();
 	const items = computed(() => readable(stored.value));
 
 	let id = '';
@@ -43,21 +43,34 @@ export function usePlace() {
 	function chosen(): Place {
 		const { vaultId, parentId } = place.value;
 		const gone =
-			changed.value && !items.value.some((i) => i.id === parentId);
+			changed.value &&
+			!items.value.some(
+				(i) =>
+					i.id === parentId &&
+					i.type === 'folder' &&
+					i.vaultId === vaultId
+			);
 		return {
 			vaultId: vaultId || vaults.value[0]?.id || '',
 			parentId: gone ? null : parentId,
 		};
 	}
 
-	// What the fields offer by now, for another try
-	function refused(error: unknown) {
-		const { vaultId } = place.value;
-		if (!vaults.value.some((v) => v.id === vaultId))
-			place.value = { vaultId: '', parentId: null };
-		else if (error instanceof StorageError && error.code === 'cycle')
-			place.value = { vaultId, parentId: null };
+	// Where another try goes, which the alert names
+	const vaultName = computed(
+		() => vaults.value.find((v) => v.id === chosen().vaultId)?.name
+	);
+	async function refused(error: unknown) {
+		if (!(error instanceof StorageError)) return;
+		let { vaultId } = chosen();
+		if (error.code === 'noVault') {
+			const gone = vaultId;
+			// This page may not know yet
+			await load().catch(() => {});
+			vaultId = vaults.value.find((v) => v.id !== gone)?.id ?? '';
+		} else if (error.code !== 'cycle') return;
+		place.value = { vaultId, parentId: null };
 	}
 
-	return { place, changed, begin, settle, chosen, refused };
+	return { place, changed, begin, settle, chosen, refused, vaultName };
 }

@@ -16,7 +16,7 @@ import {
 declare const chrome: typeof import('wxt/browser').browser;
 
 const SAVE_FAILED =
-	'Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.';
+	'Das Speichern hat nicht geklappt. Deine Eingabe bleibt stehen.';
 const PAGE = {
 	title: 'Worker threads',
 	url: 'https://nodejs.org/api/worker_threads.html',
@@ -1115,4 +1115,31 @@ test('names the vault of an unreadable entry', async () => {
 	await row(UNREADABLE).click();
 
 	await expect(popup.getByRole('definition')).toHaveText('Privat');
+});
+
+test('says that a vault is missing and leads to the full page', async () => {
+	await popup.evaluate(async () => {
+		const all = Object.keys(await chrome.storage.local.get(null));
+		await chrome.storage.local.remove(
+			all.filter((k) => k.startsWith('wl1:vault:'))
+		);
+	});
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Do not lose me');
+	await button('Speichern').click();
+
+	const alert = popup.getByRole('alert');
+	await expect(alert).toContainText(
+		'Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.'
+	);
+	await button('Vollseite öffnen').click();
+	await button('Weiter bearbeiten').click();
+	await expect(field('Notiz')).toHaveValue('Do not lose me');
+
+	const opened = context.waitForEvent('page');
+	await button('Vollseite öffnen').click();
+	await button('Verwerfen').click();
+	const app = await opened;
+	await expect(button('Neuer Tresor', app)).toBeVisible();
+	await expect(app).toHaveURL(/app\.html$/);
 });

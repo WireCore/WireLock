@@ -164,7 +164,7 @@ async function write(
 	item: ReadableItem
 ): Promise<ReadableItem[]> {
 	const vault = vaults.get(item.vaultId);
-	if (!vault) throw new Error('No such vault');
+	if (!vault) throw new StorageError('noVault');
 	const written = [item];
 	const from = records.items.get(item.id)?.v;
 	if (item.type === 'folder' && from && from !== item.vaultId) {
@@ -250,6 +250,8 @@ async function moveItem(id: string, to: Place): Promise<void> {
 		// Also with a folder which has not arrived yet
 		if (item.vaultId === vaultId && item.parentId === parentId)
 			return [[] as ReadableItem[], opened.accountId] as const;
+		// First: its folders are gone with it
+		if (!vaults.has(vaultId)) throw new StorageError('noVault');
 		if (!canMove(all, id, parentId)) throw new StorageError('cycle');
 		if (
 			parentId !== null &&
@@ -296,7 +298,7 @@ async function remove(id: string): Promise<void> {
 function ownVault({ records, vaults }: State, id: string) {
 	const vault = vaults.get(id);
 	const record = records.vaults.get(id);
-	if (!vault || !record) throw new Error('No such vault');
+	if (!vault || !record) throw new StorageError('noVault');
 	return { record, key: vault.key };
 }
 

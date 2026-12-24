@@ -146,7 +146,7 @@
 		"copy": "Copy",
 		"copied": "Copied",
 		"copyFailed": "Copying did not work.",
-		"saveFailed": "The entry could not be saved. Your input stays.",
+		"saveFailed": "Saving did not work. Your input stays.",
 		"badAddress": "This address cannot be saved.",
 		"emptyNote": "Write something in the note.",
 		"copyLinkOf": "Copy link of “{title}”"
@@ -174,7 +174,10 @@
 		"delete": "Delete vault",
 		"deleteTitle": "Permanently delete the vault “{name}”?",
 		"deleteText": "The vault is empty. | The vault is deleted with one entry or folder. | The vault is deleted with {n} entries and folders.",
-		"last": "The last vault cannot be deleted."
+		"last": "The last vault cannot be deleted.",
+		"gone": "This vault no longer exists.",
+		"nextTry": "The next try saves to “{name}”.",
+		"none": "There is no vault. Create one on the full page with “New vault”."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -261,7 +264,7 @@
 	},
 	"storage": {
 		"full": "No room left in the browser cloud",
-		"fullText": "Your browser allows 100 KB. This entry no longer fits and was not saved."
+		"fullText": "Your browser allows 100 KB. This no longer fits and was not saved."
 	},
 	"unreadable": {
 		"title": "Unreadable entry",

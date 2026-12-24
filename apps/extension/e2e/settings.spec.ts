@@ -28,7 +28,7 @@ const MOVE_FAILED =
 const FAILED = 'Das hat nicht geklappt. Versuch es noch einmal.';
 const FULL = 'Kein Platz mehr in der Browsercloud';
 const FULL_TEXT =
-	'Dein Browser erlaubt 100 KB. Dieser Eintrag passt nicht mehr hinein und wurde nicht gespeichert.';
+	'Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert.';
 const TOO_LARGE =
 	'Ein einzelner Eintrag darf höchstens 8 KB groß sein. Lange Notizen passen nur lokal.';
 const COPY = 'eine Kopie deines geöffneten Tresors';

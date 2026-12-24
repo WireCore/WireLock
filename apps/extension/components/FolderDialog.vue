@@ -31,6 +31,7 @@
 		settle,
 		chosen,
 		refused,
+		vaultName,
 	} = usePlace();
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
@@ -72,7 +73,7 @@
 			});
 			open.value = false;
 		} catch (error) {
-			refused(error);
+			await refused(error);
 			failed.value = error;
 		} finally {
 			busy.value = false;
@@ -101,7 +102,12 @@
 					:folder-label="t('folder.parent')"
 					:without="folder?.id"
 				/>
-				<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
+				<StorageAlert
+					v-if="failed"
+					:error="failed"
+					:dirty="dirty"
+					:vault="vaultName"
+				/>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

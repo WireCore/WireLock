@@ -689,6 +689,31 @@ describe('useItems', () => {
 			expect(await local().get(null)).toEqual(before);
 		});
 
+		it('two pages which delete different vaults at once leave one', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, bookmark('x'));
+			await saveIn(b, bookmark('y'));
+			const other = await openPage();
+			await other.store.load();
+			expect(names(page)).toHaveLength(2);
+			expect(names(other)).toHaveLength(2);
+
+			const results = await Promise.allSettled([
+				page.store.deleteVault(a),
+				other.store.deleteVault(b),
+			]);
+
+			expect(results.filter((r) => r.status === 'rejected')).toEqual([
+				{
+					status: 'rejected',
+					reason: expect.objectContaining({ code: 'inUse' }) as Error,
+				},
+			]);
+			const left = await at();
+			expect(names(page)).toHaveLength(1);
+			expect([{ x: [a, null] }, { y: [b, null] }]).toContainEqual(left);
+		});
+
 		it('deleting a vault keeps the entries of the others', async () => {
 			const { page, a, b, saveIn, at } = await twoVaults();
 			await saveIn(a, folder('f'));
@@ -774,7 +799,9 @@ describe('useItems', () => {
 			const before = await local().get(null);
 			const input = bookmark('x');
 
-			await expect(saveIn(b, input)).rejects.toThrow('No such vault');
+			await expect(saveIn(b, input)).rejects.toMatchObject({
+				code: 'noVault',
+			});
 
 			expect(input).toEqual(bookmark('x'));
 			expect(await local().get(null)).toEqual(before);

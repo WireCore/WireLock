@@ -46,6 +46,7 @@
 		begin,
 		chosen,
 		refused,
+		vaultName,
 	} = usePlace();
 	begin(id, props.place);
 
@@ -112,7 +113,7 @@
 			const item = entry();
 			if (item) emit('saved', await save(item));
 		} catch (error) {
-			refused(error);
+			await refused(error);
 			failed.value = error;
 		} finally {
 			busy.value = false;
@@ -162,7 +163,12 @@
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
 				<Textarea v-model="note" :rows="3" />
 			</Field>
-			<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
+			<StorageAlert
+				v-if="failed"
+				:error="failed"
+				:dirty="dirty"
+				:vault="vaultName"
+			/>
 		</div>
 		<div
 			class="flex shrink-0 gap-2"

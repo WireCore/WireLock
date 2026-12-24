@@ -146,7 +146,7 @@
 		"copy": "Kopieren",
 		"copied": "Kopiert",
 		"copyFailed": "Kopieren hat nicht geklappt.",
-		"saveFailed": "Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.",
+		"saveFailed": "Das Speichern hat nicht geklappt. Deine Eingabe bleibt stehen.",
 		"badAddress": "Diese Adresse kann nicht gespeichert werden.",
 		"emptyNote": "Schreib etwas in die Notiz.",
 		"copyLinkOf": "Link zu „{title}“ kopieren"
@@ -174,7 +174,10 @@
 		"delete": "Tresor löschen",
 		"deleteTitle": "Tresor „{name}“ endgültig löschen?",
 		"deleteText": "Der Tresor ist leer. | Der Tresor wird mit einem Eintrag oder Ordner gelöscht. | Der Tresor wird mit {n} Einträgen und Ordnern gelöscht.",
-		"last": "Der letzte Tresor lässt sich nicht löschen."
+		"last": "Der letzte Tresor lässt sich nicht löschen.",
+		"gone": "Diesen Tresor gibt es nicht mehr.",
+		"nextTry": "Beim nächsten Versuch wird in „{name}“ gespeichert.",
+		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -261,7 +264,7 @@
 	},
 	"storage": {
 		"full": "Kein Platz mehr in der Browsercloud",
-		"fullText": "Dein Browser erlaubt 100 KB. Dieser Eintrag passt nicht mehr hinein und wurde nicht gespeichert."
+		"fullText": "Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert."
 	},
 	"unreadable": {
 		"title": "Unlesbarer Eintrag",

@@ -39,7 +39,14 @@
 			typed.value = failed.value = '';
 			loaded.value = false;
 			load().then(
-				() => (loaded.value = true),
+				() => {
+					loaded.value = true;
+					// Deleted elsewhere: nothing to ask
+					if (vaults.value.some((v) => v.id === props.vault.id))
+						return;
+					open.value = false;
+					emit('deleted');
+				},
 				() => (failed.value = 'delete.failed')
 			);
 		},

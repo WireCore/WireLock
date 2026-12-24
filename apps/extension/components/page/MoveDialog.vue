@@ -19,7 +19,7 @@
 
 	const { t } = useI18n();
 	const { items, load, moveItem } = useItems();
-	const { place, begin, settle, chosen, refused } = usePlace();
+	const { place, begin, settle, chosen, refused, vaultName } = usePlace();
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 	// Moving needs the entry as stored now
@@ -59,7 +59,7 @@
 			await moveItem(props.item.id, chosen());
 			open.value = false;
 		} catch (error) {
-			refused(error);
+			await refused(error);
 			failed.value = error;
 		} finally {
 			busy.value = false;
@@ -93,7 +93,11 @@
 						{{ t('start.retry') }}
 					</Button>
 				</Alert>
-				<StorageAlert v-else-if="failed" :error="failed" />
+				<StorageAlert
+					v-else-if="failed"
+					:error="failed"
+					:vault="vaultName"
+				/>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

@@ -18,6 +18,7 @@ type StorageErrorCode =
 	| 'cycle'
 	| 'occupied'
 	| 'inUse'
+	| 'noVault'
 	| 'differs';
 
 export class StorageError extends Error {

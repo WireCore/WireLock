@@ -5,14 +5,21 @@
 	import CloudUsage from '@@/components/CloudUsage.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import { report } from '@@/composables/useApp';
+	import { useItems } from '@@/composables/useItems';
 	import { openPage } from '@@/utils/pages';
 	import { StorageError } from '@@/utils/records';
 
 	// Why something could not be saved
 	// `dirty`: there is input which closing the popup would lose
-	const props = defineProps<{ error: unknown; dirty?: boolean }>();
+	// `vault`: the name of the one where the next try goes
+	const props = defineProps<{
+		error: unknown;
+		dirty?: boolean;
+		vault?: string;
+	}>();
 
 	const { t } = useI18n();
+	const { vaults } = useItems();
 	const code = computed(() =>
 		props.error instanceof StorageError ? props.error.code : undefined
 	);
@@ -23,12 +30,13 @@
 	// The full page provides its own way, which asks about unsaved input
 	const toPage = inject<(() => void) | null>('toMove', null);
 	const asking = ref(false);
-	const openSettings = () => void openPage('settings');
-	function toMove() {
-		if (toPage) toPage();
-		else if (props.dirty) asking.value = true;
-		else openSettings();
+	const leave = () =>
+		void openPage(code.value === 'full' ? 'settings' : undefined);
+	function askToLeave() {
+		if (props.dirty) asking.value = true;
+		else leave();
 	}
+	const toMove = () => (toPage ? toPage() : askToLeave());
 
 	// Not every browser can tell how full its cloud is
 	const used = ref<number>();
@@ -50,7 +58,22 @@
 				{{ t('settings.move') }}
 			</Button>
 		</div>
+		<div
+			v-else-if="code === 'noVault' && vaults.length === 0"
+			class="flex flex-col items-start gap-2"
+		>
+			<span>{{ t('vault.none') }}</span>
+			<Button v-if="!toPage" variant="link" @click="askToLeave">
+				{{ t('page.open') }}
+			</Button>
+		</div>
+		<template v-else-if="code === 'noVault'">
+			{{ t('vault.gone') }}
+			<template v-if="vault">
+				{{ t('vault.nextTry', { name: vault }) }}
+			</template>
+		</template>
 		<template v-else>{{ t(message) }}</template>
-		<DiscardDialog v-model:open="asking" @discard="openSettings" />
+		<DiscardDialog v-model:open="asking" @discard="leave" />
 	</Alert>
 </template>

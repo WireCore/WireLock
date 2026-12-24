@@ -21,7 +21,7 @@ import {
 declare const chrome: typeof import('wxt/browser').browser;
 
 const SAVE_FAILED =
-	'Der Eintrag konnte nicht gespeichert werden. Deine Eingabe bleibt stehen.';
+	'Das Speichern hat nicht geklappt. Deine Eingabe bleibt stehen.';
 
 let userDataDir: string;
 let context: BrowserContext;
@@ -291,6 +291,14 @@ test('reaches the fields by keyboard in the order they show', async () => {
 		field('Ordner', form()),
 		button('Speichern', form())
 	);
+
+	// A new note starts in the text, below its title
+	await button('Abbrechen', form()).click();
+	await side('Notizen').click();
+	await button('Neu').click();
+	await expect(field('Notiz', form())).toBeFocused();
+	await page.keyboard.press('Shift+Tab');
+	await expect(field('Titel', form())).toBeFocused();
 });
 
 test('opens and copies from the detail column', async () => {
@@ -938,9 +946,7 @@ test('saves a folder although the entries could not be read before', async () =>
 	await button('Ordner anlegen', nav()).click();
 	await field('Name').fill('Kept');
 	await button('Ordner anlegen', dialog()).click();
-	await expect(dialog().getByRole('alert')).toContainText(
-		'Der Eintrag konnte nicht gespeichert werden.'
-	);
+	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
 	await expect(field('Name')).toHaveValue('Kept');
 
 	await page.evaluate(() =>
@@ -1347,28 +1353,131 @@ test('changes the vault of an entry in its form', async () => {
 	expect(await storedCount()).toBe(1);
 });
 
+async function deleteVaultElsewhere(name: string) {
+	const other = await openPage();
+	await side(name, other).click();
+	await button('Tresor-Aktionen', other).click();
+	await button('Tresor löschen', dialog(other)).click();
+	await field(`Tippe zur Bestätigung: ${name}`, dialog(other)).fill(name);
+	await button('Endgültig löschen', other).click();
+	// An open dialog hides the sidebar: only then it can tell
+	await expect(dialog(other)).toHaveCount(0);
+	await expect(side(name, other)).toHaveCount(0);
+	await other.close();
+}
+const goesTo = (name: string) =>
+	`Diesen Tresor gibt es nicht mehr. Beim nächsten Versuch wird in „${name}“ gespeichert.`;
+
 test('keeps the input when another window deletes the vault', async () => {
 	await addVault('Work');
 	await side('Work').click();
 	await button('Neu').click();
 	await field('Titel', dialog()).fill('Kept');
 	await field('Adresse', dialog()).fill('example.com');
-	const other = await openPage();
-	await side('Work', other).click();
-	await button('Tresor-Aktionen', other).click();
-	await button('Tresor löschen', dialog(other)).click();
-	await field('Tippe zur Bestätigung: Work', dialog(other)).fill('Work');
-	await button('Endgültig löschen', other).click();
-	await expect(side('Work')).toHaveCount(0);
+	await deleteVaultElsewhere('Work');
 
 	await button('Speichern', dialog()).click();
-	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
+	// With one vault left only the message says where it goes
+	await expect(dialog().getByRole('alert')).toHaveText(goesTo('Privat'));
+	await expect(field('Tresor', dialog())).toHaveCount(0);
 	await expect(field('Titel', dialog())).toHaveValue('Kept');
+	expect(await storedCount()).toBe(0);
 
-	// By now the form shows where it goes
 	await button('Speichern', dialog()).click();
 	await expect(dialog()).toHaveCount(0);
 	await expect(row('Kept')).toBeVisible();
+});
+
+test('says in the move and the folder dialog that the vault is gone', async () => {
+	await addVault('Work');
+	await addVault('Third');
+	await addFolder('Docs');
+	await addBookmark('Example', 'example.com');
+
+	await button('Verschieben', detail()).click();
+	await field('Tresor', dialog()).selectOption({ label: 'Work' });
+	await deleteVaultElsewhere('Work');
+	await button('Verschieben', dialog()).click();
+	const alert = dialog().getByRole('alert');
+	await expect(alert).toHaveText(goesTo('Privat'));
+	// The message follows the field
+	await field('Tresor', dialog()).selectOption({ label: 'Third' });
+	await expect(alert).toHaveText(goesTo('Third'));
+	await button('Verschieben', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(places().nth(0)).toHaveText('Third');
+
+	await side('Docs').click();
+	await folderAction('Umbenennen');
+	await field('Name', dialog()).fill('Kept');
+	await field('Tresor', dialog()).selectOption({ label: 'Third' });
+	await deleteVaultElsewhere('Third');
+	await button('Speichern', dialog()).click();
+	await expect(alert).toHaveText(goesTo('Privat'));
+	await expect(field('Name', dialog())).toHaveValue('Kept');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(side('Kept')).toBeVisible();
+});
+
+test('moves an entry although its chosen folder went to another vault', async () => {
+	await addVault('Work');
+	await addFolder('Outer');
+	await addFolder('Docs');
+	await side('Outer').click();
+	await addBookmark('Example', 'example.com');
+	await button('Verschieben', detail()).click();
+	await field('Ordner', dialog()).selectOption({ label: 'Docs' });
+	const other = await openPage();
+	await side('Docs', other).dragTo(side('Work', other));
+	await expect(field('Ordner', dialog())).toHaveValue('');
+
+	await button('Verschieben', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(side('Outer')).toHaveText(/0$/);
+	await side('Alle Einträge').click();
+	await expect(row('Example')).toContainText('Privat / Ohne Ordner');
+});
+
+test('closes the question when the vault to delete is already gone', async () => {
+	await addVault('Work');
+	await side('Work').click();
+	// This page does not learn of it before the dialog reads
+	await page.evaluate(async () => {
+		const area = chrome.storage.local;
+		const get = area.get.bind(area);
+		const before = await get(null);
+		Object.assign(window, { repair: () => (area.get = get) });
+		area.get = ((keys: null) =>
+			keys === null
+				? Promise.resolve(before)
+				: get(keys)) as typeof area.get;
+	});
+	await deleteVaultElsewhere('Work');
+	await button('Tresor-Aktionen').click();
+	await page.evaluate(() =>
+		(window as unknown as { repair(): void }).repair()
+	);
+
+	await button('Tresor löschen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(side('Privat')).toBeVisible();
+});
+
+test('speaks of no entry when a vault or a folder cannot be saved', async () => {
+	await breakStorage();
+	await button('Neuer Tresor', nav()).click();
+	await field('Name', dialog()).fill('Work');
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog().getByRole('alert')).toHaveText(SAVE_FAILED);
+	await button('Abbrechen', dialog()).click();
+	await button('Ordner anlegen', nav()).click();
+	await field('Name', dialog()).fill('Docs');
+	await button('Ordner anlegen', dialog()).click();
+	await expect(dialog().getByRole('alert')).toHaveText(SAVE_FAILED);
 });
 
 test('creates a vault for an account without one', async () => {
@@ -1382,7 +1491,9 @@ test('creates a vault for an account without one', async () => {
 	await button('Neu').click();
 	await field('Adresse', dialog()).fill('example.com');
 	await button('Speichern', dialog()).click();
-	await expect(dialog().getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(dialog().getByRole('alert')).toHaveText(
+		'Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.'
+	);
 	await button('Abbrechen', dialog()).click();
 
 	await addVault('Work');
@@ -1443,6 +1554,8 @@ test('handles vaults by keyboard', async () => {
 	await expect(heading('Work')).toBeVisible();
 	await button('Tresor-Aktionen').press('Enter');
 	await button('Umbenennen', dialog()).press('Enter');
+	// Closing, the first dialog takes the focus back for a moment
+	await expect(page.getByText('Tresor „Work“')).toHaveCount(0);
 	await expect(field('Name', dialog())).toBeFocused();
 	await press('ControlOrMeta+a');
 	await type('Office');
@@ -1451,6 +1564,9 @@ test('handles vaults by keyboard', async () => {
 
 	await button('Tresor-Aktionen').press('Enter');
 	await button('Tresor löschen', dialog()).press('Enter');
+	await expect(
+		page.getByText('Tresor „Office“', { exact: true })
+	).toHaveCount(0);
 	await expect(
 		field('Tippe zur Bestätigung: Office', dialog())
 	).toBeFocused();
