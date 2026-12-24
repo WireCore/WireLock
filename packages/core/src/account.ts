@@ -8,7 +8,7 @@ import {
 	utf8,
 	type Bytes,
 } from './bytes.ts';
-import { checkRecord, hasShape, isOptionalString, isString } from './check.ts';
+import { checkRecord, hasShape, isString } from './check.ts';
 import {
 	importAesKey,
 	open,
@@ -45,13 +45,11 @@ const isWrap = (value: unknown) =>
 		data: isString,
 	});
 
+// Without the wraps: a damaged one must not block the other way in
 const checkAccount = (record: AccountRecord) =>
 	checkRecord(record, {
 		keyId: (keyId) => keyId === 1,
 		publicKey: isString,
-		password: isWrap,
-		recovery: isWrap,
-		pending: isOptionalString,
 	});
 
 // Crockford Base32
@@ -168,6 +166,7 @@ export async function openAccount(
 	secret: string
 ): Promise<UserKey | null> {
 	checkAccount(record);
+	checkRecord(record, { [kind]: isWrap });
 	const wrap = kind === 'password' ? record.password : record.recovery;
 	checkKdf(wrap.kdf);
 	const salt = fromBase64Url(wrap.salt);
@@ -194,6 +193,7 @@ export async function openPending(
 ): Promise<string | null> {
 	checkAccount(record);
 	if (record.pending === undefined) return null;
+	checkRecord(record, { pending: isString, recovery: isWrap });
 	return fromUtf8(
 		await openWith(
 			userKey,

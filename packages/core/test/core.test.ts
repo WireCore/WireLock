@@ -307,11 +307,12 @@ describe('untrusted input', () => {
 		const { id, record, userKey } = account;
 		const { password } = record;
 		for (const bad of [
-			...broken(record),
-			{ ...record, password: null },
-			{ ...record, password: { ...password, salt: 5 } },
-			{ ...record, password: { ...password, data: null } },
-			{ ...record, recovery: { ...record.recovery, kdf: 'x' } },
+			null,
+			undefined,
+			'record',
+			5,
+			{ ...record, keyId: 5 },
+			{ ...record, publicKey: 5 },
 		] as unknown as AccountRecord[]) {
 			for (const call of [
 				() => openAccount(id, bad, 'password', PASSWORD),
@@ -322,7 +323,44 @@ describe('untrusted input', () => {
 				await expect(call()).rejects.toMatchObject(format);
 			}
 		}
+		for (const wrap of [
+			null,
+			5,
+			{ ...password, salt: 5 },
+			{ ...password, data: null },
+			{ ...password, kdf: 'x' },
+		] as never[]) {
+			await expect(
+				open('password', PASSWORD, { ...record, password: wrap })
+			).rejects.toMatchObject(format);
+			await expect(
+				open('recovery', PASSWORD, { ...record, recovery: wrap })
+			).rejects.toMatchObject(format);
+		}
+		await expect(
+			openPending(id, { ...record, pending: 5 as never }, userKey)
+		).rejects.toMatchObject(format);
 	});
+
+	it.each([undefined, 5, { kdf: 'x' }])(
+		'a damaged field does not block the other way in: %o',
+		async (damaged) => {
+			const { id, record, recoveryKey } = account;
+			const bad = damaged as never;
+
+			const noPassword = { ...record, password: bad, pending: bad };
+			const recovered = await open('recovery', recoveryKey, noPassword);
+			const reset = await withPassword(id, noPassword, recovered!, 'new');
+			expect(await open('password', 'new', reset)).not.toBeNull();
+
+			const noRecovery = { ...record, recovery: bad, pending: bad };
+			const opened = await open('password', PASSWORD, noRecovery);
+			const renewed = await withNewRecoveryKey(id, noRecovery, opened!);
+			expect(
+				await open('recovery', renewed.recoveryKey, renewed.record)
+			).not.toBeNull();
+		}
+	);
 
 	it('rejects a broken vault or item record', async () => {
 		for (const bad of broken(vault.record)) {

@@ -38,10 +38,10 @@ The recipient computes the same `ikm` as
 An envelope is rejected if either half is all zeros.
 
 Apart from the recipient, only the holder of the sender's private key can make
-an envelope which opens. The expected
-sender comes from trusted context, **never from the record**. For the user's
-own vault keys and the pending recovery key, sender and recipient are the
-user's own key. So nobody can plant a vault whose key they know.
+an envelope which opens. The expected sender comes from trusted context,
+**never from the record**. For the user's own vault keys and the pending
+recovery key, sender and recipient are the user's own key. So nobody can plant
+a vault whose key they know.
 
 ## AAD domains
 

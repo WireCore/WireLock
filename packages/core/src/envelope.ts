@@ -146,7 +146,7 @@ async function wrapKey(
 	return importAesKey(new Uint8Array(bits));
 }
 
-// Only the holder of the sender's private key can make such an envelope
+// Apart from the recipient, only the sender can make such an envelope
 export async function sealTo(
 	sender: UserKey,
 	recipientPublicKey: string,
