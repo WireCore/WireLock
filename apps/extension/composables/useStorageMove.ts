@@ -1,11 +1,13 @@
 import type { SavingMethod } from '../types/items';
 import {
 	ITEM,
+	VAULT,
 	StorageError,
 	keysOf,
 	parseRecords,
 	readRecords,
 	writeRecords,
+	type Records,
 } from '../utils/records';
 import {
 	areaOf,
@@ -125,7 +127,8 @@ export function useStorageMove() {
 	}
 
 	// The keys of the open account in `data`, of an area not in use: also of
-	// entries whose vault record only the area in use still has
+	// entries whose vault record only the area in use still has, and of records
+	// which no longer say whose they are under a key it owns in the area in use
 	async function copyIn(data: Data): Promise<string[]> {
 		const id = auth.accountId.value;
 		if (!id) throw new StorageError('locked');
@@ -134,7 +137,16 @@ export function useStorageMove() {
 		const known = [...here.vaults]
 			.filter(([v, r]) => r.account === id && !there.vaults.has(v))
 			.map(([v]) => v);
-		return keysOf(there, id, known);
+		const anothers = (records: Records, vault: string) =>
+			(records.vaults.get(vault)?.account ?? id) !== id;
+		const damaged = keysOf(here, id).filter((key) => {
+			if (!(key in data)) return false;
+			if (key.startsWith(VAULT))
+				return !anothers(there, key.slice(VAULT.length));
+			const item = there.items.get(key.slice(ITEM.length));
+			return !item || ![there, here].some((r) => anothers(r, item.v));
+		});
+		return [...new Set([...keysOf(there, id, known), ...damaged])];
 	}
 
 	async function hasCopyAt(method: SavingMethod): Promise<boolean> {

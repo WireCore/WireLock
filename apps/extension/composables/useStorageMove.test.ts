@@ -465,6 +465,55 @@ describe('useStorageMove', () => {
 		}
 	);
 
+	it.each([
+		['is damaged', () => 'damaged'],
+		['names an unknown vault', (r: object) => ({ ...r, v: 'nowhere' })],
+	])(
+		'moves after deleting the copy whose own entry %s',
+		async (_, broken) => {
+			const page = await openVault();
+			await page.add();
+			const data = await vaultData('local');
+			const key = await keyOf('local', 'wl1:item:');
+			await sync.set({
+				...data,
+				...OTHER,
+				[key]: broken(data[key] as object),
+			});
+			await expect(
+				page.move.changeMethod('browsercloud')
+			).rejects.toMatchObject({ code: 'occupied' });
+
+			await page.move.deleteVaultAt('browsercloud', true);
+			expect(await sync.get(null)).toEqual(OTHER);
+			await page.move.changeMethod('browsercloud');
+
+			expect(await page.list()).toEqual([bookmark()]);
+		}
+	);
+
+	it.each([
+		['wl1:item:', { v: 'other' }],
+		['wl1:vault:', { account: 'other' }],
+	])(
+		'leaves a record under an own %s key which names another account',
+		async (prefix, foreign) => {
+			const page = await openVault();
+			await page.add();
+			const data = await vaultData('local');
+			const key = await keyOf('local', prefix);
+			const theirs = { ...(data[key] as object), ...foreign };
+			await sync.set({ ...data, ...OTHER, [key]: theirs });
+
+			await page.move.deleteVaultAt('browsercloud', true);
+
+			expect((await vaultData('sync'))[key]).toEqual(theirs);
+			await expect(
+				page.move.changeMethod('browsercloud')
+			).rejects.toMatchObject({ code: 'occupied' });
+		}
+	);
+
 	it('writes no entry of a vault which the target knows as another account’s', async () => {
 		const page = await openVault();
 		const orphan = { v: 'other', k: 'k', d: 'd' };

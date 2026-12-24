@@ -102,7 +102,9 @@
 		"submit": "Endgültig zurücksetzen",
 		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal.",
 		"allDevices": "Das gilt auf allen Geräten.",
-		"elsewhere": "Der Tresor am anderen Speicherort wird dabei nicht gelöscht."
+		"elsewhere": "Der Tresor am anderen Speicherort wird dabei nicht gelöscht.",
+		"everything": "Alles, was WireLock hier gespeichert hat, wird sofort gelöscht. Niemand kann das rückgängig machen.",
+		"everyDevice": "Das gilt auch für die Tresore anderer Geräte, auf allen Geräten."
 	},
 	"common": {
 		"lock": "Sperren",

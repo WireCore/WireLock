@@ -794,6 +794,37 @@ test('applies language and colours to all windows and keeps them', async () => {
 	await expect(page.locator('html')).not.toHaveAttribute('data-mode', /./);
 });
 
+const ALL_HERE = 'Alles, was WireLock hier gespeichert hat';
+const ALL_DEVICES = 'auch für die Tresore anderer Geräte';
+
+test('says what a reset from the lock screen deletes', async () => {
+	await vault('browsercloud');
+	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
+	await lock();
+	await button('Recovery-Key verwenden').click();
+	await button('Ich habe auch den Recovery-Key nicht mehr').click();
+
+	await expect(dialog()).toContainText(ALL_HERE);
+	await expect(dialog()).toContainText(ALL_DEVICES);
+});
+
+test('deletes only the open account on a reset in the settings', async () => {
+	await vault('browsercloud');
+	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
+	await toSettings();
+	await button('Zurücksetzen').click();
+	await expect(dialog()).toContainText('dazu deine Schlüssel');
+	await expect(dialog()).not.toContainText(ALL_HERE);
+	await expect(dialog()).not.toContainText(ALL_DEVICES);
+
+	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+	await button('Endgültig zurücksetzen').click();
+
+	// The other account remains, so there is something to unlock
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+	expect(await stored('sync')).toEqual(OTHER_VAULT);
+});
+
 test('resets the vault and leads to the setup', async () => {
 	await vault();
 	await toSettings();

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref, watch } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -16,7 +16,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { resetVault } = useAuth();
+	const { resetVault, accountId } = useAuth();
 	const { savingMethod } = useApp();
 	const { vaultElsewhere } = useStorageMove();
 
@@ -33,6 +33,15 @@
 		vaultElsewhere()
 			.then((method) => (elsewhere.value = method !== null))
 			.catch(report);
+	});
+
+	// With nothing open the reset cannot tell whose records it deletes
+	const description = computed(() => {
+		const cloud = savingMethod.value === 'browsercloud';
+		const text = accountId.value
+			? [t('reset.text'), cloud && t('reset.allDevices')]
+			: [t('reset.everything'), cloud && t('reset.everyDevice')];
+		return text.filter(Boolean).join(' ');
 	});
 
 	async function reset() {
@@ -57,11 +66,7 @@
 	>
 		<DialogContent
 			:title="t('reset.title')"
-			:description="
-				savingMethod === 'browsercloud'
-					? `${t('reset.text')} ${t('reset.allDevices')}`
-					: t('reset.text')
-			"
+			:description="description"
 			:close-label="t('common.close')"
 			size="lg"
 			title-position="header"

@@ -102,7 +102,9 @@
 		"submit": "Reset permanently",
 		"failed": "The reset did not work. Try again.",
 		"allDevices": "This applies on all devices.",
-		"elsewhere": "The vault in the other storage location is not deleted by this."
+		"elsewhere": "The vault in the other storage location is not deleted by this.",
+		"everything": "Everything WireLock has stored here is deleted immediately. Nobody can undo this.",
+		"everyDevice": "This includes the vaults of other devices, on all devices."
 	},
 	"common": {
 		"lock": "Lock",
