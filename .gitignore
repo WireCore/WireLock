@@ -1,8 +1,19 @@
 .superpowers/
 node_modules/
+dist/
+coverage/
+db-data/
 tmp/
 .env
 WIRELAYER-LUECKEN.md
+apps/server/src/generated/
+.output/
+.wxt/
+*.log
+stats*.html
+web-ext.config.ts
+**/test-results/
+**/playwright-report/
 
 # Internal planning and work notes, kept local only
 BAUPLAN.md

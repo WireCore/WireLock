@@ -1,0 +1,24 @@
+# The build context of .docker/prod/Dockerfile: only what the image is built from.
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+**/.output
+**/.wxt
+.git
+.github
+.superpowers
+.docker/*
+!.docker/prod/
+**/.env*
+!.env.example
+# Root only: `**/*.sql` would drop the migrations, and re-including them makes
+# Docker walk into db-data/ (not readable). Dumps belong in tmp/ anyway.
+*.sql
+**/migration-map*.json
+apps/server/src/generated
+db-data
+tmp
+docs
+BAUPLAN.md
+WIRELAYER-LUECKEN.md

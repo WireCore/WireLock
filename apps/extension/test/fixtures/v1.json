@@ -1,0 +1,34 @@
+{
+	"password": "correct horse",
+	"items": [
+		{
+			"id": "folder-1",
+			"type": "folder",
+			"name": "Work",
+			"parentId": null,
+			"createdAt": 1
+		},
+		{
+			"id": "bookmark-1",
+			"type": "bookmark",
+			"title": "Example",
+			"url": "https://example.com",
+			"parentId": "folder-1",
+			"createdAt": 2
+		},
+		{
+			"id": "note-1",
+			"type": "note",
+			"content": "Grüße from a note 🔐\nsecond line",
+			"parentId": null,
+			"createdAt": 3
+		}
+	],
+	"storage": {
+		"auth:verification": "wNSTZuGxb0xhggNFPGD7WY5LyG2SWfgIoUcD7wqr1jUfzCFUxkI41IoNR+7o/hmMYkkp8bInZg==",
+		"items:index": ["folder-1", "bookmark-1", "note-1"],
+		"item:folder-1": "5m1HIx2elT+65meLIYTrZKi28oAj+uOACkJzyx29bwHThT8W6uRYr6U33N7kYggWc0RGArORLRT+UEQNje5IUBQxG2leUNiZuUiRESdq/8tK39+pKTQygAoCqsd+ZK8O0PzHdGsS+85WFvqWggrWGjoVtXzjz6mvAg==",
+		"item:bookmark-1": "UrZzk0MANb3LjM9bdpYhzIXLaOKKkcZ3uOmoegZjCEn/V7uT6otXTr6SOFf2PIFXPMLQ/N+QkmAnCJOHrKFWmeVuUqKcRjtiRjjek2NsiOET46hYLOsTJ9124WKAgfgBXreq61DjYs1P7uy8S699QREvkpQL7534re3fyZ1wUA1NMLff+HMVC6GFG3IxY+gwApKoet43Nk0ZmCWNer9kKlA3lA==",
+		"item:note-1": "YMDNibZzYXHxTpcffyeUM5zW9fL8WR8VLoYFjrsyLVDsySPFwmVLyPZacecFT1DYOgxQUm12U2BIurO89MpGddY6IxWGIkI6pKUKxfjeoCLLXgdahFVPEh3coH+CB8IRcgJBBgEudycLywfK++ZTvLgJhaKxhXfdA4SnK+qZmiGSOH+EEp93TeelMcryfi1wY9sb1KWJpJoA"
+	}
+}

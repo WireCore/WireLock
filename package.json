@@ -1,0 +1,30 @@
+{
+	"name": "wirelock",
+	"private": true,
+	"type": "module",
+	"description": "End-to-end encrypted bookmarks and notes in the browser, for yourself and your team.",
+	"license": "AGPL-3.0-only",
+	"author": "WireCore GmbH",
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"scripts": {
+		"lint": "NODE_OPTIONS=--max-old-space-size=3584 eslint .",
+		"format": "prettier --write --no-error-on-unmatched-pattern apps packages scripts docs .github *.json *.js *.md *.yml",
+		"format:check": "prettier --check --no-error-on-unmatched-pattern apps packages scripts docs .github *.json *.js *.md *.yml",
+		"test": "npm test --workspaces --if-present",
+		"typecheck": "npm run typecheck --workspaces --if-present"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"eslint": "^10.17.0",
+		"eslint-config-prettier": "^10.2.0",
+		"eslint-plugin-prettier": "^5.5.7",
+		"eslint-plugin-security": "^4.2.1",
+		"eslint-plugin-vue": "^10.13.0",
+		"prettier": "^3.10.3",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.76.0"
+	}
+}

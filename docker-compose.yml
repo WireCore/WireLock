@@ -1,0 +1,57 @@
+services:
+    # Deliberately without `ports`: the database is only reachable from the
+    # Compose network (phpMyAdmin, wirelock_dev).
+    wirelock_db:
+        image: mariadb:11.8
+        container_name: wirelock_db
+        mem_limit: 1g
+        environment:
+            MYSQL_ROOT_PASSWORD: password
+            MYSQL_DATABASE: wirelock
+            MYSQL_USER: wirelock
+            MYSQL_PASSWORD: wirelock
+        volumes:
+            - ./db-data:/var/lib/mysql
+            - ./.docker/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    wirelock_phpmyadmin:
+        depends_on:
+            - wirelock_db
+        image: phpmyadmin/phpmyadmin
+        container_name: wirelock_phpmyadmin
+        ports:
+            - '127.0.0.1:8101:80'
+        environment:
+            PMA_HOST: wirelock_db
+            MYSQL_ROOT_PASSWORD: password
+            UPLOAD_LIMIT: 300M
+
+    # Catches every SMTP mail instead of sending it.
+    wirelock_maildev:
+        image: maildev/maildev
+        container_name: wirelock_maildev
+        ports:
+            - '127.0.0.1:8102:1080' # Web UI
+            - '127.0.0.1:1027:1025' # SMTP
+
+    wirelock_dev:
+        depends_on:
+            - wirelock_db
+            - wirelock_maildev
+        build:
+            context: .
+            dockerfile: ./.docker/dev/Dockerfile
+        container_name: wirelock_dev
+        user: node
+        command: sleep infinity
+        mem_limit: 4g
+        environment:
+            DATABASE_URL: mysql://wirelock:wirelock@wirelock_db:3306/wirelock
+            DATABASE_URL_TEST: mysql://wirelock:wirelock@wirelock_db:3306/wirelock_test
+            SMTP_HOST: wirelock_maildev
+            SMTP_PORT: 1025
+        ports:
+            - '127.0.0.1:8100:8100' # server
+            - '127.0.0.1:8103:8103' # WXT dev server
+        volumes:
+            - .:/workspace
