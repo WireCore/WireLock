@@ -17,7 +17,7 @@ describe('database', () => {
 	it('keeps ids apart that differ only in upper and lower case', async () => {
 		for (const id of [LOWER, UPPER]) {
 			await prisma.vault.create({
-				data: { id, userId: 'u', key: id, name: id },
+				data: { id, userId: 'u', key: id, name: id, epoch: id },
 			});
 			await prisma.item.create({
 				data: { id, vaultId: id, k: id, d: id, seq: 1 },
@@ -25,9 +25,10 @@ describe('database', () => {
 		}
 		const items = await prisma.item.findMany({ where: { vaultId: LOWER } });
 		expect(items.map((item) => item.d)).toEqual([LOWER]);
+		expect(await prisma.vault.count({ where: { epoch: UPPER } })).toBe(1);
 	});
 
-	it('compares every column with a client id byte by byte', async () => {
+	it('compares every column with a 22-character id byte by byte', async () => {
 		const columns = await prisma.$queryRaw<
 			{ name: string; collation: string }[]
 		>`SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) AS name,
@@ -38,6 +39,7 @@ describe('database', () => {
 			'Item.vaultId',
 			'ResetAccount.accountId',
 			'UserKeys.accountId',
+			'Vault.epoch',
 			'Vault.id',
 		]);
 		for (const { name, collation } of columns) {
@@ -46,7 +48,9 @@ describe('database', () => {
 	});
 
 	it('holds 1 MB of content and any time of deletion', async () => {
-		await prisma.vault.create({ data: { id: LOWER, userId: 'u' } });
+		await prisma.vault.create({
+			data: { id: LOWER, userId: 'u', epoch: LOWER },
+		});
 		const d = 'x'.repeat(1024 * 1024);
 		for (const t of [8.64e15, 1_766_600_000_000.123, -1, 1e300]) {
 			await prisma.item.deleteMany();

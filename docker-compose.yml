@@ -53,6 +53,7 @@ services:
             BETTER_AUTH_SECRET: dev-only-secret-wirelock-0123456789abcdef
             SMTP_HOST: wirelock_maildev
             SMTP_PORT: 1025
+            SMTP_FROM: WireLock <noreply@localhost>
         ports:
             - '127.0.0.1:8100:8100' # server
             - '127.0.0.1:8103:8103' # WXT dev server

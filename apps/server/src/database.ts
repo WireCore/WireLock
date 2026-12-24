@@ -8,7 +8,9 @@ const adapter = new PrismaMariaDb({
 	port: Number(url.port) || 3306,
 	user: decodeURIComponent(url.username),
 	password: decodeURIComponent(url.password),
-	database: decodeURIComponent(url.pathname.replace(/^\//, '')),
+	database: decodeURIComponent(url.pathname.slice(1)),
+	// The driver's 10 s would keep every request waiting without a database.
+	acquireTimeout: 2_000,
 });
 
 const prisma = new PrismaClient({ adapter });

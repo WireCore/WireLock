@@ -6,7 +6,6 @@ import Fastify, {
 	type FastifyReply,
 	type FastifyRequest,
 } from 'fastify';
-import { setTimeout } from 'node:timers/promises';
 import prisma from './database.js';
 import { env } from './lib/env.js';
 import { registerInstanceRoutes } from './routes/instance.route.js';
@@ -41,19 +40,13 @@ export async function buildApp(
 		reply.status(404).send({ code: 'NF' })
 	);
 	app.get('/health', async (request, reply) => {
-		// The driver waits much longer for a connection than a health check does.
-		const reachable = await Promise.race([
-			prisma.$queryRaw`SELECT 1`.then(
-				() => true,
-				(error: unknown) => {
-					request.log.error({ err: error }, 'database unreachable');
-					return false;
-				}
-			),
-			setTimeout(2_000, false, { ref: false }),
-		]);
-		if (!reachable) return reply.status(503).send({ status: 'error' });
-		return { status: 'ok' };
+		try {
+			await prisma.$queryRaw`SELECT 1`;
+			return { status: 'ok' };
+		} catch (error) {
+			request.log.error({ err: error }, 'database unreachable');
+			return reply.status(503).send({ status: 'error' });
+		}
 	});
 	registerInstanceRoutes(app);
 	return app;
@@ -84,16 +77,36 @@ const logRequest = (request: FastifyRequest) => ({
 	remoteAddress: request.ip,
 });
 
+interface DatabaseError extends FastifyError {
+	meta?: {
+		driverAdapterError?: {
+			cause?: { originalCode?: string; cause?: string };
+		};
+	};
+}
+
 /// Without message and details: those of a failed query hold its values.
-const logError = (error: FastifyError) => ({
+const logError = (error: DatabaseError) => ({
 	type: error.name,
 	code: error.code,
+	driverCode: driverCode(error),
 	message: '',
 	stack: (error.stack ?? '')
 		.split('\n')
 		.filter((line) => /^\s+at /.test(line))
 		.join('\n'),
 });
+
+/// The database's own error number below a Prisma error. Without a connection
+/// that is only the pool's timeout; the reason is then a text, which starts with
+/// a code such as `ECONNREFUSED` or 1045 (wrong password).
+function driverCode(error: DatabaseError): string | undefined {
+	const cause = error.meta?.driverAdapterError?.cause;
+	const reason = /^(?:\(conn:-?\d+, no: (\d+)|\w+ (E[A-Z]+)\b)/.exec(
+		cause?.cause ?? ''
+	);
+	return reason?.[1] ?? reason?.[2] ?? cause?.originalCode;
+}
 
 /// In case someone logs headers anyway.
 const SECRET_HEADERS = [

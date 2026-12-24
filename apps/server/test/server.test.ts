@@ -44,6 +44,7 @@ describe('log', () => {
 		expect(res.statusCode).toBe(500);
 		expect(res.json()).toEqual({ code: 'IE' });
 		expect(log()).toContain('P2002');
+		expect(log()).toContain('"driverCode":"1062"');
 		expect(log()).toMatch(/server\.test\.ts/);
 		expect(log()).not.toContain('example.com');
 	});

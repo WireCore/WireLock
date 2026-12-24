@@ -13,14 +13,24 @@ function isOrigin(value: string): boolean {
 	);
 }
 
-const schema = z.object({
+/// The connection takes nothing else from the address, so options such as `ssl`
+/// are refused instead of ignored.
+function isDatabaseUrl(value: string): boolean {
+	const url = URL.parse(value);
+	return (
+		url?.protocol === 'mysql:' &&
+		/^\/[^/]+$/.test(url.pathname) &&
+		!url.search &&
+		!url.hash
+	);
+}
+
+const settings = z.object({
 	PUBLIC_URL: z
 		.string()
 		.refine(isOrigin)
 		.transform((value) => new URL(value).origin),
-	DATABASE_URL: z
-		.string()
-		.refine((value) => URL.parse(value)?.protocol === 'mysql:'),
+	DATABASE_URL: z.string().refine(isDatabaseUrl),
 	BETTER_AUTH_SECRET: z.string().min(32),
 	REGISTRATION: z.enum(['invite', 'open']).default('invite'),
 	/// Without a host the server sends no mails.
@@ -42,6 +52,9 @@ const schema = z.object({
 		.or(z.literal(false))
 		.default(false),
 	PORT: port.default(8100),
+});
+const schema = settings.refine((env) => !env.SMTP_HOST || env.SMTP_FROM, {
+	path: ['SMTP_FROM'],
 });
 
 const SECRETS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'SMTP_PASSWORD'];

@@ -1,5 +1,4 @@
--- Edited by hand: ids made by a client differ in upper and lower case
--- (`ascii_bin`), and the row at the end.
+-- Edited by hand: random ids differ in upper and lower case (`ascii_bin`), and the row at the end.
 
 -- CreateTable
 CREATE TABLE `InstanceSetting` (
@@ -142,6 +141,7 @@ CREATE TABLE `Vault` (
     `name` TEXT NULL,
     `revision` INTEGER NOT NULL DEFAULT 1,
     `seq` INTEGER NOT NULL DEFAULT 1,
+    `epoch` CHAR(22) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
 
     INDEX `Vault_userId_idx`(`userId`),
     PRIMARY KEY (`id`)

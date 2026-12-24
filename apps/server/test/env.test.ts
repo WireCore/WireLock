@@ -36,6 +36,10 @@ describe('readEnv', () => {
 		['PUBLIC_URL', 'https://example.com/lock'],
 		['DATABASE_URL', undefined],
 		['DATABASE_URL', 'postgres://user:hunter2@db/wirelock'],
+		['DATABASE_URL', 'mysql://u:hunter2@db/wirelock?ssl=true'],
+		['DATABASE_URL', 'mysql://u:hunter2@db/wirelock#x'],
+		['DATABASE_URL', 'mysql://u:hunter2@db'],
+		['DATABASE_URL', 'mysql://u:hunter2@db/'],
 		['BETTER_AUTH_SECRET', undefined],
 		['BETTER_AUTH_SECRET', 'x'.repeat(31)],
 		['REGISTRATION', 'closed'],
@@ -53,6 +57,14 @@ describe('readEnv', () => {
 			message = String(error);
 		}
 		expect(message).toBe(`Error: missing or invalid: ${name}`);
+	});
+
+	it('needs a sender to send mails', () => {
+		const mail = { ...good, SMTP_HOST: 'mail.example.com' };
+		expect(() => readEnv(mail)).toThrow(/^missing or invalid: SMTP_FROM$/);
+		expect(
+			readEnv({ ...mail, SMTP_FROM: 'WireLock <a@example.com>' })
+		).toMatchObject({ SMTP_HOST: 'mail.example.com' });
 	});
 
 	it('names every wrong variable', () => {

@@ -11,9 +11,9 @@ datasource db {
   provider = "mysql"
 }
 
-// Every `@db.Char(22)` is an id made by a client and differs in upper and lower
-// case. Prisma cannot say so: each migration that creates or changes such a
-// column needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
+// Every `@db.Char(22)` is a random id and differs in upper and lower case.
+// Prisma cannot say so: each migration that creates or changes such a column
+// needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
 // `test/database.test.ts` checks it.
 
 /// The migration adds the row `registration-lock`, which a sign-up locks so
@@ -156,6 +156,9 @@ model Vault {
   revision Int     @default(1)
   /// Counts every change of the vault and its items.
   seq      Int     @default(1)
+  /// Random; a new one tells the clients that `seq` starts from an older state,
+  /// after a restored backup.
+  epoch    String  @db.Char(22)
   items    Item[]
 
   @@index([userId])
