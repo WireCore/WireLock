@@ -10,7 +10,8 @@
 		Input,
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { report, useApp } from '@@/composables/useApp';
+	import { useApp } from '@@/composables/useApp';
+	import { report } from '@@/utils/report';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 
 	const open = defineModel<boolean>('open', { required: true });

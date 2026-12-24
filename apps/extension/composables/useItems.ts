@@ -8,7 +8,7 @@ import {
 	type ItemContent,
 	type ItemRecord,
 } from '@wirelock/core';
-import type { Item, Place, ReadableItem, Vault } from '../types/items';
+import type { Item, Place, ReadableItem, Trashed, Vault } from '../types/items';
 import {
 	MAX_VAULT_NAME,
 	canMove,
@@ -23,6 +23,8 @@ import {
 	writeRecords,
 	type Records,
 } from '../utils/records';
+import { report } from '../utils/report';
+import { isTrashed, purgeExpired, trashGroup } from '../utils/trash';
 import {
 	areaName,
 	areaOf,
@@ -31,7 +33,7 @@ import {
 	withVaultLock,
 } from '../utils/vault';
 import { useAuth, type Opened } from './useAuth';
-import { report, useApp } from './useApp';
+import { useApp } from './useApp';
 
 type OpenVaults = Map<string, { name: string; key: CryptoKey }>;
 type State = Awaited<ReturnType<typeof current>>;
@@ -40,17 +42,21 @@ const { userKey, accountId, confirmVault } = useAuth();
 
 // Singletons: one store per page
 const _items = ref<Item[]>([]);
+const _trash = ref<Trashed[]>([]);
 const _vaults = ref<Vault[]>([]);
 let listening = false;
 let generation = 0;
 let newest: Promise<void>;
+let clearing: Promise<void> | undefined;
 
 // Nothing readable stays behind when the page locks
 watch(
 	accountId,
 	() => {
 		_items.value = [];
+		_trash.value = [];
 		_vaults.value = [];
+		clearing = undefined;
 	},
 	{ flush: 'sync' }
 );
@@ -90,18 +96,22 @@ const isElsewhere = ({ items }: Records, id: string, vaultId: string) => {
 	return !!vault && vault !== vaultId;
 };
 
-// Leaves out the entries of other accounts, in the trash and tags
+// Nothing new goes into a folder in the trash either
+const isGone = (records: Records, id: string, vaultId: string) =>
+	isElsewhere(records, id, vaultId) || isTrashed(records.items.get(id)?.t);
+
+// Leaves out the entries of other accounts, tags and what does not open in the
+// trash
 async function openItems(
 	records: Records,
 	vaults: OpenVaults,
 	opened: Opened
-): Promise<Item[]> {
-	const items = await Promise.all(
+): Promise<{ items: Item[]; trash: Trashed[] }> {
+	const all = await Promise.all(
 		[...records.items].map(async ([id, record]): Promise<Item | null> => {
 			const account = records.vaults.get(record.v)?.account;
 			if (account !== undefined && account !== opened.accountId)
 				return null;
-			if (typeof record.t === 'number') return null;
 			const content = await openContent(id, record, vaults);
 			if (content?.type === 'tag') return null;
 			const stored = { id, vaultId: record.v };
@@ -112,20 +122,32 @@ async function openItems(
 			return { ...content, ...stored, parentId: lost ? null : parentId };
 		})
 	);
-	return items.filter((item) => item !== null);
+	const items: Item[] = [];
+	const trash: Trashed[] = [];
+	for (const item of all) {
+		if (!item) continue;
+		const t = records.items.get(item.id)?.t;
+		if (!isTrashed(t)) items.push(item);
+		else if (item.type !== 'unreadable')
+			trash.push({ ...item, deletedAt: t });
+	}
+	return { items, trash };
 }
 
 async function read(call: number) {
 	if (!accountId.value || !userKey.value) throw new StorageError('locked');
 	const opened = { accountId: accountId.value, userKey: userKey.value };
+	// Once per unlock
+	await (clearing ??= purgeExpired().catch(report));
 	const records = await withItemsLock(async () =>
 		readRecords(areaOf(await storedMethod()))
 	);
 	const vaults = await openVaults(records, opened);
-	const items = await openItems(records, vaults, opened);
+	const { items, trash } = await openItems(records, vaults, opened);
 	// A newer call has read newer data, and a locked page shows nothing
 	if (call !== generation || accountId.value !== opened.accountId) return;
 	_items.value = items;
+	_trash.value = trash;
 	_vaults.value = [...vaults]
 		.map(([id, { name }]) => ({
 			id,
@@ -168,9 +190,8 @@ async function write(
 	const written = [item];
 	const from = records.items.get(item.id)?.v;
 	if (item.type === 'folder' && from && from !== item.vaultId) {
-		const all = readable(await openItems(records, vaults, opened)).filter(
-			(i) => i.vaultId === from
-		);
+		const { items } = await openItems(records, vaults, opened);
+		const all = readable(items).filter((i) => i.vaultId === from);
 		const inside = new Set(descendantIds(all, item.id));
 		for (const child of all)
 			if (child.id !== item.id && inside.has(child.id))
@@ -194,6 +215,7 @@ function show(account: string, written: ReadableItem[]) {
 	if (accountId.value !== account) return;
 	const ids = new Set(written.map((i) => i.id));
 	_items.value = [..._items.value.filter((i) => !ids.has(i.id)), ...written];
+	_trash.value = _trash.value.filter((i) => !ids.has(i.id));
 }
 
 async function save(item: ReadableItem): Promise<ReadableItem> {
@@ -207,10 +229,10 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 		// arrive through sync.
 		if (
 			fields.parentId !== null &&
-			records.items.get(fields.parentId)?.v !== vaultId &&
-			(isElsewhere(records, fields.parentId, vaultId) ||
-				stored?.v !== vaultId ||
-				before?.parentId !== fields.parentId)
+			(isGone(records, fields.parentId, vaultId) ||
+				(records.items.get(fields.parentId)?.v !== vaultId &&
+					(stored?.v !== vaultId ||
+						before?.parentId !== fields.parentId)))
 		)
 			fields.parentId = null;
 		// Under the lock: another page may have moved the target into it
@@ -219,8 +241,8 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 			fields.parentId !== null &&
 			before?.parentId !== fields.parentId
 		) {
-			const all = readable(await openItems(records, vaults, opened));
-			if (!canMove(all, id, fields.parentId))
+			const { items } = await openItems(records, vaults, opened);
+			if (!canMove(readable(items), id, fields.parentId))
 				throw new StorageError('cycle');
 		}
 		// Keeps what the caller does not know; `undefined` removes a field
@@ -244,7 +266,8 @@ async function moveItem(id: string, to: Place): Promise<void> {
 		const state = await current();
 		const { opened, records, vaults } = state;
 		const { vaultId, parentId } = to;
-		const all = readable(await openItems(records, vaults, opened));
+		const { items } = await openItems(records, vaults, opened);
+		const all = readable(items);
 		const item = all.find((i) => i.id === id);
 		if (!item) throw new Error('No such entry');
 		// Also with a folder which has not arrived yet
@@ -271,8 +294,96 @@ async function moveItem(id: string, to: Place): Promise<void> {
 	show(account, written);
 }
 
-// The list follows with the next load, not at once: a dialog has to close
-// before the view it returns the focus to changes
+// With everything inside. The records stay as they are, but for the time. The
+// list follows with the next load, not at once: a dialog has to close before
+// the view it returns the focus to changes
+async function moveToTrash(id: string): Promise<void> {
+	await withItemsLock(async () => {
+		const { method, opened, records, vaults } = await current();
+		const stored = records.items.get(id);
+		// Another page was faster
+		if (!stored || isTrashed(stored.t)) return;
+		const { items } = await openItems(records, vaults, opened);
+		const all = readable(items);
+		if (!all.some((i) => i.id === id)) throw new Error('No such entry');
+		const t = Date.now();
+		await writeRecords(
+			method,
+			Object.fromEntries(
+				descendantIds(all, id).map((i) => [
+					ITEM + i,
+					{ ...records.items.get(i), t },
+				])
+			)
+		);
+	});
+}
+
+// With what was deleted along with it. The list follows as after `moveToTrash`.
+async function restore(id: string): Promise<void> {
+	await withItemsLock(async () => {
+		const { method, opened, records, vaults } = await current();
+		const stored = records.items.get(id);
+		// Another page was faster
+		if (stored && !isTrashed(stored.t)) return;
+		const { items, trash } = await openItems(records, vaults, opened);
+		const group = trashGroup(trash, id);
+		const content = stored && (await openContent(id, stored, vaults));
+		const vault = stored && vaults.get(stored.v);
+		if (group.length === 0 || !content || !vault)
+			throw new Error('No such entry');
+		const restored = new Map<string, unknown>(
+			group.map((i) => [
+				ITEM + i.id,
+				{ ...records.items.get(i.id), t: undefined },
+			])
+		);
+		const { parentId } = content;
+		if (
+			parentId !== null &&
+			(!records.items.has(parentId) ||
+				isGone(records, parentId, stored.v) ||
+				// Another device may have moved it into this one
+				!canMove([...readable(items), ...group], id, parentId))
+		)
+			restored.set(
+				ITEM + id,
+				await sealItem(stored.v, vault.key, id, {
+					...content,
+					parentId: null,
+				})
+			);
+		await writeRecords(method, Object.fromEntries(restored));
+	});
+}
+
+// For good: the given ones with what was deleted along with them, or all of
+// the account, also what does not open
+async function emptyTrash(ids?: string[]): Promise<void> {
+	await withItemsLock(async () => {
+		const { method, opened, records, vaults } = await current();
+		let gone: string[];
+		if (ids) {
+			const { trash } = await openItems(records, vaults, opened);
+			gone = ids.flatMap((id) => trashGroup(trash, id).map((i) => i.id));
+		} else
+			gone = [...records.items]
+				.filter(
+					([, { v, t }]) =>
+						isTrashed(t) &&
+						records.vaults.get(v)?.account === opened.accountId
+				)
+				.map(([id]) => id);
+		await writeRecords(
+			method,
+			{},
+			gone.map((id) => ITEM + id)
+		);
+	});
+}
+
+// For good, past the trash: what does not open or does not fit in there. The
+// list follows as after `moveToTrash`.
 async function remove(id: string): Promise<void> {
 	await withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
@@ -281,9 +392,8 @@ async function remove(id: string): Promise<void> {
 		const owner = records.vaults.get(vaultId ?? '')?.account;
 		if (owner !== undefined && owner !== opened.accountId)
 			throw new Error('No such vault');
-		const all = readable(await openItems(records, vaults, opened)).filter(
-			(i) => i.vaultId === vaultId
-		);
+		const { items } = await openItems(records, vaults, opened);
+		const all = readable(items).filter((i) => i.vaultId === vaultId);
 		// What does not open goes alone: what names it as its folder stays
 		const alone = records.items.has(id) && !all.some((i) => i.id === id);
 		await writeRecords(
@@ -374,10 +484,14 @@ export function useItems() {
 	}
 	return {
 		items: _items,
+		trash: _trash,
 		vaults: _vaults,
 		load,
 		save,
 		moveItem,
+		moveToTrash,
+		restore,
+		emptyTrash,
 		remove,
 		createVault,
 		renameVault,

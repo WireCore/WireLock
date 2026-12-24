@@ -187,6 +187,11 @@ async function activate(
 	const recoveryKey = record ? await pendingOf(opened, record) : null;
 	const exported = await exportUserKey(userKey);
 
+	// Written first: the trash of this account is cleared before its entries
+	// load. Unlocking does not wait for it.
+	const remembered =
+		entered && accountIdItem.setValue(accountId).catch(() => {});
+
 	const unlocked = await withSessionLock(async () => {
 		if (entered)
 			await saveSession(await lockMinutes(), {
@@ -202,9 +207,7 @@ async function activate(
 		_userKey.value = userKey;
 		return true;
 	});
-	// Only saves time at the next unlock
-	if (unlocked && entered)
-		await accountIdItem.setValue(accountId).catch(() => {});
+	await remembered;
 	return unlocked;
 }
 

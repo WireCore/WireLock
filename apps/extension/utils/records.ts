@@ -134,8 +134,9 @@ async function checkQuota(set: Record<string, unknown>): Promise<void> {
 		typeof sync.getBytesInUse === 'function'
 			? await sync.getBytesInUse(null)
 			: total(await sync.get(null));
-	if (used - total(replaced) + total(set) > limit)
-		throw new StorageError('full');
+	const growth = total(set) - total(replaced);
+	// A full cloud must not block what makes room in it
+	if (growth > 0 && used + growth > limit) throw new StorageError('full');
 }
 
 function translate(error: unknown): unknown {

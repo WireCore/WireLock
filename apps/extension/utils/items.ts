@@ -37,10 +37,10 @@ function startsCycle(folders: Map<string, Folder>, folder: Folder): boolean {
 	return false;
 }
 
-export function childrenOf(
-	items: ReadableItem[],
+export function childrenOf<T extends ReadableItem>(
+	items: T[],
 	parentId: string | null
-): ReadableItem[] {
+): T[] {
 	// An entry whose folder is gone or does not open is shown at the top, and
 	// so is one folder of a cycle
 	const folders = foldersOf(items);

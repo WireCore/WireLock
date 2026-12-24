@@ -1,6 +1,7 @@
 import { computed, ref, type Ref } from 'vue';
 import type { SavingMethod } from '../types/items';
 import { ACCOUNT } from '../utils/records';
+import { report } from '../utils/report';
 import { SESSION_KEY } from '../utils/session';
 import {
 	savingMethodItem,
@@ -24,10 +25,6 @@ let started: Promise<void> | undefined;
 let listening = false;
 let settingUp = false;
 let active = false;
-
-export const report = (error: unknown) =>
-	// eslint-disable-next-line no-console -- only trace of a failed background update or lock; the page stays locked
-	console.error('[WireLock]', error);
 
 export function useApp() {
 	const auth = useAuth();

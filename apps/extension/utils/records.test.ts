@@ -80,6 +80,26 @@ describe('writeRecords', () => {
 		).rejects.toMatchObject({ code: 'full' });
 	});
 
+	it('allows a write in a full cloud which does not grow the data', async () => {
+		// 101,500 bytes: into the reserve
+		const rest = 'x'.repeat(5_494);
+		await sync().set({ ...filler(12), rest });
+		expect(101_500).toBeGreaterThan(SYNC_QUOTA - SYNC_RESERVE);
+
+		await expect(
+			writeRecords('browsercloud', { rest: `${rest}x` })
+		).rejects.toMatchObject({ code: 'full' });
+		await writeRecords('browsercloud', { rest: rest.replace('x', 'y') });
+		await writeRecords('browsercloud', { rest: rest.slice(1) });
+		expect((await all()).rest).toBe(rest.slice(1));
+
+		// Too large for one entry, even if it was larger before
+		await sync().set({ rest: 'x'.repeat(SYNC_ITEM_QUOTA + 1) });
+		await expect(
+			writeRecords('browsercloud', { rest: 'x'.repeat(SYNC_ITEM_QUOTA) })
+		).rejects.toMatchObject({ code: 'itemTooLarge' });
+	});
+
 	it('leaves the reserve only to an account which is there', async () => {
 		const account = 'wl1:account:a';
 		// 101,008 bytes with the account

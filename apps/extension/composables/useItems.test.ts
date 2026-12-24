@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	importUserKey,
@@ -22,7 +23,9 @@ import {
 	settable,
 	vaultData,
 	type NewItem,
+	type Page,
 } from '../test/pages';
+import { SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 
 const local = () => browser.storage.local;
 const locked = { code: 'locked' };
@@ -416,6 +419,377 @@ describe('useItems', () => {
 		);
 	});
 
+	describe('the trash', () => {
+		const DAY = 86_400_000;
+		const raw = async (...ids: string[]) =>
+			local().get(ids.map((id) => `wl1:item:${id}`));
+		const trashIds = async (page: Page) => {
+			await page.store.load();
+			return page.store.trash.value.map((i) => i.id).sort();
+		};
+		const more = { note: 'n', later: { a: 1 }, deletedAt: 'x' };
+		// A folder with a folder, in which lies a bookmark
+		async function nested(method?: 'browsercloud') {
+			const page = await openVault(method);
+			await page.add(folder('f'));
+			await page.add(folder('g', 'f'));
+			await page.add({ ...bookmark('x', 'g'), ...more });
+			return page;
+		}
+
+		it('restores a folder with everything inside, unchanged', async () => {
+			const page = await nested();
+			const before = await page.list();
+			const records = await raw('f', 'g', 'x');
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.moveToTrash('f');
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await page.list()).toEqual([]);
+			expect(await trashIds(page)).toEqual(['f', 'g', 'x']);
+			const times = page.store.trash.value.map((i) => i.deletedAt);
+			expect(new Set(times).size).toBe(1);
+			expect(Date.now() - times[0]).toBeLessThan(DAY);
+
+			set.mockClear();
+			await page.store.restore('f');
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await page.list()).toEqual(before);
+			expect(await trashIds(page)).toEqual([]);
+			expect(await raw('f', 'g', 'x')).toEqual(records);
+		});
+
+		it('leaves what was deleted before its folder in the trash', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('x');
+			const x = await raw('x');
+			vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
+			await page.store.moveToTrash('f');
+			expect(await raw('x')).toEqual(x);
+
+			await page.store.restore('f');
+
+			expect(await page.list()).toEqual([folder('f'), folder('g', 'f')]);
+			expect(await trashIds(page)).toEqual(['x']);
+			await page.store.restore('x');
+			expect(await page.list()).toContainEqual({
+				...bookmark('x', 'g'),
+				...more,
+			});
+		});
+
+		it.each(['deleted', 'in the trash', 'in another vault'])(
+			'restores into no folder if the old one is gone: %s',
+			async (how) => {
+				const page = await nested();
+				await page.store.moveToTrash('x');
+				if (how === 'deleted') await page.store.remove('g');
+				else if (how === 'in the trash') {
+					vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
+					await page.store.moveToTrash('g');
+				} else {
+					const { id } = await page.store.createVault('Work');
+					await page.store.moveItem('g', {
+						vaultId: id,
+						parentId: null,
+					});
+				}
+
+				await page.store.restore('x');
+
+				const restored = { ...bookmark('x'), ...more };
+				expect(await page.list()).toContainEqual(restored);
+				// Also as stored, so that it does not jump back later
+				const { key } = await vault(
+					((await itemRecord('x')) as ItemRecord).v
+				);
+				expect(
+					await openItem(
+						'x',
+						(await itemRecord('x')) as ItemRecord,
+						key
+					)
+				).toEqual({ ...restored, id: undefined });
+			}
+		);
+
+		it('restores no folder into one which lies in it by now', async () => {
+			const page = await openVault();
+			await page.add(folder('g'));
+			await page.add(folder('f', 'g'));
+			await page.store.moveToTrash('f');
+			// As sync may bring it from another device
+			await put({ g: { type: 'folder', name: 'g', parentId: 'f' } });
+
+			await page.store.restore('f');
+
+			expect(await page.list()).toEqual([folder('f'), folder('g', 'f')]);
+		});
+
+		it('an entry saved in another window comes back from the trash', async () => {
+			const page = await nested();
+			const other = await openPage();
+			await page.store.moveToTrash('f');
+
+			const saved = await other.add({
+				...bookmark('x', 'g'),
+				title: 'Changed',
+			} as NewItem);
+
+			expect(saved.parentId).toBeNull();
+			expect(await itemRecord('x')).not.toHaveProperty('t');
+			expect(await page.list()).toEqual([
+				{ ...bookmark('x'), ...more, title: 'Changed' },
+			]);
+			expect(await trashIds(page)).toEqual(['f', 'g']);
+			// Restoring the folder does not touch what was saved
+			await page.store.restore('f');
+			expect(await page.list()).toContainEqual({
+				...bookmark('x'),
+				...more,
+				title: 'Changed',
+			});
+		});
+
+		it('a folder saved in another window comes back without its entries, which stay restorable', async () => {
+			const page = await nested();
+			const other = await openPage();
+			await page.store.moveToTrash('f');
+
+			await other.add(folder('f'));
+
+			expect(await page.list()).toEqual([folder('f')]);
+			await page.store.restore('g');
+			expect(await page.list()).toEqual([
+				folder('f'),
+				folder('g', 'f'),
+				{ ...bookmark('x', 'g'), ...more },
+			]);
+		});
+
+		it('takes a folder in the trash for none when saving and moving', async () => {
+			const page = await nested();
+			await page.add(bookmark('y'));
+			await page.store.moveToTrash('f');
+
+			expect(await page.add(bookmark('new', 'f'))).toMatchObject({
+				parentId: null,
+			});
+			const { vaultId } = page.store.items.value[0];
+			await expect(
+				page.store.moveItem('y', { vaultId, parentId: 'f' })
+			).rejects.toThrow();
+			await expect(
+				page.store.moveItem('x', { vaultId, parentId: null })
+			).rejects.toThrow();
+			expect(await trashIds(page)).toEqual(['f', 'g', 'x']);
+		});
+
+		it('an entry which arrives in a deleted folder stays when that one goes', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('f');
+			await put({
+				late: { ...bookmark(), id: undefined, parentId: 'g' },
+			});
+
+			await page.store.emptyTrash(['f']);
+
+			expect(await storedIds()).toEqual(['late']);
+			expect(await page.list()).toMatchObject([{ id: 'late' }]);
+		});
+
+		it('two windows neither delete twice nor lose what was restored', async () => {
+			const page = await nested();
+			const other = await openPage();
+			await page.store.moveToTrash('f');
+			const records = await raw('f', 'g', 'x');
+			vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5);
+			// Its time does not start anew, and its folder does not lose it
+			await other.store.moveToTrash('x');
+			expect(await raw('f', 'g', 'x')).toEqual(records);
+
+			await page.store.restore('f');
+			const restored = await raw('f', 'g', 'x');
+			await other.store.restore('f');
+			await other.store.emptyTrash(['f']);
+			await other.store.emptyTrash();
+
+			expect(await raw('f', 'g', 'x')).toEqual(restored);
+		});
+
+		it('deletes one entry of the trash for good, with what was deleted along', async () => {
+			const page = await nested();
+			await page.add(bookmark('y'));
+			await page.add(bookmark('live'));
+			await page.store.moveToTrash('f');
+			await page.store.moveToTrash('y');
+			const remove = vi.spyOn(local(), 'remove');
+
+			await page.store.emptyTrash(['f']);
+
+			expect(remove).toHaveBeenCalledOnce();
+			expect(await storedIds()).toEqual(['live', 'y']);
+			await expect(page.store.restore('f')).rejects.toThrow();
+			// Not in the trash
+			await page.store.emptyTrash(['live']);
+			expect(await storedIds()).toEqual(['live', 'y']);
+		});
+
+		it('empties only vaults of the open account', async () => {
+			const page = await nested();
+			const record = (await itemRecord('x')) as object;
+			await page.store.moveToTrash('f');
+			const kept = {
+				...OTHER,
+				'wl1:item:other': { v: 'other', k: 'k', d: 'd', t: 5 },
+				'wl1:item:early': { ...record, v: 'missing', t: 5 },
+				'wl1:item:text': { ...record, t: 'x' },
+			};
+			await local().set({
+				...kept,
+				'wl1:item:broken': { ...record, d: 'damaged', t: 5 },
+			});
+
+			await page.store.emptyTrash();
+
+			expect(await storedIds()).toEqual(['early', 'other', 'text']);
+			expect(await local().get(Object.keys(kept))).toEqual(kept);
+		});
+
+		it('deleting a vault deletes its trash too', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('g');
+			await page.store.createVault('Work');
+			const { v } = (await itemRecord('x')) as ItemRecord;
+
+			await page.store.deleteVault(v);
+
+			expect(await storedIds()).toEqual([]);
+		});
+
+		it('refuses an unreadable entry and one of another account', async () => {
+			const page = await nested();
+			const record = (await itemRecord('x')) as object;
+			await local().set({
+				...OTHER,
+				'wl1:item:x': { ...record, d: 'damaged' },
+			});
+			const before = await local().get(null);
+
+			await expect(page.store.moveToTrash('x')).rejects.toThrow();
+			await expect(page.store.moveToTrash('other')).rejects.toThrow();
+
+			expect(await local().get(null)).toEqual(before);
+		});
+
+		it('shows what has no valid time in the list, not in the trash', async () => {
+			const page = await nested();
+			const record = (await itemRecord('x')) as object;
+			await local().set({ 'wl1:item:x': { ...record, t: 'x' } });
+
+			expect(await trashIds(page)).toEqual([]);
+			expect(await page.list()).toHaveLength(3);
+		});
+
+		it('deletes nothing if the trash does not fit', async () => {
+			const page = await nested('browsercloud');
+			const { sync } = browser.storage;
+			// Up to the reserve, but for a few bytes
+			const fill = async (free: number) => {
+				await sync.remove(['fill:a', 'fill:b']);
+				const used = Object.entries(await sync.get(null)).reduce(
+					(sum, [key, value]) =>
+						sum + key.length + JSON.stringify(value).length,
+					0
+				);
+				const size = SYNC_QUOTA - SYNC_RESERVE - used - free;
+				await sync.set({
+					'fill:a': 'x'.repeat(size - 24),
+					'fill:b': 'xxxxxxxx',
+				});
+			};
+			// Room for the times of two of the three
+			await fill(40);
+			const before = await sync.get(null);
+
+			await expect(page.store.moveToTrash('f')).rejects.toMatchObject({
+				code: 'full',
+			});
+			expect(await sync.get(null)).toEqual(before);
+
+			// What is in the trash can still leave it
+			await fill(60);
+			await page.store.moveToTrash('f');
+			await sync.set({ 'fill:b': 'x'.repeat(100) });
+			await page.store.restore('f');
+			expect(await page.list()).toHaveLength(3);
+			await page.store.remove('f');
+			expect(await page.list()).toEqual([]);
+		});
+
+		it('is empty and unchangeable once the page locks', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('f');
+			expect(await trashIds(page)).toHaveLength(3);
+			const before = await vaultData('local');
+
+			await page.app.lock();
+
+			expect(page.store.trash.value).toEqual([]);
+			for (const change of [
+				() => page.store.moveToTrash('f'),
+				() => page.store.restore('f'),
+				() => page.store.emptyTrash(),
+			])
+				await expect(change()).rejects.toMatchObject(locked);
+			expect(await vaultData('local')).toEqual(before);
+		});
+
+		it('is cleared of what has expired at every unlock, before the first load', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('g');
+			const expire = async () => {
+				const record = (await itemRecord('g')) as object;
+				await local().set({
+					'wl1:item:g': { ...record, t: Date.now() - 31 * DAY },
+				});
+			};
+			await page.app.lock();
+			await expire();
+			// Another account was the last one, and a view loads at once
+			await local().set({ accountId: 'other' });
+			let first: Promise<void> | undefined;
+			const stop = watch(
+				page.auth.userKey,
+				() => (first = page.store.load()),
+				{ flush: 'sync' }
+			);
+			await page.auth.unlock(PASSWORD);
+			stop();
+			await first;
+
+			expect(page.store.trash.value).toMatchObject([{ id: 'x' }]);
+			expect(await storedIds()).toEqual(['f', 'x']);
+		});
+
+		it('loads although the clearing fails', async () => {
+			const page = await nested();
+			await page.store.moveToTrash('g');
+			const record = (await itemRecord('g')) as object;
+			await page.app.lock();
+			await local().set({ 'wl1:item:g': { ...record, t: 5 } });
+			const error = new Error('BROKEN');
+			vi.spyOn(local(), 'remove').mockRejectedValue(error);
+			const log = vi.spyOn(console, 'error').mockReturnValue();
+			await page.auth.unlock(PASSWORD);
+
+			expect(await page.list()).toEqual([folder('f')]);
+			expect(log).toHaveBeenCalledWith('[WireLock]', error);
+		});
+	});
+
 	it('writes nothing readable', async () => {
 		const page = await openVault();
 		await page.add();
@@ -628,6 +1002,21 @@ describe('useItems', () => {
 
 			expect(await at()).toEqual({ f: [b, null], broken: [a, null] });
 			expect(await itemRecord('gone')).toEqual(trash);
+		});
+
+		it('leaves trashed entries behind when their folder changes the vault', async () => {
+			const { page, a, b, saveIn, at } = await twoVaults();
+			await saveIn(a, folder('f'));
+			await saveIn(a, bookmark('x', 'f'));
+			await page.store.moveToTrash('x');
+			const x = await itemRecord('x');
+
+			await page.store.moveItem('f', { vaultId: b, parentId: null });
+
+			expect(x).toMatchObject({ v: a, t: expect.any(Number) as number });
+			expect(await itemRecord('x')).toEqual(x);
+			await page.store.restore('x');
+			expect(await at()).toEqual({ f: [b, null], x: [a, null] });
 		});
 
 		it('takes along what is inside when a form saves a folder into another vault', async () => {

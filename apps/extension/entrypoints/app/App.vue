@@ -9,7 +9,8 @@
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
 	import EntriesView from '@@/components/page/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp, report } from '@@/composables/useApp';
+	import { useApp } from '@@/composables/useApp';
+	import { report } from '@@/utils/report';
 	import { StorageError } from '@@/utils/records';
 	import type { SavingMethod } from '@@/types/items';
 

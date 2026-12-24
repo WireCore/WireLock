@@ -10,6 +10,7 @@ import {
 	writeRecords,
 	type Records,
 } from '../utils/records';
+import { report } from '../utils/report';
 import {
 	areaOf,
 	isVaultData,
@@ -18,7 +19,7 @@ import {
 	withItemsLock,
 	withVaultLock,
 } from '../utils/vault';
-import { report, useApp } from './useApp';
+import { useApp } from './useApp';
 import { useAuth } from './useAuth';
 
 type Data = Record<string, unknown>;

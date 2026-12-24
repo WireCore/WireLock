@@ -11,7 +11,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
-	import { report } from '@@/composables/useApp';
+	import { report } from '@@/utils/report';
 	import { useItems } from '@@/composables/useItems';
 	import { openPage } from '@@/utils/pages';
 	import { StorageError } from '@@/utils/records';

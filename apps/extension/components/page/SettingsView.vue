@@ -19,7 +19,7 @@
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
-	import { report } from '@@/composables/useApp';
+	import { report } from '@@/utils/report';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useAuth } from '@@/composables/useAuth';
 	import {

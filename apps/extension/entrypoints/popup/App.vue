@@ -8,7 +8,8 @@
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import EntriesView from '@@/components/popup/EntriesView.vue';
-	import { useApp, report } from '@@/composables/useApp';
+	import { useApp } from '@@/composables/useApp';
+	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
 
 	const { t } = useI18n();

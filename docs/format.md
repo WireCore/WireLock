@@ -100,7 +100,7 @@ The records as they are kept in `storage.local` or `storage.sync`:
 	v: string; // vaultId
 	k: string; // item key
 	d: string; // content
-	t?: number; // deletedAt, not set yet
+	t?: number; // deleted at, in ms; not in the trash without it
 }
 ```
 
@@ -116,6 +116,13 @@ or `null`), `createdAt` and, per type:
 
 Readers check the type and these fields, and keep fields they do not know.
 
+An entry with a `t` is in the trash. Deleting a folder gives it and everything
+inside the same `t`; nothing else in the records changes. An entry whose folder
+is not in the trash with the same `t` was deleted by itself. Restoring removes
+`t`. 30 days after `t` the entry is deleted for good, without a key: this only
+needs the `account` of its vault. A `t` in the future has not expired, and one
+which is not a finite number does not put an entry into the trash.
+
 ## What the format does not protect
 
 Someone who can change the stored records cannot read them without a secret,
@@ -123,7 +130,8 @@ and cannot add vaults or entries of their own, but can:
 
 - roll back or delete single records, each independently of the others,
 - change what is not authenticated: the deletion time `t` of an entry and the
-  `account` of a vault,
+  `account` of a vault. So they can put entries into the trash, take them out
+  and have them deleted,
 - see the number and size of the entries,
 - see which entry belongs to which vault, and which vault to which account.
 
