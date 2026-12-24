@@ -223,7 +223,7 @@
 	"move": {
 		"title": "Speicherort wechseln",
 		"target": "Ziel",
-		"text": "Es ziehen keine Einträge um. | {n} Eintrag zieht verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort angekommen und geprüft ist. | {n} Einträge ziehen verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort angekommen und geprüft ist.",
+		"text": "Es ziehen keine Einträge um. | {n} Eintrag zieht verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist. | {n} Einträge ziehen verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist.",
 		"failed": "Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.",
 		"occupied": "Am neuen Ort liegt schon ein Tresor.",
 		"deleteOccupied": "Vorhandenen Tresor löschen",

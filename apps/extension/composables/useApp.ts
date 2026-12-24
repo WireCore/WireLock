@@ -244,7 +244,17 @@ export function useApp() {
 			// still as written: anything else may come from another device.
 			if (!vaultMark(target))
 				await asWritten(method, copied)
-					.then((written) => areaOf(method).remove(written))
+					.then(async (written) => {
+						await areaOf(method).remove(written);
+						// What the target held there before, e.g. its index
+						await areaOf(method).set(
+							Object.fromEntries(
+								Object.entries(target).filter(([key]) =>
+									written.includes(key)
+								)
+							)
+						);
+					})
 					.catch(report);
 			throw error;
 		}

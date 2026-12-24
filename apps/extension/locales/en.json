@@ -223,7 +223,7 @@
 	"move": {
 		"title": "Change storage location",
 		"target": "Target",
-		"text": "No entries will move. | {n} entry moves encrypted. The old copy stays until everything has arrived at the new location and been checked. | {n} entries move encrypted. The old copy stays until everything has arrived at the new location and been checked.",
+		"text": "No entries will move. | {n} entry moves encrypted. The old copy stays until everything has been saved at the new location and checked. | {n} entries move encrypted. The old copy stays until everything has been saved at the new location and checked.",
 		"failed": "The move did not work. Everything is still at the previous location.",
 		"occupied": "There is already a vault at the new location.",
 		"deleteOccupied": "Delete the existing vault",

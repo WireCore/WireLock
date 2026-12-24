@@ -332,6 +332,27 @@ describe('useApp', () => {
 		});
 	});
 
+	it('lists the entries of the target again when the switch fails', async () => {
+		const page = await openVault();
+		await page.useItems().save(bookmark);
+		// Entries without a vault, e.g. synced ahead of their keys
+		const target = { 'items:index': ['other'], 'item:other': 'sealed' };
+		await browser.storage.sync.set(target);
+		const { savingMethodItem } = await import('../utils/vault');
+		vi.spyOn(savingMethodItem, 'setValue').mockRejectedValue(
+			new Error('QUOTA')
+		);
+
+		await expect(page.app.changeMethod('browsercloud')).rejects.toThrow(
+			'QUOTA'
+		);
+
+		expect(await browser.storage.sync.get(null)).toEqual({
+			savingMethod: 'local',
+			...target,
+		});
+	});
+
 	it('does not switch when the copy does not read back as written', async () => {
 		const page = await openVault();
 		const source = await browser.storage.local.get(null);
@@ -396,6 +417,7 @@ describe('useApp', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		await page.app.changeMethod('browsercloud');
 		remove.mockRestore();
+		expect(await page.app.vaultElsewhere()).toBe('local');
 		// Saved in the new place, then moved back onto the stale copy
 		await page.useItems().save(bookmark);
 		await page.app.changeMethod('local');
