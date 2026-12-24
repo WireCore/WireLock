@@ -26,24 +26,6 @@
 	const failed = ref('');
 	const busy = ref(false);
 
-	watch(
-		open,
-		(value) => {
-			if (!value) return;
-			id = props.folder?.id ?? crypto.randomUUID();
-			name.value = props.folder?.name ?? '';
-			chosen.value = props.folder
-				? props.folder.parentId
-				: props.parentId;
-			failed.value = '';
-			load().catch((error: unknown) => {
-				// eslint-disable-next-line no-console -- without folders the dialog still saves
-				console.error('[WireLock]', error);
-			});
-		},
-		{ immediate: true }
-	);
-
 	const folders = computed(() => [
 		{ value: '', label: t('entry.noFolder') },
 		...folderOptions(items.value, props.folder?.id),
@@ -55,6 +37,26 @@
 				: '',
 		set: (value: string) => (chosen.value = value || null),
 	});
+
+	watch(
+		open,
+		(value) => {
+			if (!value) return;
+			id = props.folder?.id ?? crypto.randomUUID();
+			name.value = props.folder?.name ?? '';
+			chosen.value = props.folder
+				? props.folder.parentId
+				: props.parentId;
+			failed.value = '';
+			load().then(
+				// A parent which the field cannot offer is none
+				() => (chosen.value = parent.value || null),
+				// eslint-disable-next-line no-console -- without folders the dialog still saves
+				(error: unknown) => console.error('[WireLock]', error)
+			);
+		},
+		{ immediate: true }
+	);
 
 	async function submit() {
 		if (busy.value || !name.value.trim()) return;

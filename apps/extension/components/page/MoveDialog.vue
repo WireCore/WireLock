@@ -27,7 +27,11 @@
 	function read() {
 		failed.value = '';
 		load().then(
-			() => (loaded.value = true),
+			() => {
+				loaded.value = true;
+				// A parent which the field cannot offer is none
+				chosen.value = folder.value || null;
+			},
 			() => (failed.value = 'start.error')
 		);
 	}

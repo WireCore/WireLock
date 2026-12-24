@@ -8,7 +8,13 @@ import {
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createVault, launchExtension, openApp, openPopup } from './helpers';
+import {
+	createVault,
+	launchExtension,
+	openApp,
+	openPopup,
+	seed,
+} from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
 declare const chrome: typeof import('wxt/browser').browser;
@@ -617,7 +623,7 @@ test('keeps a changed form over deleting a folder and a new entry', async () => 
 
 	await side('Docs').click();
 	await discard().click();
-	await row('Example').isHidden();
+	await expect(row('Example')).toBeHidden();
 	await side('Alle Einträge').click();
 	await row('Example').click();
 	await side('Docs').click();
@@ -769,4 +775,88 @@ test('takes the question away when locked', async () => {
 	await expect(page.getByText('WireLock ist gesperrt')).toBeVisible();
 	await expect(dialog()).toHaveCount(0);
 	await expect(page.locator('body')).not.toContainText(/Secret/);
+});
+
+const folderIn = (id: string, name: string, parentId: string | null) => ({
+	id,
+	type: 'folder',
+	name,
+	parentId,
+	createdAt: 0,
+});
+
+for (const [name, action, submit] of [
+	['moving', 'In anderen Ordner verschieben', 'Verschieben'],
+	['renaming', 'Umbenennen', 'Speichern'],
+] as const) {
+	test(`leaves a cycle of folders by ${name} one of them`, async () => {
+		await seed(page, [
+			folderIn('a', 'Left', 'b'),
+			folderIn('b', 'Right', 'a'),
+		]);
+		await side('Left').click();
+		await folderAction(action);
+		await expect(dialog().locator('select')).toHaveValue('');
+
+		await button(submit, dialog()).click();
+
+		await expect(dialog()).toHaveCount(0);
+		await expect(side('Left')).not.toContainText('/');
+		await expect(side('Right')).toContainText('Left /');
+	});
+}
+
+test('keeps the place of a folder whose dialog could not read the entries', async () => {
+	await addFolder('Parent');
+	await side('Parent').click();
+	await folderAction('Unterordner anlegen');
+	await field('Name').fill('Child');
+	await button('Ordner anlegen', dialog()).click();
+	await side('Child').click();
+	await page.evaluate(() => {
+		const get = chrome.storage.local.get.bind(chrome.storage.local);
+		chrome.storage.local.get = ((keys: string) => {
+			chrome.storage.local.get = get;
+			return Promise.reject(new Error(`refused ${keys}`));
+		}) as typeof chrome.storage.local.get;
+	});
+
+	await folderAction('Umbenennen');
+	await field('Name').fill('Renamed');
+	await button('Speichern', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(side('Renamed')).toContainText('Parent /');
+});
+
+// What the browser asks before it closes or reloads the page
+const asksBeforeClosing = () =>
+	page.evaluate(
+		() =>
+			!window.dispatchEvent(
+				new Event('beforeunload', { cancelable: true })
+			)
+	);
+
+test('has the browser ask before closing over changed input', async () => {
+	await addBookmark('Example', 'example.com');
+	await button('Bearbeiten', detail()).click();
+	expect(await asksBeforeClosing()).toBe(false);
+	await field('Titel', detail()).fill('Typed');
+	await expect.poll(asksBeforeClosing).toBe(true);
+	await button('Abbrechen', detail()).click();
+	await expect.poll(asksBeforeClosing).toBe(false);
+
+	await button('Neu').click();
+	expect(await asksBeforeClosing()).toBe(false);
+	await field('Adresse', dialog()).fill('example.org');
+	await expect.poll(asksBeforeClosing).toBe(true);
+	await page.keyboard.press('Escape');
+	await discard().click();
+	await expect.poll(asksBeforeClosing).toBe(false);
+
+	await editTitle('Typed');
+	await button('Sperren').click();
+	await expect(page.getByText('WireLock ist gesperrt')).toBeVisible();
+	expect(await asksBeforeClosing()).toBe(false);
 });

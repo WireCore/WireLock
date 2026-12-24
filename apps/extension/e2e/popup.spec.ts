@@ -8,6 +8,7 @@ import {
 	failOnPageError,
 	launchExtension,
 	openApp,
+	seed as seedVault,
 } from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
@@ -728,40 +729,8 @@ const folderItem = (id: string, name: string, createdAt = 0) => ({
 	parentId: null,
 	createdAt,
 });
-
-// Writes entries as another page would, with the key of the session
-async function seed(items: { id: string; [key: string]: unknown }[]) {
-	await popup.evaluate(async (list) => {
-		const session = await chrome.storage.session.get('session:vaultKey');
-		const bytes = (b64: string) =>
-			Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-		const key = await crypto.subtle.importKey(
-			'raw',
-			bytes(session['session:vaultKey'] as string),
-			'AES-GCM',
-			false,
-			['encrypt']
-		);
-		const data: Record<string, unknown> = {};
-		for (const item of list) {
-			const iv = crypto.getRandomValues(new Uint8Array(12));
-			const sealed = new Uint8Array(
-				await crypto.subtle.encrypt(
-					{ name: 'AES-GCM', iv },
-					key,
-					new TextEncoder().encode(JSON.stringify(item))
-				)
-			);
-			data[`item:${item.id}`] = btoa(
-				String.fromCharCode(...iv, ...sealed)
-			);
-		}
-		await chrome.storage.local.set({
-			...data,
-			'items:index': list.map((i) => i.id),
-		});
-	}, items);
-}
+const seed = (items: Parameters<typeof seedVault>[1]) =>
+	seedVault(popup, items);
 
 // The store of the toasts, which outlives the views
 const holdToasts = () =>

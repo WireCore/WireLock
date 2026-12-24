@@ -9,6 +9,9 @@ import { resolve } from 'node:path';
 
 const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
 export const PASSWORD = 'correct horse battery';
 
 // Starts the built extension in the browser profile `userDataDir`, which keeps
@@ -100,4 +103,41 @@ export async function createVault(
 		.click();
 	await page.getByRole('button', { name: 'WireLock öffnen' }).click();
 	await expect(page.getByRole('button', { name: 'Sperren' })).toBeVisible();
+}
+
+// Writes entries as another page would, with the key of the session
+export async function seed(
+	page: Page,
+	items: { id: string; [key: string]: unknown }[]
+) {
+	await page.evaluate(async (list) => {
+		const session = await chrome.storage.session.get('session:vaultKey');
+		const bytes = (b64: string) =>
+			Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+		const key = await crypto.subtle.importKey(
+			'raw',
+			bytes(session['session:vaultKey'] as string),
+			'AES-GCM',
+			false,
+			['encrypt']
+		);
+		const data: Record<string, unknown> = {};
+		for (const item of list) {
+			const iv = crypto.getRandomValues(new Uint8Array(12));
+			const sealed = new Uint8Array(
+				await crypto.subtle.encrypt(
+					{ name: 'AES-GCM', iv },
+					key,
+					new TextEncoder().encode(JSON.stringify(item))
+				)
+			);
+			data[`item:${item.id}`] = btoa(
+				String.fromCharCode(...iv, ...sealed)
+			);
+		}
+		await chrome.storage.local.set({
+			...data,
+			'items:index': list.map((i) => i.id),
+		});
+	}, items);
 }

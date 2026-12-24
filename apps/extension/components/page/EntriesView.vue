@@ -183,6 +183,13 @@
 	// On the document: the dialogs are portaled out of this component
 	document.addEventListener('focusin', rememberField);
 	onUnmounted(() => document.removeEventListener('focusin', rememberField));
+	// Closing or reloading the page would drop it too
+	function warnUnsaved(event: BeforeUnloadEvent) {
+		if (unsaved() || (newDialog.value && newDirty.value))
+			event.preventDefault();
+	}
+	window.addEventListener('beforeunload', warnUnsaved);
+	onUnmounted(() => window.removeEventListener('beforeunload', warnUnsaved));
 
 	async function guard(dirty: boolean, action: () => void, after?: string) {
 		if (!dirty) return action();
