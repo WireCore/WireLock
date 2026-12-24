@@ -43,7 +43,7 @@
 		"browsercloud": "Browsercloud",
 		"browsercloudText": "Dein Browser gleicht sie über dein Browserkonto ab. Platz für 100 KB.",
 		"passwordTitle": "Master-Passwort festlegen",
-		"passwordText": "Damit entsperrst du WireLock auf jedem Gerät. Nimm einen langen Satz, den du sonst nirgends benutzt.",
+		"passwordText": "Damit entsperrst du WireLock. Nimm einen langen Satz, den du sonst nirgends benutzt.",
 		"match": "Beide Eingaben stimmen überein.",
 		"warning": "Vergisst du dein Master-Passwort, brauchst du den Recovery-Key aus dem nächsten Schritt.",
 		"failed": "Der Tresor konnte nicht angelegt werden. Versuch es noch einmal.",
@@ -98,11 +98,10 @@
 		"text": "Alle Einträge und Ordner werden sofort gelöscht, dazu deine Schlüssel. Niemand kann das rückgängig machen.",
 		"confirm": "Tippe zur Bestätigung: {word}",
 		"word": "zurücksetzen",
-		"close": "Schließen",
-		"cancel": "Abbrechen",
 		"submit": "Endgültig zurücksetzen",
 		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal.",
-		"allDevices": "Das gilt auf allen Geräten."
+		"allDevices": "Das gilt auf allen Geräten.",
+		"elsewhere": "Der Tresor am anderen Speicherort wird dabei nicht gelöscht."
 	},
 	"common": {
 		"lock": "Sperren",
@@ -187,7 +186,7 @@
 		"used": "Belegt",
 		"usedValue": "{used} von 100 KB",
 		"itemLimit": "Ein einzelner Eintrag darf höchstens 8 KB groß sein. Lange Notizen passen nur lokal.",
-		"passwordText": "Funktioniert immer, auch wenn die anderen Wege ausfallen.",
+		"passwordText": "Damit entsperrst du WireLock.",
 		"change": "Ändern",
 		"recoveryText": "Ein neuer Key macht den alten ungültig.",
 		"newKey": "Neu erzeugen",

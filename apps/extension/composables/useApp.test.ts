@@ -229,6 +229,20 @@ describe('useApp', () => {
 		await state(page, 'locked');
 	});
 
+	it('extends the session at the first input, without waiting for a tick', async () => {
+		fakeClock();
+		const page = await openVault();
+		// A popup which closes before its first tick
+		vi.setSystemTime(Date.now() + 10 * 60_000);
+		page.win.dispatchEvent(new Event('keydown'));
+		await navigator.locks.request('wirelock-session', () => {});
+		closePages();
+
+		vi.setSystemTime(Date.now() + 10 * 60_000);
+
+		expect((await openPage()).app.state.value).toBe('open');
+	});
+
 	it('does not revive an expired session on input', async () => {
 		fakeClock();
 		const page = await openVault();

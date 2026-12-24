@@ -153,6 +153,8 @@ test('saves the current page and keeps it after a browser restart', async () => 
 
 for (const [name, current] of [
 	['the new tab page', { title: 'New Tab', url: 'chrome://newtab/' }],
+	['the new tab page of Edge', { title: 'New Tab', url: 'edge://newtab/' }],
+	['the start page of Firefox', { title: 'Home', url: 'about:home' }],
 	['a page without an address', { title: 'Empty' }],
 ] as const) {
 	test(`offers to save nothing on ${name}`, async () => {

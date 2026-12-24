@@ -6,9 +6,10 @@ body {
 	font-family: var(--font-sans);
 }
 
-/* Printing shows the recovery key and nothing else */
+/* Printing a page with a recovery key shows the key and nothing else */
 @media print {
-	body * {
+	/* `:where`: must stay weaker than the rules for the key */
+	:where(body:has([data-print])) * {
 		visibility: hidden;
 	}
 

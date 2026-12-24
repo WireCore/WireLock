@@ -172,6 +172,7 @@
 					<template v-if="target === 'local'">
 						{{ t('move.leaves') }}
 					</template>
+					<template v-else>{{ t('settings.itemLimit') }}</template>
 				</p>
 				<Alert v-if="failed" status="danger">
 					{{ t('move.failed') }}

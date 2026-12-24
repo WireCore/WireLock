@@ -28,8 +28,8 @@ Security fixes go into the latest version. Please update before reporting.
 - The vault key is stored only wrapped: once with a key derived from the master
   password and once with a key derived from the recovery key (160 random bits),
   both with PBKDF2-SHA256, 100,000 iterations and a random salt.
-- With a lock timer above 0, the vault key is kept in the browser's session
-  storage (memory only) until the timer expires or you lock.
+- After unlocking, the vault key is kept in the browser's session storage
+  (memory only) until the lock time expires, you lock, or the browser closes.
 
 The design has **not been independently audited**. A new encryption format is
 planned.

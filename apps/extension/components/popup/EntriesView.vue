@@ -122,7 +122,7 @@
 		const url = tab?.url;
 		if (
 			!url ||
-			/^(chrome:\/\/newtab|about:(newtab|blank))/.test(url) ||
+			/^((chrome|edge):\/\/newtab|about:(newtab|blank|home))/.test(url) ||
 			// The full page itself
 			url.startsWith(browser.runtime.getURL('/app.html'))
 		)

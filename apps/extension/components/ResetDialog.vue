@@ -10,20 +10,27 @@
 		Input,
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp } from '@@/composables/useApp';
+	import { report, useApp } from '@@/composables/useApp';
 
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
 	const { resetVault } = useAuth();
-	const { area, savingMethod } = useApp();
+	const { area, savingMethod, vaultElsewhere } = useApp();
 
 	const typed = ref('');
 	const failed = ref(false);
 	const busy = ref(false);
-	watch(open, () => {
+	// The other area holds a vault too, which stays
+	const elsewhere = ref(false);
+	watch(open, (value) => {
 		typed.value = '';
 		failed.value = false;
+		if (!value) return;
+		elsewhere.value = false;
+		vaultElsewhere()
+			.then((method) => (elsewhere.value = method !== null))
+			.catch(report);
 	});
 
 	async function reset() {
@@ -41,7 +48,11 @@
 </script>
 
 <template>
-	<Dialog v-model:open="open">
+	<Dialog
+		v-model:open="open"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="!busy"
+	>
 		<DialogContent
 			:title="t('reset.title')"
 			:description="
@@ -49,12 +60,15 @@
 					? `${t('reset.text')} ${t('reset.allDevices')}`
 					: t('reset.text')
 			"
-			:close-label="t('reset.close')"
+			:close-label="t('common.close')"
 			size="lg"
 			title-position="header"
-			closable
+			:closable="!busy"
 		>
 			<form class="flex flex-col gap-5" @submit.prevent="reset">
+				<p v-if="elsewhere" class="text-pretty">
+					{{ t('reset.elsewhere') }}
+				</p>
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">
 					<Input v-model="typed" autocomplete="off" />
 				</Field>
@@ -62,8 +76,12 @@
 					{{ t('reset.failed') }}
 				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
-					<Button variant="text" @click="open = false">
-						{{ t('reset.cancel') }}
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
+						{{ t('common.cancel') }}
 					</Button>
 					<Button
 						type="submit"

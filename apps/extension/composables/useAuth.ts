@@ -36,7 +36,7 @@ import {
 
 const VERIFICATION_PLAINTEXT = 'WireLock-v1';
 
-// Singletons: stay in memory for the lifetime of the popup context
+// Singletons: stay in memory for the lifetime of the page
 const _vaultKey = ref<CryptoKey | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
 // This page replaced an older recovery key; no secret is kept for this

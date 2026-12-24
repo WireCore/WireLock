@@ -123,8 +123,15 @@ export function useApp() {
 				void checkVault().catch(report);
 		});
 		savingMethodItem.watch((method) => void follow(method).catch(report));
+		// The first input counts at once: a popup rarely lives until the tick,
+		// which takes care of the input after it
+		const onInput = () => {
+			if (active) return;
+			active = true;
+			void auth.refreshSession().catch(report);
+		};
 		for (const type of INPUT_EVENTS) {
-			window.addEventListener(type, () => (active = true), {
+			window.addEventListener(type, onInput, {
 				capture: true,
 				passive: true,
 			});

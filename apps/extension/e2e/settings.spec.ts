@@ -252,6 +252,7 @@ test('moves to the browser cloud and back and keeps the entries', async () => {
 
 	await button('Umziehen').click();
 	await expect(dialog()).toContainText('1 Eintrag zieht verschlüsselt um.');
+	await expect(dialog()).toContainText('Lange Notizen passen nur lokal.');
 	await button('Abbrechen', dialog()).click();
 	await expect(button('Umziehen')).toBeFocused();
 
@@ -444,6 +445,7 @@ test('says when a move or a reset reaches other devices', async () => {
 
 	await button('Umziehen').click();
 	await expect(dialog()).toContainText(gone);
+	await expect(dialog()).not.toContainText('Lange Notizen');
 	await button('Umziehen', dialog()).click();
 	await expect(dialog()).toHaveCount(0);
 	await expect(page.locator('main')).not.toContainText(DEVICES);
@@ -636,13 +638,43 @@ test('applies language and colours to all windows and keeps them', async () => {
 test('resets the vault and leads to the setup', async () => {
 	await vault();
 	await toSettings();
+	const stays =
+		'Der Tresor am anderen Speicherort wird dabei nicht gelöscht.';
 
 	await button('Zurücksetzen').click();
+	await expect(field('Tippe zur Bestätigung: zurücksetzen')).toBeVisible();
+	await expect(text(stays)).toHaveCount(0);
+	await button('Abbrechen', dialog()).click();
+	const other = { 'auth:vaultKey:password': 'another' };
+	await page.evaluate((data) => chrome.storage.sync.set(data), other);
+	await button('Zurücksetzen').click();
+	await expect(text(stays)).toBeVisible();
+
+	// Cannot be closed while it works
+	await page.evaluate(() => {
+		const storage = chrome.storage.local;
+		const remove = storage.remove.bind(storage);
+		storage.remove = (keys: string | string[]) =>
+			new Promise<void>((resolve, reject) =>
+				Object.assign(window, {
+					release: () => {
+						storage.remove = remove;
+						void remove(keys).then(resolve, reject);
+					},
+				})
+			);
+	});
 	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
 	await button('Endgültig zurücksetzen').click();
+	await expect(button('Abbrechen', dialog())).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(button('Schließen', dialog())).toHaveCount(0);
+	await expect(dialog()).toBeVisible();
+	await release();
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 	expect(await vaultKeys('local')).toEqual([]);
+	expect(await stored('sync')).toEqual(other);
 	await expect(page).toHaveURL(/app\.html$/);
 	await createVault(page);
 	await expect(heading('Alle Einträge')).toBeVisible();

@@ -332,6 +332,15 @@ test('saves the recovery key as a file and prints nothing but the key', async ()
 	).toBeVisible();
 	await expect(text('Recovery-Key aufbewahren')).toBeHidden();
 	await expect(button('Drucken')).toBeHidden();
+
+	// Without a recovery key the page prints as it is
+	await page.emulateMedia({ media: null });
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+	await page.emulateMedia({ media: 'print' });
+	await expect(
+		page.getByRole('heading', { name: 'Alle Einträge', exact: true })
+	).toBeVisible();
 });
 
 test('shows a failed acknowledgement of the recovery key', async () => {

@@ -43,7 +43,7 @@
 		"browsercloud": "Browser cloud",
 		"browsercloudText": "Your browser syncs them with your browser account. Room for 100 KB.",
 		"passwordTitle": "Choose a master password",
-		"passwordText": "It unlocks WireLock on every device. Pick a long sentence that you use nowhere else.",
+		"passwordText": "It unlocks WireLock. Pick a long sentence that you use nowhere else.",
 		"match": "Both entries match.",
 		"warning": "If you forget your master password, you need the recovery key from the next step.",
 		"failed": "The vault could not be created. Try again.",
@@ -98,11 +98,10 @@
 		"text": "All entries and folders are deleted immediately, and your keys with them. Nobody can undo this.",
 		"confirm": "Type to confirm: {word}",
 		"word": "reset",
-		"close": "Close",
-		"cancel": "Cancel",
 		"submit": "Reset permanently",
 		"failed": "The reset did not work. Try again.",
-		"allDevices": "This applies on all devices."
+		"allDevices": "This applies on all devices.",
+		"elsewhere": "The vault in the other storage location is not deleted by this."
 	},
 	"common": {
 		"lock": "Lock",
@@ -187,7 +186,7 @@
 		"used": "Used",
 		"usedValue": "{used} of 100 KB",
 		"itemLimit": "A single entry can be 8 KB at most. Long notes only fit locally.",
-		"passwordText": "Always works, even when the other ways fail.",
+		"passwordText": "It unlocks WireLock.",
 		"change": "Change",
 		"recoveryText": "A new key makes the old one invalid.",
 		"newKey": "Create new",
