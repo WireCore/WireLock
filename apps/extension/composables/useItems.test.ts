@@ -284,6 +284,19 @@ describe('useItems', () => {
 		expect(await storedIds()).toEqual(['child']);
 	});
 
+	it('removes no entry of a vault of another account', async () => {
+		const page = await openVault();
+		const foreign = {
+			'wl1:vault:other': { account: 'other', key: 'k', name: 'n' },
+			'wl1:item:x': { v: 'other', k: 'k', d: 'd' },
+		};
+		await local().set(foreign);
+
+		await expect(page.store.remove('x')).rejects.toThrow();
+
+		expect(await local().get(Object.keys(foreign))).toEqual(foreign);
+	});
+
 	it('a damaged entry stays in storage after saving another', async () => {
 		const page = await openVault();
 		const damaged = { 'wl1:item:x': 'damaged', 'wl1:item:y': { v: 5 } };

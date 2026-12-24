@@ -924,6 +924,48 @@ test('leads on to the buttons of an entry which reads again', async () => {
 	await expect(button('Bearbeiten', detail())).toBeFocused();
 });
 
+test('keeps the folder of a moved entry which has not arrived', async () => {
+	await seed(page, [
+		{
+			id: 'a',
+			type: 'bookmark',
+			title: 'Child',
+			url: 'https://example.com',
+			parentId: 'gone',
+			createdAt: 0,
+		},
+	]);
+	await row('Child').click();
+	await button('Verschieben', detail()).click();
+	await button('Verschieben', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+
+	await seed(page, [folderIn('gone', 'Parent', null)]);
+
+	await expect(side('Parent')).toContainText('1');
+});
+
+test('closes the dialog of an unreadable entry which turns out a folder', async () => {
+	await page.setViewportSize({ width: 900, height: 800 });
+	await addBookmark('Other', 'https://other.example');
+	await seed(page, [folderIn('f', 'Folder', null)]);
+	const damaged = await page.evaluate(async () => {
+		const data = await chrome.storage.local.get('wl1:item:f');
+		const [record] = Object.values(data) as object[];
+		await chrome.storage.local.set({
+			'wl1:item:f': { ...record, d: 'damaged' },
+		});
+		return data;
+	});
+	await row('Unlesbarer Eintrag').click();
+	await expect(dialog()).toBeVisible();
+
+	await page.evaluate((data) => chrome.storage.local.set(data), damaged);
+
+	await expect(side('Folder')).toBeVisible();
+	await expect(dialog()).toHaveCount(0);
+});
+
 test('keeps the place of a folder whose dialog could not read the entries', async () => {
 	await addFolder('Parent');
 	await side('Parent').click();

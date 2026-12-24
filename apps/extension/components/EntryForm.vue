@@ -170,7 +170,7 @@
 			<Field :label="t('entry.folder')">
 				<NativeSelect v-model="folder" :items="folders" />
 			</Field>
-			<StorageAlert v-if="failed" :error="failed" />
+			<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
 		</div>
 		<div
 			class="flex shrink-0 gap-2"

@@ -29,6 +29,13 @@
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 
+	const dirty = computed(
+		() =>
+			name.value !== (props.folder?.name ?? '') ||
+			chosen.value !==
+				(props.folder ? props.folder.parentId : props.parentId)
+	);
+
 	const folders = computed(() => [
 		{ value: '', label: t('entry.noFolder') },
 		...folderOptions(items.value, props.folder?.id),
@@ -114,7 +121,7 @@
 				<Field :label="t('folder.parent')">
 					<NativeSelect v-model="parent" :items="folders" />
 				</Field>
-				<StorageAlert v-if="failed" :error="failed" />
+				<StorageAlert v-if="failed" :error="failed" :dirty="dirty" />
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

@@ -225,12 +225,12 @@
 		"target": "Target",
 		"text": "No entries will move. | {n} entry moves encrypted. The old copy stays until everything has been saved at the new location and checked. | {n} entries move encrypted. The old copy stays until everything has been saved at the new location and checked.",
 		"failed": "The move did not work. Everything is still at the previous location.",
-		"occupied": "There is already a vault at the new location. It may be your own, with newer entries.",
+		"occupied": "There is a differing copy of your vault at the new location. It can contain newer entries.",
 		"deleteOccupied": "Delete the existing vault",
 		"deleteTitle": "Delete the existing vault?",
-		"deleteText": "It is deleted with all its entries and keys. Your open vault is kept. Nobody can undo this.",
+		"deleteText": "Everything WireLock has stored there is deleted, including all vaults of other devices. Your open vault is kept. Nobody can undo this.",
 		"word": "delete",
-		"deleted": "The vault was deleted. You can move now.",
+		"deleted": "The copy was deleted. You can move now.",
 		"left": "There is still a vault in the other storage location.",
 		"leaves": "The vault then disappears from your other devices.",
 		"aboutCloud": "It can be an old copy left by an interrupted move, or a vault from another device. Deleting it removes it on all devices.",
@@ -238,7 +238,9 @@
 		"full": "No room left in the browser cloud.",
 		"aboutCopy": "There is a copy of your open vault there. It can contain newer entries than this one.",
 		"copyDevices": "Deleting it removes it on all devices.",
-		"deleteCopyText": "Only this copy is deleted, with its entries and keys. Your open vault is kept. Nobody can undo this."
+		"deleteCopyText": "Only this copy is deleted, with its entries and keys. Your open vault is kept. Nobody can undo this.",
+		"deleteCopy": "Delete the copy",
+		"deleteCopyTitle": "Delete the copy?"
 	},
 	"storage": {
 		"full": "No room left in the browser cloud",

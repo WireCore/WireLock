@@ -36,10 +36,16 @@ export function useDragMove(
 		try {
 			await save({ ...item, parentId: target });
 		} catch (error) {
-			const cycle =
-				error instanceof StorageError && error.code === 'cycle';
+			const code = error instanceof StorageError ? error.code : '';
+			const titles = new Map([
+				['cycle', 'folder.cycle'],
+				['full', 'storage.full'],
+				['itemTooLarge', 'settings.itemLimit'],
+			]);
 			notify({
-				title: t(cycle ? 'folder.cycle' : 'entry.saveFailed'),
+				title: t(titles.get(code) ?? 'entry.saveFailed'),
+				description:
+					code === 'full' ? t('storage.fullText') : undefined,
 				type: 'error',
 			});
 		}

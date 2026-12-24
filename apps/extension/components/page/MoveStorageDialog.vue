@@ -49,9 +49,10 @@
 	const busy = ref(false);
 	const typed = ref('');
 
-	// Whether the target holds a copy of the open account: that decides what
-	// the deletion removes, and what it says
-	const copy = ref<boolean>();
+	// What the deletion removes, and what it says: a move only ever deletes the
+	// copy of the open account. Opened from the settings, everything goes if
+	// there is none.
+	const copy = ref(props.deleteOnly ? undefined : true);
 	function check() {
 		copy.value = undefined;
 		hasCopyAt(target.value).then(
@@ -88,7 +89,6 @@
 		typed.value = '';
 		failed.value = false;
 		deleting.value = true;
-		check();
 	}
 	function back() {
 		if (props.deleteOnly) return (open.value = false);
@@ -107,9 +107,13 @@
 			occupied.value = false;
 			deleted.value = true;
 			back();
-		} catch {
+		} catch (error) {
 			failed.value = true;
-			check();
+			// A copy has arrived: what was confirmed no longer holds
+			if (error instanceof StorageError && error.code === 'differs') {
+				typed.value = '';
+				check();
+			}
 		} finally {
 			busy.value = false;
 		}
@@ -123,7 +127,15 @@
 		:close-on-interact-outside="!busy && !deleting"
 	>
 		<DialogContent
-			:title="t(deleting ? 'move.deleteTitle' : 'move.title')"
+			:title="
+				t(
+					!deleting
+						? 'move.title'
+						: copy
+							? 'move.deleteCopyTitle'
+							: 'move.deleteTitle'
+				)
+			"
 			:close-label="t('common.close')"
 			:closable="!busy"
 			size="md"
@@ -219,7 +231,7 @@
 				<Alert v-if="occupied" status="danger">
 					{{ t('move.occupied') }}
 					<Button variant="link" @click="ask">
-						{{ t('move.deleteOccupied') }}
+						{{ t('move.deleteCopy') }}
 					</Button>
 				</Alert>
 				<Alert v-if="deleted" status="success">

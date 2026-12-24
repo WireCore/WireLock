@@ -225,12 +225,12 @@
 		"target": "Ziel",
 		"text": "Es ziehen keine Einträge um. | {n} Eintrag zieht verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist. | {n} Einträge ziehen verschlüsselt um. Die alte Kopie bleibt, bis alles am neuen Ort gespeichert und geprüft ist.",
 		"failed": "Der Umzug hat nicht geklappt. Am bisherigen Ort ist noch alles vorhanden.",
-		"occupied": "Am neuen Ort liegt schon ein Tresor. Das kann dein eigener mit neueren Einträgen sein.",
+		"occupied": "Am neuen Ort liegt eine abweichende Kopie deines Tresors. Sie kann neuere Einträge enthalten.",
 		"deleteOccupied": "Vorhandenen Tresor löschen",
 		"deleteTitle": "Vorhandenen Tresor löschen?",
-		"deleteText": "Er wird mit allen Einträgen und Schlüsseln gelöscht. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
+		"deleteText": "Alles, was WireLock dort gespeichert hat, wird gelöscht, auch alle Tresore anderer Geräte. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
 		"word": "löschen",
-		"deleted": "Der Tresor wurde gelöscht. Du kannst jetzt umziehen.",
+		"deleted": "Die Kopie wurde gelöscht. Du kannst jetzt umziehen.",
 		"left": "Am anderen Speicherort liegt noch ein Tresor.",
 		"leaves": "Der Tresor verschwindet dann von deinen anderen Geräten.",
 		"aboutCloud": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein oder ein Tresor von einem anderen Gerät. Beim Löschen verschwindet er auf allen Geräten.",
@@ -238,7 +238,9 @@
 		"full": "Kein Platz mehr in der Browsercloud.",
 		"aboutCopy": "Dort liegt eine Kopie deines geöffneten Tresors. Sie kann neuere Einträge enthalten als dieser hier.",
 		"copyDevices": "Beim Löschen verschwindet sie auf allen Geräten.",
-		"deleteCopyText": "Gelöscht wird nur diese Kopie mit ihren Einträgen und Schlüsseln. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen."
+		"deleteCopyText": "Gelöscht wird nur diese Kopie mit ihren Einträgen und Schlüsseln. Dein geöffneter Tresor bleibt erhalten. Niemand kann das rückgängig machen.",
+		"deleteCopy": "Kopie löschen",
+		"deleteCopyTitle": "Kopie löschen?"
 	},
 	"storage": {
 		"full": "Kein Platz mehr in der Browsercloud",

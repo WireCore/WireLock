@@ -191,14 +191,35 @@ describe('useStorageMove', () => {
 		expect(await sync.get(null)).toEqual({ ...OTHER, ...OLD });
 	});
 
-	it('deletes nothing when the target is no longer what was asked about', async () => {
+	it('does not delete everything where a copy has appeared', async () => {
+		const page = await openVault();
+		await page.add();
+		const data = { ...(await vaultData('local')), ...OTHER };
+		await sync.set(data);
+
+		await expect(
+			page.move.deleteVaultAt('browsercloud', false)
+		).rejects.toMatchObject({ code: 'differs' });
+		expect(await sync.get(null)).toEqual(data);
+	});
+
+	it('deletes nothing else when the copy is gone', async () => {
 		const page = await openVault();
 		await sync.set(OTHER);
 
-		await expect(
-			page.move.deleteVaultAt('browsercloud', true)
-		).rejects.toMatchObject({ code: 'differs' });
+		await page.move.deleteVaultAt('browsercloud', true);
+
 		expect(await sync.get(null)).toEqual(OTHER);
+	});
+
+	it('decides what to delete from one read of the target', async () => {
+		const page = await openVault();
+		await sync.set(await vaultData('local'));
+		const get = vi.spyOn(sync, 'get');
+
+		await page.move.deleteVaultAt('browsercloud', true);
+
+		expect(get).toHaveBeenCalledOnce();
 	});
 
 	it('moves back beside an entry without a vault which has changed there', async () => {
@@ -218,6 +239,50 @@ describe('useStorageMove', () => {
 			d: 'newer',
 		});
 	});
+
+	const ORPHAN = { v: 'late', k: 'k', d: 'd' };
+	const NEWER = { ...ORPHAN, d: 'newer' };
+
+	it('keeps both versions of an entry without a vault when it moves to this device', async () => {
+		const page = await openVault('browsercloud');
+		await sync.set({ 'wl1:item:x': NEWER });
+		await local.set({ 'wl1:item:x': ORPHAN });
+
+		await page.move.changeMethod('local');
+
+		expect((await vaultData('sync'))['wl1:item:x']).toEqual(NEWER);
+		expect((await vaultData('local'))['wl1:item:x']).toEqual(ORPHAN);
+	});
+
+	it.each(['local', 'browsercloud'] as const)(
+		'keeps an entry without a vault when a move from %s fails',
+		async (from) => {
+			const page = await openVault(from);
+			const [source, target] =
+				from === 'local'
+					? (['local', 'sync'] as const)
+					: (['sync', 'local'] as const);
+			// x differs at the target, y is there already, z is only here
+			const here = {
+				'wl1:item:x': ORPHAN,
+				'wl1:item:y': ORPHAN,
+				'wl1:item:z': ORPHAN,
+			};
+			const there = { 'wl1:item:x': NEWER, 'wl1:item:y': ORPHAN };
+			await browser.storage[source].set(here);
+			await browser.storage[target].set(there);
+			await failSwitch();
+
+			await expect(
+				page.move.changeMethod(
+					from === 'local' ? 'browsercloud' : 'local'
+				)
+			).rejects.toThrow('BROKEN');
+
+			expect(await vaultData(source)).toMatchObject(here);
+			expect(await vaultData(target)).toEqual(there);
+		}
+	);
 
 	it('does not delete the area which a waiting move switches to', async () => {
 		const first = await openVault();
@@ -307,18 +372,116 @@ describe('useStorageMove', () => {
 		expect(await page.move.vaultElsewhere()).toBe('local');
 	});
 
-	it('does not overwrite a different vault in the target', async () => {
-		const page = await openVault();
-		await sync.set(OTHER);
-		const source = await local.get(null);
+	// An account B of another device, as it is stored
+	async function otherAccount() {
+		await onOtherDevice(async () => {
+			await (
+				await openVault('browsercloud', 'another')
+			).add(bookmark('b'));
+		});
+		const data = await vaultData('sync');
+		await sync.clear();
+		return data;
+	}
 
+	it.each([
+		['local', 'browsercloud', 'local', 'sync'],
+		['browsercloud', 'local', 'sync', 'local'],
+	] as const)(
+		'moves from %s beside another account in %s',
+		async (from, to, source, target) => {
+			const foreign = await otherAccount();
+			const page = await openVault(from);
+			await page.add(bookmark('a'));
+			const own = await vaultData(source);
+			await browser.storage[target].set(foreign);
+
+			await page.move.changeMethod(to);
+
+			expect(await vaultData(source)).toEqual({});
+			expect(await vaultData(target)).toEqual({ ...foreign, ...own });
+			expect(await page.list()).toEqual([bookmark('a')]);
+			await page.app.lock();
+			expect(await page.auth.unlock('another')).toBe(true);
+			expect(await page.list()).toEqual([bookmark('b')]);
+			await page.app.lock();
+			expect(await page.auth.unlock(PASSWORD)).toBe(true);
+			expect(await page.list()).toEqual([bookmark('a')]);
+		}
+	);
+
+	it('leaves another account as it was when a move beside it fails', async () => {
+		const foreign = await otherAccount();
+		const page = await openVault();
+		await page.add();
+		const source = await local.get(null);
+		await sync.set(foreign);
+		await failSwitch();
+
+		await expect(page.move.changeMethod('browsercloud')).rejects.toThrow(
+			'BROKEN'
+		);
+
+		expect(await local.get(null)).toEqual(source);
+		expect(await sync.get(null)).toEqual(foreign);
+	});
+
+	it('moves once the differing copy is deleted, beside another account', async () => {
+		const foreign = await otherAccount();
+		const page = await openVault();
+		await page.add();
+		const data = await vaultData('local');
+		const key = await keyOf('local', 'wl1:item:');
+		await sync.set({
+			...data,
+			...foreign,
+			[key]: { ...(data[key] as object), d: 'newer' },
+		});
 		await expect(
 			page.move.changeMethod('browsercloud')
 		).rejects.toMatchObject({ code: 'occupied' });
 
-		expect(await local.get(null)).toEqual(source);
-		expect(await sync.get(null)).toEqual(OTHER);
-		expect(page.app.savingMethod.value).toBe('local');
+		await page.move.deleteVaultAt('browsercloud', true);
+		expect(await sync.get(null)).toEqual(foreign);
+		await page.move.changeMethod('browsercloud');
+
+		expect(await sync.get(null)).toEqual({ ...data, ...foreign });
+	});
+
+	it.each(['wl1:account:', 'wl1:vault:'])(
+		'deletes a copy which lacks its %s record',
+		async (prefix) => {
+			const page = await openVault();
+			await page.add();
+			const data = await vaultData('local');
+			const gone = await keyOf('local', prefix);
+			await sync.set({ ...data, ...OTHER });
+			await sync.remove(gone);
+
+			expect(await page.move.hasCopyAt('browsercloud')).toBe(true);
+			await page.move.deleteVaultAt('browsercloud', true);
+
+			expect(await sync.get(null)).toEqual(OTHER);
+		}
+	);
+
+	it('writes no entry of a vault which the target knows as another account’s', async () => {
+		const page = await openVault();
+		const orphan = { v: 'other', k: 'k', d: 'd' };
+		await local.set({ 'wl1:item:gone': orphan });
+		const { 'wl1:account:other': account, 'wl1:vault:other': theirs } =
+			OTHER;
+		await sync.set({
+			'wl1:account:other': account,
+			'wl1:vault:other': theirs,
+		});
+
+		await page.move.changeMethod('browsercloud');
+
+		expect(await sync.get('wl1:item:gone')).toEqual({});
+		expect(await local.get('wl1:item:gone')).toEqual({
+			'wl1:item:gone': orphan,
+		});
 	});
 
 	it.each([

@@ -32,8 +32,13 @@
 		load().then(
 			() => {
 				loaded.value = true;
-				// A parent which the field cannot offer is none
-				chosen.value = folder.value || null;
+				// A parent which the field cannot offer is none; one which has
+				// not arrived yet stays
+				if (
+					!folder.value &&
+					items.value.some((i) => i.id === chosen.value)
+				)
+					chosen.value = null;
 			},
 			(error: unknown) => (failed.value = error)
 		);

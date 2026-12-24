@@ -161,9 +161,12 @@
 		if (!open) editing.value = undefined;
 	});
 	watch(stored, () => {
+		// Gone, or an entry which did not open and is a folder
 		if (
 			!editing.value &&
-			!stored.value.some((i) => i.id === selectedId.value)
+			!stored.value.some(
+				(i) => i.id === selectedId.value && i.type !== 'folder'
+			)
 		)
 			detailOpen.value = false;
 	});

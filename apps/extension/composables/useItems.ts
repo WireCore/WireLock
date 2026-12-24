@@ -177,6 +177,9 @@ async function remove(id: string): Promise<void> {
 		const { method, opened, records, vaults } = await current();
 		// From the storage: another page may have added a child
 		const vaultId = records.items.get(id)?.v;
+		const owner = records.vaults.get(vaultId ?? '')?.account;
+		if (owner !== undefined && owner !== opened.accountId)
+			throw new Error('No such vault');
 		const all = readable(await openItems(records, vaults, opened)).filter(
 			(i) => i.vaultId === vaultId
 		);

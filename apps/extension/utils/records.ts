@@ -90,13 +90,15 @@ export async function readAccount(
 	return parseRecords(data).accounts.get(id);
 }
 
-// The keys of an account, its vaults and their entries
+// The keys of an account, its vaults and their entries. `known`: vaults of the
+// account whose own record may be missing here
 export function keysOf(
 	{ accounts, vaults, items }: Records,
-	accountId: string
+	accountId: string,
+	known: string[] = []
 ): string[] {
 	const own = [...vaults].filter(([, v]) => v.account === accountId);
-	const ids = new Set(own.map(([id]) => id));
+	const ids = new Set([...known, ...own.map(([id]) => id)]);
 	return [
 		...(accounts.has(accountId) ? [ACCOUNT + accountId] : []),
 		...own.map(([id]) => VAULT + id),
@@ -146,7 +148,8 @@ export async function writeRecords(
 	if (Object.keys(set).length > 0) {
 		if (method === 'browsercloud') await checkQuota(set);
 		await area.set(set).catch((error: unknown) => {
-			throw translate(error);
+			// Only the limits of the browser cloud have texts of their own
+			throw method === 'browsercloud' ? translate(error) : error;
 		});
 	}
 	if (remove.length > 0) await area.remove(remove);

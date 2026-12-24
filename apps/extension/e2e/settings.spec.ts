@@ -32,6 +32,8 @@ const FULL_TEXT =
 const TOO_LARGE =
 	'Ein einzelner Eintrag darf höchstens 8 KB groß sein. Lange Notizen passen nur lokal.';
 const COPY = 'eine Kopie deines geöffneten Tresors';
+const EVERYTHING =
+	'Alles, was WireLock dort gespeichert hat, wird gelöscht, auch alle Tresore anderer Geräte.';
 
 let userDataDir: string;
 let context: BrowserContext;
@@ -334,37 +336,99 @@ test('says that a move failed and can try again', async () => {
 	expect(await vaultKeys('local')).toEqual([]);
 });
 
-test('deletes a vault at the target only after its own confirmation', async () => {
+test('deletes only a differing copy of the open vault, after its own confirmation', async () => {
 	await vault();
 	await addBookmark('Example');
 	await toSettings();
-	const other = OTHER_VAULT;
-	await page.evaluate((data) => chrome.storage.sync.set(data), other);
+	// A copy with another version of the entry, beside another device's vault
+	const copy = Object.fromEntries(
+		Object.entries(await stored('local'))
+			.filter(([key]) => key.startsWith('wl1:'))
+			.map(([key, value]) => [
+				key,
+				key.startsWith('wl1:item:')
+					? { ...(value as object), d: 'newer' }
+					: value,
+			])
+	);
+	await page.evaluate((data) => chrome.storage.sync.set(data), {
+		...copy,
+		...OTHER_VAULT,
+	});
 
 	await move();
 	await expect(dialog().getByRole('alert')).toContainText(
-		'Am neuen Ort liegt schon ein Tresor. Das kann dein eigener mit neueren Einträgen sein.'
+		'Am neuen Ort liegt eine abweichende Kopie deines Tresors. Sie kann neuere Einträge enthalten.'
 	);
-	expect(await stored('sync')).toMatchObject(other);
-	await button('Vorhandenen Tresor löschen', dialog()).click();
+	await button('Kopie löschen', dialog()).click();
 
-	await expect(dialog()).toContainText('auf allen Geräten');
+	await expect(dialog()).toContainText(COPY);
+	await expect(dialog()).toContainText('Gelöscht wird nur diese Kopie');
+	await expect(dialog()).toContainText(DEVICES);
 	const confirm = field('Tippe zur Bestätigung: löschen', dialog());
 	await expect(confirm).toBeFocused();
 	await expect(button('Endgültig löschen', dialog())).toBeDisabled();
 	await confirm.fill('lösche');
 	await confirm.press('Enter');
-	expect(await stored('sync')).toMatchObject(other);
+	expect(await stored('sync')).toMatchObject(copy);
 	await confirm.fill('löschen');
 	await button('Endgültig löschen', dialog()).click();
 
-	await expect(dialog()).toContainText('Der Tresor wurde gelöscht.');
-	expect(await vaultKeys('sync')).toEqual([]);
+	await expect(dialog()).toContainText('Die Kopie wurde gelöscht.');
+	expect(await stored('sync')).toEqual(OTHER_VAULT);
 	await expect(button('Umziehen', dialog())).toBeFocused();
 	await button('Umziehen', dialog()).click();
 	await expect(dialog()).toHaveCount(0);
+	expect(await stored('sync')).toMatchObject(OTHER_VAULT);
 	await all().click();
 	await expect(row('Example')).toBeVisible();
+});
+
+test('asks again when a copy has appeared where everything would be deleted', async () => {
+	await vault();
+	await toSettings();
+	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
+	await button('Vorhandenen Tresor löschen').click();
+	await expect(dialog()).toContainText(EVERYTHING);
+	const confirm = field('Tippe zur Bestätigung: löschen', dialog());
+	await confirm.fill('löschen');
+	// The open account arrives there before the confirmation
+	const own = await stored('local');
+	await page.evaluate(
+		(data) => chrome.storage.sync.set(data),
+		Object.fromEntries(
+			Object.entries(own).filter(([key]) => key.startsWith('wl1:'))
+		)
+	);
+	const before = await stored('sync');
+
+	await button('Endgültig löschen', dialog()).click();
+
+	await expect(dialog()).toContainText(COPY);
+	await expect(confirm).toHaveValue('');
+	await expect(button('Endgültig löschen', dialog())).toBeDisabled();
+	expect(await stored('sync')).toEqual(before);
+});
+
+test('shows why an entry cannot be dragged into a folder', async () => {
+	await vault('browsercloud');
+	await button('Ordner anlegen', nav()).click();
+	await field('Name').fill('Docs');
+	await button('Ordner anlegen', dialog()).click();
+	await addBookmark('Example');
+	await page.evaluate(() => {
+		chrome.storage.sync.set = () =>
+			Promise.reject(new Error('QUOTA_BYTES quota exceeded'));
+	});
+
+	await row('Example').dragTo(
+		nav()
+			.getByRole('button')
+			.filter({ has: text('Docs') })
+	);
+
+	await expect(text(FULL)).toBeVisible();
+	await expect(text(FULL_TEXT)).toBeVisible();
 });
 
 // Leaves about 5 KB of the browser cloud
@@ -429,6 +493,11 @@ test('says in the popup that the browser cloud is full', async () => {
 	await expect(field('Notiz', popup)).toHaveValue(note);
 	expect(await stored('sync')).toEqual(before);
 	await button('Umziehen', popup).click();
+	await button('Weiter bearbeiten', popup).click();
+	await expect(field('Notiz', popup)).toHaveValue(note);
+	await expect(settings()).toHaveCount(0);
+	await button('Umziehen', popup).click();
+	await button('Verwerfen', popup).click();
 	await expect(settings()).toBeVisible();
 });
 
@@ -508,6 +577,7 @@ test('notices a vault which appears in or leaves the other place', async () => {
 	await expect(page.locator('main')).not.toContainText(EARLIER);
 	await button('Vorhandenen Tresor löschen').click();
 	await expect(dialog()).toContainText(DEVICES);
+	await expect(dialog()).toContainText(EVERYTHING);
 	await expect(field('Tippe zur Bestätigung: löschen')).toBeFocused();
 	await button('Abbrechen', dialog()).click();
 	await expect(dialog()).toHaveCount(0);
@@ -759,6 +829,8 @@ test('resets the vault and leads to the setup', async () => {
 	await page.keyboard.press('Escape');
 	await expect(button('Schließen', dialog())).toHaveCount(0);
 	await expect(dialog()).toBeVisible();
+	// The reset reaches the removal only after its reads
+	await page.waitForFunction(() => 'release' in window);
 	await release();
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();

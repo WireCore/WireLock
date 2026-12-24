@@ -102,6 +102,12 @@ describe('writeRecords', () => {
 		).rejects.toMatchObject({ code });
 	});
 
+	it('passes on a quota error of this device as it is', async () => {
+		const error = new Error('QUOTA_BYTES quota exceeded');
+		vi.spyOn(browser.storage.local, 'set').mockRejectedValue(error);
+		await expect(writeRecords('local', { a: 1 })).rejects.toBe(error);
+	});
+
 	it.each([
 		'This request exceeds the MAX_WRITE_OPERATIONS_PER_MINUTE quota.',
 		'disk error',

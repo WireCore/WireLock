@@ -3,12 +3,14 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
+	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import { report } from '@@/composables/useApp';
 	import { openPage } from '@@/utils/pages';
 	import { StorageError } from '@@/utils/records';
 
 	// Why something could not be saved
-	const props = defineProps<{ error: unknown }>();
+	// `dirty`: there is input which closing the popup would lose
+	const props = defineProps<{ error: unknown; dirty?: boolean }>();
 
 	const { t } = useI18n();
 	const code = computed(() =>
@@ -19,7 +21,14 @@
 		return code.value === 'cycle' ? 'folder.cycle' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input
-	const toMove = inject('toMove', () => void openPage('settings'));
+	const toPage = inject<(() => void) | null>('toMove', null);
+	const asking = ref(false);
+	const openSettings = () => void openPage('settings');
+	function toMove() {
+		if (toPage) toPage();
+		else if (props.dirty) asking.value = true;
+		else openSettings();
+	}
 
 	// Not every browser can tell how full its cloud is
 	const used = ref<number>();
@@ -42,5 +51,6 @@
 			</Button>
 		</div>
 		<template v-else>{{ t(message) }}</template>
+		<DiscardDialog v-model:open="asking" @discard="openSettings" />
 	</Alert>
 </template>
