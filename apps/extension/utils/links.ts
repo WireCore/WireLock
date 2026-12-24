@@ -38,26 +38,7 @@ async function openWindow(
 		});
 		return urls.length;
 	} catch {
-		// One address refuses the whole window: add them one by one
-		let windowId: number | undefined;
-		let opened = 0;
-		for (const url of urls) {
-			try {
-				if (windowId === undefined)
-					windowId = (
-						await browser.windows.create({
-							url,
-							incognito,
-							focused: false,
-						})
-					)?.id;
-				else await browser.tabs.create({ windowId, url });
-				opened++;
-			} catch {
-				// Refused by the browser
-			}
-		}
-		return opened;
+		return 0;
 	}
 }
 

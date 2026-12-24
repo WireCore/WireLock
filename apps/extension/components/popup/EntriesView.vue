@@ -29,23 +29,22 @@
 		Menu,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
-	import EntryTile from '@@/components/EntryTile.vue';
+	import EntryRow from '@@/components/EntryRow.vue';
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
-	import OpenMenu from '@@/components/OpenMenu.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
 	import SettingsView from '@@/components/SettingsView.vue';
 	import { useItems } from '@@/composables/useItems';
+	import { useDragMove } from '@@/composables/useDragMove';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { notify, toast, toaster } from '@@/utils/toast';
 	import {
-		canMove,
 		childrenOf,
 		domainOf,
 		folderLabel,
@@ -53,7 +52,6 @@
 		folderUrls,
 		previewOf,
 		shortUrl,
-		titleOf,
 	} from '@@/utils/items';
 	import type {
 		Bookmark,
@@ -260,39 +258,7 @@
 		showList();
 	}
 
-	// Drag and drop; by keyboard the folder field of the forms does the same
-	const dragging = ref<string | null>(null);
-	const dropTarget = ref<string | null>(null);
-
-	function dragStart(event: DragEvent, id: string) {
-		dragging.value = id;
-		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-	}
-	function dragEnd() {
-		dragging.value = dropTarget.value = null;
-	}
-	function dragOver(event: DragEvent, target: string | null) {
-		if (!dragging.value || !canMove(items.value, dragging.value, target))
-			return;
-		event.preventDefault();
-		dropTarget.value = target ?? '';
-	}
-	async function drop(event: DragEvent, target: string | null) {
-		event.preventDefault();
-		const item = items.value.find((i) => i.id === dragging.value);
-		dragEnd();
-		if (!item || item.parentId === target) return;
-		if (!canMove(items.value, item.id, target)) return;
-		try {
-			await save({ ...item, parentId: target });
-		} catch (error) {
-			const cycle = error instanceof Error && error.message === 'CYCLE';
-			notify({
-				title: t(cycle ? 'folder.cycle' : 'entry.saveFailed'),
-				type: 'error',
-			});
-		}
-	}
+	const drag = useDragMove(items, save);
 </script>
 
 <template>
@@ -344,12 +310,10 @@
 					variant="text"
 					size="sm"
 					:class="{
-						'bg-line': dropTarget === (folder.parentId ?? ''),
+						'bg-line': drag.isOver(folder.parentId),
 					}"
 					@click="goUp"
-					@dragover="dragOver($event, folder.parentId)"
-					@dragleave="dropTarget = null"
-					@drop="drop($event, folder.parentId)"
+					v-bind="drag.target(folder.parentId)"
 				/>
 				<div class="flex min-w-0 flex-1 flex-col">
 					<h1
@@ -474,114 +438,59 @@
 						{{ t('popup.emptyFolder') }}
 					</p>
 					<ul>
-						<li
+						<EntryRow
 							v-for="item in rows"
 							:key="item.id"
-							class="rounded-[10px]"
-							:class="{
-								'opacity-40': dragging === item.id,
-								'bg-line': dropTarget === item.id,
-							}"
-							draggable="true"
-							@dragstart="dragStart($event, item.id)"
-							@dragend="dragEnd"
-							v-on="
-								item.type === 'folder'
-									? {
-											dragover: (e: DragEvent) =>
-												dragOver(e, item.id),
-											dragleave: () =>
-												(dropTarget = null),
-											drop: (e: DragEvent) =>
-												drop(e, item.id),
-										}
-									: {}
+							:item="item"
+							:items="items"
+							:drag="drag"
+							:sub="
+								item.type === 'bookmark'
+									? domainOf(item.url)
+									: item.type === 'note'
+										? previewOf(item)
+										: undefined
+							"
+							@pick="
+								item.type === 'bookmark'
+									? open([item.url])
+									: showItem(item)
 							"
 						>
-							<OpenMenu
-								:urls="
-									item.type === 'folder'
-										? folderUrls(items, item.id)
-										: item.type === 'bookmark'
-											? [item.url]
-											: []
-								"
-							>
-								<div
-									class="flex min-h-[52px] items-center gap-1 pr-0.5 pl-1.5"
-								>
-									<button
-										type="button"
-										:data-row="item.id"
-										class="focus-visible:outline-fg flex h-[52px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] text-left focus-visible:outline-2"
-										@click="
-											item.type === 'bookmark'
-												? open([item.url])
-												: showItem(item)
-										"
-									>
-										<EntryTile :item="item" />
-										<span
-											class="flex min-w-0 flex-1 flex-col"
-										>
-											<span
-												class="truncate font-semibold"
-											>
-												{{ titleOf(item) }}
-											</span>
-											<span
-												v-if="item.type !== 'folder'"
-												class="text-muted truncate text-xs"
-											>
-												{{
-													item.type === 'bookmark'
-														? domainOf(item.url)
-														: previewOf(item)
-												}}
-											</span>
-										</span>
-										<template v-if="item.type === 'folder'">
-											<span
-												class="text-muted font-mono text-[11px]"
-											>
-												{{
-													childrenOf(items, item.id)
-														.length
-												}}
-											</span>
-											<ChevronRight
-												class="text-muted mr-2 size-3.5"
-												aria-hidden="true"
-											/>
-										</template>
-									</button>
-									<template v-if="item.type === 'bookmark'">
-										<IconButton
-											:icon="Copy"
-											:label="
-												t('entry.copyLinkOf', {
-													title: item.title,
-												})
-											"
-											variant="text"
-											size="sm"
-											@click="copyLink(item.url)"
-										/>
-										<IconButton
-											:icon="Info"
-											:label="
-												t('entry.details', {
-													title: item.title,
-												})
-											"
-											variant="text"
-											size="sm"
-											@click="showItem(item)"
-										/>
-									</template>
-								</div>
-							</OpenMenu>
-						</li>
+							<template v-if="item.type === 'folder'" #end>
+								<span class="text-muted font-mono text-[11px]">
+									{{ childrenOf(items, item.id).length }}
+								</span>
+								<ChevronRight
+									class="text-muted mr-2 size-3.5"
+									aria-hidden="true"
+								/>
+							</template>
+							<template v-if="item.type === 'bookmark'" #actions>
+								<IconButton
+									:icon="Copy"
+									:label="
+										t('entry.copyLinkOf', {
+											title: item.title,
+										})
+									"
+									variant="text"
+									size="sm"
+									@click="copyLink(item.url)"
+								/>
+								<IconButton
+									:icon="Info"
+									:label="
+										t('entry.details', {
+											title: item.title,
+										})
+									"
+									variant="text"
+									size="sm"
+									@click="showItem(item)"
+								/>
+							</template>
+						</EntryRow>
 					</ul>
 					<Button
 						v-if="!folder"

@@ -70,10 +70,10 @@
 			});
 			open.value = false;
 		} catch (error) {
-			failed.value =
-				error instanceof Error && error.message === 'CYCLE'
-					? 'folder.cycle'
-					: 'entry.saveFailed';
+			const cycle = error instanceof Error && error.message === 'CYCLE';
+			// The field shows none by now; keep it that way
+			if (cycle) chosen.value = null;
+			failed.value = cycle ? 'folder.cycle' : 'entry.saveFailed';
 		} finally {
 			busy.value = false;
 		}

@@ -1,0 +1,65 @@
+<script lang="ts" setup>
+	import { computed } from 'vue';
+	import EntryTile from '@@/components/EntryTile.vue';
+	import OpenMenu from '@@/components/OpenMenu.vue';
+	import type { useDragMove } from '@@/composables/useDragMove';
+	import { folderUrls, titleOf } from '@@/utils/items';
+	import type { Item } from '@@/types/items';
+
+	const props = defineProps<{
+		item: Item;
+		items: Item[];
+		sub?: string;
+		drag: ReturnType<typeof useDragMove>;
+		selected?: boolean;
+	}>();
+	const emit = defineEmits<{ pick: [] }>();
+
+	const urls = computed(() => {
+		if (props.item.type === 'folder')
+			return folderUrls(props.items, props.item.id);
+		return props.item.type === 'bookmark' ? [props.item.url] : [];
+	});
+</script>
+
+<template>
+	<li
+		class="rounded-[10px]"
+		:class="{
+			'opacity-40': drag.dragging.value === item.id,
+			'bg-line':
+				selected || (item.type === 'folder' && drag.isOver(item.id)),
+		}"
+		v-bind="{
+			...drag.source(item.id),
+			...(item.type === 'folder' ? drag.target(item.id) : {}),
+		}"
+	>
+		<OpenMenu :urls="urls">
+			<div class="flex min-h-[52px] items-center gap-1 pr-0.5 pl-1.5">
+				<button
+					type="button"
+					:data-row="item.id"
+					:aria-current="selected || undefined"
+					class="focus-visible:outline-fg flex h-[52px] min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] text-left focus-visible:outline-2"
+					@click="emit('pick')"
+				>
+					<EntryTile :item="item" />
+					<span class="flex min-w-0 flex-1 flex-col">
+						<span class="truncate font-semibold">
+							{{ titleOf(item) }}
+						</span>
+						<span
+							v-if="item.type !== 'folder'"
+							class="text-muted truncate text-xs"
+						>
+							{{ sub }}
+						</span>
+					</span>
+					<slot name="end" />
+				</button>
+				<slot name="actions" />
+			</div>
+		</OpenMenu>
+	</li>
+</template>

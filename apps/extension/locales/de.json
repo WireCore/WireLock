@@ -99,7 +99,7 @@
 		"emptyText": "Speichere die Seite, auf der du gerade bist.",
 		"emptyFolder": "Dieser Ordner ist leer.",
 		"openAll": "Den Link in einem Tab öffnen | Alle {n} Links in Tabs öffnen",
-		"openAllTitle": "{n} Links in Tabs öffnen?",
+		"openAllTitle": "{n} Links öffnen?",
 		"openAllSubmit": "Öffnen"
 	},
 	"entry": {

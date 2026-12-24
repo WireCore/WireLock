@@ -1,0 +1,61 @@
+import { ref, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { canMove } from '../utils/items';
+import { notify } from '../utils/toast';
+import type { Item } from '../types/items';
+
+// Drag and drop; by keyboard the folder field of the forms does the same
+export function useDragMove(
+	items: Ref<Item[]>,
+	save: (item: Item) => Promise<void>
+) {
+	const { t } = useI18n();
+	const dragging = ref<string | null>(null);
+	const dropTarget = ref<string | null>(null);
+
+	function dragStart(event: DragEvent, id: string) {
+		dragging.value = id;
+		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+	}
+	function dragEnd() {
+		dragging.value = dropTarget.value = null;
+	}
+	function dragOver(event: DragEvent, target: string | null) {
+		if (!dragging.value || !canMove(items.value, dragging.value, target))
+			return;
+		event.preventDefault();
+		dropTarget.value = target ?? '';
+	}
+	async function drop(event: DragEvent, target: string | null) {
+		event.preventDefault();
+		const item = items.value.find((i) => i.id === dragging.value);
+		dragEnd();
+		if (!item || item.parentId === target) return;
+		if (!canMove(items.value, item.id, target)) return;
+		try {
+			await save({ ...item, parentId: target });
+		} catch (error) {
+			const cycle = error instanceof Error && error.message === 'CYCLE';
+			notify({
+				title: t(cycle ? 'folder.cycle' : 'entry.saveFailed'),
+				type: 'error',
+			});
+		}
+	}
+
+	// To bind to what can be dragged, and to what takes a drop
+	const source = (id: string) => ({
+		draggable: true,
+		onDragstart: (event: DragEvent) => dragStart(event, id),
+		onDragend: dragEnd,
+	});
+	const target = (folderId: string | null) => ({
+		onDragover: (event: DragEvent) => dragOver(event, folderId),
+		onDragleave: () => (dropTarget.value = null),
+		onDrop: (event: DragEvent) => drop(event, folderId),
+	});
+	const isOver = (folderId: string | null) =>
+		dropTarget.value === (folderId ?? '');
+
+	return { dragging, source, target, isOver };
+}

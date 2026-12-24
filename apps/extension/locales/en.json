@@ -99,7 +99,7 @@
 		"emptyText": "Save the page you are on.",
 		"emptyFolder": "This folder is empty.",
 		"openAll": "Open the link in a tab | Open all {n} links in tabs",
-		"openAllTitle": "Open {n} links in tabs?",
+		"openAllTitle": "Open {n} links?",
 		"openAllSubmit": "Open"
 	},
 	"entry": {

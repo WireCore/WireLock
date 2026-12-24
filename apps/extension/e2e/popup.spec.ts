@@ -372,7 +372,7 @@ test('opens all links of a folder, asking from eleven on', async () => {
 
 	await row('Docs').click({ button: 'right' });
 	await popup.getByRole('menuitem', { name: 'In Tab öffnen' }).click();
-	await expect(text('11 Links in Tabs öffnen?')).toBeVisible();
+	await expect(text('11 Links öffnen?')).toBeVisible();
 	expect(await opened()).toBe(0);
 	await button('Öffnen').click();
 	await expect.poll(opened).toBe(11);
@@ -380,7 +380,7 @@ test('opens all links of a folder, asking from eleven on', async () => {
 
 	await row('Docs').click();
 	await button('Alle 11 Links in Tabs öffnen').click();
-	await expect(text('11 Links in Tabs öffnen?')).toBeVisible();
+	await expect(text('11 Links öffnen?')).toBeVisible();
 	expect(await opened()).toBe(0);
 	await button('Öffnen').click();
 	await expect.poll(opened).toBe(11);
@@ -463,6 +463,47 @@ test('closes an open dialog and the toast when locked', async () => {
 	await expect(text('WireLock ist gesperrt')).toBeVisible();
 	await expect(popup.getByRole('alertdialog')).toHaveCount(0);
 	await expect(popup.locator('body')).not.toContainText(/Worker|Gespeichert/);
+});
+
+test('saves a folder at the second try after a refused move', async () => {
+	await addFolder('Alpha');
+	await addFolder('Beta');
+	await row('Alpha').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Umbenennen' }).click();
+	await field('Liegt in').selectOption({ label: 'Beta' });
+	const other = await openPopup();
+	await row('Beta', other).click();
+	await button('Ordner bearbeiten', other).click();
+	await other.getByRole('menuitem', { name: 'Umbenennen' }).click();
+	await field('Liegt in', other).selectOption({ label: 'Alpha' });
+	await button('Speichern', other).click();
+	await expect(other.getByRole('dialog')).toBeHidden();
+
+	await button('Speichern').click();
+	await expect(popup.getByRole('alert')).toContainText(
+		'Ein Ordner kann nicht in sich selbst verschoben werden.'
+	);
+	await button('Speichern').click();
+
+	await expect(popup.getByRole('dialog')).toBeHidden();
+});
+
+test('opens no links one by one when the browser refuses a window', async () => {
+	await addBookmark('Example', 'example.com');
+	await popup.evaluate(() => {
+		let calls = 0;
+		chrome.windows.create = () => {
+			document.body.dataset.calls = String(++calls);
+			return Promise.reject(new Error('refused'));
+		};
+	});
+
+	await row('Example').click({ button: 'right' });
+	await popup.getByRole('menuitem', { name: 'In Fenster öffnen' }).click();
+
+	await expect(text('Öffnen hat nicht geklappt.')).toBeVisible();
+	await expect(popup.locator('body')).toHaveAttribute('data-calls', '1');
 });
 
 test('rejects a wrong password', async () => {
