@@ -488,4 +488,142 @@ describe('useApp', () => {
 
 		expect(app.state.value).toBe('setup');
 	});
+
+	// Lets the checks which a storage event has queued finish
+	const checked = () => navigator.locks.request('wirelock-vault', () => {});
+
+	// One signature only, so that an async implementation type-checks
+	const localArea = () =>
+		browser.storage.local as { set(values: object): Promise<void> };
+
+	const PASSWORD_WRAP = 'auth:vaultKey:password';
+	const RECOVERY_WRAP = 'auth:vaultKey:recovery';
+
+	it.each([
+		['password first', PASSWORD_WRAP, RECOVERY_WRAP],
+		['recovery key first', RECOVERY_WRAP, PASSWORD_WRAP],
+	])(
+		'locks when the wraps of another vault arrive one by one, %s',
+		async (_, one, two) => {
+			const cloud = await otherVault();
+			const page = await openVault('browsercloud');
+			const items = page.useItems();
+			const arrive = async (key: string) => {
+				await browser.storage.sync.set({ [key]: cloud[key] });
+				await checked();
+			};
+
+			await arrive(one);
+			await arrive(two);
+
+			expect(page.app.state.value).toBe('locked');
+			expect(await session()).toEqual({});
+			const foreign = await browser.storage.sync.get(null);
+			await expect(items.save(bookmark)).rejects.toThrow('Not unlocked');
+			await expect(
+				page.auth.createRecoveryKey(page.app.area())
+			).rejects.toThrow('Not unlocked');
+			expect(await browser.storage.sync.get(null)).toEqual(foreign);
+		}
+	);
+
+	it('locks when the password was changed on another device', async () => {
+		const page = await openVault();
+
+		await browser.storage.local.set({ [PASSWORD_WRAP]: 'changed' });
+
+		await state(page, 'locked');
+		expect(await session()).toEqual({});
+	});
+
+	it('does not lock while another page is changing the password', async () => {
+		const first = await openVault();
+		const second = await openPage();
+		const items = first.useItems();
+		const set = browser.storage.local.set.bind(browser.storage.local);
+		let saved: Promise<void> | undefined;
+		vi.spyOn(localArea(), 'set').mockImplementation(
+			async (values: object) => {
+				await set(values as Record<string, unknown>);
+				if (PASSWORD_WRAP in values && !saved) {
+					// A check right after the write, before the change is done
+					saved = items.save(bookmark);
+					await new Promise((resolve) => setTimeout(resolve, 100));
+				}
+			}
+		);
+
+		await second.auth.changePassword(
+			PASSWORD,
+			'another password',
+			second.app.area()
+		);
+		await saved;
+		await checked();
+
+		expect(saved).toBeDefined();
+		expect(first.app.state.value).toBe('open');
+		expect(second.app.state.value).toBe('open');
+		expect((await openPage()).app.state.value).toBe('open');
+	});
+
+	it('stays open when writing the new password fails', async () => {
+		const page = await openVault();
+		vi.spyOn(browser.storage.local, 'set').mockRejectedValueOnce(
+			new Error('QUOTA')
+		);
+
+		await expect(
+			page.auth.changePassword(
+				PASSWORD,
+				'another password',
+				page.app.area()
+			)
+		).rejects.toThrow('QUOTA');
+
+		await page.useItems().save(bookmark);
+		expect(page.app.state.value).toBe('open');
+	});
+
+	it('writes no recovery key over a vault that arrives meanwhile', async () => {
+		const page = await openVault();
+		const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+		vi.spyOn(crypto.subtle, 'encrypt').mockImplementationOnce(
+			async (...args) => {
+				await browser.storage.local.set({
+					[PASSWORD_WRAP]: 'foreign',
+					[RECOVERY_WRAP]: 'foreign',
+				});
+				return encrypt(...args);
+			}
+		);
+
+		await expect(
+			page.auth.createRecoveryKey(page.app.area())
+		).rejects.toThrow('Not unlocked');
+
+		expect(await browser.storage.local.get(RECOVERY_WRAP)).toEqual({
+			[RECOVERY_WRAP]: 'foreign',
+		});
+	});
+
+	it('shows unlock when the setup fails after the method was stored', async () => {
+		const page = await openPage();
+		const set = browser.storage.local.set.bind(browser.storage.local);
+		const spy = vi
+			.spyOn(localArea(), 'set')
+			.mockImplementation(async (values: object) => {
+				if (RECOVERY_WRAP in values) throw new Error('QUOTA');
+				await set(values as Record<string, unknown>);
+			});
+
+		await expect(page.app.completeSetup('local', PASSWORD)).rejects.toThrow(
+			'QUOTA'
+		);
+
+		expect(page.app.savingMethod.value).toBe('local');
+		expect(page.app.state.value).toBe('locked');
+		spy.mockRestore();
+		expect(await page.auth.unlock(PASSWORD, page.app.area())).toBe(true);
+	});
 });

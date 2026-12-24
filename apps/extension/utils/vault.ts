@@ -36,31 +36,6 @@ export function isVaultData(key: string): boolean {
 	);
 }
 
-// The wrapped keys identify a vault: they are random for each one
-export interface Wraps {
-	password?: string;
-	recovery?: string;
-}
-
-export async function readWraps(area: StorageArea): Promise<Wraps> {
-	const result = await area.get<Record<string, unknown>>([
-		PASSWORD_WRAP_KEY,
-		RECOVERY_WRAP_KEY,
-	]);
-	return {
-		password: result['auth:vaultKey:password'] as string | undefined,
-		recovery: result['auth:vaultKey:recovery'] as string | undefined,
-	};
-}
-
-// One wrap may have been replaced by a new password or recovery key
-export function sameVault(a: Wraps, b: Wraps): boolean {
-	return (
-		(!!a.password && a.password === b.password) ||
-		(!!a.recovery && a.recovery === b.recovery)
-	);
-}
-
 // Locks across all pages and the background. Always taken in this order, never
 // the other way round: vault (keys, method), items (entries, index), session
 // (`withSessionLock`). None of them is reentrant.

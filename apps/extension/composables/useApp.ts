@@ -2,7 +2,6 @@ import { computed, ref, type Ref } from 'vue';
 import type { SavingMethod } from '../types/items';
 import {
 	PASSWORD_WRAP_KEY,
-	RECOVERY_WRAP_KEY,
 	RECOVERY_PENDING_KEY,
 	VERIFICATION_KEY,
 	INDEX_KEY,
@@ -11,8 +10,6 @@ import {
 	areaOf,
 	storedArea,
 	isVaultData,
-	readWraps,
-	sameVault,
 	withVaultLock,
 	withItemsLock,
 } from '../utils/vault';
@@ -99,9 +96,7 @@ export function useApp() {
 			if (
 				!settingUp &&
 				changedArea === areaName(_method.value) &&
-				[PASSWORD_WRAP_KEY, RECOVERY_WRAP_KEY, VERIFICATION_KEY].some(
-					(key) => key in changes
-				)
+				(PASSWORD_WRAP_KEY in changes || VERIFICATION_KEY in changes)
 			)
 				void checkVault().catch(report);
 		});
@@ -156,7 +151,6 @@ export function useApp() {
 			)
 				return { other: stored };
 
-			const previous = _method.value;
 			const store = () => savingMethodItem.setValue(method);
 			let created: boolean;
 			settingUp = true;
@@ -166,7 +160,9 @@ export function useApp() {
 				created = await auth.setup(password, areaOf(method), store);
 				if (!created) await store();
 			} catch (error) {
-				_method.value = previous;
+				// The method may be stored already, with a vault to unlock
+				_method.value = await savingMethodItem.getValue();
+				if (_method.value) await checkVaultLocked().catch(report);
 				throw error;
 			} finally {
 				settingUp = false;
@@ -185,20 +181,19 @@ export function useApp() {
 		if (method === current) return;
 		const source = await vaultData(current);
 		const target = await vaultData(method);
-		const targetHasVault = await auth.hasVault(areaOf(method));
 
 		if (Object.keys(source).length === 0) {
 			// Nothing to move and nothing to switch to
-			if (!targetHasVault) return;
+			if (!(await auth.hasVault(areaOf(method)))) return;
 		} else {
-			// A copy of this vault (interrupted move) shares a wrapped key
-			const theirs = await readWraps(areaOf(method));
-			const occupied = targetHasVault || theirs.recovery !== undefined;
-			const copy =
-				sameVault(await readWraps(areaOf(current)), theirs) ||
-				(VERIFICATION_KEY in source &&
-					source['auth:verification'] ===
-						target['auth:verification']);
+			// A copy of this vault (interrupted move) has the same password wrap
+			const password = target['auth:vaultKey:password'];
+			const legacy = target['auth:verification'];
+			const occupied =
+				password ?? legacy ?? target['auth:vaultKey:recovery'];
+			const copy = password
+				? password === source['auth:vaultKey:password']
+				: legacy && legacy === source['auth:verification'];
 			if (occupied && !copy) throw new Error('TARGET_HAS_VAULT');
 
 			// Entries that only the target lists stay listed

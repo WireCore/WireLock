@@ -16,8 +16,8 @@ import {
 	withSessionLock,
 	saveSession,
 	loadSession,
-	loadSessionWraps,
-	saveSessionWraps,
+	loadPasswordWrap,
+	savePasswordWrap,
 	clearSession,
 	endSession,
 } from '../utils/session';
@@ -28,8 +28,6 @@ import {
 	VERIFICATION_KEY,
 	INDEX_KEY,
 	storedArea,
-	readWraps,
-	sameVault,
 	isVaultData,
 	withVaultLock,
 	withItemsLock,
@@ -52,11 +50,9 @@ async function getString(
 
 // Returns the vault key (Base64), or null if the secret is wrong
 async function unwrap(
-	area: StorageArea,
-	wrapKey: string,
+	wrapped: string | undefined,
 	secret: string
 ): Promise<string | null> {
-	const wrapped = await getString(area, wrapKey);
 	if (!wrapped) return null;
 	try {
 		return await decrypt(wrapped, secret);
@@ -65,18 +61,26 @@ async function unwrap(
 	}
 }
 
-// Creates a new recovery key, replacing an existing one
+// Creates a new recovery key, replacing an existing one, in the vault which
+// `passwordWrap` identifies
 async function writeRecoveryKey(
 	vaultKey: CryptoKey,
-	area: StorageArea
+	area: StorageArea,
+	passwordWrap: string | undefined
 ): Promise<string> {
 	const recoveryKey = generateRecoveryKey();
+	const wrapped = await encrypt(
+		await exportVaultKey(vaultKey),
+		normalizeRecoveryKey(recoveryKey)
+	);
+	const pending = await encryptWithKey(recoveryKey, vaultKey);
+	// Deriving the key takes long: another vault may have arrived meanwhile
+	const current = await getString(area, PASSWORD_WRAP_KEY);
+	if (!passwordWrap || current !== passwordWrap)
+		throw new Error('Not unlocked');
 	await area.set({
-		[RECOVERY_WRAP_KEY]: await encrypt(
-			await exportVaultKey(vaultKey),
-			normalizeRecoveryKey(recoveryKey)
-		),
-		[RECOVERY_PENDING_KEY]: await encryptWithKey(recoveryKey, vaultKey),
+		[RECOVERY_WRAP_KEY]: wrapped,
+		[RECOVERY_PENDING_KEY]: pending,
 	});
 	return recoveryKey;
 }
@@ -103,17 +107,11 @@ async function hasVault(area: StorageArea): Promise<boolean> {
 async function sessionFor(area: StorageArea): Promise<string | null> {
 	const vaultKeyB64 = await loadSession();
 	if (!vaultKeyB64) return null;
-	const seen = await loadSessionWraps();
-	const current = await readWraps(area);
-	if (!sameVault(seen, current)) {
+	const known = await loadPasswordWrap();
+	if (!known || known !== (await getString(area, PASSWORD_WRAP_KEY))) {
 		await clearSession();
 		return null;
 	}
-	if (
-		seen.password !== current.password ||
-		seen.recovery !== current.recovery
-	)
-		await saveSessionWraps(current);
 	return vaultKeyB64;
 }
 
@@ -140,25 +138,20 @@ function writeToOpenVault<T>(
 		const vaultKey = _vaultKey.value;
 		if (!vaultKey || !(await confirmVault(area)))
 			throw new Error('Not unlocked');
-		const result = await write(area, vaultKey);
-		// The other pages compare against these
-		await withSessionLock(async () => {
-			if (await loadSession())
-				await saveSessionWraps(await readWraps(area));
-		});
-		return result;
+		return write(area, vaultKey);
 	});
 }
 
 // Unlocks this page; shows a not yet acknowledged
 // recovery key again, or creates a missing one after a secret was entered.
 // Refs are set last so that the MainView does not flash up briefly.
-// `newSession`: the user just entered a secret. Otherwise the key comes from a
-// session, which must still exist and is not extended.
+// `passwordWrap`: the wrap which an entered secret has just opened or which was
+// just written. Without it the key comes from a session, which must still exist
+// and is not extended.
 async function activate(
 	vaultKeyB64: string,
 	area: StorageArea,
-	newSession: boolean
+	passwordWrap?: string
 ): Promise<boolean> {
 	const vaultKey = await importVaultKey(vaultKeyB64);
 
@@ -169,8 +162,8 @@ async function activate(
 	const pending = result[RECOVERY_PENDING_KEY] as string | undefined;
 
 	let recoveryKey: string | null = null;
-	if (!result['auth:vaultKey:recovery'] && newSession) {
-		recoveryKey = await writeRecoveryKey(vaultKey, area);
+	if (!result['auth:vaultKey:recovery'] && passwordWrap) {
+		recoveryKey = await writeRecoveryKey(vaultKey, area, passwordWrap);
 	} else if (pending) {
 		try {
 			recoveryKey = await decryptWithKey(pending, vaultKey);
@@ -180,14 +173,12 @@ async function activate(
 	}
 
 	return withSessionLock(async () => {
-		if (newSession) {
-			await saveSession(vaultKeyB64, await lockMinutes());
-			await saveSessionWraps(await readWraps(area));
-		}
+		if (passwordWrap)
+			await saveSession(vaultKeyB64, await lockMinutes(), passwordWrap);
 		// Already unlocked: a late restore must not bring back an
 		// acknowledged recovery key
-		else if (_vaultKey.value || (await sessionFor(area)) !== vaultKeyB64)
-			return false;
+		else if (_vaultKey.value) return false;
+		if ((await sessionFor(area)) !== vaultKeyB64) return false;
 		_pendingRecoveryKey.value = recoveryKey;
 		_vaultKey.value = vaultKey;
 		return true;
@@ -227,7 +218,7 @@ async function migrateLegacy(password: string, area: StorageArea) {
 	await area.set(toWrite);
 	await area.remove(VERIFICATION_KEY);
 
-	return vaultKeyB64;
+	return { vaultKeyB64, wrapped: toWrite[PASSWORD_WRAP_KEY] };
 }
 
 export function useAuth() {
@@ -244,7 +235,7 @@ export function useAuth() {
 		if (await hasVault(area)) return false;
 		await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
 		await beforeUnlock?.();
-		await activate(vaultKeyB64, area, true);
+		await activate(vaultKeyB64, area, wrapped);
 		return true;
 	}
 
@@ -254,15 +245,11 @@ export function useAuth() {
 	): Promise<boolean> {
 		return withVaultLock(async () => {
 			const area = await storedArea(fallback);
-			if (await getString(area, PASSWORD_WRAP_KEY)) {
-				const vaultKeyB64 = await unwrap(
-					area,
-					PASSWORD_WRAP_KEY,
-					attempt
-				);
+			const wrapped = await getString(area, PASSWORD_WRAP_KEY);
+			if (wrapped) {
+				const vaultKeyB64 = await unwrap(wrapped, attempt);
 				if (!vaultKeyB64) return false;
-				await activate(vaultKeyB64, area, true);
-				return true;
+				return activate(vaultKeyB64, area, wrapped);
 			}
 
 			// Legacy vault
@@ -277,8 +264,7 @@ export function useAuth() {
 			const migrated = await withItemsLock(() =>
 				migrateLegacy(attempt, area)
 			);
-			await activate(migrated, area, true);
-			return true;
+			return activate(migrated.vaultKeyB64, area, migrated.wrapped);
 		});
 	}
 
@@ -290,20 +276,17 @@ export function useAuth() {
 		return withVaultLock(async () => {
 			const area = await storedArea(fallback);
 			const vaultKeyB64 = await unwrap(
-				area,
-				RECOVERY_WRAP_KEY,
+				await getString(area, RECOVERY_WRAP_KEY),
 				normalizeRecoveryKey(recoveryKey)
 			);
 			if (!vaultKeyB64) return false;
 
 			const vaultKey = await importVaultKey(vaultKeyB64);
-			await area.set({
-				[PASSWORD_WRAP_KEY]: await encrypt(vaultKeyB64, newPwd),
-			});
+			const wrapped = await encrypt(vaultKeyB64, newPwd);
+			await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
 			// Replace the used key
-			await writeRecoveryKey(vaultKey, area);
-			await activate(vaultKeyB64, area, true);
-			return true;
+			await writeRecoveryKey(vaultKey, area, wrapped);
+			return activate(vaultKeyB64, area, wrapped);
 		});
 	}
 
@@ -312,11 +295,22 @@ export function useAuth() {
 		newPwd: string,
 		fallback: StorageArea
 	): Promise<boolean> {
-		return writeToOpenVault(fallback, async (area) => {
-			const vaultKeyB64 = await unwrap(area, PASSWORD_WRAP_KEY, oldPwd);
-			if (!vaultKeyB64) return false;
-			await area.set({
-				[PASSWORD_WRAP_KEY]: await encrypt(vaultKeyB64, newPwd),
+		return writeToOpenVault(fallback, async (area, vaultKey) => {
+			const old = await getString(area, PASSWORD_WRAP_KEY);
+			const vaultKeyB64 = await unwrap(old, oldPwd);
+			// Another vault may have the same password: never adopt it
+			if (
+				!vaultKeyB64 ||
+				vaultKeyB64 !== (await exportVaultKey(vaultKey))
+			)
+				return false;
+			const wrapped = await encrypt(vaultKeyB64, newPwd);
+			// Together: a check in another page sees both old or both new
+			await withSessionLock(async () => {
+				if ((await getString(area, PASSWORD_WRAP_KEY)) !== old)
+					throw new Error('Not unlocked');
+				await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
+				if (await loadSession()) await savePasswordWrap(wrapped);
 			});
 			return true;
 		});
@@ -324,7 +318,11 @@ export function useAuth() {
 
 	async function createRecoveryKey(fallback: StorageArea): Promise<void> {
 		await writeToOpenVault(fallback, async (area, vaultKey) => {
-			_pendingRecoveryKey.value = await writeRecoveryKey(vaultKey, area);
+			_pendingRecoveryKey.value = await writeRecoveryKey(
+				vaultKey,
+				area,
+				await loadPasswordWrap()
+			);
 		});
 	}
 
@@ -369,7 +367,7 @@ export function useAuth() {
 			const area = await storedArea(fallback);
 			const vaultKeyB64 = await withSessionLock(() => sessionFor(area));
 			if (!vaultKeyB64) return false;
-			return activate(vaultKeyB64, area, false);
+			return activate(vaultKeyB64, area);
 		});
 	}
 
