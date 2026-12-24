@@ -39,8 +39,8 @@ const VERIFICATION_PLAINTEXT = 'WireLock-v1';
 // Singletons: stay in memory for the lifetime of the popup context
 const _vaultKey = ref<CryptoKey | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
-// The key with which this page replaced an older one
-const _replacementKey = ref<string | null>(null);
+// This page replaced an older recovery key; no secret is kept for this
+const _keyReplaced = ref(false);
 
 async function getString(
 	area: StorageArea,
@@ -90,6 +90,7 @@ async function writeRecoveryKey(
 function forget() {
 	_vaultKey.value = null;
 	_pendingRecoveryKey.value = null;
+	_keyReplaced.value = false;
 }
 
 async function lockMinutes(): Promise<number> {
@@ -300,11 +301,8 @@ export function useAuth() {
 			const wrapped = await encrypt(vaultKeyB64, newPwd);
 			await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
 			// Replace the used key
-			_replacementKey.value = await writeRecoveryKey(
-				vaultKey,
-				area,
-				wrapped
-			);
+			await writeRecoveryKey(vaultKey, area, wrapped);
+			_keyReplaced.value = true;
 			return activate(vaultKeyB64, area, wrapped);
 		});
 	}
@@ -337,12 +335,13 @@ export function useAuth() {
 
 	async function createRecoveryKey(fallback: StorageArea): Promise<void> {
 		await writeToOpenVault(fallback, async (area, vaultKey) => {
-			_pendingRecoveryKey.value = _replacementKey.value =
-				await writeRecoveryKey(
-					vaultKey,
-					area,
-					await loadPasswordWrap()
-				);
+			const recoveryKey = await writeRecoveryKey(
+				vaultKey,
+				area,
+				await loadPasswordWrap()
+			);
+			_keyReplaced.value = true;
+			_pendingRecoveryKey.value = recoveryKey;
 		});
 	}
 
@@ -407,7 +406,7 @@ export function useAuth() {
 		pendingRecoveryKey: _pendingRecoveryKey as Readonly<
 			typeof _pendingRecoveryKey
 		>,
-		replacementKey: _replacementKey as Readonly<typeof _replacementKey>,
+		keyReplaced: _keyReplaced as Readonly<typeof _keyReplaced>,
 		hasVault,
 		setup,
 		unlock,

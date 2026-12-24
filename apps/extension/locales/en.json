@@ -58,6 +58,7 @@
 	"recoveryKey": {
 		"title": "Keep your recovery key",
 		"text": "It gets you back to your entries if you forget the master password. It is shown only now.",
+		"onlyThis": "Only this key works. An earlier, different key no longer does.",
 		"newTitle": "Your new recovery key",
 		"newText": "The old key no longer works. This one is shown only once.",
 		"pending": "Keep your new recovery key",

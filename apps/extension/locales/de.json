@@ -58,6 +58,7 @@
 	"recoveryKey": {
 		"title": "Recovery-Key aufbewahren",
 		"text": "Mit ihm kommst du wieder an deine Einträge, wenn du das Master-Passwort vergisst. Er wird nur jetzt angezeigt.",
+		"onlyThis": "Nur dieser Key gilt. Ein früherer, anderer Key funktioniert nicht mehr.",
 		"newTitle": "Dein neuer Recovery-Key",
 		"newText": "Der alte Key gilt ab jetzt nicht mehr. Dieser hier wird nur einmal angezeigt.",
 		"pending": "Bewahre deinen neuen Recovery-Key auf",

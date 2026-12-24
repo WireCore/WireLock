@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { isRef } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import type { Item } from '../types/items';
 
@@ -106,6 +107,30 @@ describe('useApp', () => {
 		await first.auth.createRecoveryKey(first.app.area());
 		await navigator.locks.request('wirelock-vault', () => {});
 		expect(second.app.state.value).toBe('open');
+	});
+
+	it('keeps no recovery key after it is acknowledged or the page locks', async () => {
+		const { app, auth } = await openPage();
+		await app.completeSetup('local', PASSWORD);
+		expect(auth.keyReplaced.value).toBe(false);
+		const first = auth.pendingRecoveryKey.value!;
+		await app.lock();
+
+		expect(await auth.recover(first, 'new password', app.area())).toBe(
+			true
+		);
+		expect(auth.keyReplaced.value).toBe(true);
+		const second = auth.pendingRecoveryKey.value!;
+		const exposed = () =>
+			Object.values(auth)
+				.filter((value) => isRef(value))
+				.map((value) => value.value);
+
+		await auth.acknowledgeRecoveryKey(app.area());
+		expect(exposed()).not.toContain(second);
+		await app.lock();
+		expect(exposed()).not.toContain(second);
+		expect(auth.keyReplaced.value).toBe(false);
 	});
 
 	it('never overwrites a vault that is already in the target', async () => {

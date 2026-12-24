@@ -14,7 +14,7 @@
 
 	const { t } = useI18n();
 	const { state, savingMethod, completeSetup, lock } = useApp();
-	const { pendingRecoveryKey, replacementKey } = useAuth();
+	const { pendingRecoveryKey, keyReplaced } = useAuth();
 
 	// app.html#recover; other views show the entries
 	const hash = ref(location.hash);
@@ -116,7 +116,8 @@
 				v-else-if="state === 'recoveryKey'"
 				:key="pendingRecoveryKey!"
 				:recovery-key="pendingRecoveryKey!"
-				:setup="pendingRecoveryKey !== replacementKey"
+				:replaced="keyReplaced"
+				:resumed="!settingUp"
 			/>
 
 			<template v-else-if="recovering">

@@ -16,6 +16,8 @@ import {
 declare const chrome: typeof import('wxt/browser').browser;
 
 const NEW_PASSWORD = 'staple battery horse';
+const ONLY_THIS_KEY =
+	'Nur dieser Key gilt. Ein früherer, anderer Key funktioniert nicht mehr.';
 
 let userDataDir: string;
 let context: BrowserContext;
@@ -90,6 +92,7 @@ test('sets up a local vault in three steps', async () => {
 	await button('Weiter').click();
 
 	await readRecoveryKey(page);
+	await expect(text(ONLY_THIS_KEY)).toBeHidden();
 	await expect(button('WireLock öffnen')).toBeDisabled();
 	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
 	await button('WireLock öffnen').click();
@@ -103,6 +106,7 @@ test('asks to confirm the first recovery key also after a reload', async () => {
 	await page.reload();
 
 	await expect(text('Recovery-Key aufbewahren')).toBeVisible();
+	await expect(text(ONLY_THIS_KEY)).toBeVisible();
 	await expect(text('Dein neuer Recovery-Key')).toBeHidden();
 	await expect(button('WireLock öffnen')).toBeDisabled();
 	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
@@ -206,6 +210,25 @@ test('replaces the password with the recovery key, which then expires', async ()
 	await button('Zurück').click();
 	await unlock(NEW_PASSWORD);
 	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+});
+
+test('says that only the new key works after a recovery in the popup', async () => {
+	const oldKey = await setUpVault(page);
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+	await lock();
+	await page.close();
+
+	const popup = await openPopup(context, extensionId);
+	await popup.getByRole('button', { name: 'Recovery-Key verwenden' }).click();
+	page = popup;
+	await recover(oldKey);
+	const opened = context.waitForEvent('page');
+	await popup.getByRole('button', { name: 'Vollseite öffnen' }).click();
+	page = await opened;
+
+	await expect(text('Recovery-Key aufbewahren')).toBeVisible();
+	await expect(text(ONLY_THIS_KEY)).toBeVisible();
 });
 
 test('resets the vault only after the word is typed', async () => {

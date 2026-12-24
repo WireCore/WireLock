@@ -10,8 +10,13 @@
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
 
-	// `setup`: the first key of a new vault; otherwise it replaces an old one
-	const props = defineProps<{ recoveryKey: string; setup?: boolean }>();
+	// `replaced`: this page knows that the key replaced an older one.
+	// `resumed`: the page did not run the setup itself, so there may be one.
+	const props = defineProps<{
+		recoveryKey: string;
+		replaced?: boolean;
+		resumed?: boolean;
+	}>();
 
 	const { t, locale } = useI18n();
 	const { acknowledgeRecoveryKey } = useAuth();
@@ -61,9 +66,9 @@
 	<div class="flex flex-col gap-6">
 		<div class="flex flex-col gap-1.5">
 			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
-				{{ t(setup ? 'recoveryKey.title' : 'recoveryKey.newTitle') }}
+				{{ t(replaced ? 'recoveryKey.newTitle' : 'recoveryKey.title') }}
 			</h1>
-			<p v-if="setup" class="text-muted text-[15px] text-pretty">
+			<p v-if="!replaced" class="text-muted text-[15px] text-pretty">
 				{{ t('recoveryKey.text') }}
 			</p>
 		</div>
@@ -92,20 +97,23 @@
 				{{ t('recoveryKey.print') }}
 			</Button>
 		</div>
-		<p v-if="!setup" class="text-muted text-pretty">
+		<p v-if="replaced" class="text-muted text-pretty">
 			{{ t('recoveryKey.newText') }}
 		</p>
-		<Checkbox v-if="setup" v-model:checked="stored">
+		<p v-if="!replaced && resumed" class="text-pretty">
+			{{ t('recoveryKey.onlyThis') }}
+		</p>
+		<Checkbox v-if="!replaced" v-model:checked="stored">
 			{{ t('recoveryKey.stored') }}
 		</Checkbox>
 		<Alert v-if="error" status="danger">{{ t(error) }}</Alert>
 		<Button
-			:class="setup ? 'self-start' : 'self-end'"
+			:class="replaced ? 'self-end' : 'self-start'"
 			:loading="busy"
-			:disabled="setup && !stored"
+			:disabled="!replaced && !stored"
 			@click="acknowledge"
 		>
-			{{ t(setup ? 'recoveryKey.open' : 'recoveryKey.done') }}
+			{{ t(replaced ? 'recoveryKey.done' : 'recoveryKey.open') }}
 		</Button>
 	</div>
 </template>
