@@ -236,6 +236,117 @@ test('locked: unlocks and saves', async () => {
 	expect(await bookmarks()).toHaveLength(1);
 });
 
+// The page reaches the popup only when `arrive` is called
+async function holdPage() {
+	await context.addInitScript(() => {
+		if (location.pathname !== '/popup.html') return;
+		const send = chrome.runtime.sendMessage.bind(chrome.runtime) as (
+			message: unknown
+		) => Promise<unknown>;
+		const held = new Promise<void>((done) =>
+			Object.assign(window, { arrive: done })
+		);
+		chrome.runtime.sendMessage = async (message: unknown) => {
+			const answer = await send(message);
+			await held;
+			return answer;
+		};
+	});
+}
+const arrive = () =>
+	popup.evaluate(() => (window as unknown as { arrive(): void }).arrive());
+
+async function unlockElsewhere() {
+	await field('Master-Passwort', app).fill(PASSWORD);
+	await button('Entsperren', app).click();
+	await expect(button('Sperren', app)).toBeVisible();
+}
+
+async function expectNothingSaved() {
+	await expect(heading('WireLock')).toBeVisible();
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+	// Longer than a save takes
+	await popup.waitForTimeout(1000);
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+	expect(await bookmarks()).toHaveLength(0);
+}
+
+test('unlocked elsewhere: saves nothing', async () => {
+	await button('Sperren', app).click();
+	await expect(text('WireLock ist gesperrt', app)).toBeVisible();
+	await quickSave('save-default');
+	await expect(heading('Zum Speichern entsperren')).toBeVisible();
+	await unlockElsewhere();
+	await expectNothingSaved();
+});
+
+test('unlocked elsewhere before the page arrives: saves nothing', async () => {
+	await button('Sperren', app).click();
+	await expect(text('WireLock ist gesperrt', app)).toBeVisible();
+	await holdPage();
+	await quickSave('save-default');
+	await expect(heading('WireLock ist gesperrt')).toBeVisible();
+	await unlockElsewhere();
+	await expect(heading('WireLock')).toBeVisible();
+	await arrive();
+	await expectNothingSaved();
+});
+
+test('unlocked here before the page arrives: saves', async () => {
+	await button('Sperren', app).click();
+	await expect(text('WireLock ist gesperrt', app)).toBeVisible();
+	await holdPage();
+	await quickSave('save-default');
+	await field('Master-Passwort').fill(PASSWORD);
+	await button('Entsperren').click();
+	await expect(text('Noch nichts gespeichert')).toBeVisible();
+	await arrive();
+	await expect(text('Gespeichert')).toBeVisible();
+	expect(await bookmarks()).toHaveLength(1);
+});
+
+test('set up while the page waits: saves nothing', async () => {
+	await app.evaluate(async () => {
+		await chrome.storage.session.clear();
+		await chrome.storage.local.clear();
+	});
+	await app.reload();
+	await quickSave('save-default');
+	await expect(text('Willkommen bei WireLock')).toBeVisible();
+	await createVault(app);
+	await expectNothingSaved();
+});
+
+test('follows the default folder into another vault', async () => {
+	const [home] = await vaultIds(app);
+	await button('Neuer Tresor', app).click();
+	await field('Name', app).fill('Work');
+	await button('Tresor anlegen', app).click();
+	await expect(app.getByRole('dialog')).toHaveCount(0);
+	const work = (await vaultIds(app)).find((id) => id !== home)!;
+	await seed(app, [BACKEND], work);
+	await setDefaultPlace({ vaultId: home, parentId: 'backend' });
+
+	await button('Einstellungen', app).click();
+	const chosen = field('Standardordner beim Speichern', app).locator(
+		'option:checked'
+	);
+	await expect(chosen).toHaveText('Work / Backend');
+	await quickSave('save-default');
+	const toast = popup.getByRole('status').filter({ hasText: 'Gespeichert' });
+	await expect(toast).toContainText('Work / Backend');
+
+	// In the trash it counts as missing
+	await app.evaluate(async () => {
+		const key = 'wl1:item:backend';
+		const all = await chrome.storage.local.get<Record<string, object>>(key);
+		await chrome.storage.local.set({
+			[key]: { ...Reflect.get(all, key), t: Date.now() },
+		});
+	});
+	await expect(chosen).toHaveText('Privat / Ohne Ordner');
+});
+
 test('other folder opens the form', async () => {
 	const [vaultId] = await vaultIds(app);
 	await seed(app, [BACKEND, STORED]);

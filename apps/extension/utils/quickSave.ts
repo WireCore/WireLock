@@ -41,20 +41,17 @@ export async function takeQuickSave(): Promise<QuickSave | null> {
 	}
 }
 
-// Where `stored` puts a new entry: without its folder if that is gone, in the
-// first vault if the vault is
+// Where `stored` puts a new entry: into its folder, also if that is in another
+// vault now. Without the folder if it is gone, in the first vault if the vault is
 export function defaultPlace(
 	vaults: Vault[],
 	items: ReadableItem[],
 	stored: Place | null
 ): Place {
-	const vault = vaults.find((v) => v.id === stored?.vaultId);
-	if (!vault) return { vaultId: vaults[0]?.id ?? '', parentId: null };
 	const folder = items.find(
-		(i) =>
-			i.id === stored?.parentId &&
-			i.type === 'folder' &&
-			i.vaultId === vault.id
+		(i) => i.id === stored?.parentId && i.type === 'folder'
 	);
-	return { vaultId: vault.id, parentId: folder?.id ?? null };
+	if (folder) return { vaultId: folder.vaultId, parentId: folder.id };
+	const vault = vaults.find((v) => v.id === stored?.vaultId) ?? vaults[0];
+	return { vaultId: vault?.id ?? '', parentId: null };
 }

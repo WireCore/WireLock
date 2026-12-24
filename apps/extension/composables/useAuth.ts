@@ -52,6 +52,8 @@ const _accountId = ref<string | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
 // This page replaced an older recovery key; no secret is kept for this
 const _keyReplaced = ref(false);
+// This page was unlocked by a secret entered in it, not by the shared session
+const _enteredHere = ref(false);
 
 function forget() {
 	_userKey.value = null;
@@ -203,6 +205,7 @@ async function activate(
 		else if (_userKey.value) return false;
 		if ((await sessionFor(area))?.accountId !== accountId) return false;
 		_pendingRecoveryKey.value = recoveryKey;
+		_enteredHere.value = entered;
 		_accountId.value = accountId;
 		_userKey.value = userKey;
 		return true;
@@ -403,6 +406,7 @@ export function useAuth() {
 			typeof _pendingRecoveryKey
 		>,
 		keyReplaced: _keyReplaced as Readonly<typeof _keyReplaced>,
+		enteredHere: _enteredHere as Readonly<typeof _enteredHere>,
 		hasVault,
 		setup,
 		unlock,

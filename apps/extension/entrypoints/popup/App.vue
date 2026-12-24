@@ -8,23 +8,35 @@
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import EntriesView from '@@/components/popup/EntriesView.vue';
-	import { useApp } from '@@/composables/useApp';
+	import { useApp, type AppState } from '@@/composables/useApp';
+	import { useAuth } from '@@/composables/useAuth';
 	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
 	import { takeQuickSave, type QuickSave } from '@@/utils/quickSave';
 
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
+	const { enteredHere } = useAuth();
 
-	// What the context menu or the shortcut wants saved. Unlocking goes on with
-	// it, locking drops it.
+	// What the context menu or the shortcut wants saved. Unlocking in this window
+	// goes on with it. Anything else drops it, also before it has arrived: this
+	// window may stay open, and nothing is saved without a click in it.
 	const quickSave = ref<QuickSave | null>(null);
-	void takeQuickSave().then((page) => (quickSave.value = page));
+	let dropped = false;
+	void takeQuickSave().then((page) => {
+		if (!dropped) quickSave.value = page;
+	});
+	const keepsPage = (value: AppState, before: AppState) =>
+		value === 'locked'
+			? before === 'loading'
+			: value === 'open' && (before === 'loading' || enteredHere.value);
 
 	const recovering = ref(false);
 	watch(state, (value, before) => {
 		if (value !== 'locked') recovering.value = false;
-		if (before === 'open') quickSave.value = null;
+		if (keepsPage(value, before)) return;
+		dropped = true;
+		quickSave.value = null;
 	});
 </script>
 

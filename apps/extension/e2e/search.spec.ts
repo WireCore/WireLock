@@ -531,6 +531,19 @@ test('a new entry beyond the limit does not raise it', async () => {
 	await expect(heading('Ganz neu')).toBeVisible();
 	await expect(heading('Alle Einträge')).toBeFocused();
 	await expect(rows()).toHaveCount(100);
+	await expect(text('Gespeichert', page.getByRole('status'))).toHaveCount(0);
+
+	// Without the detail beside the list a message says it
+	await page.setViewportSize({ width: 1000, height: 900 });
+	await expect(page.getByRole('complementary')).toHaveCount(0);
+	await button('Neu').click();
+	await field('Adresse', dialog()).fill('narrow.example');
+	await button('Speichern', dialog()).click();
+	const toast = page.getByRole('status').filter({ hasText: 'Gespeichert' });
+	await expect(toast).toContainText('Privat / Ohne Ordner');
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(rows()).toHaveCount(100);
 
 	const popup = await openPopup(context, extensionId);
 	await expect(rows(popup)).toHaveCount(100);

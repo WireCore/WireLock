@@ -286,11 +286,16 @@ describe('defaultPlace', () => {
 		[
 			'a folder which is in another vault now',
 			{ vaultId: 'a', parentId: 'f' },
-			{ vaultId: 'a', parentId: null },
+			{ vaultId: 'b', parentId: 'f' },
 		],
 		[
-			'a vault which is gone',
+			'a folder whose old vault is gone',
 			{ vaultId: 'gone', parentId: 'f' },
+			{ vaultId: 'b', parentId: 'f' },
+		],
+		[
+			'a vault which is gone with its folder',
+			{ vaultId: 'gone', parentId: 'gone' },
 			{ vaultId: 'a', parentId: null },
 		],
 	])('%s', (_, stored, expected) => {
