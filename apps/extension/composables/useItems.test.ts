@@ -5,8 +5,10 @@ import {
 	importUserKey,
 	openItem,
 	openVault as openVaultRecord,
+	randomId,
 	sealItem,
 	type AccountRecord,
+	type BackupContent,
 	type ItemContent,
 	type ItemRecord,
 	type VaultRecord,
@@ -1480,6 +1482,219 @@ describe('useItems', () => {
 				page.store.addAll(imported(vaultId, 1), [])
 			).rejects.toMatchObject(locked);
 			expect(await storedIds()).toEqual([]);
+		});
+	});
+
+	describe('backup', () => {
+		const [F, B, N, T, GONE] = Array.from({ length: 5 }, () => randomId());
+		const T1 = Date.now() - 1_000;
+
+		// As the forms write the address
+		const link = (id: string, parentId: string | null = null) => ({
+			...(bookmark(id, parentId) as Bookmark),
+			url: 'https://example.com/',
+		});
+
+		// A vault "Private" with one of everything, and an empty one
+		async function filled(method: 'local' | 'browsercloud' = 'local') {
+			const page = await openVault(method);
+			await page.store.load();
+			const vaultId = page.store.vaults.value[0].id;
+			await page.store.createVault('Work');
+			await page.store.addAll(
+				[
+					{ ...folder(F), vaultId },
+					{ ...link(B, F), vaultId, tags: [T] },
+					{
+						id: N,
+						vaultId,
+						type: 'note',
+						content: 'Text',
+						parentId: null,
+						createdAt: 1,
+					},
+					{ ...link(GONE), vaultId },
+				],
+				[{ id: T, vaultId, name: 'Doc', color: 'mauve', createdAt: 1 }]
+			);
+			const key = `wl1:item:${GONE}`;
+			const area = method === 'local' ? local() : browser.storage.sync;
+			const { [key]: record } =
+				await area.get<Record<string, object>>(key);
+			await area.set({ [key]: { ...record, t: T1 } });
+			return { page, vaultId };
+		}
+		const sorted = ({ vaults }: BackupContent) =>
+			vaults
+				.map((vault) => ({
+					...vault,
+					items: [...vault.items].sort((a, b) =>
+						a.id < b.id ? -1 : 1
+					),
+				}))
+				.sort((a, b) => a.name.localeCompare(b.name));
+
+		it('holds all vaults with trash and tags, and counts what does not open', async () => {
+			const { page, vaultId } = await filled();
+			const damaged = { v: vaultId, k: 'k', d: 'd' };
+			await local().set({
+				...OTHER,
+				'wl1:item:damaged': damaged,
+				'wl1:item:trashed': { ...damaged, t: 5 },
+				'wl1:item:lost': { ...damaged, v: 'nowhere' },
+			});
+			const { content, unreadable } = await page.store.backupContent();
+			expect(unreadable).toBe(3);
+			const [first, second] = sorted(content);
+			expect(first).toMatchObject({ id: vaultId, name: 'Private' });
+			expect(second).toMatchObject({ name: 'Work', items: [] });
+			expect(first.items).toHaveLength(5);
+			for (const item of [
+				{ id: B, content: expect.objectContaining({ tags: [T] }) },
+				{ id: T, content: expect.objectContaining({ color: 'mauve' }) },
+				{ id: GONE, t: T1, content: expect.anything() },
+			])
+				expect(first.items).toContainEqual(item);
+			expect(content.vaults).toHaveLength(2);
+			await page.auth.lock();
+			await expect(page.store.backupContent()).rejects.toMatchObject(
+				locked
+			);
+		});
+
+		it('comes back in one write, with new keys', async () => {
+			const { page } = await filled();
+			const { content } = await page.store.backupContent();
+			const before = await vaultData('local');
+			await page.auth.resetVault();
+			closePages();
+			const next = await openVault('local', 'another password');
+			await local().set(OTHER);
+			const set = vi.spyOn(local(), 'set');
+			await expect(
+				next.store.restoreBackup(content, 'keep')
+			).resolves.toMatchObject({
+				added: 3,
+				replaced: 0,
+				kept: 0,
+				skipped: 0,
+				changed: true,
+			});
+			expect(set).toHaveBeenCalledOnce();
+
+			const back = await next.store.backupContent();
+			// "Private" is the one of the setup
+			expect(sorted(back.content)[0].items).toEqual(
+				sorted(content)[0].items
+			);
+			expect(sorted(back.content)[1]).toEqual(sorted(content)[1]);
+			const work = `wl1:vault:${sorted(content)[1].id}`;
+			const after = await vaultData('local');
+			expect(after[work]).not.toEqual(before[work]);
+			expect(after).toMatchObject(OTHER);
+			expect(JSON.stringify(after)).not.toContain('Title of');
+
+			// Nothing is new any more
+			set.mockClear();
+			for (const mode of ['keep', 'replace'] as const)
+				await expect(
+					next.store.restoreBackup(back.content, mode)
+				).resolves.toMatchObject({ kept: 3, changed: false });
+			expect(set).not.toHaveBeenCalled();
+		});
+
+		it('looks at what is stored now, not at what the page shows', async () => {
+			const { page } = await filled();
+			await page.store.load();
+			const { content } = await page.store.backupContent();
+			await local().remove(`wl1:item:${N}`);
+			await expect(
+				page.store.restoreBackup(content, 'keep')
+			).resolves.toMatchObject({ added: 1, kept: 2 });
+			expect(await storedIds()).toContain(N);
+		});
+
+		it('gives a new id to what another account has', async () => {
+			const { page } = await filled();
+			const { content } = await page.store.backupContent();
+			const work = sorted(content)[1].id;
+			await page.auth.resetVault();
+			closePages();
+			const next = await openVault();
+			const foreign = {
+				...OTHER,
+				[`wl1:vault:${work}`]: {
+					account: 'other',
+					key: 'k',
+					name: 'n',
+				},
+				[`wl1:item:${B}`]: { v: work, k: 'k', d: 'd' },
+				// Its vault has not arrived yet
+				[`wl1:item:${N}`]: { v: 'nowhere', k: 'k', d: 'd' },
+			};
+			await local().set(foreign);
+			await next.store.restoreBackup(content, 'replace');
+			expect(await vaultData('local')).toMatchObject(foreign);
+			await next.store.load();
+			expect(readable(next.store.items.value)).toHaveLength(3);
+			expect(next.store.vaults.value.map((v) => v.name)).toEqual([
+				'Private',
+				'Work',
+			]);
+		});
+
+		it('does not take the id of a vault which may still arrive', async () => {
+			const { page } = await filled();
+			const { content } = await page.store.backupContent();
+			const work = sorted(content)[1].id;
+			await local().remove(`wl1:vault:${work}`);
+			await local().set({
+				'wl1:item:early': { v: work, k: 'k', d: 'd' },
+			});
+			await page.store.restoreBackup(content, 'keep');
+			expect(await vaultData('local')).not.toHaveProperty(
+				`wl1:vault:${work}`
+			);
+		});
+
+		it('keeps fields of a tag which it does not know', async () => {
+			const { page, vaultId } = await filled();
+			const { content } = await page.store.backupContent();
+			await put({
+				[T]: { type: 'tag', name: 'Doc', color: 'red', later: 1 },
+			});
+			await expect(
+				page.store.restoreBackup(content, 'replace')
+			).resolves.toMatchObject({ replaced: 0, changed: true });
+			const { key } = await vault(vaultId);
+			expect(
+				await openItem(T, (await itemRecord(T)) as ItemRecord, key)
+			).toMatchObject({ color: 'mauve', later: 1 });
+		});
+
+		it('writes nothing if it does not fit or the page is locked', async () => {
+			const { page } = await filled('browsercloud');
+			const { content } = await page.store.backupContent();
+			for (let i = 0; i < 300; i++)
+				content.vaults[0].items.push({
+					id: randomId(),
+					content: {
+						type: 'note',
+						content: 'x'.repeat(200),
+						parentId: null,
+						createdAt: 1,
+					},
+				});
+			const before = await vaultData('sync');
+			await expect(
+				page.store.restoreBackup(content, 'keep')
+			).rejects.toMatchObject({ code: 'full' });
+			expect(await vaultData('sync')).toEqual(before);
+			await page.auth.lock();
+			await expect(
+				page.store.restoreBackup(content, 'keep')
+			).rejects.toMatchObject(locked);
+			expect(await vaultData('sync')).toEqual(before);
 		});
 	});
 

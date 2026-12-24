@@ -5,22 +5,29 @@ import {
 	createVault,
 	exportUserKey,
 	importUserKey,
+	isBackupItem,
 	normalizeRecoveryKey,
 	openAccount,
+	openBackup,
 	openItem,
 	openPending,
 	openVault,
+	parseBackup,
 	randomId,
+	sealBackup,
 	sealItem,
 	withNewRecoveryKey,
 	withPassword,
 	withVaultName,
 	type AccountRecord,
+	type BackupContent,
+	type BackupFile,
 	type ItemContent,
 } from '../src/index.ts';
 import { aad } from '../src/aad.ts';
 import { fromBase64Url, toBase64Url, utf8 } from '../src/bytes.ts';
-import { openWith, sealTo } from '../src/envelope.ts';
+import { importAesKey, openWith, seal, sealTo } from '../src/envelope.ts';
+import { argon2 } from '../src/kdf.ts';
 
 vi.mock('hash-wasm', { spy: true });
 
@@ -510,4 +517,199 @@ describe('vaults and items', () => {
 			openItem(id, { ...a, d: b.d }, vault.key)
 		).rejects.toMatchObject(decrypt);
 	});
+});
+
+describe('backup', () => {
+	const content = (): BackupContent => ({
+		vaults: [
+			{
+				id: randomId(),
+				name: 'Private',
+				items: [
+					{ id: randomId(), content: bookmark },
+					{ id: randomId(), content: bookmark, t: 5 },
+				],
+			},
+			{ id: randomId(), name: 'Empty', items: [] },
+		],
+	});
+	const text = (file: object) => JSON.stringify(file);
+
+	// A file whose content is not what `sealBackup` would take
+	async function sealed(plaintext: string): Promise<BackupFile> {
+		const salt = new Uint8Array(16);
+		// The least which is allowed, as this derives often
+		const kdf = { m: 19456, t: 2, p: 1 };
+		const key = await importAesKey(
+			await argon2(PASSWORD.normalize('NFC'), salt, kdf)
+		);
+		return {
+			wirelock: 'backup',
+			version: 1,
+			createdAt: 7,
+			kdf,
+			salt: toBase64Url(salt),
+			data: await seal(
+				key,
+				utf8(plaintext),
+				aad('wirelock/backup/v1', 1, '7')
+			),
+		};
+	}
+
+	it('opens with its password in NFC and NFD, after one derivation each', async () => {
+		const saved = content();
+		const file = await sealBackup(PASSWORD.normalize('NFD'), saved, 42);
+		expect(file).toMatchObject({
+			wirelock: 'backup',
+			version: 1,
+			createdAt: 42,
+			kdf: { m: 65536, t: 3, p: 1 },
+		});
+		expect(Object.keys(file)).toHaveLength(6);
+		expect(text(file)).not.toContain('Private');
+		const parsed = parseBackup(text(file));
+		for (const form of ['NFC', 'NFD']) {
+			vi.mocked(argon2id).mockClear();
+			expect(await openBackup(parsed, PASSWORD.normalize(form))).toEqual(
+				saved
+			);
+			expect(argon2id).toHaveBeenCalledOnce();
+		}
+	});
+
+	it('uses a new salt for every backup and the time of now', async () => {
+		const before = Date.now();
+		const [a, b] = [
+			await sealBackup(PASSWORD, { vaults: [] }),
+			await sealBackup(PASSWORD, { vaults: [] }),
+		];
+		expect(a.salt).not.toBe(b.salt);
+		expect(a.createdAt).toBeGreaterThanOrEqual(before);
+		expect(await openBackup(a, PASSWORD)).toEqual({ vaults: [] });
+	});
+
+	it('does not open changed or with another password', async () => {
+		const file = await sealBackup(PASSWORD, content());
+		const { data, createdAt } = file;
+		for (const [changed, password] of [
+			[file, 'wrong'],
+			[file, ''],
+			[{ ...file, createdAt: createdAt + 1 }, PASSWORD],
+			[{ ...file, salt: toBase64Url(new Uint8Array(16)) }, PASSWORD],
+			...[1, 2, 3, 4, data.length].map(
+				(n) => [{ ...file, data: data.slice(0, -n) }, PASSWORD] as const
+			),
+		] as const)
+			await expect(openBackup(changed, password)).rejects.toMatchObject({
+				code: 'decrypt',
+				message: 'decrypt',
+			});
+	});
+
+	it('refuses KDF values out of bounds without deriving', async () => {
+		const file = await sealBackup(PASSWORD, { vaults: [] });
+		vi.mocked(argon2id).mockClear();
+		for (const kdf of [
+			{ m: 4 * 1024 * 1024, t: 3, p: 1 },
+			{ m: 65536, t: 1000, p: 1 },
+			{ m: 65536, t: 3, p: 0 },
+			{ m: 1024, t: 3, p: 1 },
+			{ m: '65536', t: 3, p: 1 },
+			{},
+		]) {
+			const bad = { ...file, kdf: kdf as never };
+			expect(() => parseBackup(text(bad))).toThrow(
+				expect.objectContaining({ code: 'kdf' })
+			);
+			await expect(openBackup(bad, PASSWORD)).rejects.toMatchObject({
+				code: 'kdf',
+			});
+		}
+		expect(argon2id).not.toHaveBeenCalled();
+	});
+
+	it('refuses what is no backup of this version', async () => {
+		const file = await sealBackup(PASSWORD, { vaults: [] });
+		for (const bad of [
+			'',
+			'{',
+			'null',
+			'[]',
+			'5',
+			text({ ...file, wirelock: undefined }),
+			text({ ...file, wirelock: 'other' }),
+			text({ ...file, version: 2 }),
+			text({ ...file, kdf: null }),
+			text({ ...file, salt: 5 }),
+			text({ ...file, salt: 'AAAA' }),
+			text({ ...file, data: undefined }),
+			...['1', -1, 1.5, 1e300, null].map((createdAt) =>
+				text({ ...file, createdAt })
+			),
+		])
+			expect(() => parseBackup(bad)).toThrow(
+				expect.objectContaining({ code: 'format' })
+			);
+	});
+
+	it('takes nothing over but the known fields of the file', async () => {
+		const file = await sealBackup(PASSWORD, { vaults: [] });
+		expect(parseBackup(text({ ...file, more: 1 }))).toEqual(file);
+	});
+
+	it('refuses content of another form', async () => {
+		const id = randomId();
+		const vault = { id, name: 'x', items: [] };
+		for (const bad of [
+			'no json',
+			'null',
+			'[]',
+			'{}',
+			...[
+				5,
+				[null],
+				[{ ...vault, id: 'short' }],
+				[{ ...vault, id: 5 }],
+				[{ ...vault, name: 5 }],
+				[{ ...vault, name: ' ' }],
+				[{ ...vault, items: {} }],
+				[vault, vault],
+			].map((vaults) => text({ vaults })),
+		])
+			await expect(
+				openBackup(await sealed(bad), PASSWORD)
+			).rejects.toMatchObject({ code: 'format' });
+	});
+
+	it('tells entries which are none', () => {
+		const item = { id: randomId(), content: bookmark };
+		expect(isBackupItem(item)).toBe(true);
+		expect(isBackupItem({ ...item, t: 1.5 })).toBe(true);
+		for (const bad of [
+			null,
+			5,
+			{},
+			{ ...item, id: 'a' },
+			{ ...item, id: `${randomId()}A` },
+			// Not what 16 bytes end with
+			{ ...item, id: `${'A'.repeat(21)}B` },
+			{ ...item, id: '__proto__' },
+			{ ...item, content: null },
+			{ ...item, content: { ...bookmark, type: 'other' } },
+			{ ...item, content: { ...bookmark, title: 5 } },
+			{ ...item, t: '5' },
+			{ ...item, t: null },
+			{ ...item, t: Infinity },
+		])
+			expect(isBackupItem(bad)).toBe(false);
+	});
+});
+
+it('creates a vault with a given id', async () => {
+	const id = randomId();
+	const { userKey } = account;
+	const made = await createVault(account.id, userKey, 'Back', id);
+	expect(made.id).toBe(id);
+	expect((await openVault(id, made.record, userKey)).name).toBe('Back');
 });

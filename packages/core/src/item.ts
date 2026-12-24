@@ -53,7 +53,7 @@ const isTags = (value: unknown) =>
 	value === undefined || (Array.isArray(value) && value.every(isString));
 
 // Unknown fields are allowed and kept
-function isContent(value: unknown): value is ItemContent {
+export function isContent(value: unknown): value is ItemContent {
 	if (!hasShape(value, {})) return false;
 	const c = value as Record<string, unknown>;
 	if (!(c.parentId === null || isString(c.parentId))) return false;

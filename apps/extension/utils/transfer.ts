@@ -1,9 +1,24 @@
-// What an import adds to a vault
-import { randomId } from '@wirelock/core';
-import type { ReadableItem, Tag } from '../types/items';
+// What an import or a backup adds to the store
+import {
+	isBackupItem,
+	randomId,
+	type BackupContent,
+	type ItemContent,
+	type TagContent,
+} from '@wirelock/core';
+import type {
+	Bookmark,
+	Folder,
+	Place,
+	ReadableItem,
+	Tag,
+	Trashed,
+	Vault,
+} from '../types/items';
 import type { ImportNode } from './bookmarksHtml';
-import { groupByParent, normalizeUrl, shortUrl } from './items';
+import { MAX_VAULT_NAME, groupByParent, normalizeUrl, shortUrl } from './items';
 import { MAX_TAG_NAME, countColors, tagFinder, tagKey } from './tags';
+import { isExpired } from './trash';
 import { urlKey } from './url';
 
 // Deeper folders become neighbours of the one on this level
@@ -30,6 +45,26 @@ export const countBookmarks = (node: ImportNode): number =>
 		? 1
 		: (node.children ?? []).reduce((n, c) => n + countBookmarks(c), 0);
 
+// The folders of a vault by parent and name, the first one of several
+function folderNames(items: ReadableItem[], vaultId: string) {
+	const folders = new Map<string | null, Map<string, string>>();
+	const foldersAt = (parentId: string | null) => {
+		let names = folders.get(parentId);
+		if (!names) folders.set(parentId, (names = new Map<string, string>()));
+		return names;
+	};
+	const there = groupByParent(
+		items.filter((i) => i.type === 'folder' && i.vaultId === vaultId)
+	);
+	for (const [parentId, children] of there)
+		for (const child of children) {
+			const names = foldersAt(parentId);
+			if (child.type === 'folder' && !names.has(child.name.trim()))
+				names.set(child.name.trim(), child.id);
+		}
+	return foldersAt;
+}
+
 // `items` and `tags`: of all open vaults. `unnamed`: for a folder without a name
 export function planImport(
 	nodes: ImportNode[],
@@ -47,23 +82,7 @@ export function planImport(
 	let found = 0;
 	let skipped = 0;
 
-	// By parent and name, the first one of several
-	const folders = new Map<string | null, Map<string, string>>();
-	const foldersAt = (parentId: string | null) => {
-		let names = folders.get(parentId);
-		if (!names) folders.set(parentId, (names = new Map<string, string>()));
-		return names;
-	};
-	const there = groupByParent(
-		target.items.filter((i) => i.type === 'folder' && i.vaultId === vaultId)
-	);
-	for (const [parentId, children] of there)
-		for (const child of children) {
-			const names = foldersAt(parentId);
-			if (child.type === 'folder' && !names.has(child.name.trim()))
-				names.set(child.name.trim(), child.id);
-		}
-
+	const foldersAt = folderNames(target.items, vaultId);
 	const finder = tagFinder(tags, vaultId);
 	const colors = countColors(tags.filter((tag) => tag.vaultId === vaultId));
 	const tagIds = new Map<string, string>();
@@ -153,4 +172,360 @@ export function planImport(
 		folders: items.length - added,
 		shortened: shortened.size,
 	};
+}
+
+// What happens to an entry which is there already
+export type OnDuplicate = 'keep' | 'both' | 'replace';
+
+export interface RestorePlan {
+	// New ones
+	vaults: Pick<Vault, 'id' | 'name'>[];
+	// To write: new ones, and replaced ones under the id they have
+	items: ReadableItem[];
+	trash: (ReadableItem & { deletedAt: number })[];
+	// New ones, and those which get another colour
+	tags: Tag[];
+	// Bookmarks and notes, also in the trash
+	added: number;
+	replaced: number;
+	kept: number;
+	// Entries of any type which are damaged or which no form would take
+	skipped: number;
+}
+
+type EntryContent = Exclude<ItemContent, TagContent>;
+interface Saved<T extends ItemContent = EntryContent> {
+	id: string;
+	content: T;
+	t?: number;
+}
+const isSaved =
+	<T extends ItemContent['type']>(...types: T[]) =>
+	(
+		item: Saved<ItemContent>
+	): item is Saved<Extract<ItemContent, { type: T }>> =>
+		types.some((type) => type === item.content.type);
+
+const cut = (name: string, max: number) => name.trim().slice(0, max).trim();
+
+// Only the fields we know, always in the same order. None if no form would take
+// it: the backup may be made by anyone.
+function fitting(content: ItemContent): ItemContent | null {
+	const { type, parentId, createdAt } = content;
+	if (Number.isNaN(new Date(createdAt).getTime())) return null;
+	const base = { parentId, createdAt };
+	if (type === 'folder' || type === 'tag') {
+		const { name } = content;
+		if (!name.trim()) return null;
+		return type === 'folder'
+			? { ...base, type, name }
+			: {
+					...base,
+					type,
+					name: cut(name, MAX_TAG_NAME),
+					color: content.color,
+				};
+	}
+	const { tags } = content;
+	if (type === 'note') {
+		const { title, content: text } = content;
+		return { ...base, type, title, content: text, tags };
+	}
+	const { title, note } = content;
+	const url = normalizeUrl(content.url);
+	if (!url) return null;
+	return {
+		...base,
+		type,
+		title: title.trim() ? title : shortUrl(url),
+		url,
+		note,
+		tags,
+	};
+}
+
+const isSame = (a: ReadableItem, b: ReadableItem) =>
+	JSON.stringify(fitting(a)) === JSON.stringify(fitting(b));
+
+// Every folder after the one it is in. A ring is opened at one of its folders.
+function topDown(
+	folders: Saved[],
+	folderOf: (item: Saved) => Saved | undefined
+): Map<Saved, Saved | undefined> {
+	const inside = Map.groupBy(folders, folderOf);
+	const order = new Map<Saved, Saved | undefined>();
+	const walk = (roots: Saved[]) => {
+		for (const root of roots) order.set(root, undefined);
+		const queue = [...roots];
+		for (const folder of queue)
+			for (const child of inside.get(folder) ?? [])
+				if (!order.has(child)) {
+					order.set(child, folder);
+					queue.push(child);
+				}
+	};
+	walk(inside.get(undefined) ?? []);
+	for (const folder of folders) {
+		if (order.has(folder)) continue;
+		// Up into the ring, which it may only hang on
+		let start = folder;
+		for (const seen = new Set<Saved>(); !seen.has(start);) {
+			seen.add(start);
+			start = folderOf(start)!;
+		}
+		walk([start]);
+	}
+	return order;
+}
+
+// Where a folder of the backup is in the store
+interface Placed {
+	id: string;
+	vaultId: string;
+	depth: number;
+	above?: Placed;
+}
+
+// What restoring `content`, as `openBackup` gives it, changes in the store.
+// `takenIds`: of all vaults and entries there, also of other accounts and of
+// what does not open.
+export function planRestore(
+	content: BackupContent,
+	current: {
+		vaults: Vault[];
+		items: ReadableItem[];
+		trash: Trashed[];
+		tags: Tag[];
+		takenIds: Set<string>;
+	},
+	mode: OnDuplicate,
+	now: number
+): RestorePlan {
+	const plan: RestorePlan = {
+		vaults: [],
+		items: [],
+		trash: [],
+		tags: [],
+		added: 0,
+		replaced: 0,
+		kept: 0,
+		skipped: 0,
+	};
+	const taken = new Set(current.takenIds);
+	const freeId = (wanted: string) => {
+		const id = taken.has(wanted) ? randomId() : wanted;
+		taken.add(id);
+		return id;
+	};
+
+	// By id, else by name one which no other vault of the backup has by id
+	const vaultIds = new Set(content.vaults.map((vault) => vault.id));
+	const known = new Set(current.vaults.map((vault) => vault.id));
+	const others = current.vaults.filter((vault) => !vaultIds.has(vault.id));
+	function vaultFor(vault: BackupContent['vaults'][number]): string {
+		if (known.has(vault.id)) return vault.id;
+		const name = cut(vault.name, MAX_VAULT_NAME);
+		const at = others.findIndex((other) => other.name.trim() === name);
+		if (at >= 0) return others.splice(at, 1)[0].id;
+		const id = freeId(vault.id);
+		plan.vaults.push({ id, name });
+		return id;
+	}
+
+	const seen = new Set<string>();
+	const parts = content.vaults.map((vault) => ({
+		vaultId: vaultFor(vault),
+		all: vault.items.flatMap((item): Saved<ItemContent>[] => {
+			const fits =
+				isBackupItem(item) &&
+				!seen.has(item.id) &&
+				fitting(item.content);
+			if (!fits) {
+				plan.skipped++;
+				return [];
+			}
+			seen.add(item.id);
+			const { id, t } = item;
+			return fits.type !== 'tag' && isExpired(t, now)
+				? []
+				: [{ id, content: fits, t }];
+		}),
+	}));
+
+	const storedTags = new Map(current.tags.map((tag) => [tag.id, tag]));
+	const savedTags = new Map(
+		parts.flatMap(({ all }) =>
+			all.filter(isSaved('tag')).map((tag) => [tag.id, tag])
+		)
+	);
+	const finders = new Map<string, ReturnType<typeof tagFinder>>();
+	const tagIds = new Map<string, string>();
+	// The tag of the backup in the vault `vaultId`: by id, by name or new
+	function tagIn(vaultId: string, { id, content }: Saved<TagContent>) {
+		const key = `${vaultId} ${id}`;
+		let found = tagIds.get(key);
+		if (found) return found;
+		let finder = finders.get(vaultId);
+		if (!finder)
+			finders.set(vaultId, (finder = tagFinder(current.tags, vaultId)));
+		found =
+			storedTags.get(id)?.vaultId === vaultId
+				? id
+				: finder.named(content, {
+						id: freeId(id),
+						createdAt: content.createdAt,
+					});
+		tagIds.set(key, found);
+		return found;
+	}
+	const coloured = new Set<string>();
+	for (const { vaultId, all } of parts)
+		for (const tag of all.filter(isSaved('tag'))) {
+			const { color } = tag.content;
+			const stored = storedTags.get(tagIn(vaultId, tag));
+			if (mode !== 'replace' || !stored || coloured.has(stored.id))
+				continue;
+			coloured.add(stored.id);
+			if (stored.color !== color) plan.tags.push({ ...stored, color });
+		}
+
+	const active = new Map(current.items.map((i) => [i.id, i]));
+	const deleted = new Map(current.trash.map((i) => [i.id, i]));
+	// The entry of the store which has the same id, wherever it is now. One in
+	// the trash only is the same if it was deleted at the same time.
+	const sameId = ({ id, content, t }: Saved) => {
+		const gone = deleted.get(id);
+		return [
+			active.get(id),
+			t !== undefined && gone?.deletedAt === t ? gone : undefined,
+		].find((i): i is ReadableItem => i?.type === content.type);
+	};
+	// Those which an entry of the backup has by id, not by its address or name
+	const claimed = new Set(
+		parts.flatMap(({ all }) =>
+			all
+				.filter(isSaved('folder', 'bookmark', 'note'))
+				.filter((i) => i.t === undefined && sameId(i))
+				.map((i) => i.id)
+		)
+	);
+
+	for (const { vaultId, all } of parts) {
+		const folders = all.filter(isSaved('folder'));
+		const byId = new Map<string | null, Saved>(
+			folders.map((folder) => [folder.id, folder])
+		);
+		// Nothing active is in a folder in the trash
+		const folderOf = ({ content, t }: Saved) => {
+			const folder = byId.get(content.parentId);
+			return t === undefined && folder?.t !== undefined
+				? undefined
+				: folder;
+		};
+		const namesAt = folderNames(
+			mode === 'replace'
+				? current.items.filter((i) => !claimed.has(i.id))
+				: current.items,
+			vaultId
+		);
+		const byUrl = Map.groupBy(
+			current.items.filter(
+				(i): i is Bookmark =>
+					i.type === 'bookmark' && i.vaultId === vaultId
+			),
+			(i) => urlKey(i.url)
+		);
+
+		const put = (
+			{ content, t }: Saved,
+			to: Place & { id: string },
+			stored?: ReadableItem
+		) => {
+			const item: ReadableItem = { ...content, ...to };
+			if (item.type !== 'folder' && item.tags)
+				item.tags = [
+					...new Set(
+						item.tags.flatMap((id) => {
+							const tag = savedTags.get(id);
+							return tag ? tagIn(to.vaultId, tag) : [];
+						})
+					),
+				];
+			const entry = item.type === 'folder' ? 0 : 1;
+			if (stored && isSame(stored, item)) plan.kept += entry;
+			else {
+				if (stored) plan.replaced += entry;
+				else plan.added += entry;
+				if (t === undefined) plan.items.push(item);
+				else plan.trash.push({ ...item, deletedAt: t });
+			}
+		};
+		// Never into another vault: one which went there keeps its place
+		const replace = (
+			item: Saved,
+			stored: ReadableItem,
+			parentId: string | null
+		) =>
+			put(
+				item,
+				{
+					id: stored.id,
+					vaultId: stored.vaultId,
+					parentId:
+						stored.vaultId === vaultId ? parentId : stored.parentId,
+				},
+				stored
+			);
+
+		const places = new Map<Saved, Placed>();
+		for (const [folder, parent] of topDown(folders, folderOf)) {
+			let above = parent && places.get(parent);
+			if (above && above.depth >= MAX_DEPTH) above = above.above;
+			if (above?.vaultId !== vaultId) above = undefined;
+			const parentId = above?.id ?? null;
+			const isActive = folder.t === undefined;
+			const name = (folder.content as Folder).name.trim();
+			const same =
+				isActive || mode !== 'both' ? sameId(folder) : undefined;
+			const there =
+				same?.id ??
+				(isActive ? namesAt(parentId).get(name) : undefined);
+			const id = there ?? freeId(folder.id);
+			if (!there) put(folder, { id, vaultId, parentId });
+			else if (same && isActive && mode === 'replace')
+				replace(folder, same, parentId);
+			places.set(folder, {
+				id,
+				vaultId: same?.vaultId ?? vaultId,
+				depth: (above?.depth ?? 0) + 1,
+				above,
+			});
+		}
+
+		for (const item of all.filter(isSaved('bookmark', 'note'))) {
+			const folder = folderOf(item);
+			const place = folder && places.get(folder);
+			const parentId = place?.vaultId === vaultId ? place.id : null;
+			const isActive = item.t === undefined;
+			let same = mode === 'both' ? undefined : sameId(item);
+			if (!same && isActive && mode !== 'both') {
+				const { content } = item;
+				same = (
+					(content.type === 'bookmark' &&
+						byUrl.get(urlKey(content.url))) ||
+					[]
+				).find((i) => mode === 'keep' || !claimed.has(i.id));
+			}
+			if (!same) {
+				const id = freeId(item.id);
+				put(item, { id, vaultId, parentId });
+			} else if (isActive && mode === 'replace') {
+				claimed.add(same.id);
+				replace(item, same, parentId);
+			} else plan.kept++;
+		}
+	}
+
+	for (const { created } of finders.values()) plan.tags.push(...created);
+	return plan;
 }

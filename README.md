@@ -87,6 +87,12 @@ German.
   are skipped. The export writes the bookmarks of all unlocked vaults into an
   HTML file other browsers can read, after asking for the master password. This
   file is **not encrypted**, and notes of their own are not in it.
+- **Encrypted backup** – all unlocked vaults with folders, tags and the trash in
+  one file, protected with a password of its own. Restoring it needs only the
+  file and this password, also after a reset or on another device, and you
+  choose whether entries which are there already are kept, kept twice or
+  replaced. Without its password a backup **cannot be opened**, not even with
+  the master password or the recovery key. Unreadable entries are not in it.
 - **Popup** – your folders and the entries without one, saving the current
   page, new notes, and the details of an entry. A click on a bookmark opens it.
 - **Full page** – a sidebar with all entries, bookmarks, notes and the folder
@@ -146,6 +152,9 @@ German.
   the permission back right after reading. No host permissions.
 - **HTML export:** the exported file is not encrypted. Whoever has it can read
   titles, addresses, notes and tags; delete it when you no longer need it.
+- **Encrypted backup:** without its password, the file shows when it was made and
+  how large it is, but no titles, addresses or names. WireLock does not store
+  this password.
 - **Quick save:** until you unlock, the title and address of the page are only
   in memory. The context menu never shows the names of your folders or vaults,
   because the browser stores its texts.
@@ -209,8 +218,8 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 
 ## Planned
 
-Not available today: a server with synchronisation between devices, sharing
-with teams, and an encrypted backup.
+Not available today: a server with synchronisation between devices, and sharing
+with teams.
 
 ## Documentation
 

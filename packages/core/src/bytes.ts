@@ -45,3 +45,7 @@ export function fromBase64Url(text: string): Bytes {
 }
 
 export const randomId = (): string => toBase64Url(random(16));
+
+// Whether it has the form of `randomId`: 128 bits, the last four are none
+export const isId = (value: unknown): boolean =>
+	typeof value === 'string' && /^[A-Za-z0-9_-]{21}[AQgw]$/.test(value);

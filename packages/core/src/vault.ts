@@ -25,9 +25,9 @@ const nameAad = (id: string) => aad('wirelock/vault-name/v1', id, 1);
 export async function createVault(
 	accountId: string,
 	userKey: UserKey,
-	name: string
+	name: string,
+	id = randomId()
 ): Promise<{ id: string; record: VaultRecord; key: CryptoKey }> {
-	const id = randomId();
 	const raw = random(32);
 	const key = await importAesKey(raw);
 	const record = {

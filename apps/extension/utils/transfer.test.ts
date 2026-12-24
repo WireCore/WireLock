@@ -1,10 +1,22 @@
 import { DOMParser } from 'linkedom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Folder, ReadableItem, Tag } from '../types/items';
+import type {
+	BackupContent,
+	BackupItem,
+	BookmarkContent,
+	ItemContent,
+	NoteContent,
+} from '@wirelock/core';
+import type { Folder, ReadableItem, Tag, Trashed } from '../types/items';
 import { parseBookmarksHtml, type ImportNode } from './bookmarksHtml';
-import { folderLabel } from './items';
+import { MAX_VAULT_NAME, folderLabel } from './items';
 import { MAX_TAG_NAME, rarestColor } from './tags';
-import { countBookmarks, planImport } from './transfer';
+import {
+	countBookmarks,
+	planImport,
+	planRestore,
+	type OnDuplicate,
+} from './transfer';
 
 beforeAll(() => void vi.stubGlobal('DOMParser', DOMParser));
 afterEach(() => vi.useRealTimers());
@@ -309,5 +321,640 @@ describe('planImport', () => {
 				group('a', mark('x'), group('b', mark('y'), mark('z')))
 			)
 		).toBe(3);
+	});
+});
+
+describe('planRestore', () => {
+	const NOW = 100 * 86_400_000;
+	const DAY = 86_400_000;
+	// Ids of the form `randomId` gives, readable in a failure
+	const id = (name: string) => name.padEnd(21, '_') + 'A';
+	const V = id('vault');
+	const [F, G, B, N, T] = ['f', 'g', 'b', 'n', 't'].map(id);
+
+	const item = (
+		name: string,
+		content: Partial<ItemContent> & { type: ItemContent['type'] },
+		t?: number
+	): BackupItem => ({
+		id: name,
+		content: { parentId: null, createdAt: 1, ...content } as ItemContent,
+		...(t !== undefined && { t }),
+	});
+	const dir = (
+		name: string,
+		parentId: string | null = null,
+		t?: number,
+		title = name
+	) => item(name, { type: 'folder', name: title, parentId }, t);
+	const link = (
+		name: string,
+		url: string,
+		more: Partial<BookmarkContent> = {},
+		t?: number
+	) => item(name, { type: 'bookmark', title: name, url, ...more }, t);
+	const text = (name: string, more: Partial<NoteContent> = {}, t?: number) =>
+		item(name, { type: 'note', content: name, ...more }, t);
+	const label = (name: string, title: string, color = 'red') =>
+		item(name, { type: 'tag', name: title, color });
+	const one = (...items: BackupItem[]): BackupContent => ({
+		vaults: [{ id: V, name: 'Privat', items }],
+	});
+
+	type Current = Parameters<typeof planRestore>[1];
+	const EMPTY: Current = {
+		vaults: [],
+		items: [],
+		trash: [],
+		tags: [],
+		takenIds: new Set(),
+	};
+	// The store with `content` in it, in vaults of the same ids
+	function holding(content: BackupContent): Current {
+		const all = content.vaults.flatMap((vault) =>
+			vault.items.map(({ id, content, t }) => ({
+				...content,
+				id,
+				vaultId: vault.id,
+				...(t !== undefined && { deletedAt: t }),
+			}))
+		);
+		return {
+			vaults: content.vaults.map(({ id, name }) => ({
+				id,
+				name,
+				size: 0,
+			})),
+			items: all.filter(
+				(i) => i.type !== 'tag' && !('deletedAt' in i)
+			) as ReadableItem[],
+			trash: all.filter((i) => 'deletedAt' in i) as Trashed[],
+			tags: all.flatMap((i) =>
+				i.type === 'tag'
+					? {
+							id: i.id,
+							vaultId: i.vaultId,
+							name: i.name,
+							color: i.color,
+							createdAt: i.createdAt,
+						}
+					: []
+			),
+			takenIds: new Set([
+				...content.vaults.map((vault) => vault.id),
+				...all.map((i) => i.id),
+			]),
+		};
+	}
+	const run = (
+		content: BackupContent,
+		current: Current = EMPTY,
+		mode: OnDuplicate = 'keep'
+	) => planRestore(content, current, mode, NOW);
+	const NOTHING = { vaults: [], items: [], trash: [], tags: [] };
+	const MODES = ['keep', 'both', 'replace'] as const;
+
+	const full = (): BackupContent => ({
+		vaults: [
+			{
+				id: V,
+				name: 'Privat',
+				items: [
+					// Not in the order of the tree
+					link(B, 'https://b.example/', {
+						parentId: G,
+						note: 'Text',
+						tags: [T],
+					}),
+					dir(G, F),
+					dir(F),
+					text(N, { title: 'Titel', tags: [] }),
+					label(T, 'Doku', 'mauve'),
+					dir(id('gone'), F, NOW - DAY),
+					link(
+						id('inside'),
+						'https://c.example/',
+						{ parentId: id('gone') },
+						NOW - DAY
+					),
+				],
+			},
+			{ id: id('work'), name: 'Arbeit', items: [text(id('other'))] },
+			{ id: id('none'), name: 'Leer', items: [] },
+		],
+	});
+
+	it.each(MODES)('restores everything into an empty store: %s', (mode) => {
+		const content = full();
+		const plan = run(content, EMPTY, mode);
+		const all = holding(content);
+		const byId = (a: { id: string }, b: { id: string }) =>
+			a.id < b.id ? -1 : 1;
+		expect(plan.vaults).toEqual(
+			content.vaults.map(({ id, name }) => ({ id, name }))
+		);
+		expect(plan.items.sort(byId)).toEqual(all.items.sort(byId));
+		expect(plan.trash.sort(byId)).toEqual(all.trash.sort(byId));
+		expect(plan.tags).toEqual(all.tags);
+		// Folders and tags are not counted
+		expect(plan).toMatchObject({
+			added: 4,
+			replaced: 0,
+			kept: 0,
+			skipped: 0,
+		});
+	});
+
+	it.each(['keep', 'replace'] as const)(
+		'changes nothing in the same store: %s',
+		(mode) => {
+			expect(run(full(), holding(full()), mode)).toEqual({
+				...NOTHING,
+				added: 0,
+				replaced: 0,
+				kept: 4,
+				skipped: 0,
+			});
+		}
+	);
+
+	it('keeps both under new ids, with one tree of folders and tags', () => {
+		const plan = run(full(), holding(full()), 'both');
+		expect(plan).toMatchObject({
+			vaults: [],
+			tags: [],
+			added: 4,
+			replaced: 0,
+			kept: 0,
+		});
+		const ids = [...plan.items, ...plan.trash].map((i) => i.id);
+		for (const { items } of full().vaults)
+			for (const { id } of items) expect(ids).not.toContain(id);
+		expect(plan.items).toHaveLength(3);
+		expect(plan.items.find((i) => i.type === 'bookmark')).toMatchObject({
+			parentId: G,
+			tags: [T],
+			note: 'Text',
+		});
+		// What was deleted together stays together
+		const [gone, inside] = plan.trash;
+		expect(gone).toMatchObject({ type: 'folder', parentId: F });
+		expect(inside).toMatchObject({
+			parentId: gone.id,
+			deletedAt: gone.deletedAt,
+		});
+	});
+
+	it('points to the new ids of what gets one', () => {
+		// Another account has them all
+		const content = full();
+		const taken = holding(content).takenIds;
+		const plan = run(content, { ...EMPTY, takenIds: taken });
+		const { vaults, items, trash, tags } = plan;
+		expect(vaults).toHaveLength(3);
+		for (const { id } of [...vaults, ...items, ...trash, ...tags])
+			expect(taken).not.toContain(id);
+		const named = (name: string) =>
+			items.find((i) => i.type === 'folder' && i.name === name)!;
+		expect(named(G).parentId).toBe(named(F).id);
+		expect(items.find((i) => i.type === 'bookmark')).toMatchObject({
+			vaultId: vaults[0].id,
+			parentId: named(G).id,
+			tags: [tags[0].id],
+		});
+		expect(trash[1].parentId).toBe(trash[0].id);
+		expect(trash[0].parentId).toBe(named(F).id);
+	});
+
+	it('replaces the content and keeps the id', () => {
+		const other = id('mine');
+		const current = holding(
+			one(
+				dir(F),
+				dir(G),
+				link(B, 'https://moved.example/', { parentId: G }),
+				link(other, 'http://www.same.example', { note: 'Weg' })
+			)
+		);
+		const content = one(
+			dir(F, null, undefined, 'Umbenannt'),
+			link(B, 'https://b.example/', { parentId: F }),
+			link(id('new'), 'https://same.example/')
+		);
+		const plan = run(content, current, 'replace');
+		expect(plan).toMatchObject({ added: 0, replaced: 2, kept: 0 });
+		expect(plan.items).toEqual([
+			expect.objectContaining({ id: F, name: 'Umbenannt' }),
+			expect.objectContaining({
+				id: B,
+				url: 'https://b.example/',
+				parentId: F,
+			}),
+			{
+				id: other,
+				vaultId: V,
+				type: 'bookmark',
+				title: id('new'),
+				url: 'https://same.example/',
+				parentId: null,
+				createdAt: 1,
+			},
+		]);
+		expect(run(content, current)).toMatchObject({
+			...NOTHING,
+			kept: 2,
+		});
+	});
+
+	it('replaces no entry twice', () => {
+		const current = holding(one(link(B, 'https://a.example/')));
+		const content = one(
+			link(id('one'), 'https://a.example/'),
+			link(id('two'), 'https://a.example/', { note: 'x' })
+		);
+		const plan = run(content, current, 'replace');
+		expect(plan.items.map((i) => i.id)).toEqual([B, id('two')]);
+		expect(plan).toMatchObject({ added: 1, replaced: 1 });
+		// The one of the same id first
+		const own = one(
+			link(id('one'), 'https://a.example/'),
+			link(B, 'https://a.example/', { note: 'x' })
+		);
+		expect(run(own, current, 'replace').items).toMatchObject([
+			{ id: id('one') },
+			{ id: B, note: 'x' },
+		]);
+	});
+
+	it('compares addresses only within the vault', () => {
+		const current = holding({
+			vaults: [
+				{ id: V, name: 'Privat', items: [] },
+				{
+					id: id('work'),
+					name: 'Arbeit',
+					items: [link(id('there'), 'https://b.example/')],
+				},
+			],
+		});
+		expect(run(one(link(B, 'https://b.example/')), current)).toMatchObject({
+			added: 1,
+			kept: 0,
+			items: [{ id: B, vaultId: V }],
+		});
+	});
+
+	it('leaves entries where they went into another vault', () => {
+		const work = id('work');
+		const current = holding({
+			vaults: [
+				{ id: V, name: 'Privat', items: [label(T, 'Doku')] },
+				{
+					id: work,
+					name: 'Arbeit',
+					items: [
+						dir(F),
+						link(B, 'https://b.example/', { parentId: F }),
+					],
+				},
+			],
+		});
+		const content = one(
+			label(T, 'Doku'),
+			dir(F),
+			link(B, 'https://b.example/', { note: 'Alt', tags: [T] }),
+			text(N, { parentId: F })
+		);
+		const kept = run(content, current);
+		// A folder of another vault is no place for it
+		expect(kept.items).toMatchObject([
+			{ id: N, vaultId: V, parentId: null },
+		]);
+		const plan = run(content, current, 'replace');
+		expect(plan.tags).toMatchObject([{ vaultId: work, name: 'Doku' }]);
+		expect(plan.items).toMatchObject([
+			{
+				id: B,
+				vaultId: work,
+				parentId: F,
+				note: 'Alt',
+				tags: [plan.tags[0].id],
+			},
+			{ id: N, vaultId: V, parentId: null },
+		]);
+	});
+
+	it.each(MODES)(
+		'takes different types for different entries: %s',
+		(mode) => {
+			const current = holding(one(dir(F), text(N), label(T, 'Doku')));
+			const plan = run(
+				one(text(F), dir(N), link(T, 'https://t.example/')),
+				current,
+				mode
+			);
+			expect(plan).toMatchObject({ added: 2, replaced: 0, kept: 0 });
+			expect(plan.items).toHaveLength(3);
+			for (const { id } of plan.items)
+				expect([F, N, T]).not.toContain(id);
+		}
+	);
+
+	it.each(MODES)('makes no folder twice: %s', (mode) => {
+		const mine = [id('m1'), id('m2')];
+		const current = holding(
+			one(
+				dir(mine[0], null, undefined, 'Arbeit'),
+				dir(mine[1], mine[0], undefined, 'Tief')
+			)
+		);
+		const plan = run(
+			one(
+				dir(F, null, undefined, 'Arbeit '),
+				dir(G, F, undefined, 'Tief'),
+				// Another place
+				dir(id('top'), null, undefined, 'Tief'),
+				text(N, { parentId: G })
+			),
+			current,
+			mode
+		);
+		expect(plan.items).toMatchObject([
+			{ id: id('top'), parentId: null },
+			{ id: N, parentId: mine[1] },
+		]);
+	});
+
+	it('finds the vault by id, then by name, else makes it', () => {
+		const vaults = [
+			{ id: id('v1'), name: 'Eins', size: 0 },
+			{ id: id('v2'), name: 'Zwei', size: 0 },
+		];
+		const long = 'x'.repeat(MAX_VAULT_NAME);
+		const content: BackupContent = {
+			vaults: [
+				// Its name is that of a vault which another one has by id
+				{ id: id('x'), name: 'Eins', items: [text(id('1'))] },
+				{ id: id('v1'), name: 'Alt', items: [text(id('2'))] },
+				{ id: id('y'), name: ' Zwei', items: [text(id('3'))] },
+				{ id: id('taken'), name: `${long}y`, items: [text(id('4'))] },
+			],
+		};
+		const plan = run(content, {
+			...EMPTY,
+			vaults,
+			takenIds: new Set([id('v1'), id('v2'), id('taken')]),
+		});
+		expect(plan.vaults).toEqual([
+			{ id: id('x'), name: 'Eins' },
+			{ id: expect.any(String) as string, name: long },
+		]);
+		const made = plan.vaults[1].id;
+		expect(made).not.toBe(id('taken'));
+		expect(plan.items.map((i) => i.vaultId)).toEqual([
+			id('x'),
+			id('v1'),
+			id('v2'),
+			made,
+		]);
+	});
+
+	it('finds tags by id, then by name; their colour changes only with replace', () => {
+		const mine = id('mine');
+		const current = holding(
+			one(label(T, 'Neuer Name', 'red'), label(mine, 'Krypto', 'blue'))
+		);
+		const long = 'y'.repeat(MAX_TAG_NAME);
+		const content = one(
+			label(T, 'Alter Name', 'green'),
+			label(id('t2'), ' KRYPTO', 'pink'),
+			label(id('t3'), `${long}z`, 'mauve'),
+			text(N, { tags: [T, id('t2'), id('t3'), id('lost'), T] })
+		);
+		const made = { id: id('t3'), name: long, color: 'mauve' };
+		for (const mode of ['keep', 'both'] as const) {
+			const plan = run(content, current, mode);
+			expect(plan.tags).toMatchObject([made]);
+			expect(plan.items).toMatchObject([{ tags: [T, mine, id('t3')] }]);
+		}
+		expect(run(content, current, 'replace').tags).toMatchObject([
+			{ id: T, name: 'Neuer Name', color: 'green' },
+			{ id: mine, name: 'Krypto', color: 'pink' },
+			made,
+		]);
+	});
+
+	describe('trash', () => {
+		const t = NOW - DAY;
+
+		it('leaves out what has expired', () => {
+			const old = NOW - 30 * DAY;
+			const plan = run(
+				one(
+					dir(F, null, old),
+					text(N, { parentId: F }, old),
+					text(id('left'), { parentId: F }, t)
+				)
+			);
+			expect(plan).toMatchObject({ items: [], added: 1, skipped: 0 });
+			expect(plan.trash).toMatchObject([
+				{ id: id('left'), parentId: null, deletedAt: t },
+			]);
+		});
+
+		it('leaves an active entry where it is', () => {
+			const current = holding(one(dir(F), text(N, { parentId: F })));
+			const content = one(
+				dir(F, null, t),
+				text(N, { parentId: F, content: 'Alt' }, t)
+			);
+			for (const mode of ['keep', 'replace'] as const)
+				expect(run(content, current, mode)).toMatchObject({
+					...NOTHING,
+					kept: 1,
+				});
+			const { items, trash, added } = run(content, current, 'both');
+			expect(items).toEqual([]);
+			expect(added).toBe(1);
+			expect(trash.map((i) => i.id)).not.toContain(N);
+			expect(trash.map((i) => i.id)).not.toContain(F);
+			expect(trash[1]).toMatchObject({
+				parentId: trash[0].id,
+				deletedAt: t,
+			});
+		});
+
+		it.each(MODES)('adds what the store has in its trash: %s', (mode) => {
+			const current = holding(
+				one(dir(F, null, t), link(B, 'https://b.example/', {}, t))
+			);
+			const plan = run(
+				one(dir(F), link(B, 'https://b.example/', { parentId: F })),
+				current,
+				mode
+			);
+			expect(plan).toMatchObject({ trash: [], added: 1, kept: 0 });
+			const [folder, bookmark] = plan.items;
+			expect([F, B]).not.toContain(folder.id);
+			expect([F, B]).not.toContain(bookmark.id);
+			expect(bookmark.parentId).toBe(folder.id);
+		});
+
+		it('takes a later deletion for another one, as one group', () => {
+			const group = (time: number) =>
+				one(dir(F, null, time), text(N, { parentId: F }, time));
+			const { trash } = run(group(t), holding(group(t + 5)));
+			expect(trash).toHaveLength(2);
+			expect(trash[0].id).not.toBe(F);
+			expect(trash[1]).toMatchObject({
+				parentId: trash[0].id,
+				deletedAt: t,
+			});
+		});
+
+		it('puts no active entry into a folder in the trash', () => {
+			expect(
+				run(one(dir(F, null, t), text(N, { parentId: F }))).items
+			).toMatchObject([{ id: N, parentId: null }]);
+		});
+	});
+
+	it.each(MODES)('ends rings, and what is in no folder: %s', (mode) => {
+		const content: BackupContent = {
+			vaults: [
+				{
+					id: V,
+					name: 'Privat',
+					items: [
+						dir(F, G),
+						dir(G, F),
+						dir(id('self'), id('self')),
+						dir(id('lost'), id('nowhere')),
+						text(id('note'), { parentId: N }),
+						text(N, { parentId: id('away') }),
+					],
+				},
+				{ id: id('work'), name: 'Arbeit', items: [dir(id('away'))] },
+			],
+		};
+		for (const current of [EMPTY, holding(content)]) {
+			const { items } = run(content, current, mode);
+			const parents = new Map(items.map((i) => [i.id, i.parentId]));
+			for (let next of parents.keys())
+				for (let steps = 0; parents.get(next); steps++) {
+					next = parents.get(next)!;
+					expect(steps).toBeLessThan(items.length);
+				}
+			for (const i of items)
+				if (i.type === 'note') expect(i.parentId).toBeNull();
+		}
+		expect(run(content).items).toMatchObject([
+			{ id: id('lost'), parentId: null },
+			{ id: F, parentId: null },
+			{ id: G, parentId: F },
+			{ id: id('self'), parentId: null },
+			{ parentId: null },
+			{ parentId: null },
+			{ id: id('away'), vaultId: id('work') },
+		]);
+	});
+
+	it('makes no ring with the folders of the store', () => {
+		const current = holding(one(dir(F, G), dir(G)));
+		const plan = run(one(dir(F), dir(G, F)), current, 'replace');
+		expect(plan.items).toMatchObject([
+			{ id: F, parentId: null },
+			{ id: G, parentId: F },
+		]);
+	});
+
+	it('nests folders only so deep', () => {
+		const chain = Array.from({ length: 60 }, (_, i) =>
+			dir(id(`d${i}`), i ? id(`d${i - 1}`) : null)
+		);
+		const { items } = run(one(...chain, text(N, { parentId: id('d59') })));
+		expect(items).toHaveLength(61);
+		const depth = (i: string) => folderLabel(items, i).split(' / ').length;
+		expect(depth(id('d49'))).toBe(50);
+		expect(depth(id('d59'))).toBe(50);
+		expect(items.at(-1)!.parentId).toBe(id('d59'));
+	});
+
+	it('leaves out and counts what does not fit', () => {
+		const bad = [
+			null,
+			5,
+			{ id: 'short', content: text(N).content },
+			{ id: id('type'), content: { ...text(N).content, type: 'x' } },
+			{ ...text(id('time')), t: 'now' },
+			text(id('date'), { createdAt: 1e300 }),
+			link(id('script'), 'javascript:alert(1)'),
+			link(id('empty'), ' '),
+			dir(id('blank'), null, undefined, ' '),
+			label(id('tag'), ' '),
+			// Twice, also as another type
+			text(N, { content: 'Zweiter' }),
+			dir(N),
+		] as BackupItem[];
+		const plan = run(one(text(N), ...bad));
+		expect(plan).toMatchObject({ added: 1, skipped: bad.length });
+		expect(plan.items).toMatchObject([{ id: N, content: N }]);
+		// Also in another vault
+		const { skipped } = run({
+			vaults: [
+				...one(text(N)).vaults,
+				{ id: id('work'), name: 'Arbeit', items: [text(N)] },
+			],
+		});
+		expect(skipped).toBe(1);
+	});
+
+	it('takes over known fields only, with a clean address', () => {
+		const more = { extra: 'x', id: 'y', vaultId: 'z' };
+		const { items } = run(
+			one(
+				link(B, ' HTTPS://B.example ', { title: ' ', ...more }),
+				text(N, more as object)
+			)
+		);
+		expect(items).toEqual([
+			{
+				id: B,
+				vaultId: V,
+				parentId: null,
+				createdAt: 1,
+				type: 'bookmark',
+				title: 'b.example',
+				url: 'https://b.example/',
+			},
+			{
+				id: N,
+				vaultId: V,
+				parentId: null,
+				createdAt: 1,
+				type: 'note',
+				content: N,
+			},
+		]);
+	});
+
+	it('plans 5,000 entries under 1 s', () => {
+		const many = one(
+			...Array.from({ length: 100 }, (_, i) =>
+				dir(id(`f${i}`), i ? id(`f${i >> 1}`) : null)
+			),
+			...Array.from({ length: 5_000 }, (_, i) =>
+				link(id(`b${i}`), `https://${i}.example/`, {
+					parentId: id(`f${i % 100}`),
+				})
+			)
+		);
+		const current = holding(many);
+		for (const mode of MODES) {
+			const start = performance.now();
+			const { added, kept } = run(many, current, mode);
+			expect(performance.now() - start).toBeLessThan(1_000);
+			expect(added + kept).toBe(5_000);
+		}
 	});
 });

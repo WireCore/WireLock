@@ -69,16 +69,20 @@ export function tagFinder(tags: Tag[], vaultId: string) {
 	);
 	const created: Tag[] = [];
 
-	function named({ name, color }: NewTag): string {
+	// `made`: what a missing one is made with, instead of new values
+	function named(
+		{ name, color }: NewTag,
+		made?: Pick<Tag, 'id' | 'createdAt'>
+	): string {
 		const key = tagKey(name);
 		let tag = there.get(key);
 		if (!tag) {
 			tag = {
-				id: randomId(),
+				id: made?.id ?? randomId(),
 				vaultId,
 				name: name.trim(),
 				color,
-				createdAt: Date.now(),
+				createdAt: made?.createdAt ?? Date.now(),
 			};
 			there.set(key, tag);
 			created.push(tag);

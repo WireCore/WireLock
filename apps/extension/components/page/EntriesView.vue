@@ -423,15 +423,14 @@
 		show(() => {
 			asked.value = nodes;
 		}, 'transfer');
-	async function imported(added: number) {
+	async function finished(title: string, description?: string) {
 		showKind('all');
 		await focus('h1');
-		if (!gone)
-			notify({
-				title: t('transfer.imported', { n: added }, added),
-				type: 'success',
-			});
+		if (!gone) notify({ title, description, type: 'success' });
 	}
+	const imported = (added: number) =>
+		finished(t('transfer.imported', { n: added }, added));
+	const restored = (result: string) => finished(t('backup.restored'), result);
 	// From a dialog, which was opened from what is not there any more
 	async function openTrash() {
 		// With changed input, the question takes the focus and returns it
@@ -734,6 +733,7 @@
 				v-model:busy="busy"
 				:asked="asked"
 				@imported="imported"
+				@restored="restored"
 			/>
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">

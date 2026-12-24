@@ -56,6 +56,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | `wirelock/vault-name/v1`       | vaultId, vaultKeyVersion                           | vault name under the vault key                     |
 | `wirelock/item-key/v1`         | vaultId, vaultKeyVersion, itemId                   | item key under the vault key                       |
 | `wirelock/item/v1`             | itemId, itemKeyVersion, schemaVersion              | content under the item key                         |
+| `wirelock/backup/v1`           | version, `createdAt` as decimal text               | content of a backup under its Argon2id key         |
 
 `keyId`, all versions and `schemaVersion` are 1. Every save of an item uses a
 new item key.
@@ -67,7 +68,7 @@ key has to belong to it.
 ## Key derivation
 
 Argon2id version 0x13, 32 bytes of output, 16 bytes of random salt. Parameters
-and salt are stored with every wrap.
+and salt are stored with every wrap and in every backup.
 
 | Parameter         | New wraps | Minimum | Maximum |
 | ----------------- | --------- | ------- | ------- |
@@ -78,7 +79,7 @@ and salt are stored with every wrap.
 Stored parameters are untrusted: they have to be whole numbers within these
 bounds, checked **before** deriving.
 
-- Master password: NFC.
+- Master password and password of a backup: NFC.
 - Recovery key: 160 bits in Crockford Base32, 8 groups of 4 characters. Before
   deriving, only letters and digits are kept, in upper case, with `I` and `L`
   read as `1` and `O` as `0`.
@@ -136,6 +137,65 @@ needs the `account` of its vault. A `t` in the future has not expired, and one
 which is not a finite number does not put an entry into the trash. `t` is the
 clock of the deleting device, so a clock which is far off can shorten or
 lengthen the 30 days.
+
+## Backup file
+
+One JSON file in UTF-8 with everything of one account, named
+`wirelock-backup-<YYYY-MM-DD>.json`:
+
+```ts
+{
+	wirelock: 'backup';
+	version: 1;
+	createdAt: number; // ms, a whole number from 0 to 8.64e15
+	kdf: {
+		(m, t, p);
+	}
+	salt: string; // 16 bytes
+	data: string; // symmetric envelope
+}
+```
+
+To open it, check `wirelock`, `version`, `createdAt`, the length of the salt and
+the bounds of `kdf`, derive 32 bytes with Argon2id from the password of the
+backup, and open `data` with them. The AAD is `wirelock/backup/v1` with the
+fields 1 (u32) and `createdAt` as decimal text, for example `1700000000000`. The
+plaintext is JSON in UTF-8:
+
+```ts
+{
+	vaults: {
+		id: string;
+		name: string;
+		items: { id: string; content: object; t?: number }[];
+	}[];
+}
+```
+
+`content` is the content of an item as above, tags included, and `t` its
+deletion time. The file holds no keys and no account ID; entries which did not
+open when it was made are missing.
+
+The password of a backup is independent of the master password. Without it, the
+file shows that it is a WireLock backup, when it was made (`createdAt`), the KDF
+values with the salt, and its size, which tells roughly how much is in it.
+Nothing tells a wrong password from a changed file. Neither the master password
+nor the recovery key opens a backup, and a new master password does not change
+older files.
+
+Whoever knows the password can make such a file, so its content is untrusted:
+
+- `vaults` has to be a list in which every vault has an ID of its own in the
+  form above, a name which is not blank and a list `items`. Otherwise the whole
+  file is rejected.
+- A single entry is left out if its ID has another form or appeared before, its
+  type or a field of it does not fit, `t` is no finite number, `createdAt` is no
+  date, its address cannot be saved or the name of a folder or tag is blank.
+- Unknown fields are dropped. A folder which is missing, in another vault or in
+  a ring counts as none, and folders are nested at most 50 deep.
+
+Restoring seals everything anew with the keys of the open account. IDs stay
+unless they are taken.
 
 ## What the format does not protect
 

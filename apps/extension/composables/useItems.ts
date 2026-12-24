@@ -4,6 +4,8 @@ import {
 	randomId,
 	sealItem,
 	withVaultName,
+	type BackupContent,
+	type BackupItem,
 } from '@wirelock/core';
 import type {
 	Item,
@@ -31,6 +33,7 @@ import {
 } from '../utils/records';
 import { report } from '../utils/report';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
+import { planRestore, type OnDuplicate } from '../utils/transfer';
 import { isTrashed, purgeExpired, trashGroup } from '../utils/trash';
 import {
 	areaName,
@@ -352,6 +355,108 @@ async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
 	show(account, { items, tags: newTags });
 }
 
+// All vaults of the account as they are stored now, with the trash. `unreadable`:
+// how many entries are missing in it.
+async function backupContent(): Promise<{
+	content: BackupContent;
+	unreadable: number;
+}> {
+	return withItemsLock(async () => {
+		const { opened, records, vaults } = await current();
+		const items = new Map(
+			[...vaults.keys()].map((id) => [id, [] as BackupItem[]])
+		);
+		let unreadable = 0;
+		await Promise.all(
+			[...records.items].map(async ([id, record]) => {
+				const account = records.vaults.get(record.v)?.account;
+				if (account !== undefined && account !== opened.accountId)
+					return;
+				const content = await openContent(id, record, vaults);
+				if (!content) return void unreadable++;
+				const { t } = record;
+				items
+					.get(record.v)
+					?.push({ id, content, ...(isTrashed(t) && { t }) });
+			})
+		);
+		const all = [...vaults].map(([id, { name }]) => ({
+			id,
+			name,
+			items: items.get(id) ?? [],
+		}));
+		return { content: { vaults: all }, unreadable };
+	});
+}
+
+// Into the open account: all in one write or nothing. The list follows with the
+// next load.
+function restoreBackup(content: BackupContent, mode: OnDuplicate) {
+	return changeVaults(async ({ method, opened, records, vaults }) => {
+		const { items, trash, tags } = await openItems(records, vaults, opened);
+		const plan = planRestore(
+			content,
+			{
+				vaults: [...vaults].map(([id, { name }]) => ({
+					id,
+					name,
+					size: 0,
+				})),
+				items: readable(items),
+				trash,
+				tags,
+				takenIds: new Set([
+					...records.vaults.keys(),
+					...records.items.keys(),
+					// Vaults which may still arrive through sync
+					...[...records.items.values()].map(({ v }) => v),
+				]),
+			},
+			mode,
+			Date.now()
+		);
+		const keys = new Map([...vaults].map(([id, { key }]) => [id, key]));
+		const made = await Promise.all(
+			plan.vaults.map(async ({ id, name }) => {
+				const { accountId, userKey } = opened;
+				const vault = await newVault(accountId, userKey, name, id);
+				keys.set(id, vault.key);
+				return [VAULT + id, vault.record] as const;
+			})
+		);
+		const sealed = await Promise.all([
+			...[...plan.items, ...plan.trash].map(async (item) => {
+				const { id, vaultId, deletedAt, ...content } = {
+					deletedAt: undefined,
+					...item,
+				};
+				const record = await sealItem(
+					vaultId,
+					keys.get(vaultId)!,
+					id,
+					content
+				);
+				return [ITEM + id, { ...record, t: deletedAt }] as const;
+			}),
+			...plan.tags.map(async (tag) => {
+				const stored = records.items.get(tag.id);
+				const before =
+					stored && (await openContent(tag.id, stored, vaults));
+				const key = keys.get(tag.vaultId)!;
+				return [
+					ITEM + tag.id,
+					await sealTag(key, tag, before ?? undefined),
+				] as const;
+			}),
+		]);
+		const written = Object.fromEntries<unknown>([...made, ...sealed]);
+		await writeRecords(method, written);
+		const { added, replaced, kept, skipped } = plan;
+		const changed = Object.keys(written).length > 0;
+		return { added, replaced, kept, skipped, changed };
+	});
+}
+
 // Within its vault or into another one, folders with everything inside
 async function moveItem(id: string, to: Place): Promise<void> {
 	const nothing: Written = { items: [], tags: [] };
@@ -635,6 +740,8 @@ export function useItems() {
 		load,
 		save,
 		addAll,
+		backupContent,
+		restoreBackup,
 		moveItem,
 		moveToTrash,
 		restore,

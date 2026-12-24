@@ -2,16 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
 	importUserKey,
 	openAccount,
+	openBackup,
 	openItem,
 	openPending,
 	openVault,
+	parseBackup,
 } from '../src/index.ts';
 import { fromBase64Url, fromUtf8, toBase64Url } from '../src/bytes.ts';
 import { importAesKey, open, openWith } from '../src/envelope.ts';
 import { argon2 } from '../src/kdf.ts';
 import vectors from './vectors/vectors.json' with { type: 'json' };
 
-const { account, vault, items, kdf, symmetric, asymmetric } = vectors;
+const { account, vault, items, backup, kdf, symmetric, asymmetric } = vectors;
 const userKey = () =>
 	importUserKey(account.privateKey, account.record.publicKey);
 
@@ -78,5 +80,11 @@ describe('vectors', () => {
 				item.content
 			);
 		}
+	});
+
+	it('opens the backup', async () => {
+		const file = parseBackup(JSON.stringify(backup.file));
+		expect(file).toEqual(backup.file);
+		expect(await openBackup(file, backup.password)).toEqual(backup.content);
 	});
 });

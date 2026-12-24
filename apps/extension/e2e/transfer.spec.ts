@@ -9,6 +9,13 @@ import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+	parseBackup,
+	randomId,
+	sealBackup,
+	type BackupContent,
+	type BackupItem,
+} from '@wirelock/core';
+import {
 	PASSWORD,
 	contents,
 	createVault,
@@ -83,7 +90,11 @@ const openTransfer = () => button('Import und Export').click();
 const choose = (name: string, content: string | Buffer) =>
 	page.locator('input[type="file"]').setInputFiles({
 		name,
-		mimeType: name.endsWith('.html') ? 'text/html' : 'application/json',
+		mimeType: name.endsWith('.html')
+			? 'text/html'
+			: name.endsWith('.json')
+				? 'application/json'
+				: 'text/csv',
 		buffer: Buffer.from(content),
 	});
 const fixture = (name: string) =>
@@ -105,7 +116,7 @@ async function drop(name: string, content: string, size = 0) {
 	await writeFile(path, content);
 	// eslint-disable-next-line security/detect-non-literal-fs-filename -- a file of the tests
 	if (size) await truncate(path, size);
-	const area = text('HTML-Datei hierher ziehen');
+	const area = text('HTML-Datei oder WireLock-Backup hierher ziehen');
 	await area.scrollIntoViewIfNeeded();
 	const { x, y } = (await area.boundingBox())!;
 	const session = await context.newCDPSession(page);
@@ -129,7 +140,9 @@ test('imports an HTML file after a preview', async () => {
 	await expect(heading('Import und Export')).toBeVisible();
 	await expect(page).toHaveURL(/#transfer$/);
 	await expect(button('Datei auswählen')).toBeVisible();
-	await expect(text('HTML-Datei hierher ziehen')).toBeVisible();
+	await expect(
+		text('HTML-Datei oder WireLock-Backup hierher ziehen')
+	).toBeVisible();
 	const before = await stored();
 
 	await choose('lesezeichen.html', await fixture('chrome'));
@@ -223,8 +236,10 @@ test('refuses files which are none of bookmarks', async () => {
 	await openTransfer();
 	await choose('page.html', '<p><a href="https://example.com">x</a></p>');
 	await expect(alert()).toContainText('keine Lesezeichen');
-	await choose('data.json', '{}');
-	await expect(alert()).toContainText('keine HTML-Datei');
+	await choose('data.csv', 'a,b');
+	await expect(alert()).toContainText(
+		'weder eine HTML-Datei noch ein WireLock-Backup'
+	);
 	await expect(heading(/^Vorschau/)).toHaveCount(0);
 
 	// Before reading it
@@ -772,7 +787,9 @@ test('exports bookmarks unencrypted after the password', async () => {
 	await button('Unverschlüsselt exportieren').click();
 	await expect(heading('Unverschlüsselt exportieren?')).toBeVisible();
 	await expect(dialog()).toContainText('Die Datei ist nicht geschützt');
-	await expect(dialog()).toContainText('1 Notiz fehlt in dieser Datei.');
+	await expect(dialog()).toContainText(
+		'1 Notiz fehlt in dieser Datei. Sie steht nur im verschlüsselten Backup.'
+	);
 	await expect(dialog()).toContainText(
 		'1 unlesbarer Eintrag fehlt in dieser Datei.'
 	);
@@ -858,4 +875,455 @@ test('builds no file when locked during the password check', async () => {
 			() => (window as unknown as { built: number }).built
 		)
 	).toBe(0);
+});
+
+const BACKUP_PASSWORD = 'staple battery';
+const restoring = () => heading('Backup einspielen');
+const backupPassword = () =>
+	dialog().getByLabel('Passwort des Backups', { exact: true });
+const note = (id: string, more: object = {}, t?: number) =>
+	({
+		id,
+		content: {
+			type: 'note',
+			content: `Notiz ${id}`,
+			parentId: null,
+			createdAt: 1,
+			...more,
+		},
+		t,
+	}) as BackupItem;
+
+// A backup made elsewhere, with one vault of the name the setup gives
+async function backupOf(
+	items: BackupItem[],
+	createdAt = Date.UTC(2026, 11, 24, 12)
+) {
+	const content: BackupContent = {
+		vaults: [{ id: randomId(), name: 'Privat', items }],
+	};
+	return JSON.stringify(
+		await sealBackup(BACKUP_PASSWORD, content, createdAt)
+	);
+}
+async function chooseBackup(file: string, name = 'backup.json') {
+	await choose(name, file);
+	await expect(restoring()).toBeVisible();
+}
+
+test('brings everything back from a backup after a reset', async () => {
+	await createVault(page);
+	const messages: string[] = [];
+	page.on('console', (message) => messages.push(message.text()));
+	const [F, B, T, N, GONE] = Array.from({ length: 5 }, () => randomId());
+	const [first] = await vaultIds(page);
+	await button('Neuer Tresor').click();
+	await dialog().getByLabel('Name', { exact: true }).fill('Geheimprojekt');
+	await button('Tresor anlegen', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	const second = (await vaultIds(page)).find((id) => id !== first)!;
+	await seed(
+		page,
+		[
+			{
+				id: T,
+				type: 'tag',
+				name: 'Doku',
+				color: 'red',
+				parentId: null,
+				createdAt: 1,
+			},
+			{
+				id: F,
+				type: 'folder',
+				name: 'Server',
+				parentId: null,
+				createdAt: 1,
+			},
+			bookmark(B, 'https://wiki.example/', {
+				title: 'Wiki',
+				parentId: F,
+				tags: [T],
+			}),
+			bookmark(GONE, 'https://gone.example/', { title: 'Gelöschtes' }),
+		],
+		first
+	);
+	await seed(
+		page,
+		[{ id: N, ...note(N, { content: 'Idee' }).content }],
+		second
+	);
+	const trashed = Date.now() - 60_000;
+	await page.evaluate(
+		async ([key, t]) => {
+			const { [key]: record } =
+				await chrome.storage.local.get<Record<string, object>>(key);
+			await chrome.storage.local.set({ [key]: { ...record, t } });
+		},
+		[`wl1:item:${GONE}`, trashed] as const
+	);
+	const before = await contents(page, first);
+
+	await openTransfer();
+	await expect(text('Verschlüsseltes Backup')).toBeVisible();
+	await button('Backup erstellen').click();
+	await expect(heading('Verschlüsseltes Backup erstellen')).toBeVisible();
+	await expect(dialog()).toContainText(
+		'Ohne dieses Passwort lässt sich das Backup nicht öffnen.'
+	);
+	await expect(dialog()).not.toContainText('nicht lesen');
+	const password = dialog().getByLabel('Passwort für das Backup', {
+		exact: true,
+	});
+	const repeat = dialog().getByLabel('Wiederholen', { exact: true });
+	const save = button('Backup speichern');
+	await expect(password).toBeFocused();
+	await password.fill('1234567');
+	await repeat.fill('1234567');
+	await expect(save).toBeDisabled();
+	await password.fill(BACKUP_PASSWORD);
+	await expect(dialog()).toContainText('Die Eingaben unterscheiden sich.');
+	await expect(save).toBeDisabled();
+	const all = await stored();
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		repeat.fill(BACKUP_PASSWORD).then(() => repeat.press('Enter')),
+	]);
+	expect(download.suggestedFilename()).toMatch(
+		/^wirelock-backup-\d{4}-\d\d-\d\d\.json$/
+	);
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Backup erstellen')).toBeFocused();
+	expect(await stored()).toBe(all);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the path of the download
+	const file = await readFile(await download.path(), 'utf8');
+	parseBackup(file);
+	for (const secret of [
+		'Wiki',
+		'example',
+		'Privat',
+		'Geheimprojekt',
+		'Doku',
+		'Server',
+		'Idee',
+		F,
+		first,
+		BACKUP_PASSWORD,
+	])
+		expect(file).not.toContain(secret);
+
+	await button('Einstellungen').click();
+	await button('Zurücksetzen').click();
+	await page
+		.getByLabel('Tippe zur Bestätigung: zurücksetzen')
+		.fill('zurücksetzen');
+	await button('Endgültig zurücksetzen').click();
+	await createVault(page);
+
+	await openTransfer();
+	await chooseBackup(file, download.suggestedFilename());
+	await expect(dialog()).toContainText(download.suggestedFilename());
+	await expect(dialog()).toContainText(
+		`erstellt am ${new Intl.DateTimeFormat('de', { dateStyle: 'long' }).format(new Date())}`
+	);
+	await expect(backupPassword()).toBeFocused();
+	await expect(button('Einspielen')).toBeDisabled();
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await backupPassword().press('Enter');
+	await expect(toast('Backup eingespielt')).toContainText('3 hinzugefügt.');
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(dialog()).toHaveCount(0);
+	await expect(rows()).toHaveCount(2);
+
+	const vaults = await vaultIds(page);
+	expect(vaults).toContain(second);
+	expect(vaults).toHaveLength(2);
+	const sort = (items: object[]) =>
+		items.map((i) => JSON.stringify(Object.entries(i).sort())).sort();
+	const own = vaults.find((id) => id !== second);
+	expect(sort(await contents(page, own))).toEqual(sort(before));
+	expect(await contents(page, second)).toEqual([
+		expect.objectContaining({ content: 'Idee' }),
+	]);
+	expect(
+		await page.evaluate(async (key) => {
+			const found =
+				await chrome.storage.local.get<Record<string, { t: number }>>(
+					key
+				);
+			return Object.values(found)[0].t;
+		}, `wl1:item:${GONE}`)
+	).toBe(trashed);
+	await expect(
+		page
+			.getByRole('group', { name: 'Nach Tags filtern, mehrere möglich' })
+			.getByRole('button', { name: 'Doku' })
+	).toBeVisible();
+	await button(/^Papierkorb/).click();
+	await expect(page.getByRole('main')).toContainText('Gelöschtes');
+	for (const secret of ['Wiki', 'Doku', BACKUP_PASSWORD])
+		expect(messages.join()).not.toContain(secret);
+});
+
+test('restores nothing with a wrong password or a changed file', async () => {
+	await createVault(page);
+	await openTransfer();
+	const before = await stored();
+	const backup = await backupOf([note(randomId())]);
+	await chooseBackup(backup);
+	await expect(dialog()).toContainText('erstellt am 24. Dezember 2026');
+	await backupPassword().fill('wrong password');
+	await backupPassword().press('Enter');
+	await expect(dialog()).toContainText('Das Passwort stimmt nicht');
+	await expect(backupPassword()).toBeFocused();
+	await expect(backupPassword()).toHaveValue('wrong password');
+	await expect(dialog()).not.toContainText('Notiz');
+	await button('Abbrechen', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+
+	const parsed = parseBackup(backup);
+	for (const changed of [
+		{ ...parsed, createdAt: parsed.createdAt + 1 },
+		{ ...parsed, data: parsed.data.slice(0, -5) },
+	]) {
+		await chooseBackup(JSON.stringify(changed));
+		// The last password is gone
+		await expect(backupPassword()).toHaveValue('');
+		await backupPassword().fill(BACKUP_PASSWORD);
+		await button('Einspielen').click();
+		await expect(dialog()).toContainText('die Datei wurde verändert');
+		await button('Schließen', dialog()).click();
+	}
+	// The password is right, the content is none
+	await chooseBackup(
+		JSON.stringify(
+			await sealBackup(BACKUP_PASSWORD, { vaults: 5 } as never)
+		)
+	);
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await button('Einspielen').click();
+	await expect(alert()).toContainText(
+		'Der Inhalt des Backups ist beschädigt'
+	);
+	await button('Schließen', dialog()).click();
+
+	for (const other of [
+		'{',
+		'{}',
+		JSON.stringify({ ...parsed, version: 2 }),
+		JSON.stringify({ ...parsed, kdf: { m: 4_194_304, t: 3, p: 1 } }),
+	]) {
+		await choose('other.json', other);
+		await expect(alert()).toContainText('kein WireLock-Backup');
+		await expect(dialog()).toHaveCount(0);
+		// The message goes with the next file
+		await choose('two.html', file(2));
+		await expect(heading('Vorschau: two.html')).toBeVisible();
+	}
+	expect(await stored()).toBe(before);
+});
+
+test('asks what happens to duplicates, and says if nothing changes', async () => {
+	await createVault(page);
+	const [mine, other] = [randomId(), randomId()];
+	await seed(page, [
+		bookmark(mine, 'https://a.example/', { title: 'Meine' }),
+	]);
+	await openTransfer();
+	const link = (id: string, title: string, url: string) =>
+		({
+			id,
+			content: {
+				type: 'bookmark',
+				title,
+				url,
+				parentId: null,
+				createdAt: 1,
+			},
+		}) as BackupItem;
+	const file = await backupOf([
+		link(mine, 'Gesicherte', 'https://a.example/'),
+	]);
+	const before = await stored();
+	// Also by dropping it, whatever its name is
+	await drop('renamed.html', file);
+	await expect(restoring()).toBeVisible();
+	const select = dialog().getByLabel('Bei doppelten Einträgen');
+	await expect(select.locator('option')).toHaveText([
+		'Vorhandene behalten',
+		'Beide behalten',
+		'Durch das Backup ersetzen',
+	]);
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await button('Einspielen').click();
+	await expect(
+		dialog()
+			.getByRole('status')
+			.filter({ hasText: 'Dieses Backup ändert hier nichts.' })
+	).toBeVisible();
+	expect(await stored()).toBe(before);
+
+	await select.selectOption({ label: 'Durch das Backup ersetzen' });
+	await button('Einspielen').click();
+	await expect(toast('Backup eingespielt')).toContainText('1 ersetzt.');
+	await expect(rows()).toHaveText([/Gesicherte/]);
+
+	await openTransfer();
+	await chooseBackup(
+		await backupOf([
+			link(mine, 'Gesicherte', 'https://a.example/'),
+			link(other, 'Neue', 'https://b.example/'),
+			link(randomId(), 'Böse', 'javascript:alert(1)'),
+		])
+	);
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await button('Einspielen').click();
+	await expect(
+		toast(
+			'1 hinzugefügt, 1 behalten. 1 beschädigter Eintrag wurde ausgelassen.'
+		)
+	).toBeVisible();
+	await expect(rows()).toHaveCount(2);
+});
+
+test('keeps the restore dialog when there is no room', async () => {
+	await createVault(page, 'browsercloud');
+	await openTransfer();
+	const before = await page.evaluate(async () =>
+		JSON.stringify(await chrome.storage.sync.get())
+	);
+	await chooseBackup(
+		await backupOf(Array.from({ length: 400 }, () => note(randomId())))
+	);
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await button('Einspielen').click();
+	await expect(alert()).toContainText('Kein Platz mehr in der Browsercloud');
+	await expect(backupPassword()).toHaveValue(BACKUP_PASSWORD);
+	await expect(button('Einspielen')).toBeEnabled();
+	expect(
+		await page.evaluate(async () =>
+			JSON.stringify(await chrome.storage.sync.get())
+		)
+	).toBe(before);
+
+	await button('Schließen', dialog()).click();
+	await expect(page.getByRole('searchbox', { name: 'Suchen' })).toBeEnabled();
+});
+
+test('says when this device has no room for a backup', async () => {
+	await createVault(page);
+	await openTransfer();
+	await chooseBackup(await backupOf([note(randomId())]));
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await page.evaluate(() => {
+		chrome.storage.local.set = () =>
+			Promise.reject(new Error('Resource::kQuotaBytes quota exceeded'));
+	});
+	await button('Einspielen').click();
+	await expect(alert()).toContainText(
+		'Kein Platz mehr im Speicher dieses Browsers'
+	);
+	await expect(backupPassword()).toHaveValue(BACKUP_PASSWORD);
+});
+
+test('restores in one write and blocks everything meanwhile', async () => {
+	await createVault(page);
+	await openTransfer();
+	await chooseBackup(await backupOf([note(randomId()), note(randomId())]));
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await holdWrites();
+	const submit = button('Einspielen');
+	await submit.click();
+	await expect(submit).toHaveAttribute('aria-busy', 'true');
+	await submit.click({ force: true });
+	await expect(button('Abbrechen', dialog())).toBeDisabled();
+	await expect(button('Schließen', dialog())).toHaveCount(0);
+	await expect(dialog().getByRole('combobox')).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await page.evaluate(() => (location.hash = '#settings'));
+	await expect(restoring()).toBeVisible();
+	await expect(page).toHaveURL(/#transfer$/);
+	await letWrite();
+	await expect(toast('Backup eingespielt')).toContainText('2 hinzugefügt.');
+	await expect(rows()).toHaveCount(2);
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { writes: number }).writes
+		)
+	).toBe(1);
+	await button('Einstellungen').click();
+	await expect(heading('Einstellungen')).toBeVisible();
+});
+
+test('drops the backup when locked, also while it opens', async () => {
+	await createVault(page);
+	await openTransfer();
+	const file = await backupOf([note(randomId())]);
+	const unlock = async () => {
+		await expect(heading('WireLock ist gesperrt')).toBeVisible();
+		await expect(dialog()).toHaveCount(0);
+		await page
+			.getByLabel('Master-Passwort', { exact: true })
+			.fill(PASSWORD);
+		await button('Entsperren').click();
+		await expect(heading('Import und Export')).toBeVisible();
+		await expect(dialog()).toHaveCount(0);
+	};
+	await chooseBackup(file);
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await page.evaluate(() => chrome.storage.session.clear());
+	await unlock();
+
+	await chooseBackup(file);
+	await expect(backupPassword()).toHaveValue('');
+	await backupPassword().fill(BACKUP_PASSWORD);
+	const before = await stored();
+	// The first decryption is the one of the file
+	await page.evaluate(() => {
+		const state = Object.assign(window, { opening: false, go: () => {} });
+		const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+		const wait = new Promise<void>((done) => (state.go = done));
+		crypto.subtle.decrypt = async (...args) => {
+			crypto.subtle.decrypt = decrypt;
+			state.opening = true;
+			await wait;
+			return decrypt(...args);
+		};
+	});
+	await button('Einspielen').click();
+	await page.waitForFunction(
+		() => (window as unknown as { opening: boolean }).opening
+	);
+	await page.evaluate(() => chrome.storage.session.clear());
+	await unlock();
+	await letWrite();
+	await page.evaluate(() =>
+		navigator.locks.request(
+			'wirelock-vault',
+			() => new Promise((done) => setTimeout(done))
+		)
+	);
+	expect(await stored()).toBe(before);
+	await button('Einstellungen').click();
+	await expect(heading('Einstellungen')).toBeVisible();
+});
+
+test('says how many entries a backup cannot hold', async () => {
+	await createVault(page);
+	await seed(page, [bookmark(randomId(), 'https://a.example/')]);
+	const [vault] = await vaultIds(page);
+	await page.evaluate(
+		(v) =>
+			chrome.storage.local.set({
+				'wl1:item:one': { v, k: 'k', d: 'd' },
+				'wl1:item:two': { v, k: 'k', d: 'd', t: Date.now() },
+			}),
+		vault
+	);
+	await openTransfer();
+	await button('Backup erstellen').click();
+	await expect(dialog()).toContainText(
+		'2 Einträge lassen sich nicht lesen und fehlen im Backup.'
+	);
 });

@@ -220,6 +220,39 @@ const items = contents.map(([itemId, content]) => {
 	};
 });
 
+const backupSalt = fixed('backup salt', 16);
+const backupContent = {
+	vaults: [
+		{
+			id: vaultId,
+			name: vaultName,
+			items: contents.map(([itemId, content]) => ({
+				id: itemId,
+				content,
+				...(content.type === 'note' && { t: createdAt + 1 }),
+			})),
+		},
+		{ id: id('empty vault'), name: 'Leer', items: [] },
+	],
+};
+const backup = {
+	password,
+	content: backupContent,
+	file: {
+		wirelock: 'backup',
+		version: 1,
+		createdAt,
+		kdf: params,
+		salt: b64u(backupSalt),
+		data: seal(
+			'backup',
+			argon(password.normalize('NFC'), backupSalt),
+			JSON.stringify(backupContent),
+			aad('wirelock/backup/v1', 1, String(createdAt))
+		),
+	},
+};
+
 const plaintext = 'wl1 test vector';
 const vectors = {
 	kdf: {
@@ -262,6 +295,7 @@ const vectors = {
 	},
 	vault: { id: vaultId, name: vaultName, record: vault },
 	items,
+	backup,
 };
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file

@@ -126,5 +126,80 @@
 				"d": "wl1.a256gcm.B3K5HOjqVegBiw8T.kLtFvDJa_1atIu8g7bu8djL5bBZJMwe5FLIdRXCamPBqNWJLADqj9SPlhhuF4Qv5LkrT5E2pCrY74ZjUciMyCAxD7JYnywqbqgET2C_ih3e5R017HvRN5KgN6PNTKEfHrvlSHdtzB0Y"
 			}
 		}
-	]
+	],
+	"backup": {
+		"password": "Grüße, WireLock",
+		"content": {
+			"vaults": [
+				{
+					"id": "5vCh-7Q8iRltz8vvhZCPGQ",
+					"name": "Privat – 秘密",
+					"items": [
+						{
+							"id": "A0oAYkiCVvFMixTQJew5iA",
+							"content": {
+								"type": "folder",
+								"parentId": null,
+								"createdAt": 1700000000000,
+								"name": "Server"
+							}
+						},
+						{
+							"id": "_-f80smpmyLvlCjmMd5xMw",
+							"content": {
+								"type": "bookmark",
+								"parentId": "A0oAYkiCVvFMixTQJew5iA",
+								"createdAt": 1700000000000,
+								"title": "Example",
+								"url": "https://example.com/",
+								"note": "Zeile 1\nZeile 2",
+								"tags": [
+									"KhBzpuZ_Dl8JpZV8ZZUDxg"
+								]
+							}
+						},
+						{
+							"id": "7bRlYkKR5AU8bF6kt-syDQ",
+							"content": {
+								"type": "note",
+								"parentId": null,
+								"createdAt": 1700000000000,
+								"content": "Grüße 👋",
+								"title": "Hallo",
+								"tags": []
+							},
+							"t": 1700000000001
+						},
+						{
+							"id": "KhBzpuZ_Dl8JpZV8ZZUDxg",
+							"content": {
+								"type": "tag",
+								"parentId": null,
+								"createdAt": 1700000000000,
+								"name": "Doku",
+								"color": "#3366ff"
+							}
+						}
+					]
+				},
+				{
+					"id": "0SJIrSVNRdjx5dPeBASzwA",
+					"name": "Leer",
+					"items": []
+				}
+			]
+		},
+		"file": {
+			"wirelock": "backup",
+			"version": 1,
+			"createdAt": 1700000000000,
+			"kdf": {
+				"m": 65536,
+				"t": 3,
+				"p": 1
+			},
+			"salt": "kwHJiQqgFlcsmaU1JgRosw",
+			"data": "wl1.a256gcm.1Oo0w1RgHHcQ7IcY.oeZPccjZrJoz4HALDPVCOcjufcL-oVQ_vgZ7RZiGk-6gRF04PHR3uekvArDn7Mn0uZuACKSnZBg3sO-2_m2R7njdlb6PDHDKuRPoggQcQ7E8K-SR63v07lWcE8ZBEf-y66JjowmyrKxc4cbZpw2RbpwzgfmHYZnCpIJ12mwGsm45iCalJ3gUyp4mPdxnJr8a3OfuC4cl_klQrXyjA_UFCJZGhodLg1WkFZVjFkC3I92DcksoTA1Xyd0sg9enevkwsQynO7Ttq1JgdqRCQKN9ASmZJeKuIOvPAL62hrMp1raq_o1o8cS_z8ScjkMU0BfTEmnlNEIAKluE0MqLOj6Sc9AWzkDxdEJfS5tbz8bcWtpShhG90CMalmra3QvQXt9SDa_7zQyS-dAFy8nDZDcF8kBFOHcAeYC25bxOJjBDN_Rg2imcpRxpMEkcpFidgPzcQYDX3-OuRCb_Z7IzsVfNuMqO9aLKjbvuet5YL9e5df0rCnotC6YCGq3CZ1iND8JCSoEQRR0ZpgWCsf0IDkiipvJGGatnuNdEnXGtum8LaSQWWDdd2P9KXqomk3xkyOjqHHN7cGBexbSKXUH_EK-LJFP_7EUEcPIvMEgoIyWcQxZFe5kXz6OmmPdqlKgFUBvCr5HHPmMDSil64ysSKKyQHDmc7ey4RKYyE-Wc1-w4RKt_RBy-zGVa5hGphVqAzWbijwkmJ9xckUtiskc1GIGWb2_JW2mDzpFxKV22ALfmtX9J0mj4bw4PVArJ4BZtIIHitwm_ICyNRnesa0KxmXcPC-fcWZSDtRlq960rqeYcz-I0W2s52sb0YBgWNemtPkUBaK-UyLdXC1AjChvaEnQ7jr4uTbZyOU2leTkIQbTxpdCVtlKKAkOnchYD-jfz0rWGHO6KHVmlI9HzbZ968-7YW9okh5bJnrG6T85hVeLKJssRi1eNtNxVQ_-mA59JS7G9gVdkl0iaV66qbIkBcaG5PXOTr2nXyk4MWio63pr7IjUpo0dp7_G7K_QsC0aScz-fJ1c48MesE3Y-vLPVLD2aHYoOtYz-QdMmIUfoduq4IJfzcXo"
+		}
+	}
 }

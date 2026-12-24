@@ -156,11 +156,18 @@ async function openStored(page: Page, id?: string) {
 }
 
 // What the entries say, as stored
-export async function contents(page: Page): Promise<ItemContent[]> {
-	const { stored, key } = await openStored(page);
+export async function contents(
+	page: Page,
+	vault?: string
+): Promise<ItemContent[]> {
+	const { stored, vaultId, key } = await openStored(page, vault);
 	return Promise.all(
 		[...stored]
-			.filter(([k]) => k.startsWith('wl1:item:'))
+			.filter(
+				([k, record]) =>
+					k.startsWith('wl1:item:') &&
+					(record as ItemRecord).v === vaultId
+			)
 			.map(([k, record]) =>
 				openItem(k.slice('wl1:item:'.length), record as ItemRecord, key)
 			)

@@ -9,7 +9,7 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Bookmark, TriangleAlert } from '@lucide/vue';
+	import { Bookmark, Lock, TriangleAlert } from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
@@ -18,9 +18,12 @@
 		FileUpload,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import { parseBackup, type BackupFile } from '@wirelock/core';
 	import StorageAlert from '@@/components/StorageAlert.vue';
+	import BackupDialog from '@@/components/page/BackupDialog.vue';
 	import BrowserImportDialog from '@@/components/page/BrowserImportDialog.vue';
 	import HtmlExportDialog from '@@/components/page/HtmlExportDialog.vue';
+	import RestoreDialog from '@@/components/page/RestoreDialog.vue';
 	import { useImport } from '@@/composables/useImport';
 	import { useItems } from '@@/composables/useItems';
 	import {
@@ -36,7 +39,10 @@
 	const props = defineProps<{
 		asked?: ReturnType<typeof askBookmarks>;
 	}>();
-	const emit = defineEmits<{ imported: [added: number] }>();
+	const emit = defineEmits<{
+		imported: [added: number];
+		restored: [result: string];
+	}>();
 	// Leaving the view waits while this is true
 	const busy = defineModel<boolean>('busy', { required: true });
 
@@ -44,6 +50,7 @@
 	const { vaults } = useItems();
 
 	const file = shallowRef<{ name: string; nodes: ImportNode[] }>();
+	const backup = shallowRef<{ name: string; file: BackupFile }>();
 	const failed = ref('');
 	const {
 		vaultId,
@@ -70,14 +77,25 @@
 		refused.value = null;
 		file.value = undefined;
 		let nodes: ImportNode[];
+		let isBackup = false;
 		try {
-			nodes = parseBookmarksHtml(await next.text());
+			const text = await next.text();
+			// Another one was chosen meanwhile
+			if (latest !== next) return;
+			// By what is in it, whatever its name is
+			isBackup = /^\s*\{/.test(text);
+			if (isBackup) {
+				backup.value = { name: next.name, file: parseBackup(text) };
+				return;
+			}
+			nodes = parseBookmarksHtml(text);
 		} catch {
-			if (latest === next) failed.value = 'transfer.unreadable';
+			if (latest === next)
+				failed.value = isBackup
+					? 'backup.notOurs'
+					: 'transfer.unreadable';
 			return;
 		}
-		// Another one was chosen meanwhile
-		if (latest !== next) return;
 		if (nodes.length === 0) {
 			failed.value = 'transfer.noBookmarks';
 			return;
@@ -137,7 +155,14 @@
 		emit('imported', added);
 	}
 
+	async function restored(result: string) {
+		backup.value = undefined;
+		await nextTick();
+		emit('restored', result);
+	}
+
 	const exportOpen = ref(false);
+	const backupOpen = ref(false);
 
 	const section = 'border-line flex flex-col gap-4 border-t pt-7';
 	const title = 'text-lg font-semibold tracking-tight';
@@ -166,7 +191,7 @@
 			</div>
 			<FileUpload
 				:files="[]"
-				accept=".html,.htm,text/html"
+				accept=".html,.htm,.json,text/html,application/json"
 				:max-file-size="MAX_FILE"
 				:show-file-list="false"
 				:classes="{ errors: 'hidden' }"
@@ -274,6 +299,19 @@
 		<section :class="section">
 			<h2 :class="title">{{ t('transfer.keep') }}</h2>
 			<div :class="row">
+				<Lock
+					class="text-muted size-[18px] shrink-0"
+					aria-hidden="true"
+				/>
+				<div :class="rowText">
+					<span class="font-semibold">{{ t('backup.row') }}</span>
+					<span :class="hint">{{ t('backup.rowText') }}</span>
+				</div>
+				<Button variant="soft" size="sm" @click="backupOpen = true">
+					{{ t('backup.create') }}
+				</Button>
+			</div>
+			<div :class="row">
 				<TriangleAlert
 					class="text-muted size-[18px] shrink-0"
 					aria-hidden="true"
@@ -300,6 +338,15 @@
 			@close="browserNodes = undefined"
 			@imported="browserImported"
 		/>
+		<RestoreDialog
+			v-if="backup"
+			v-model:busy="dialogBusy"
+			:name="backup.name"
+			:file="backup.file"
+			@close="backup = undefined"
+			@restored="restored"
+		/>
+		<BackupDialog v-if="backupOpen" v-model:open="backupOpen" />
 		<HtmlExportDialog v-if="exportOpen" v-model:open="exportOpen" />
 	</div>
 </template>

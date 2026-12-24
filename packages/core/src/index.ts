@@ -10,6 +10,15 @@ export {
 	type AccountRecord,
 	type SecretWrap,
 } from './account.ts';
+export {
+	isBackupItem,
+	openBackup,
+	parseBackup,
+	sealBackup,
+	type BackupContent,
+	type BackupFile,
+	type BackupItem,
+} from './backup.ts';
 export { randomId } from './bytes.ts';
 export type { UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';

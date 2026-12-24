@@ -39,6 +39,10 @@ implemented in `packages/core`.
   cryptographically bound to their ID and vault.
 - A recovery key which you have not confirmed yet is kept, encrypted to your
   user key, so that it can be shown again.
+- An encrypted backup is one file under AES-256-GCM, with a key which Argon2id
+  derives from a password of its own (same values, a random salt per file). It
+  holds no keys of your account. When it is restored, its content is checked like
+  any foreign file and encrypted anew.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -84,6 +88,11 @@ These are known; a report that goes beyond them is welcome.
 - The HTML file with exported bookmarks is plain text too: titles, addresses,
   notes, tags and the names of folders and vaults. WireLock asks for the master
   password before it writes one, but cannot protect or delete the file.
+- A backup cannot be opened without its password: neither the master password nor
+  the recovery key helps. That password also only has to be 8 characters long,
+  and whoever gets the file can try passwords offline. The file shows when it was
+  made and its size. A new master password does not change backups made before,
+  and entries you delete stay in them.
 - Vaults of versions up to 0.2.0 are not read, and there is no migration and no
   export. Their data is not deleted either, also not by a reset in the new
   version: it stays with its weaker protection (PBKDF2-SHA256, 100,000
