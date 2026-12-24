@@ -598,6 +598,23 @@ describe('planRestore', () => {
 		}
 	);
 
+	it('takes an empty list of tags for none', () => {
+		const none = one(link(B, 'https://b.example/'), text(N));
+		const empty = one(
+			link(B, 'https://b.example/', { tags: [] }),
+			text(N, { tags: [] })
+		);
+		for (const [content, there] of [
+			[none, empty],
+			[empty, none],
+		])
+			expect(run(content, holding(there), 'replace')).toMatchObject({
+				items: [],
+				replaced: 0,
+				kept: 2,
+			});
+	});
+
 	it('replaces an entry which has a tag more or another folder', () => {
 		const content = one(label(T, 'Doku'), dir(F), text(N));
 		const current = holding(

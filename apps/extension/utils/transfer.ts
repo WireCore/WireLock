@@ -244,8 +244,15 @@ function fitting(content: ItemContent): ItemContent | null {
 	};
 }
 
+// An empty list of tags is the same as none
+const comparable = (item: ReadableItem) =>
+	JSON.stringify(fitting(item), (key, value: unknown) =>
+		key === 'tags' && Array.isArray(value) && value.length === 0
+			? undefined
+			: value
+	);
 const isSame = (a: ReadableItem, b: ReadableItem) =>
-	JSON.stringify(fitting(a)) === JSON.stringify(fitting(b));
+	comparable(a) === comparable(b);
 
 // Every folder after the one it is in. A ring is opened at one of its folders.
 function topDown(
