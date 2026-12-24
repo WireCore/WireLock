@@ -59,18 +59,18 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
 
 Never use 8080, 8081, 8082, 1025.
 
-| Port | Service          |
-| ---- | ---------------- |
-| 8100 | server (planned) |
-| 8101 | phpMyAdmin       |
-| 8102 | maildev UI       |
-| 1027 | maildev SMTP     |
-| 8103 | WXT dev server   |
+| Port | Service        |
+| ---- | -------------- |
+| 8100 | server         |
+| 8101 | phpMyAdmin     |
+| 8102 | maildev UI     |
+| 1027 | maildev SMTP   |
+| 8103 | WXT dev server |
 
 ## Database
 
 `docker compose up -d` also starts MariaDB (`wirelock_db`), phpMyAdmin and
-maildev. Nothing uses them yet; they are for the planned server.
+maildev for `apps/server`.
 `.docker/db/init.sql` creates the test database and the shadow-database grant
 for `prisma migrate dev`; it runs only when `db-data/` is empty.
 
@@ -99,8 +99,10 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
 - Manifest permissions are exactly `storage`, `tabs`, `alarms`, `contextMenus`,
-  plus `favicon` in Chrome only, and the optional `bookmarks`; no host
-  permissions; never add a manifest `key`.
+  plus `favicon` in Chrome only, and the optional `bookmarks`. No
+  `host_permissions`; `optional_host_permissions` are exactly `https://*/*`,
+  `http://localhost/*` and `http://127.0.0.1/*`, and only the origin of the
+  user's own server is requested. Never add a manifest `key`.
 - Vaults in the `wl1` format must stay readable. Data of versions before it is
   neither read nor deleted.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
