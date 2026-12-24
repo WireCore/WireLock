@@ -31,6 +31,18 @@ describe.each([
 	});
 });
 
+// Voice control finds a button by what it shows
+it('names the buttons of the trash with the text they show', () => {
+	for (const {
+		trash,
+		delete: { submit },
+	} of [de, en]) {
+		const lower = (text: string) => text.toLowerCase();
+		expect(lower(trash.removeOf)).toContain(lower(submit));
+		expect(lower(trash.restoreOf)).toContain(lower(trash.restore));
+	}
+});
+
 // Every file which may use a key, as text
 const sources = import.meta.glob<string>(
 	[

@@ -62,7 +62,11 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 					folder,
 					place,
 					days,
-					left: t('trash.days', { n: days }, days),
+					// Nothing clears what has no vault here
+					left:
+						item.type === 'unreadable' && item.noVault
+							? ''
+							: t('trash.days', { n: days }, days),
 					deleted: t('trash.deletedOn', {
 						date: date.format(item.deletedAt),
 					}),

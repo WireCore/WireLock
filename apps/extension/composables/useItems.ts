@@ -320,9 +320,9 @@ async function moveItem(id: string, to: Place): Promise<void> {
 	show(account, written);
 }
 
-// With everything inside, and tells whether it moved anything. The records stay as they are, but for the time. The
-// list follows with the next load, not at once: a dialog has to close before
-// the view it returns the focus to changes
+// With everything inside, and tells whether it moved anything. The records stay
+// as they are, but for the time. The list follows with the next load, not at
+// once: a dialog has to close before the view it returns the focus to changes
 async function moveToTrash(id: string): Promise<boolean> {
 	return withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();

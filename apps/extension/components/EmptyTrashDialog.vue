@@ -23,9 +23,16 @@
 	const { trash, load, emptyTrash } = useItems();
 	const { savingMethod } = useApp();
 
-	// What the question names, and only that goes. `inside`: of a folder, as
-	// counted then
+	// What the question names, and only that goes. `inside`: of a folder
 	const shown = ref<{ item: Trashed; inside: number }[]>([]);
+	const insideOf = (id: string) => trashGroup(trash.value, id).length - 1;
+	// What arrives in a folder goes with it. The last count stays while the
+	// dialog closes.
+	watch(trash, () => {
+		for (const entry of shown.value)
+			if (trash.value.some((i) => i.id === entry.item.id))
+				entry.inside = insideOf(entry.item.id);
+	});
 	const failed = ref(false);
 	const busy = ref(false);
 
@@ -50,7 +57,7 @@
 						)
 						.map((item) => ({
 							item,
-							inside: trashGroup(trash.value, item.id).length - 1,
+							inside: insideOf(item.id),
 						}));
 					// Another window was faster
 					if (shown.value.length === 0) finish();

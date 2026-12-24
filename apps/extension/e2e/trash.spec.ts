@@ -501,6 +501,8 @@ test('empties nothing whose vault is not here', async () => {
 	});
 	await showTrash();
 	await expect(trashed(UNREADABLE)).toBeVisible();
+	// Nothing clears it by itself
+	await expect(trashed(UNREADABLE)).not.toContainText('Tag');
 	await expect(button('Papierkorb leeren')).toHaveCount(0);
 
 	await side('Alle Einträge').click();
@@ -609,6 +611,59 @@ test('returns to the field when the way to the trash is not taken', async () => 
 
 	await expect(title).toBeFocused();
 	await expect(title).toHaveValue('Typed');
+});
+
+test('deleting a folder beside an open form keeps the input and the focus', async () => {
+	await setUp();
+	await addFolder('Docs');
+	await addBookmark('Inside', 'Docs');
+	await side('Docs').click();
+	const detail = page.getByRole('complementary');
+	await button('Bearbeiten', detail).click();
+	await field('Titel', detail).fill('Typed');
+
+	await deleteShownFolder();
+	await button('In den Papierkorb', dialog()).click();
+
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(field('Titel', detail)).toHaveValue('Typed');
+});
+
+test('counts what arrives in a deleted folder while emptying asks', async () => {
+	await setUp();
+	await addFolder('Docs');
+	await addBookmark('One', 'Docs');
+	await addBookmark('Two', 'Docs');
+	await side('Docs').click();
+	await deleteShownFolder();
+	await button('In den Papierkorb', dialog()).click();
+	await showTrash();
+	await expect(trashed('Docs')).toContainText('Ordner mit 2 Einträgen');
+	// One of them has not arrived yet
+	const late = await page.evaluate(async () => {
+		const all =
+			await chrome.storage.local.get<Record<string, object>>(null);
+		const [last] = Object.entries(all)
+			.filter(([key]) => key.startsWith('wl1:item:'))
+			.sort(
+				([, a], [, b]) =>
+					JSON.stringify(b).length - JSON.stringify(a).length
+			);
+		await chrome.storage.local.remove(last[0]);
+		return last;
+	});
+	await expect(trashed('Docs')).toContainText('Ordner mit einem Eintrag');
+	await button('Papierkorb leeren').click();
+	await expect(dialog()).toContainText('mit einem Eintrag');
+
+	await page.evaluate(
+		([key, value]) => chrome.storage.local.set({ [key]: value }),
+		late
+	);
+
+	await expect(dialog()).toContainText('mit 2 Einträgen');
+	await button('Endgültig löschen', dialog()).click();
+	await expect(text(EMPTY)).toBeVisible();
 });
 
 // Makes the record of each entry so large that a time stamp does not fit

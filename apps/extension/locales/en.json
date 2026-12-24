@@ -291,7 +291,7 @@
 		"emptyTitle": "Empty the trash?",
 		"restore": "Restore",
 		"restoreOf": "Restore {title}",
-		"removeOf": "Delete {title} for good",
+		"removeOf": "Delete permanently: {title}",
 		"restored": "“{title}” is back where it was.",
 		"restoredLoose": "“{title}” is now without a folder.",
 		"days": "{n} day left | {n} days left",

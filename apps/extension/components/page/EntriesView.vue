@@ -479,7 +479,10 @@
 			(!!id && detailOpen.value && selectedId.value !== id);
 		if (!elsewhere()) detailOpen.value = false;
 		await load().catch(() => {});
-		if (!elsewhere()) await focus('h1');
+		await nextTick();
+		// Not left without the focus either, if what had it is gone
+		if (!elsewhere() || document.activeElement === document.body)
+			await focus('h1');
 		if (id && title !== undefined && !gone)
 			notifyTrashed(t, title, () => void undo(id));
 	}
