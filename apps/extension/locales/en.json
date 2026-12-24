@@ -1,3 +1,85 @@
 {
-	"loading": "Loading…"
+	"appName": "WireLock",
+	"loading": "Loading…",
+	"start": {
+		"error": "WireLock could not load your data.",
+		"retry": "Try again"
+	},
+	"welcome": {
+		"title": "Welcome to WireLock",
+		"text": "Bookmarks and notes that only you can read.",
+		"setUp": "Set up"
+	},
+	"page": {
+		"open": "Open full page"
+	},
+	"setup": {
+		"steps": "Setup",
+		"location": "Storage",
+		"locationTitle": "Where should your entries live?",
+		"locationText": "Encryption always happens here in the browser. You can move later.",
+		"local": "Only in this browser",
+		"localText": "No account needed. The entries stay on this device.",
+		"browsercloud": "Browser cloud",
+		"browsercloudText": "Your browser syncs them with your browser account. Room for 100 KB.",
+		"passwordTitle": "Choose a master password",
+		"passwordText": "It unlocks WireLock on every device. Pick a long sentence that you use nowhere else.",
+		"match": "Both entries match.",
+		"warning": "If you forget your master password, you need the recovery key from the next step.",
+		"failed": "The vault could not be created. Try again.",
+		"next": "Continue",
+		"back": "Back"
+	},
+	"password": {
+		"label": "Master password",
+		"new": "New master password",
+		"repeat": "Repeat",
+		"minLength": "At least 8 characters.",
+		"mismatch": "The entries differ."
+	},
+	"unlock": {
+		"title": "WireLock is locked",
+		"submit": "Unlock",
+		"wrong": "The master password is not correct.",
+		"failed": "Unlocking did not work. Try again.",
+		"useRecoveryKey": "Use recovery key",
+		"exists": "There is already a vault in this storage."
+	},
+	"recover": {
+		"key": "Recovery key",
+		"title": "Enter recovery key",
+		"text": "Then you choose a new master password.",
+		"popupText": "Enter the key you stored during setup. Then you choose a new master password.",
+		"submit": "Unlock and change",
+		"wrong": "The recovery key is not correct.",
+		"failed": "That did not work. Try again.",
+		"lostKey": "I no longer have the recovery key either"
+	},
+	"recoveryKey": {
+		"title": "Keep your recovery key",
+		"text": "It gets you back to your entries if you forget the master password. It is shown only now.",
+		"newTitle": "Your new recovery key",
+		"newText": "The old key no longer works. This one is shown only once.",
+		"pending": "Keep your new recovery key",
+		"copy": "Copy",
+		"copied": "Copied",
+		"copyFailed": "Copying did not work.",
+		"save": "Save as file",
+		"print": "Print",
+		"stored": "I have stored the key in a safe place.",
+		"open": "Open WireLock",
+		"done": "I have stored it",
+		"failed": "That did not work. Try again.",
+		"file": "WireLock – recovery key\n\n{key}\n\nCreated on {date}.\n\nWith this key you choose a new master password if you have forgotten yours. Whoever knows it can get to your entries. Keep it safe and separate from the device.\n"
+	},
+	"reset": {
+		"title": "Reset the vault?",
+		"text": "All entries and folders are deleted immediately, and your keys with them. Nobody can undo this.",
+		"confirm": "Type to confirm: {word}",
+		"word": "reset",
+		"close": "Close",
+		"cancel": "Cancel",
+		"submit": "Reset permanently",
+		"failed": "The reset did not work. Try again."
+	}
 }

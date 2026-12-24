@@ -2,21 +2,27 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchExtension, openPopup } from './helpers';
+import {
+	PASSWORD,
+	createVault,
+	launchExtension,
+	openApp,
+	openPopup,
+} from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
 declare const chrome: typeof import('wxt/browser').browser;
 
-const PASSWORD = 'correct horse battery';
-
 let userDataDir: string;
 let context: BrowserContext;
+let extensionId: string;
 let popup: Page;
 
 async function start() {
 	const extension = await launchExtension(userDataDir);
 	context = extension.context;
-	popup = await openPopup(context, extension.extensionId);
+	extensionId = extension.extensionId;
+	popup = await openPopup(context, extensionId);
 }
 
 test.beforeEach(async () => {
@@ -31,12 +37,9 @@ test.afterEach(async () => {
 
 // A new local vault with the bookmark `Example`.
 async function createVaultWithBookmark() {
-	await popup.getByRole('button', { name: /Lokal/ }).click();
-	await popup.getByPlaceholder('Neues Passwort').fill(PASSWORD);
-	await popup.getByPlaceholder('Passwort bestätigen').fill(PASSWORD);
-	await popup.getByRole('button', { name: 'Passwort festlegen' }).click();
-	await popup.getByLabel('Ich habe den Schlüssel sicher aufbewahrt.').check();
-	await popup.getByRole('button', { name: 'Weiter' }).click();
+	const app = await openApp(context, extensionId);
+	await createVault(app);
+	await app.close();
 
 	// The add button has only an icon: it is the other direct child of the
 	// header, next to the group with the lock button.
@@ -56,7 +59,7 @@ function bookmark() {
 }
 
 async function unlock(password: string) {
-	await popup.getByPlaceholder('Masterpasswort').fill(password);
+	await popup.getByLabel('Master-Passwort', { exact: true }).fill(password);
 	await popup.getByRole('button', { name: 'Entsperren' }).click();
 }
 
@@ -80,7 +83,9 @@ test('rejects a wrong password', async () => {
 
 	await unlock('wrong password');
 
-	await expect(popup.getByText('Falsches Passwort')).toBeVisible();
+	await expect(
+		popup.getByText('Das Master-Passwort stimmt nicht.')
+	).toBeVisible();
 	await expect(bookmark()).toBeHidden();
 });
 

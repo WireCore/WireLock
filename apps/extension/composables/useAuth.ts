@@ -142,6 +142,19 @@ function writeToOpenVault<T>(
 	});
 }
 
+// Another page may acknowledge or replace the key which this page shows
+async function followRecoveryKey(fallback: StorageArea): Promise<void> {
+	await withVaultLock(async () => {
+		const vaultKey = _vaultKey.value;
+		if (!vaultKey || _pendingRecoveryKey.value === null) return;
+		const area = await storedArea(fallback);
+		const pending = await getString(area, RECOVERY_PENDING_KEY);
+		_pendingRecoveryKey.value = pending
+			? await decryptWithKey(pending, vaultKey).catch(() => null)
+			: null;
+	});
+}
+
 // Unlocks this page; shows a not yet acknowledged
 // recovery key again, or creates a missing one after a secret was entered.
 // Refs are set last so that the MainView does not flash up briefly.
@@ -394,6 +407,7 @@ export function useAuth() {
 		changePassword,
 		createRecoveryKey,
 		acknowledgeRecoveryKey,
+		followRecoveryKey,
 		resetVault,
 		refreshSession,
 		restoreSession,

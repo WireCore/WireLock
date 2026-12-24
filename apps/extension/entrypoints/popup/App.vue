@@ -1,61 +1,78 @@
 <script lang="ts" setup>
-	import { ref, computed, onMounted, watch } from 'vue';
-	import type { SavingMethod } from '@@/types/items';
-	import SavingMethodSelector from '@@/components/SavingMethodSelector.vue';
-	import UnlockView from '@@/components/UnlockView.vue';
-	import RecoverView from '@@/components/RecoverView.vue';
-	import RecoveryKeyView from '@@/components/RecoveryKeyView.vue';
+	import { ref, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { ArrowLeft } from '@lucide/vue';
+	import { Button, IconButton } from '@wirecore/wirelayer-vue';
+	import StartState from '@@/components/StartState.vue';
+	import StartView from '@@/components/popup/StartView.vue';
+	import UnlockForm from '@@/components/UnlockForm.vue';
+	import RecoverForm from '@@/components/RecoverForm.vue';
 	import MainView from '@@/components/MainView.vue';
-	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
+	import { openPage } from '@@/utils/pages';
 
-	const { state, savingMethod, start, lock } = useApp();
-	const { pendingRecoveryKey } = useAuth();
-
-	// Stored only once a vault exists
-	const chosenMethod = ref<SavingMethod | null>(null);
-	const method = computed(() => savingMethod.value ?? chosenMethod.value);
+	const { t } = useI18n();
+	const { state, savingMethod, lock } = useApp();
 
 	const recovering = ref(false);
 	watch(state, (value) => {
 		if (value !== 'locked') recovering.value = false;
 	});
-
-	onMounted(start);
 </script>
 
 <template>
+	<!-- MainView keeps its old frame until the entries view replaces it -->
 	<div
-		class="w-[400px] min-h-[260px] p-6 font-sans bg-white text-gray-900 dark:bg-neutral-900 dark:text-gray-100"
+		v-if="state === 'open'"
+		class="min-h-[260px] w-[400px] bg-white p-6 font-sans text-gray-900 dark:bg-neutral-900 dark:text-gray-100"
 	>
-		<div
-			v-if="state === 'loading'"
-			class="py-10 text-center text-gray-400 dark:text-neutral-400"
-		>
-			Laden…
-		</div>
-
-		<SavingMethodSelector
-			v-else-if="state === 'setup' && !method"
-			:model-value="method"
-			@select="chosenMethod = $event"
+		<MainView
+			:key="savingMethod!"
+			:saving-method="savingMethod!"
+			@lock="lock"
 		/>
+	</div>
 
-		<template v-else-if="state === 'setup' || state === 'locked'">
-			<RecoverView v-if="recovering" @back="recovering = false" />
-			<UnlockView
-				v-else
-				:mode="state === 'setup' ? 'setup' : 'unlock'"
-				:saving-method="method!"
-				@forgot="recovering = true"
-			/>
+	<div v-else class="bg-bg text-fg flex h-[600px] w-[380px] flex-col">
+		<StartState v-if="state === 'loading'" />
+
+		<StartView v-else-if="state === 'setup'" />
+
+		<main
+			v-else-if="state === 'recoveryKey'"
+			class="flex flex-1 flex-col justify-center gap-6 px-7 text-center"
+		>
+			<h1 class="text-[22px] font-semibold tracking-tight text-balance">
+				{{ t('recoveryKey.pending') }}
+			</h1>
+			<Button block @click="openPage()">{{ t('page.open') }}</Button>
+		</main>
+
+		<template v-else-if="recovering">
+			<header
+				class="border-line flex h-[52px] shrink-0 items-center gap-2 border-b px-2.5"
+			>
+				<IconButton
+					:icon="ArrowLeft"
+					:label="t('setup.back')"
+					variant="text"
+					size="sm"
+					@click="recovering = false"
+				/>
+				<h1 class="text-[15px] font-semibold">
+					{{ t('recover.key') }}
+				</h1>
+			</header>
+			<main class="flex flex-col gap-4 overflow-y-auto p-3.5">
+				<p class="text-muted text-pretty">
+					{{ t('recover.popupText') }}
+				</p>
+				<RecoverForm />
+			</main>
 		</template>
 
-		<RecoveryKeyView
-			v-else-if="state === 'recoveryKey'"
-			:recovery-key="pendingRecoveryKey!"
-		/>
-
-		<MainView v-else :key="method!" :saving-method="method!" @lock="lock" />
+		<main v-else class="flex flex-1 flex-col justify-center px-7">
+			<UnlockForm @recover="recovering = true" />
+		</main>
 	</div>
 </template>

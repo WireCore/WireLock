@@ -1,3 +1,85 @@
 {
-	"loading": "Laden…"
+	"appName": "WireLock",
+	"loading": "Laden…",
+	"start": {
+		"error": "WireLock konnte deine Daten nicht laden.",
+		"retry": "Erneut versuchen"
+	},
+	"welcome": {
+		"title": "Willkommen bei WireLock",
+		"text": "Lesezeichen und Notizen, die nur du lesen kannst.",
+		"setUp": "Einrichten"
+	},
+	"page": {
+		"open": "Vollseite öffnen"
+	},
+	"setup": {
+		"steps": "Einrichtung",
+		"location": "Speicherort",
+		"locationTitle": "Wo sollen deine Einträge liegen?",
+		"locationText": "Verschlüsselt wird immer hier im Browser. Du kannst später umziehen.",
+		"local": "Nur in diesem Browser",
+		"localText": "Kein Konto nötig. Die Einträge bleiben auf diesem Gerät.",
+		"browsercloud": "Browsercloud",
+		"browsercloudText": "Dein Browser gleicht sie über dein Browserkonto ab. Platz für 100 KB.",
+		"passwordTitle": "Master-Passwort festlegen",
+		"passwordText": "Damit entsperrst du WireLock auf jedem Gerät. Nimm einen langen Satz, den du sonst nirgends benutzt.",
+		"match": "Beide Eingaben stimmen überein.",
+		"warning": "Vergisst du dein Master-Passwort, brauchst du den Recovery-Key aus dem nächsten Schritt.",
+		"failed": "Der Tresor konnte nicht angelegt werden. Versuch es noch einmal.",
+		"next": "Weiter",
+		"back": "Zurück"
+	},
+	"password": {
+		"label": "Master-Passwort",
+		"new": "Neues Master-Passwort",
+		"repeat": "Wiederholen",
+		"minLength": "Mindestens 8 Zeichen.",
+		"mismatch": "Die Eingaben unterscheiden sich."
+	},
+	"unlock": {
+		"title": "WireLock ist gesperrt",
+		"submit": "Entsperren",
+		"wrong": "Das Master-Passwort stimmt nicht.",
+		"failed": "Entsperren hat nicht geklappt. Versuch es noch einmal.",
+		"useRecoveryKey": "Recovery-Key verwenden",
+		"exists": "Auf diesem Speicherort liegt schon ein Tresor."
+	},
+	"recover": {
+		"key": "Recovery-Key",
+		"title": "Recovery-Key eingeben",
+		"text": "Danach legst du ein neues Master-Passwort fest.",
+		"popupText": "Gib den Key ein, den du beim Einrichten aufbewahrt hast. Danach legst du ein neues Master-Passwort fest.",
+		"submit": "Entsperren und ändern",
+		"wrong": "Der Recovery-Key stimmt nicht.",
+		"failed": "Das hat nicht geklappt. Versuch es noch einmal.",
+		"lostKey": "Ich habe auch den Recovery-Key nicht mehr"
+	},
+	"recoveryKey": {
+		"title": "Recovery-Key aufbewahren",
+		"text": "Mit ihm kommst du wieder an deine Einträge, wenn du das Master-Passwort vergisst. Er wird nur jetzt angezeigt.",
+		"newTitle": "Dein neuer Recovery-Key",
+		"newText": "Der alte Key gilt ab jetzt nicht mehr. Dieser hier wird nur einmal angezeigt.",
+		"pending": "Bewahre deinen neuen Recovery-Key auf",
+		"copy": "Kopieren",
+		"copied": "Kopiert",
+		"copyFailed": "Kopieren hat nicht geklappt.",
+		"save": "Als Datei speichern",
+		"print": "Drucken",
+		"stored": "Ich habe den Key an einem sicheren Ort abgelegt.",
+		"open": "WireLock öffnen",
+		"done": "Ich habe ihn abgelegt",
+		"failed": "Das hat nicht geklappt. Versuch es noch einmal.",
+		"file": "WireLock – Recovery-Key\n\n{key}\n\nErstellt am {date}.\n\nMit diesem Key legst du ein neues Master-Passwort fest, wenn du deines vergessen hast. Wer ihn kennt, kommt an deine Einträge. Bewahre ihn sicher und getrennt vom Gerät auf.\n"
+	},
+	"reset": {
+		"title": "Tresor zurücksetzen?",
+		"text": "Alle Einträge und Ordner werden sofort gelöscht, dazu deine Schlüssel. Niemand kann das rückgängig machen.",
+		"confirm": "Tippe zur Bestätigung: {word}",
+		"word": "zurücksetzen",
+		"close": "Schließen",
+		"cancel": "Abbrechen",
+		"submit": "Endgültig zurücksetzen",
+		"failed": "Das Zurücksetzen hat nicht geklappt. Versuch es noch einmal."
+	}
 }

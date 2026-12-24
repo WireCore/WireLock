@@ -27,8 +27,9 @@ function applyLanguage(value: Language) {
 
 export async function mountApp(root: Component): Promise<void> {
 	const [savedLanguage, savedColorMode] = await Promise.all([
-		language.getValue(),
-		colorMode.getValue(),
+		// Unreadable preferences must not leave the page blank
+		language.getValue().catch(() => 'system' as const),
+		colorMode.getValue().catch(() => 'system' as const),
 	]);
 	applyLanguage(savedLanguage);
 	applyColorMode(savedColorMode);

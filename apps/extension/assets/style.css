@@ -5,3 +5,22 @@
 body {
 	font-family: var(--font-sans);
 }
+
+/* Printing shows the recovery key and nothing else */
+@media print {
+	body * {
+		visibility: hidden;
+	}
+
+	[data-print],
+	[data-print] * {
+		visibility: visible;
+		background: #fff;
+		color: #000;
+	}
+
+	[data-print] {
+		position: fixed;
+		inset: 0 0 auto;
+	}
+}

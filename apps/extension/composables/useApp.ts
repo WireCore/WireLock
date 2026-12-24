@@ -93,11 +93,10 @@ export function useApp() {
 				else void restore();
 				return;
 			}
-			if (
-				!settingUp &&
-				changedArea === areaName(_method.value) &&
-				(PASSWORD_WRAP_KEY in changes || VERIFICATION_KEY in changes)
-			)
+			if (settingUp || changedArea !== areaName(_method.value)) return;
+			if (RECOVERY_PENDING_KEY in changes)
+				void auth.followRecoveryKey(area()).catch(report);
+			if (PASSWORD_WRAP_KEY in changes || VERIFICATION_KEY in changes)
 				void checkVault().catch(report);
 		});
 		savingMethodItem.watch((method) => void follow(method).catch(report));

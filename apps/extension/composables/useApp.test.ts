@@ -84,6 +84,30 @@ describe('useApp', () => {
 		expect((await openPage()).app.state.value).toBe('locked');
 	});
 
+	it('follows the recovery key which another page acknowledges or replaces', async () => {
+		const first = await openPage();
+		await first.app.completeSetup('local', PASSWORD);
+		const second = await openPage();
+		const shown = second.auth.pendingRecoveryKey.value;
+		expect(shown).toBe(first.auth.pendingRecoveryKey.value);
+
+		await first.auth.createRecoveryKey(first.app.area());
+		await vi.waitFor(() =>
+			expect(second.auth.pendingRecoveryKey.value).not.toBe(shown)
+		);
+		expect(second.auth.pendingRecoveryKey.value).toBe(
+			first.auth.pendingRecoveryKey.value
+		);
+
+		await first.auth.acknowledgeRecoveryKey(first.app.area());
+		await state(second, 'open');
+
+		// A page which shows no key is not interrupted by a new one
+		await first.auth.createRecoveryKey(first.app.area());
+		await navigator.locks.request('wirelock-vault', () => {});
+		expect(second.app.state.value).toBe('open');
+	});
+
 	it('never overwrites a vault that is already in the target', async () => {
 		const first = await openVault('browsercloud');
 		await first.app.lock();

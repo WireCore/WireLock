@@ -1,0 +1,316 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	createVault,
+	launchExtension,
+	openApp,
+	openPopup,
+	readRecoveryKey,
+	setUpVault,
+} from './helpers';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+const NEW_PASSWORD = 'staple battery horse';
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+let page: Page;
+
+async function start(locale?: 'en-US') {
+	const extension = await launchExtension(userDataDir, locale);
+	context = extension.context;
+	extensionId = extension.extensionId;
+}
+
+test.beforeEach(async () => {
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	await start();
+	page = await openApp(context, extensionId);
+});
+
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+});
+
+const stored = (area: 'local' | 'sync' | 'session') =>
+	page.evaluate((name) => chrome.storage[name].get(null), area);
+
+const vaultKeys = async () =>
+	Object.keys(await stored('local')).filter(
+		(key) => key.startsWith('auth:') || key.startsWith('items:')
+	);
+
+const button = (name: string) => page.getByRole('button', { name });
+const field = (label: string) => page.getByLabel(label, { exact: true });
+const text = (value: string) => page.getByText(value, { exact: true });
+
+async function lock() {
+	await page.getByTitle('Tresor sperren').click();
+	await expect(text('WireLock ist gesperrt')).toBeVisible();
+}
+
+async function unlock(password: string) {
+	await field('Master-Passwort').fill(password);
+	await button('Entsperren').click();
+}
+
+async function recover(key: string) {
+	await field('Recovery-Key').fill(key);
+	await field('Neues Master-Passwort').fill(NEW_PASSWORD);
+	await field('Wiederholen').fill(NEW_PASSWORD);
+	await button('Entsperren und ändern').click();
+}
+
+test('sets up a local vault in three steps', async () => {
+	await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+	await expect(button('Weiter')).toBeDisabled();
+	await page
+		.getByRole('radio', { name: 'Nur in diesem Browser' })
+		.check({ force: true });
+	await button('Weiter').click();
+
+	await field('Master-Passwort').fill('short');
+	await field('Wiederholen').fill('short');
+	await expect(button('Weiter')).toBeDisabled();
+	await field('Master-Passwort').fill(PASSWORD);
+	await expect(text('Die Eingaben unterscheiden sich.')).toBeVisible();
+	await expect(button('Weiter')).toBeDisabled();
+	await field('Wiederholen').fill(PASSWORD);
+	await button('Weiter').click();
+
+	await readRecoveryKey(page);
+	await expect(button('WireLock öffnen')).toBeDisabled();
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+
+	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+	expect(await vaultKeys()).toContain('auth:vaultKey:password');
+});
+
+test('stores nothing when the setup is left after the first step', async () => {
+	await page
+		.getByRole('radio', { name: 'Nur in diesem Browser' })
+		.check({ force: true });
+	await button('Weiter').click();
+	await field('Master-Passwort').fill(PASSWORD);
+	await page.reload();
+
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	expect(await stored('local')).toEqual({});
+	expect(await stored('sync')).toEqual({});
+	expect(await stored('session')).toEqual({});
+});
+
+test('asks to unlock a vault that is already there', async () => {
+	await createVault(page, 'browsercloud');
+	await lock();
+	await page.evaluate(() => chrome.storage.sync.remove('savingMethod'));
+	await page.reload();
+
+	await page.getByRole('radio', { name: 'Browsercloud' }).check({
+		force: true,
+	});
+	await button('Weiter').click();
+	await field('Master-Passwort').fill(NEW_PASSWORD);
+	await field('Wiederholen').fill(NEW_PASSWORD);
+	await button('Weiter').click();
+
+	await expect(
+		text('Auf diesem Speicherort liegt schon ein Tresor.')
+	).toBeVisible();
+	// A reset from here starts the setup over at its first step
+	await button('Recovery-Key verwenden').click();
+	await button('Ich habe auch den Recovery-Key nicht mehr').click();
+	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+	await button('Endgültig zurücksetzen').click();
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+});
+
+test('marks a wrong password at the field', async () => {
+	await createVault(page);
+	await lock();
+
+	await unlock('wrong password');
+
+	await expect(text('Das Master-Passwort stimmt nicht.')).toBeVisible();
+	await expect(field('Master-Passwort')).toHaveAttribute(
+		'aria-invalid',
+		'true'
+	);
+});
+
+test('replaces the password with the recovery key, which then expires', async () => {
+	const oldKey = await setUpVault(page);
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+	await lock();
+
+	await button('Recovery-Key verwenden').click();
+	await recover(oldKey);
+
+	await expect(text('Dein neuer Recovery-Key')).toBeVisible();
+	expect(await readRecoveryKey(page)).not.toBe(oldKey);
+	await button('Ich habe ihn abgelegt').click();
+	await lock();
+
+	await button('Recovery-Key verwenden').click();
+	await recover(oldKey);
+	await expect(text('Der Recovery-Key stimmt nicht.')).toBeVisible();
+	await button('Zurück').click();
+	await unlock(NEW_PASSWORD);
+	await expect(page.getByTitle('Tresor sperren')).toBeVisible();
+});
+
+test('resets the vault only after the word is typed', async () => {
+	await createVault(page);
+	await lock();
+	await button('Recovery-Key verwenden').click();
+	await button('Ich habe auch den Recovery-Key nicht mehr').click();
+
+	const confirm = button('Endgültig zurücksetzen');
+	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurück');
+	await expect(confirm).toBeDisabled();
+	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+	await confirm.click();
+
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	expect(await vaultKeys()).toEqual([]);
+});
+
+test('locking the full page locks an open popup', async () => {
+	await createVault(page);
+	const popup = await openPopup(context, extensionId);
+	await expect(popup.getByTitle('Tresor sperren')).toBeVisible();
+
+	await lock();
+
+	await expect(popup.getByText('WireLock ist gesperrt')).toBeVisible();
+	await expect(popup.getByTitle('Tresor sperren')).toBeHidden();
+});
+
+test('leads from the popup to one full page tab', async () => {
+	await page.close();
+	const appTabs = () =>
+		context.pages().filter((p) => p.url().includes('/app.html'));
+
+	let popup = await openPopup(context, extensionId);
+	await expect(popup.getByText('Willkommen bei WireLock')).toBeVisible();
+	const opened = context.waitForEvent('page');
+	await popup.getByRole('button', { name: 'Einrichten' }).click();
+	page = await opened;
+	await expect.poll(() => popup.isClosed()).toBe(true);
+
+	await setUpVault(page);
+	popup = await openPopup(context, extensionId);
+	await expect(
+		popup.getByText('Bewahre deinen neuen Recovery-Key auf')
+	).toBeVisible();
+	await popup.getByRole('button', { name: 'Vollseite öffnen' }).click();
+
+	await expect.poll(() => popup.isClosed()).toBe(true);
+	expect(appTabs()).toHaveLength(1);
+});
+
+test('saves the recovery key as a file and prints nothing but the key', async () => {
+	const key = await setUpVault(page);
+
+	const download = page.waitForEvent('download');
+	await button('Als Datei speichern').click();
+	const file = await readFile(await (await download).path(), 'utf8');
+	expect(file).toContain(key);
+
+	await page.emulateMedia({ media: 'print' });
+	await expect(
+		page.getByRole('group', { name: 'Recovery-Key' })
+	).toBeVisible();
+	await expect(text('Recovery-Key aufbewahren')).toBeHidden();
+	await expect(button('Drucken')).toBeHidden();
+});
+
+test('shows a failed acknowledgement of the recovery key', async () => {
+	await setUpVault(page);
+	await page.evaluate(() => {
+		chrome.storage.local.remove = () => Promise.reject(new Error('full'));
+	});
+
+	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
+	await button('WireLock öffnen').click();
+
+	await expect(page.getByRole('alert')).toContainText(
+		'Das hat nicht geklappt.'
+	);
+});
+
+// Makes reads of `keys` in `area` fail until the returned function is called
+async function breakStorage(area: 'local' | 'sync', keys: string[]) {
+	// WXT reads each item once when it is defined and leaves that rejection
+	// unhandled; only the injected error is tolerated
+	page.removeAllListeners('pageerror');
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.addInitScript(
+		([name, broken]) => {
+			const storage =
+				name === 'sync' ? chrome.storage.sync : chrome.storage.local;
+			const get = storage.get.bind(storage) as (
+				key: unknown
+			) => Promise<unknown>;
+			storage.get = ((key: string) =>
+				!('repaired' in window) && broken.includes(key)
+					? Promise.reject(new Error('unreadable'))
+					: get(key)) as typeof storage.get;
+		},
+		[area, keys] as const
+	);
+	await page.reload();
+	return async () => {
+		await page.evaluate(() => Object.assign(window, { repaired: true }));
+		expect(errors.filter((message) => message !== 'unreadable')).toEqual(
+			[]
+		);
+	};
+}
+
+test('offers a retry when the storage cannot be read', async () => {
+	const repair = await breakStorage('sync', ['savingMethod']);
+
+	await expect(page.getByRole('alert')).toContainText(
+		'WireLock konnte deine Daten nicht laden.'
+	);
+	await repair();
+	await button('Erneut versuchen').click();
+
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+});
+
+test('falls back to the system settings when a preference cannot be read', async () => {
+	const repair = await breakStorage('local', ['language', 'colorMode']);
+
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+	await repair();
+});
+
+test('sets up in English without German texts', async () => {
+	await context.close();
+	await start('en-US');
+	page = await openApp(context, extensionId);
+
+	await page
+		.getByRole('radio', { name: 'Only in this browser' })
+		.check({ force: true });
+	await button('Continue').click();
+
+	await expect(text('Choose a master password')).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	await expect(page.locator('body')).not.toContainText(
+		/Speicherort|Weiter|Zurück|Wiederholen|Passwort/
+	);
+});
