@@ -96,6 +96,14 @@ const showPopup = async () => {
 	return popup;
 };
 
+const tag = (id: string, name: string, color = 'red') => ({
+	id,
+	type: 'tag',
+	name,
+	color,
+	parentId: null,
+	createdAt: 1,
+});
 const bookmark = (id: string) => ({
 	id,
 	type: 'bookmark',
@@ -148,7 +156,7 @@ test('tags are made, given, changed and deleted with the keyboard', async () => 
 	await page.keyboard.press('Enter');
 	await expect(dialog()).toHaveCount(0);
 	await expect(button('Tag Handbuch umbenennen')).toBeFocused();
-	await button('Farbe von Handbuch ändern').press('Enter');
+	await button('Farbe von Handbuch ändern, jetzt Violett').press('Enter');
 	await expect(swatch('Violett', dialog())).toBeChecked();
 	await swatch('Violett', dialog()).press('ArrowRight');
 	await expect(swatch('Pink', dialog())).toBeChecked();
@@ -176,11 +184,180 @@ test('tags are made, given, changed and deleted with the keyboard', async () => 
 	]);
 });
 
+async function addVault(name: string) {
+	await button('Neuer Tresor', nav()).click();
+	await field('Name', dialog()).fill(name);
+	await button('Tresor anlegen', dialog()).click();
+	await expect(side(name)).toBeVisible();
+}
+const removeChip = (name: string, root: Page | Locator) =>
+	chip(name, root).getByRole('button').click();
+const tagsIn = (root: Page | Locator) =>
+	root.locator('dt:text-is("Tags") + dd > *');
+
+test.describe('a form saves what was changed in it', () => {
+	test.beforeEach(async () => {
+		await setUp();
+		await seed(page, [
+			tag('doku', 'Doku', 'blue'),
+			{ ...bookmark('First'), tags: ['doku'] },
+		]);
+	});
+
+	test('keeps a tag which another window has added', async () => {
+		await openForm(page, 'First');
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await tagInput(popup).fill('Vue');
+		await button('Speichern', popup).click();
+		await expect(tagsIn(popup)).toHaveText(['Doku', 'Vue']);
+
+		await tagInput(detail()).fill('Node');
+		await button('Speichern', detail()).click();
+
+		await expect(tagsIn(detail())).toHaveText(['Doku', 'Node', 'Vue']);
+	});
+
+	test('removes a tag of an entry which another window has moved', async () => {
+		await addVault('Work');
+		await side('Alle Einträge').click();
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await openForm(page, 'First');
+		await tagInput(detail()).fill('Vue');
+		await field('Tresor', detail()).selectOption({ label: 'Work' });
+		await button('Speichern', detail()).click();
+		await expect(tagsIn(detail())).toHaveText(['Doku', 'Vue']);
+
+		await removeChip('Doku', popup);
+		await button('Speichern', popup).click();
+
+		await expect(tagsIn(popup)).toHaveText(['Vue']);
+	});
+
+	test('does both with an entry which was given a tag and moved', async () => {
+		await addVault('Work');
+		await side('Alle Einträge').click();
+		await openForm(page, 'First');
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await tagInput(popup).fill('Vue');
+		await field('Tresor', popup).selectOption({ label: 'Work' });
+		await button('Speichern', popup).click();
+		await expect(tagsIn(popup)).toHaveText(['Doku', 'Vue']);
+
+		await removeChip('Doku', detail());
+		await tagInput(detail()).fill('Node');
+		await button('Speichern', detail()).click();
+
+		await expect(tagsIn(detail())).toHaveText(['Node', 'Vue']);
+		await expect(detail()).toContainText('TresorWork');
+	});
+
+	test('makes a tag again which was deleted while the form shows it', async () => {
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await side('Tags').click();
+		await button('Tag Doku löschen').click();
+		await button('Löschen', dialog()).click();
+		await expect(tagRow('Doku')).toHaveCount(0);
+
+		await expect(chip('Doku', popup)).toBeVisible();
+		await field('Titel', popup).fill('Changed');
+		await button('Speichern', popup).click();
+
+		await expect(tagsIn(popup)).toHaveText(['Doku']);
+		await expect(tagRow('Doku')).toContainText('1 Eintrag');
+		await expect(button('Farbe von Doku ändern, jetzt Blau')).toBeVisible();
+	});
+
+	test('keeps a tag which was renamed while the form shows it', async () => {
+		const popup = await showPopup();
+		await openForm(popup, 'First');
+		await side('Tags').click();
+		await button('Tag Doku umbenennen').click();
+		await field('Name', dialog()).fill('Handbuch');
+		await button('Speichern', dialog()).click();
+		await expect(tagRow('Handbuch')).toBeVisible();
+
+		await field('Titel', popup).fill('Changed');
+		await button('Speichern', popup).click();
+		await expect(tagsIn(popup)).toHaveText(['Handbuch']);
+		await expect(tagRow('Doku')).toHaveCount(0);
+	});
+});
+
+test('counts the trash when a tag is deleted', async () => {
+	await setUp();
+	await seed(page, [
+		tag('a', 'Doku'),
+		tag('b', 'Vue', 'mauve'),
+		{ ...bookmark('Live'), tags: ['a'] },
+		{ ...bookmark('Gone'), tags: ['a', 'b'] },
+	]);
+	await page.evaluate(async () => {
+		const key = 'wl1:item:Gone';
+		const { [key]: record } = await chrome.storage.local.get(key);
+		await chrome.storage.local.set({
+			[key]: { ...(record as object), t: Date.now() },
+		});
+	});
+	await side('Tags').click();
+	await expect(tagRow('Doku')).toContainText('1 Eintrag');
+	await expect(button('Farbe von Vue ändern, jetzt Neutral')).toBeVisible();
+
+	await button('Tag Doku löschen').click();
+	await expect(dialog()).toContainText(
+		'„Doku“ wird von 2 Einträgen entfernt. Davon im Papierkorb: 1.'
+	);
+	await button('Abbrechen', dialog()).click();
+	await button('Tag Vue löschen').click();
+	await expect(dialog()).toContainText(
+		'„Vue“ wird von einem Eintrag entfernt. Davon im Papierkorb: 1.'
+	);
+});
+
+test('focuses the heading when the tag was gone before it is deleted', async () => {
+	await setUp();
+	await seed(page, [tag('a', 'Doku'), tag('b', 'Vue')]);
+	await side('Tags').click();
+	await button('Tag Doku löschen').click();
+	await page.evaluate(() => chrome.storage.local.remove('wl1:item:a'));
+	await expect(page.locator('[data-remove="a"]')).toHaveCount(0);
+
+	await button('Löschen', dialog()).click();
+
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Tags')).toBeFocused();
+});
+
+test('names the tags of a vault before it is deleted', async () => {
+	await setUp();
+	await addVault('Work');
+	await side('Privat').click();
+	const ask = async () => {
+		await button('Tresor-Aktionen').click();
+		await button('Tresor löschen', dialog()).click();
+	};
+
+	await seed(page, [tag('a', 'Doku')]);
+	await ask();
+	await expect(dialog()).toContainText(
+		'Der Tresor wird mit einem Tag gelöscht. Das lässt'
+	);
+	await expect(dialog()).not.toContainText('Der Tresor ist leer.');
+	await button('Abbrechen', dialog()).click();
+
+	await seed(page, [tag('b', 'Vue'), bookmark('First')]);
+	await ask();
+	await expect(dialog()).toContainText(
+		'Der Tresor wird mit einem Eintrag oder Ordner gelöscht. Auch seine 2 Tags werden gelöscht. Das lässt'
+	);
+});
+
 test('the names stay when the form changes the vault', async () => {
 	await setUp();
-	await button('Neuer Tresor', nav()).click();
-	await field('Name', dialog()).fill('Work');
-	await button('Tresor anlegen', dialog()).click();
+	await addVault('Work');
 	await side('Tags').click();
 	await addTag('Doku');
 
@@ -250,14 +427,7 @@ test('shows the suggestion which the arrow keys reach', async () => {
 	await setUp();
 	await seed(page, [
 		bookmark('First'),
-		...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
-			id: `t${n}`,
-			type: 'tag',
-			name: `Tag ${n}`,
-			color: 'red',
-			parentId: null,
-			createdAt: n,
-		})),
+		...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => tag(`t${n}`, `Tag ${n}`)),
 	]);
 	const popup = await showPopup();
 	await openForm(popup, 'First');

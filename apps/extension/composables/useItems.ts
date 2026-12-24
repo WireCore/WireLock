@@ -132,12 +132,13 @@ async function current() {
 // Call inside the items lock. A folder which changes its vault takes along what
 // opens inside it, and one in the trash brings back what was deleted along with
 // it, also both at once. Tags follow into another vault by name; missing ones
-// and `newTags` of `item` are created. All in one write: a refused one changes
-// nothing.
+// and `newTags` of `item` are created, those named in `removedTags` leave it.
+// All in one write: a refused one changes nothing.
 async function write(
 	{ method, opened, records, vaults }: State,
 	item: ReadableItem,
-	newTags: NewTag[] = []
+	newTags: NewTag[] = [],
+	removedTags: string[] = []
 ): Promise<Written> {
 	const { vaultId } = item;
 	const vault = vaults.get(vaultId);
@@ -152,6 +153,7 @@ async function write(
 	if (
 		takesAlong ||
 		newTags.length > 0 ||
+		removedTags.length > 0 ||
 		tagIds(item).some((id) => records.items.get(id)?.v !== vaultId)
 	) {
 		const { items, trash, tags } = await openItems(records, vaults, opened);
@@ -176,6 +178,10 @@ async function write(
 			}
 		}
 		const finder = tagFinder(tags, vaultId);
+		const names = new Set(removedTags.map(tagKey));
+		const removed = new Set(
+			tags.filter((i) => names.has(tagKey(i.name))).map((i) => i.id)
+		);
 		const added = newTags.map((tag) =>
 			finder.named({
 				...tag,
@@ -185,10 +191,12 @@ async function write(
 		written = written.map((i) => {
 			// Comes back within its vault, as it is
 			if (!moved && i.id !== item.id) return i;
+			const own = i.id === item.id;
 			const ids = tagIds(i);
-			const more = i.id === item.id ? added : [];
+			const more = own ? added : [];
 			if (ids.length + more.length === 0) return i;
-			const all = [...finder.moved(ids, !moved), ...more];
+			const kept = own ? ids.filter((id) => !removed.has(id)) : ids;
+			const all = [...finder.moved(kept, !moved), ...more];
 			return { ...i, tags: [...new Set(all)] };
 		});
 		created = finder.created;
@@ -240,10 +248,13 @@ function show(account: string, { items, tags }: Written) {
 	_tags.value = [..._tags.value.filter((i) => !ids.has(i.id)), ...tags];
 }
 
-// `newTags` belong to the entry too; one whose name is taken by now is that tag
+// With `newTags` the tags of the stored entry are changed, not those of `item`,
+// which another page may have changed since. A new one whose name is taken by
+// now is that tag. `removedTags` are names.
 async function save(
 	item: ReadableItem,
-	newTags?: NewTag[]
+	newTags?: NewTag[],
+	removedTags?: string[]
 ): Promise<ReadableItem> {
 	const { id, vaultId, ...fields } = item;
 	const [written, account] = await withItemsLock(async () => {
@@ -251,6 +262,12 @@ async function save(
 		const { opened, records, vaults } = state;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
+		if (
+			newTags &&
+			fields.type !== 'folder' &&
+			(before?.type === 'bookmark' || before?.type === 'note')
+		)
+			fields.tags = before.tags;
 		// No such folder in this vault. One which the entry has already may still
 		// arrive through sync.
 		if (
@@ -283,7 +300,12 @@ async function save(
 			)
 		) as unknown as typeof fields;
 		return [
-			await write(state, { ...content, id, vaultId }, newTags),
+			await write(
+				state,
+				{ ...content, id, vaultId },
+				newTags,
+				removedTags
+			),
 			opened.accountId,
 		] as const;
 	});

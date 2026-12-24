@@ -63,7 +63,8 @@ export async function openItems(
 			const content = await openContent(id, record, vaults);
 			const stored = { id, vaultId: record.v };
 			if (content?.type === 'tag') {
-				// Never in the trash, whatever the record says
+				// Shown as a tag even with a `t`, which nothing here gives it.
+				// `purgeExpired` works without keys and would remove it.
 				const { name, color, createdAt } = content;
 				tags.push({ ...stored, name, color, createdAt });
 				return null;

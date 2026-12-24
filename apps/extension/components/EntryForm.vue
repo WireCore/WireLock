@@ -73,7 +73,9 @@
 	const tagsChanged = computed(() => keysOf(tagNames.value) !== startTags);
 	const inVault = (vaultId: string) =>
 		tags.value.filter((tag) => tag.vaultId === vaultId);
-	const colors = new Map<string, string>();
+	const colors = new Map(
+		shownTags.map(({ name, color }) => [tagKey(name), color])
+	);
 	watch(
 		() => target.value.vaultId,
 		(_, before) => {
@@ -113,6 +115,7 @@
 		const base = {
 			id,
 			...chosen(),
+			tags: props.item?.tags,
 			createdAt: props.item?.createdAt ?? Date.now(),
 		};
 		if (props.type === 'note') {
@@ -138,25 +141,26 @@
 		};
 	}
 
-	// Unchanged ones are left out: the store keeps what it has. An id which the
-	// form could not show stays too.
-	function withTags(item: Bookmark | Note) {
-		if (!tagsChanged.value) return { item, newTags: [] };
+	// Only what was changed here: another window may have changed the entry too.
+	// A tag shown here which was deleted there is made again.
+	function tagChanges(vaultId: string) {
+		const now = new Map(tags.value.map((tag) => [tag.id, tag.name]));
 		const names = new Set(tagNames.value.map(tagKey));
-		const removed = shownTags
-			.filter(({ name }) => !names.has(tagKey(name)))
-			.map((tag) => tag.id);
-		for (const { name } of shownTags) names.delete(tagKey(name));
+		const kept = new Set(
+			shownTags
+				.filter(({ id }) => now.has(id))
+				.map(({ name }) => tagKey(name))
+		);
 		return {
-			item: {
-				...item,
-				tags: props.item?.tags?.filter((i) => !removed.includes(i)),
-			},
-			newTags: withColors(
-				tagNames.value.filter((name) => names.has(tagKey(name))),
-				inVault(item.vaultId),
+			added: withColors(
+				tagNames.value.filter((name) => !kept.has(tagKey(name))),
+				inVault(vaultId),
 				colors
 			),
+			// By the name which they have now
+			removed: shownTags
+				.filter(({ name }) => !names.has(tagKey(name)))
+				.map(({ id, name }) => now.get(id) ?? name),
 		};
 	}
 
@@ -175,10 +179,10 @@
 					return placeFields.value?.focusVault();
 				}
 			}
-			const valid = entry();
-			if (!valid) return;
-			const { item, newTags } = withTags(valid);
-			emit('saved', await save(item, newTags));
+			const item = entry();
+			if (!item) return;
+			const { added, removed } = tagChanges(item.vaultId);
+			emit('saved', await save(item, added, removed));
 		} catch (error) {
 			await refused(error);
 			failed.value = error;

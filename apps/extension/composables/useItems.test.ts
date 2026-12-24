@@ -1242,6 +1242,40 @@ describe('useItems', () => {
 			expect(named(b)).toEqual(['Node pink']);
 		});
 
+		it('changes the tags which are stored, not those a form still has', async () => {
+			const { page, a, b, tag, named, of } = await twoVaults();
+			const { id: doku } = await tag(a, 'Doku', 'blue');
+			const { id: vue } = await tag(a, 'Vue', 'green');
+			const form = { ...tagged('x', ['unknown', doku]), vaultId: a };
+			// Without a stored entry there is only what the form has
+			await page.store.save(form, [], []);
+			expect(await page.list()).toEqual([tagged('x', ['unknown', doku])]);
+			const { store } = await openPage();
+			await store.save({ ...form, tags: ['unknown', doku, vue] });
+
+			await page.store.save(form, [{ name: 'Node', color: 'red' }]);
+			expect(await of('x')).toEqual(['Doku', 'Node', 'Vue']);
+			expect(await page.list()).toMatchObject([
+				{ tags: ['unknown', doku, vue, expect.any(String)] },
+			]);
+
+			await store.moveItem('x', { vaultId: b, parentId: null });
+			const set = vi.spyOn(settable('local'), 'set');
+			await page.store.save(
+				{ ...form, vaultId: b },
+				[{ name: 'New', color: 'red' }],
+				['doku']
+			);
+			expect(set).toHaveBeenCalledOnce();
+			expect(await of('x')).toEqual(['New', 'Node', 'Vue']);
+
+			// Removed ones are not made in the next vault
+			await page.store.removeTag(doku);
+			await page.store.save({ ...form, vaultId: a }, [], ['Node']);
+			expect(await of('x')).toEqual(['New', 'Vue']);
+			expect(named(a)).toEqual(['New red', 'Node red', 'Vue green']);
+		});
+
 		it('finds the tags again when another window has moved the entry', async () => {
 			const { page, a, b, tag, of } = await twoVaults();
 			const { id: doku } = await tag(a, 'Doku');

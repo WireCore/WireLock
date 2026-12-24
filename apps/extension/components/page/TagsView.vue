@@ -14,11 +14,11 @@
 	import TagForm from '@@/components/TagForm.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { readable, tagsOf } from '@@/utils/items';
-	import { tagCss } from '@@/utils/tags';
-	import type { Tag } from '@@/types/items';
+	import { TAG_COLORS, tagCss } from '@@/utils/tags';
+	import type { Item, Tag } from '@@/types/items';
 
 	const { t } = useI18n();
-	const { items, tags, vaults, load, removeTag } = useItems();
+	const { items, trash, tags, vaults, load, removeTag } = useItems();
 
 	// Where a new one goes; a vault which is gone is the first one
 	const chosen = ref('');
@@ -29,13 +29,15 @@
 		set: (id: string) => (chosen.value = id),
 	});
 
-	const counts = computed(() => {
+	function count(list: Item[]) {
 		const all = new Map<string, number>();
-		for (const item of readable(items.value))
+		for (const item of readable(list))
 			for (const { id } of tagsOf(item, tags.value))
 				all.set(id, (all.get(id) ?? 0) + 1);
 		return all;
-	});
+	}
+	const counts = computed(() => count(items.value));
+	const trashed = computed(() => count(trash.value));
 	const groups = computed(() =>
 		vaults.value
 			.map((vault) => ({
@@ -47,6 +49,11 @@
 			}))
 			.filter(({ rows }) => rows.length > 0)
 	);
+
+	const colorName = (color: string) =>
+		TAG_COLORS.some(({ name }) => name === color)
+			? t(`tagColor.${color}`)
+			: t('tags.neutral');
 
 	const editOpen = ref(false);
 	const edited = ref<Tag>();
@@ -81,8 +88,9 @@
 			// The dialog returns the focus to a row which goes with this
 			await load().catch(() => {});
 			await nextTick();
+			// Gone already in another window
 			(
-				buttons().at(index) ??
+				(index < 0 ? undefined : buttons().at(index)) ??
 				root.value?.querySelector<HTMLElement>('h1')
 			)?.focus();
 		} catch {
@@ -93,10 +101,18 @@
 	}
 	const removing = computed(() => {
 		const name = removed.value?.name ?? '';
-		const n = counts.value.get(removed.value?.id ?? '') ?? 0;
+		const id = removed.value?.id ?? '';
+		const inTrash = trashed.value.get(id) ?? 0;
+		const n = (counts.value.get(id) ?? 0) + inTrash;
 		return {
 			title: t('tags.removeTitle', { name }),
-			text: `${t('tags.removeText', { name, n }, n)} ${t('delete.final')}`,
+			text: [
+				t('tags.removeText', { name, n }, n),
+				inTrash && t('tags.removeTrash', { n: inTrash }),
+				t('delete.final'),
+			]
+				.filter(Boolean)
+				.join(' '),
 		};
 	});
 </script>
@@ -160,7 +176,12 @@
 				>
 					<button
 						type="button"
-						:aria-label="t('tags.changeColor', { name: tag.name })"
+						:aria-label="
+							t('tags.changeColor', {
+								name: tag.name,
+								color: colorName(tag.color),
+							})
+						"
 						class="border-line-2 focus-visible:outline-fg flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border focus-visible:outline-2 focus-visible:outline-offset-2"
 						@click="edit(tag)"
 					>

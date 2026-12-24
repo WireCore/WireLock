@@ -180,7 +180,9 @@
 		"nextTry": "Beim nächsten Versuch wird in „{name}“ gespeichert.",
 		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.",
 		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an.",
-		"deleteTrash": "Auch sein Papierkorb wird gelöscht, darin liegt eines davon. | Auch sein Papierkorb wird gelöscht, darin liegen {n} davon."
+		"deleteTrash": "Auch sein Papierkorb wird gelöscht, darin liegt eines davon. | Auch sein Papierkorb wird gelöscht, darin liegen {n} davon.",
+		"deleteTags": "Auch sein Tag wird gelöscht. | Auch seine {n} Tags werden gelöscht.",
+		"deleteOnlyTags": "Der Tresor wird mit einem Tag gelöscht. | Der Tresor wird mit {n} Tags gelöscht."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -324,13 +326,15 @@
 		"private": "Name und Farbe werden verschlüsselt gespeichert.",
 		"none": "Es gibt noch keine Tags.",
 		"count": "{n} Eintrag | {n} Einträge",
-		"changeColor": "Farbe von {name} ändern",
+		"changeColor": "Farbe von {name} ändern, jetzt {color}",
 		"rename": "Tag {name} umbenennen",
 		"remove": "Tag {name} löschen",
 		"edit": "Tag „{name}“ bearbeiten",
 		"removeTitle": "Tag „{name}“ löschen?",
 		"removeText": "Kein Eintrag trägt „{name}“. | „{name}“ wird von einem Eintrag entfernt. | „{name}“ wird von {n} Einträgen entfernt.",
-		"exists": "Diesen Tag gibt es in diesem Tresor schon."
+		"exists": "Diesen Tag gibt es in diesem Tresor schon.",
+		"neutral": "Neutral",
+		"removeTrash": "Davon im Papierkorb: {n}."
 	},
 	"tagColor": {
 		"red": "Rot",

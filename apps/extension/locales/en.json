@@ -180,7 +180,9 @@
 		"nextTry": "The next try saves to “{name}”.",
 		"none": "There is no vault. Create one on the full page with “New vault”.",
 		"noneHere": "There is no vault. Create one with “New vault”.",
-		"deleteTrash": "Its trash is deleted too; one of them is in it. | Its trash is deleted too; {n} of them are in it."
+		"deleteTrash": "Its trash is deleted too; one of them is in it. | Its trash is deleted too; {n} of them are in it.",
+		"deleteTags": "Its tag is deleted too. | Its {n} tags are deleted too.",
+		"deleteOnlyTags": "The vault is deleted with one tag. | The vault is deleted with {n} tags."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -324,13 +326,15 @@
 		"private": "Name and colour are saved encrypted.",
 		"none": "There are no tags yet.",
 		"count": "{n} entry | {n} entries",
-		"changeColor": "Change the colour of {name}",
+		"changeColor": "Change the colour of {name}, now {color}",
 		"rename": "Rename tag {name}",
 		"remove": "Delete tag {name}",
 		"edit": "Edit tag “{name}”",
 		"removeTitle": "Delete tag “{name}”?",
 		"removeText": "No entry has “{name}”. | “{name}” will be removed from one entry. | “{name}” will be removed from {n} entries.",
-		"exists": "This vault already has this tag."
+		"exists": "This vault already has this tag.",
+		"neutral": "Neutral",
+		"removeTrash": "In the trash: {n}."
 	},
 	"tagColor": {
 		"red": "Red",
