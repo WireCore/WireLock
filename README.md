@@ -161,7 +161,7 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, sign-in with WireCloud, import and export, search and tags, a
+with teams, import and export, search and tags, a
 trash, and a new encryption format.
 
 ## Documentation

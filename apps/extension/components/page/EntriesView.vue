@@ -426,7 +426,7 @@
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
 					<h1
 						tabindex="-1"
-						class="min-w-0 truncate text-[26px] leading-tight font-semibold tracking-tight"
+						class="min-w-0 truncate text-[26px] leading-tight font-semibold tracking-tight focus:outline-none"
 					>
 						{{ heading }}
 					</h1>

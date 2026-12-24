@@ -2,7 +2,7 @@
 	"name": "wirelock",
 	"private": true,
 	"type": "module",
-	"description": "End-to-end encrypted bookmarks and notes in the browser, for yourself and your team.",
+	"description": "End-to-end encrypted bookmarks and notes in the browser.",
 	"license": "AGPL-3.0-only",
 	"author": "WireCore GmbH",
 	"workspaces": [

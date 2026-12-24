@@ -28,7 +28,8 @@ browser tests (the CI runs them). Add or adjust tests for what you change.
 
 - Code, comments and commit messages are in English; commit messages are
   short lowercase sentences.
-- Texts in the user interface are German today; English is planned.
+- Every text of the user interface is in `apps/extension/locales/de.json` and
+  `en.json`.
 - Vaults written by earlier versions must stay readable (see the fixtures in
   `apps/extension/test/fixtures/`).
 - The extension's permissions are `storage`, `tabs` and `alarms`, plus

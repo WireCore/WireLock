@@ -13,7 +13,7 @@ All text files use LF, see `.gitattributes`.
 ## Structure (`apps/extension`)
 
 - `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
-  full page: setup, entries, `#settings`, `#recover`, `#new`), `background.ts`
+  full page: setup, entries, `#settings`, `#recover`), `background.ts`
   (locks on the session alarm).
 - `components/popup`, `components/page`, shared ones in `components/`.
 - `composables/` (`useApp` state and storage moves, `useAuth` keys and session,
@@ -25,7 +25,8 @@ All text files use LF, see `.gitattributes`.
 - UI from `@wirecore/wirelayer-vue` (exact versions), icons from `@lucide/vue`;
   own plain markup where WireLayer has no component.
 - No visible text in code: every text is in `locales/de.json` and
-  `locales/en.json`. `utils/i18n.test.ts` checks this; a key built in code
+  `locales/en.json`. `utils/i18n.test.ts` checks the Vue templates for fixed
+  text (not the script code) and that every key is used; a key built in code
   (``t(`prefix.${value}`)``) has to be listed there with its values.
 - Locks in this order only: `wirelock-vault`, `wirelock-items`,
   `wirelock-session` (`utils/vault.ts`, `utils/session.ts`).

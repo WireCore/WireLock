@@ -313,7 +313,7 @@
 				<div class="flex min-w-0 flex-1 flex-col">
 					<h1
 						tabindex="-1"
-						class="truncate text-[15px] font-semibold"
+						class="truncate text-[15px] font-semibold focus:outline-none"
 					>
 						{{ folder.name }}
 					</h1>
@@ -338,7 +338,10 @@
 				class="border-line flex h-[52px] shrink-0 items-center gap-2 border-b pr-2.5 pl-3.5"
 			>
 				<img src="/icon/128.png" alt="" class="size-[26px]" />
-				<h1 tabindex="-1" class="flex-1 text-[15px] font-bold">
+				<h1
+					tabindex="-1"
+					class="flex-1 text-[15px] font-bold focus:outline-none"
+				>
 					{{ t('appName') }}
 				</h1>
 				<IconButton

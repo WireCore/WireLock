@@ -215,7 +215,7 @@
 		<h1
 			ref="heading"
 			tabindex="-1"
-			class="text-[26px] leading-tight font-semibold tracking-tight"
+			class="text-[26px] leading-tight font-semibold tracking-tight focus:outline-none"
 		>
 			{{ t('popup.settings') }}
 		</h1>

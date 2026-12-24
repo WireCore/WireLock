@@ -245,14 +245,17 @@ export function useApp() {
 			if (!vaultMark(target))
 				await asWritten(method, copied)
 					.then(async (written) => {
-						await areaOf(method).remove(written);
-						// What the target held there before, e.g. its index
+						// What the target held before, e.g. its index, goes back
+						// first: a failure must not leave the key missing
 						await areaOf(method).set(
 							Object.fromEntries(
 								Object.entries(target).filter(([key]) =>
 									written.includes(key)
 								)
 							)
+						);
+						await areaOf(method).remove(
+							written.filter((key) => !(key in target))
 						);
 					})
 					.catch(report);

@@ -1,4 +1,4 @@
-export type PageView = 'entries' | 'settings' | 'recover' | 'new'; // app.html#<view>
+export type PageView = 'entries' | 'settings' | 'recover'; // app.html#<view>
 
 // Focuses an open app tab, else opens a new one; closes the popup
 export async function openPage(view?: PageView): Promise<void> {

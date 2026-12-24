@@ -87,6 +87,7 @@ describe('texts in the code', () => {
 		'placeholder',
 		'success',
 		'title',
+		'value-text',
 	];
 	const ELEMENT = 1;
 	const TEXT = 2;
@@ -99,10 +100,12 @@ describe('texts in the code', () => {
 	const literals = (expression: string) =>
 		[
 			...expression
-				.replace(/[!=]==?\s*'[^']*'/g, '')
-				.matchAll(/'([^']*)'|`([^`]*)`/g),
+				.replace(/[!=]==?\s*('[^']*'|"[^"]*")/g, '')
+				.matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g),
 		]
-			.map((match) => (match[1] ?? match[2]).replace(/\$\{[^}]*\}/g, ''))
+			.map((match) =>
+				(match[1] ?? match[2] ?? match[3]).replace(/\$\{[^}]*\}/g, '')
+			)
 			.filter((text) => letters.test(text) && !keys.includes(text))
 			// The prefix of a template listed above
 			.filter((text) => !(text.slice(0, -1) in templates));

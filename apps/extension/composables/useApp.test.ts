@@ -353,6 +353,36 @@ describe('useApp', () => {
 		});
 	});
 
+	it('keeps the index when writing the previous data back fails', async () => {
+		const page = await openVault();
+		await page.useItems().save(bookmark);
+		await browser.storage.sync.set({
+			'items:index': ['other'],
+			'item:other': 'sealed',
+		});
+		const { savingMethodItem } = await import('../utils/vault');
+		vi.spyOn(savingMethodItem, 'setValue').mockRejectedValue(
+			new Error('QUOTA')
+		);
+		const set = browser.storage.sync.set.bind(browser.storage.sync);
+		const area = browser.storage.sync as {
+			set(values: object): Promise<void>;
+		};
+		// The copy is written, writing back after it fails
+		vi.spyOn(area, 'set')
+			.mockImplementationOnce(set)
+			.mockRejectedValue(new Error('GONE'));
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+
+		await expect(page.app.changeMethod('browsercloud')).rejects.toThrow(
+			'QUOTA'
+		);
+
+		expect(
+			(await browser.storage.sync.get('items:index'))['items:index']
+		).toContain('other');
+	});
+
 	it('does not switch when the copy does not read back as written', async () => {
 		const page = await openVault();
 		const source = await browser.storage.local.get(null);
