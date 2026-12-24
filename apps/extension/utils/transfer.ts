@@ -400,6 +400,22 @@ export function planRestore(
 			t !== undefined && gone?.deletedAt === t ? gone : undefined,
 		].find((i): i is ReadableItem => i?.type === content.type);
 	};
+	// An entry may name a tag or folder which is gone or has not arrived yet.
+	// That is no difference: `item` cannot name it.
+	function isUnchanged(stored: ReadableItem, item: ReadableItem): boolean {
+		const { parentId } = stored;
+		const same = { ...stored };
+		if (
+			parentId !== item.parentId &&
+			active.get(parentId ?? '')?.type !== 'folder'
+		)
+			same.parentId = null;
+		if (same.type !== 'folder' && item.type !== 'folder')
+			same.tags = same.tags?.filter(
+				(id) => storedTags.has(id) || item.tags?.includes(id)
+			);
+		return isSame(same, item);
+	}
 	// Those which an entry of the backup has by id, not by its address or name
 	const claimed = new Set(
 		parts.flatMap(({ all }) =>
@@ -452,7 +468,7 @@ export function planRestore(
 					),
 				];
 			const entry = item.type === 'folder' ? 0 : 1;
-			if (stored && isSame(stored, item)) plan.kept += entry;
+			if (stored && isUnchanged(stored, item)) plan.kept += entry;
 			else {
 				if (stored) plan.replaced += entry;
 				else plan.added += entry;

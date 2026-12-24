@@ -566,6 +566,49 @@ describe('planRestore', () => {
 		});
 	});
 
+	it.each(['keep', 'replace'] as const)(
+		'leaves entries alone which name a missing tag or folder: %s',
+		(mode) => {
+			const lost = id('lost');
+			const content = one(
+				label(T, 'Doku'),
+				text(N, { tags: [lost, T] }),
+				link(B, 'https://b.example/', { parentId: lost, tags: [lost] }),
+				dir(F, lost)
+			);
+			expect(run(content, holding(content), mode)).toEqual({
+				...NOTHING,
+				added: 0,
+				replaced: 0,
+				kept: 2,
+				skipped: 0,
+			});
+			// Only the store misses them: what comes back is what they name
+			const current = holding(content);
+			const back = one(
+				label(lost, 'Wieder da'),
+				label(T, 'Doku'),
+				text(N, { tags: [lost, T] })
+			);
+			expect(run(back, current, mode)).toMatchObject({
+				items: [],
+				tags: [{ id: lost }],
+				kept: 1,
+			});
+		}
+	);
+
+	it('replaces an entry which has a tag more or another folder', () => {
+		const content = one(label(T, 'Doku'), dir(F), text(N));
+		const current = holding(
+			one(label(T, 'Doku'), dir(F), text(N, { parentId: F, tags: [T] }))
+		);
+		expect(run(content, current, 'replace')).toMatchObject({
+			replaced: 1,
+			items: [{ id: N, parentId: null }],
+		});
+	});
+
 	it('replaces no entry twice', () => {
 		const current = holding(one(link(B, 'https://a.example/')));
 		const content = one(

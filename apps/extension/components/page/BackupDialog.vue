@@ -9,7 +9,7 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
-	import { sealBackup } from '@wirelock/core';
+	import { CoreError, sealBackup } from '@wirelock/core';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useItems } from '@@/composables/useItems';
 	import { download } from '@@/utils/download';
@@ -30,7 +30,8 @@
 	const valid = computed(
 		() => password.value.length >= 8 && password.value === repeat.value
 	);
-	const failed = ref(false);
+	const failed = ref('');
+	const stopped = ref(false);
 	const busy = ref(false);
 	const missing = ref(
 		unreadableOf(items.value).length + unreadableOf(trash.value).length
@@ -41,14 +42,15 @@
 
 	async function submit() {
 		if (!valid.value || busy.value) return;
-		failed.value = false;
+		failed.value = '';
+		stopped.value = false;
 		busy.value = true;
 		try {
 			const { content, unreadable } = await backupContent();
 			// More than the dialog says: that comes first
-			const more = unreadable > missing.value;
+			stopped.value = unreadable > missing.value;
 			missing.value = unreadable;
-			if (more) return;
+			if (stopped.value) return;
 			const file = await sealBackup(password.value, content);
 			// Locked or left meanwhile
 			if (gone || !userKey.value) return;
@@ -60,8 +62,11 @@
 				'application/json'
 			);
 			open.value = false;
-		} catch {
-			failed.value = true;
+		} catch (error) {
+			failed.value =
+				error instanceof CoreError && error.code === 'kdf'
+					? 'backup.noMemory'
+					: 'backup.saveFailed';
 		} finally {
 			busy.value = false;
 		}
@@ -112,7 +117,10 @@
 				</div>
 				<Alert status="warn">{{ t('backup.warning') }}</Alert>
 				<Alert v-if="failed" status="danger">
-					{{ t('backup.saveFailed') }}
+					{{ t(failed) }}
+				</Alert>
+				<Alert v-if="stopped" status="warn">
+					{{ t('backup.stopped') }}
 				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button

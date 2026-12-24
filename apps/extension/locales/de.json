@@ -469,6 +469,8 @@
 		"added": "{n} hinzugefügt",
 		"replaced": "{n} ersetzt",
 		"kept": "{n} behalten",
-		"skipped": "{n} beschädigter Eintrag wurde ausgelassen. | {n} beschädigte Einträge wurden ausgelassen."
+		"skipped": "{n} beschädigter Eintrag wurde ausgelassen. | {n} beschädigte Einträge wurden ausgelassen.",
+		"stopped": "Es wurde noch keine Datei gespeichert. Speichere noch einmal, wenn das Backup ohne die unlesbaren Einträge in Ordnung ist.",
+		"noMemory": "Der Arbeitsspeicher reicht gerade nicht, um das Passwort zu verarbeiten. Schließ andere Tabs und versuch es noch einmal."
 	}
 }

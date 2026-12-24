@@ -149,7 +149,9 @@ One JSON file in UTF-8 with everything of one account, named
 	version: 1;
 	createdAt: number; // ms, a whole number from 0 to 8.64e15
 	kdf: {
-		(m, t, p);
+		m: number;
+		t: number;
+		p: number;
 	}
 	salt: string; // 16 bytes
 	data: string; // symmetric envelope

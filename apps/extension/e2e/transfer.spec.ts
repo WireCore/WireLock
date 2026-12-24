@@ -1327,3 +1327,71 @@ test('says how many entries a backup cannot hold', async () => {
 		'2 Einträge lassen sich nicht lesen und fehlen im Backup.'
 	);
 });
+
+test('stops before saving if more entries turn out unreadable', async () => {
+	await createVault(page);
+	const id = randomId();
+	await seed(page, [bookmark(id, 'https://a.example/')]);
+	await openTransfer();
+	await button('Backup erstellen').click();
+	await dialog()
+		.getByLabel('Passwort für das Backup', { exact: true })
+		.fill(BACKUP_PASSWORD);
+	await dialog()
+		.getByLabel('Wiederholen', { exact: true })
+		.fill(BACKUP_PASSWORD);
+	await page.evaluate(async (key) => {
+		const found =
+			await chrome.storage.local.get<Record<string, object>>(key);
+		await chrome.storage.local.set({
+			[key]: { ...Object.values(found)[0], d: 'broken' },
+		});
+	}, `wl1:item:${id}`);
+	let saved = 0;
+	page.on('download', () => saved++);
+	await button('Backup speichern').click();
+	const notice = alert().filter({
+		hasText: 'Es wurde noch keine Datei gespeichert.',
+	});
+	await expect(notice).toBeVisible();
+	await expect(dialog()).toContainText(
+		'1 Eintrag lässt sich nicht lesen und fehlt im Backup.'
+	);
+	expect(saved).toBe(0);
+	await Promise.all([
+		page.waitForEvent('download'),
+		button('Backup speichern').click(),
+	]);
+	await expect(dialog()).toHaveCount(0);
+});
+
+test('says when there is not enough memory for a backup', async () => {
+	await createVault(page);
+	await openTransfer();
+	// The derivation cannot start
+	await page.evaluate(() => {
+		Object.assign(WebAssembly, {
+			instantiate: () => Promise.reject(new RangeError('memory')),
+		});
+	});
+	const message = 'Der Arbeitsspeicher reicht gerade nicht';
+	await chooseBackup(await backupOf([note(randomId())]));
+	await backupPassword().fill(BACKUP_PASSWORD);
+	await button('Einspielen').click();
+	await expect(alert()).toContainText(message);
+	await expect(dialog()).not.toContainText(
+		'Das Speichern hat nicht geklappt'
+	);
+	await expect(backupPassword()).toHaveValue(BACKUP_PASSWORD);
+	await button('Abbrechen', dialog()).click();
+
+	await button('Backup erstellen').click();
+	await dialog()
+		.getByLabel('Passwort für das Backup', { exact: true })
+		.fill(BACKUP_PASSWORD);
+	await dialog()
+		.getByLabel('Wiederholen', { exact: true })
+		.fill(BACKUP_PASSWORD);
+	await button('Backup speichern').click();
+	await expect(alert().filter({ hasText: message })).toBeVisible();
+});

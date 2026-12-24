@@ -469,6 +469,8 @@
 		"added": "{n} added",
 		"replaced": "{n} replaced",
 		"kept": "{n} kept",
-		"skipped": "{n} damaged entry was left out. | {n} damaged entries were left out."
+		"skipped": "{n} damaged entry was left out. | {n} damaged entries were left out.",
+		"stopped": "No file has been saved yet. Save again if the backup is fine without the unreadable entries.",
+		"noMemory": "There is not enough memory right now to process the password. Close other tabs and try again."
 	}
 }

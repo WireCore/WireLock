@@ -139,6 +139,9 @@
 				<Alert v-else-if="code === 'format'" status="danger">
 					{{ t('backup.damaged') }}
 				</Alert>
+				<Alert v-else-if="code === 'kdf'" status="danger">
+					{{ t('backup.noMemory') }}
+				</Alert>
 				<StorageAlert
 					v-else-if="failed && code !== 'decrypt'"
 					:error="failed"
