@@ -1528,6 +1528,9 @@ test('keeps both, and asks again about a third one', async () => {
 	await seed(page, [bookmark('a3', A, { createdAt: 3 })]);
 	await expect(heading('1 Adresse ist doppelt gespeichert')).toBeVisible();
 	await expect(choices('Seite a')).toHaveCount(3);
+	await expect(
+		page.getByText('Notizen und Tags aller Einträge')
+	).toBeVisible();
 	await button('Alle behalten: Seite a').click();
 	await expect(toast('Alle Einträge bleiben')).toBeVisible();
 	await expect(heading(NONE_TWICE)).toBeFocused();
@@ -1617,7 +1620,7 @@ test('says why duplicates cannot be merged or kept', async () => {
 	await openDuplicates();
 	const merge = button('Zusammenführen: Seite a');
 	await merge.click();
-	await expect(alert()).toContainText('Die gemeinsame Notiz ist zu groß');
+	await expect(alert()).toContainText('Ein Eintrag würde dabei zu groß');
 	await expect(alert()).toContainText('Es wurde nichts geändert.');
 	await expect(merge).toBeFocused();
 	expect(await cloud()).toBe(before);

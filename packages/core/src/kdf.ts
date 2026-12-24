@@ -37,8 +37,8 @@ export async function argon2(
 			outputType: 'binary',
 		});
 	} catch {
-		// Usually not enough memory for `m`
-		throw new CoreError('kdf');
+		// Usually not enough for `m`
+		throw new CoreError('memory');
 	}
 	return new Uint8Array(key);
 }

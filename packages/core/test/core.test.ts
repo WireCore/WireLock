@@ -395,10 +395,10 @@ describe('untrusted input', () => {
 		).rejects.toMatchObject(format);
 	});
 
-	it('reports a failing Argon2 as a KDF error', async () => {
+	it('tells a failing Argon2 from bad KDF values', async () => {
 		vi.mocked(argon2id).mockRejectedValueOnce(new RangeError('memory'));
 		await expect(open('password', PASSWORD)).rejects.toMatchObject({
-			code: 'kdf',
+			code: 'memory',
 		});
 	});
 

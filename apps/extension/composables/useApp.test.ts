@@ -861,6 +861,21 @@ describe('useApp', () => {
 			expect(await vaultData('local')).toMatchObject(damaged);
 		});
 
+		it('is not set up if the password cannot be tried', async () => {
+			const page = await lockedBeside('local');
+			const before = await vaultData('local');
+			// What stands in for Argon2id fails, as without enough memory
+			vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(
+				new RangeError('memory')
+			);
+			await expect(
+				page.app.completeSetup('local', PASSWORD, 'Private', true)
+			).rejects.toMatchObject({ code: 'memory' });
+			expect(await vaultData('local')).toEqual(before);
+			expect(page.app.state.value).toBe('locked');
+			expect(await session()).toEqual({});
+		});
+
 		it('stays locked if the browser cloud has no room', async () => {
 			const page = await lockedBeside('browsercloud');
 			const { sync } = browser.storage;

@@ -479,7 +479,7 @@
 	"duplicates": {
 		"heading": "Doppelte Einträge",
 		"title": "Keine Adresse ist doppelt gespeichert | {n} Adresse ist doppelt gespeichert | {n} Adressen sind doppelt gespeichert",
-		"text": "Beim Zusammenführen bleibt der gewählte Ort. Notizen und Tags beider Einträge werden übernommen.",
+		"text": "Beim Zusammenführen bleibt der gewählte Ort. Notizen und Tags aller Einträge werden übernommen.",
 		"show": "Ansehen",
 		"showLabel": "Doppelte Einträge ansehen",
 		"place": "Welcher Ort bleibt für „{title}“?",
@@ -492,6 +492,6 @@
 		"kept": "Beide Einträge bleiben | Alle Einträge bleiben",
 		"changed": "Die Einträge haben sich geändert",
 		"changedText": "Es wurde nichts gespeichert. Hier steht der jetzige Stand.",
-		"tooLarge": "Die gemeinsame Notiz ist zu groß: Ein einzelner Eintrag darf höchstens 8 KB groß sein. Es wurde nichts geändert."
+		"tooLarge": "Ein Eintrag würde dabei zu groß: Ein einzelner darf höchstens 8 KB groß sein. Es wurde nichts geändert."
 	}
 }

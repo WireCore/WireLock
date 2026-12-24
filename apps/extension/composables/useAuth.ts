@@ -1,5 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import {
+	CoreError,
 	createAccount,
 	createVault,
 	exportUserKey,
@@ -175,7 +176,8 @@ async function find(
 	return null;
 }
 
-// Whether it opens any account. A damaged one opens with none.
+// Whether it opens any account. A damaged one opens with none, but one which
+// cannot be tried for lack of memory may be the one: that throws.
 async function isPasswordUsed(
 	area: StorageArea,
 	password: string
@@ -184,7 +186,11 @@ async function isPasswordUsed(
 	for (const [id, record] of accounts)
 		if (
 			await openAccount(id, record, 'password', password).catch(
-				() => null
+				(error: unknown) => {
+					if (error instanceof CoreError && error.code === 'memory')
+						throw error;
+					return null;
+				}
 			)
 		)
 			return true;

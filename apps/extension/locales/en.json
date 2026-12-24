@@ -479,7 +479,7 @@
 	"duplicates": {
 		"heading": "Duplicate entries",
 		"title": "No address is saved twice | {n} address is saved twice | {n} addresses are saved twice",
-		"text": "Merging keeps the chosen place. The notes and tags of both entries are taken over.",
+		"text": "Merging keeps the chosen place. The notes and tags of all entries are taken over.",
 		"show": "View",
 		"showLabel": "View duplicate entries",
 		"place": "Which place stays for “{title}”?",
@@ -492,6 +492,6 @@
 		"kept": "Both entries stay | All entries stay",
 		"changed": "The entries have changed",
 		"changedText": "Nothing was saved. This is how they are now.",
-		"tooLarge": "The joined note is too large: a single entry can be at most 8 KB. Nothing has changed."
+		"tooLarge": "An entry would become too large: a single one can be at most 8 KB. Nothing has changed."
 	}
 }

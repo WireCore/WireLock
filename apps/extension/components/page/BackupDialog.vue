@@ -64,7 +64,7 @@
 			open.value = false;
 		} catch (error) {
 			failed.value =
-				error instanceof CoreError && error.code === 'kdf'
+				error instanceof CoreError && error.code === 'memory'
 					? 'backup.noMemory'
 					: 'backup.saveFailed';
 		} finally {
