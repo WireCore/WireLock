@@ -114,6 +114,18 @@ or `null`), `createdAt` and, per type:
 | `folder`   | `name`                           |
 | `tag`      | `name`, `color`                  |
 
+A tag belongs to one vault: entries of that vault name it by its ID in `tags`,
+and its `parentId` is `null`. Names are at most 40 characters long. Two names
+are the same if they match after trimming, NFC and lower case; devices which
+have not synced yet can still create two tags of the same name. An entry which
+moves into another vault gets the tags of the same names there. An ID without a
+tag is one which was deleted or has not arrived yet: it is kept, but not shown,
+and dropped when the entry moves into another vault. Tags never go to the trash.
+
+`color` is one of `red`, `orange`, `amber`, `lime`, `green`, `teal`, `cyan`,
+`blue`, `purple` and `pink`. Other values are kept and shown in a neutral
+colour.
+
 Readers check the type and these fields, and keep fields they do not know.
 
 An entry with a `t` is in the trash. Deleting a folder gives it and everything

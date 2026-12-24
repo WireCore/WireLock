@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
 	PASSWORD,
+	alertOf,
 	contents,
 	createVault,
 	failOnPageError,
@@ -311,9 +312,9 @@ test('keeps the input when saving fails', async () => {
 	await breakStorage();
 	await button('Speichern').click();
 
-	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(alertOf(popup)).toContainText(SAVE_FAILED);
 	// Below the fold of the form, scrolled into view
-	await expect(popup.getByRole('alert')).toBeInViewport({ ratio: 1 });
+	await expect(alertOf(popup)).toBeInViewport({ ratio: 1 });
 	await expect(field('Notiz')).toHaveValue('Do not lose me');
 });
 
@@ -331,11 +332,11 @@ test('saves although the entries could not be read before', async () => {
 				: request(name, task)) as typeof locks.request;
 	});
 	await button('Entsperren').click();
-	await expect(popup.getByRole('alert')).toBeVisible();
+	await expect(alertOf(popup)).toBeVisible();
 	await button('Neue Notiz').click();
 	await field('Notiz').fill('Do not lose me');
 	await button('Speichern').click();
-	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(alertOf(popup)).toContainText(SAVE_FAILED);
 
 	await popup.evaluate(() =>
 		(window as unknown as { repair(): void }).repair()
@@ -344,7 +345,7 @@ test('saves although the entries could not be read before', async () => {
 
 	// The list has read them by now: its error is gone
 	await expect(row('Do not lose me')).toBeVisible();
-	await expect(popup.getByRole('alert')).toHaveCount(0);
+	await expect(alertOf(popup)).toHaveCount(0);
 	expect((await storedItems()).ids).toHaveLength(1);
 });
 
@@ -449,14 +450,14 @@ test('shows a failed folder and a failed delete', async () => {
 	await button('Neuer Ordner').click();
 	await field('Name').fill('Kept');
 	await button('Ordner anlegen').click();
-	await expect(popup.getByRole('alert')).toContainText(SAVE_FAILED);
+	await expect(alertOf(popup)).toContainText(SAVE_FAILED);
 	await expect(field('Name')).toHaveValue('Kept');
 	await button('Abbrechen').click();
 
 	await row('Docs').click();
 	await button('Ordner bearbeiten').click();
 	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
-	await expect(popup.getByRole('alert')).toContainText(
+	await expect(alertOf(popup)).toContainText(
 		'Das Löschen hat nicht geklappt.'
 	);
 });
@@ -667,7 +668,7 @@ test('saves a folder at the second try after a refused move', async () => {
 	await expect(other.getByRole('dialog')).toBeHidden();
 
 	await button('Speichern').click();
-	await expect(popup.getByRole('alert')).toContainText(
+	await expect(alertOf(popup)).toContainText(
 		'Ein Ordner kann nicht in sich selbst verschoben werden.'
 	);
 	await button('Speichern').click();
@@ -1129,7 +1130,7 @@ test('says that a vault is missing and leads to the full page', async () => {
 	await field('Notiz').fill('Do not lose me');
 	await button('Speichern').click();
 
-	const alert = popup.getByRole('alert');
+	const alert = alertOf(popup);
 	await expect(alert).toContainText(
 		'Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.'
 	);

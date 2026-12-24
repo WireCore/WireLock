@@ -313,5 +313,35 @@
 		"holds": "The trash holds {size} KB. If you empty it, the entry fits again.",
 		"unreadable": "one unreadable entry | {n} unreadable entries",
 		"tooLargeInside": "An entry in it is too large for the trash. Move or delete it on its own first."
+	},
+	"tags": {
+		"title": "Tags",
+		"text": "The colour helps you find things again. Name and colour are encrypted.",
+		"create": "Create tag",
+		"new": "New tag",
+		"color": "Colour",
+		"preview": "What it looks like",
+		"private": "Name and colour are saved encrypted.",
+		"none": "There are no tags yet.",
+		"count": "{n} entry | {n} entries",
+		"changeColor": "Change the colour of {name}",
+		"rename": "Rename tag {name}",
+		"remove": "Delete tag {name}",
+		"edit": "Edit tag “{name}”",
+		"removeTitle": "Delete tag “{name}”?",
+		"removeText": "No entry has “{name}”. | “{name}” will be removed from one entry. | “{name}” will be removed from {n} entries.",
+		"exists": "This vault already has this tag."
+	},
+	"tagColor": {
+		"red": "Red",
+		"orange": "Orange",
+		"amber": "Yellow",
+		"lime": "Olive",
+		"green": "Green",
+		"teal": "Teal",
+		"cyan": "Cyan",
+		"blue": "Blue",
+		"purple": "Purple",
+		"pink": "Pink"
 	}
 }

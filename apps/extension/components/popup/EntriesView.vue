@@ -4,6 +4,7 @@
 		nextTick,
 		onMounted,
 		onUnmounted,
+		provide,
 		ref,
 		useTemplateRef,
 		watch,
@@ -39,6 +40,7 @@
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
+	import TagFormView from '@@/components/popup/TagFormView.vue';
 	import TrashView from '@@/components/popup/TrashView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
@@ -68,6 +70,7 @@
 		Note,
 		Place,
 		SavingMethod,
+		Tag,
 		Unreadable,
 	} from '@@/types/items';
 
@@ -86,6 +89,24 @@
 		| { name: 'trash' };
 	const view = ref<View>({ name: 'list' });
 	const showList = () => (view.value = { name: 'list' });
+
+	// Over the form which asked for it, and which keeps its input
+	const newTag = ref<{
+		vaultId: string;
+		name: string;
+		done: (tag?: Tag) => void;
+	}>();
+	provide(
+		'createTag',
+		(vaultId: string, name: string) =>
+			new Promise<Tag | undefined>(
+				(done) => (newTag.value = { vaultId, name, done })
+			)
+	);
+	function closeNewTag(tag?: Tag) {
+		newTag.value?.done(tag);
+		newTag.value = undefined;
+	}
 
 	// The open folders, root first. A folder which is gone is skipped, so the
 	// nearest one above it shows.
@@ -369,7 +390,14 @@
 </script>
 
 <template>
-	<div ref="root" class="flex h-full min-h-0 flex-col">
+	<TagFormView
+		v-if="newTag"
+		:vault-id="newTag.vaultId"
+		:name="newTag.name"
+		@back="closeNewTag()"
+		@saved="closeNewTag"
+	/>
+	<div v-show="!newTag" ref="root" class="flex h-full min-h-0 flex-col">
 		<EntryView
 			v-if="view.name === 'entry'"
 			v-model:editing="view.editing"

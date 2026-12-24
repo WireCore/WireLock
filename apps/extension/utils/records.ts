@@ -21,6 +21,7 @@ type StorageErrorCode =
 	| 'occupied'
 	| 'inUse'
 	| 'noVault'
+	| 'tagExists'
 	| 'differs';
 
 export class StorageError extends Error {

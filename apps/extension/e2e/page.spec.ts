@@ -281,6 +281,7 @@ test('reaches the fields by keyboard in the order they show', async () => {
 	await tab(
 		field('Adresse', form()),
 		field('Ordner', form()),
+		field('Tags', form()),
 		field('Notiz', form()),
 		button('Speichern', form())
 	);
@@ -289,6 +290,7 @@ test('reaches the fields by keyboard in the order they show', async () => {
 	await tab(
 		field('Notiz', form()),
 		field('Ordner', form()),
+		field('Tags', form()),
 		button('Speichern', form())
 	);
 

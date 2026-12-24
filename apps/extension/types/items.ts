@@ -25,10 +25,20 @@ export type Item = ReadableItem | Unreadable;
 
 export type Trashed = Item & { deletedAt: number };
 
+// Its `color` may be one of a later version
+export interface Tag {
+	id: string;
+	vaultId: string;
+	name: string;
+	color: string;
+	createdAt: number;
+}
+export type NewTag = Pick<Tag, 'name' | 'color'>;
+
 export interface Vault {
 	id: string;
 	name: string;
-	// All entries which name it, also those which no list shows
+	// All entries which name it, also those which no list shows, but no tags
 	size: number;
 }
 

@@ -1,4 +1,11 @@
-import type { Folder, Item, Note, ReadableItem, Vault } from '../types/items';
+import type {
+	Folder,
+	Item,
+	Note,
+	ReadableItem,
+	Tag,
+	Vault,
+} from '../types/items';
 
 const TYPE_ORDER = { folder: 0, bookmark: 1, note: 2 };
 const MAX_TITLE = 60;
@@ -146,6 +153,12 @@ export function previewOf(note: Note): string {
 	const line = linesOf(note)[note.title?.trim() ? 0 : 1];
 	return line?.slice(0, MAX_TITLE) ?? '';
 }
+
+// Without those which are gone or have not arrived yet
+export const tagsOf = (item: ReadableItem, tags: Tag[]): Tag[] =>
+	tags
+		.filter((tag) => item.type !== 'folder' && item.tags?.includes(tag.id))
+		.sort((a, b) => a.name.localeCompare(b.name));
 
 // Folders to choose from, as paths; never `without` or anything inside it
 export function folderOptions(

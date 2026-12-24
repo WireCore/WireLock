@@ -30,6 +30,7 @@
 	import NewEntryDialog from '@@/components/page/NewEntryDialog.vue';
 	import PageShell from '@@/components/page/PageShell.vue';
 	import SettingsView from '@@/components/page/SettingsView.vue';
+	import TagsView from '@@/components/page/TagsView.vue';
 	import TrashView from '@@/components/page/TrashView.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
@@ -70,7 +71,7 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, trash, vaults, load, restore } = useItems();
+	const { items: stored, trash, tags, vaults, load, restore } = useItems();
 	const items = computed(() => readable(stored.value));
 	const unreadable = computed(() => unreadableOf(stored.value));
 	const drag = useDragMove(items);
@@ -99,14 +100,12 @@
 
 	// What the list shows. The open folder with its parents, root first: a
 	// folder which is gone is skipped, so the nearest one above it shows.
-	// app.html#settings and app.html#trash show instead of the list
-	type Section = 'settings' | 'trash' | null;
+	// app.html#settings, app.html#trash and app.html#tags show instead of the
+	// list
+	const SECTIONS = ['settings', 'trash', 'tags'] as const;
+	type Section = (typeof SECTIONS)[number] | null;
 	const hashSection = (): Section =>
-		location.hash === '#settings'
-			? 'settings'
-			: location.hash === '#trash'
-				? 'trash'
-				: null;
+		SECTIONS.find((name) => location.hash === `#${name}`) ?? null;
 	const section = ref(hashSection());
 	const kind = ref<Kind>('all');
 	const vaultId = ref<string | null>(null);
@@ -147,6 +146,7 @@
 		() =>
 			// Until the entries are read
 			(section.value === 'trash' ? t('trash.title') : undefined) ??
+			(section.value === 'tags' ? t('tags.title') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
 			t(
@@ -321,11 +321,13 @@
 			trail.value = folderPath(items.value, id).map((f) => f.id);
 		});
 	const current = computed(() => {
-		if (section.value) return section.value === 'trash' ? 'trash' : null;
+		if (section.value)
+			return section.value === 'settings' ? null : section.value;
 		return folder.value?.id ?? vault.value?.id ?? kind.value;
 	});
 	const showSettings = () => show(() => {}, 'settings');
 	const showTrash = () => show(() => {}, 'trash');
+	const showTags = () => show(() => {}, 'tags');
 	// From a dialog, which was opened from what is not there any more
 	async function openTrash() {
 		// With changed input, the question takes the focus and returns it
@@ -548,6 +550,7 @@
 					:vaults="vaults"
 					:current="current"
 					:trashed="trashRoots(trash).length"
+					:tags="tags.length"
 					:drag="drag"
 					@kind="showKind"
 					@vault="showVault"
@@ -556,6 +559,7 @@
 					@create-folder="editFolder()"
 					@settings="showSettings"
 					@trash="showTrash"
+					@tags="showTags"
 				/>
 			</template>
 
@@ -569,6 +573,7 @@
 				"
 			/>
 			<TrashView v-else-if="section === 'trash' && loaded" />
+			<TagsView v-else-if="section === 'tags' && loaded" />
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
 					<h1

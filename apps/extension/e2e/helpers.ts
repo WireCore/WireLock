@@ -159,6 +159,10 @@ export async function contents(page: Page): Promise<ItemContent[]> {
 	);
 }
 
+// Without the empty live region which TagsInput adds to the page
+export const alertOf = (page: Page) =>
+	page.locator('[role="alert"]:not([data-live-announcer])');
+
 // Writes entries as another page would, with the key of the session
 export async function seed(
 	page: Page,

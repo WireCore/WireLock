@@ -4,6 +4,7 @@ import de from '../locales/de.json';
 import en from '../locales/en.json';
 import messagesDe from '../public/_locales/de/messages.json';
 import messagesEn from '../public/_locales/en/messages.json';
+import { TAG_COLORS } from './tags';
 
 // Every text with its key path, e.g. `description.message`
 function texts(value: object, prefix = ''): [string, unknown][] {
@@ -56,6 +57,7 @@ const sources = import.meta.glob<string>(
 const templates: Record<string, string[]> = {
 	openMenu: ['tab', 'window', 'private'],
 	settings: ['system', 'light', 'dark'],
+	tagColor: TAG_COLORS.map(({ name }) => name),
 };
 
 const keys = texts(de).map(([key]) => key);

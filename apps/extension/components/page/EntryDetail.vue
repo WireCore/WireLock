@@ -4,9 +4,11 @@
 	import { ExternalLink } from '@lucide/vue';
 	import { Button } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
+	import TagChip from '@@/components/TagChip.vue';
 	import UnreadableEntry from '@@/components/UnreadableEntry.vue';
+	import { useItems } from '@@/composables/useItems';
 	import { copyText } from '@@/utils/clipboard';
-	import { longDate, shortUrl, titleOf } from '@@/utils/items';
+	import { longDate, shortUrl, tagsOf, titleOf } from '@@/utils/items';
 	import type {
 		Bookmark,
 		ReadableItem,
@@ -31,6 +33,7 @@
 	}>();
 
 	const { t, locale } = useI18n();
+	const { tags } = useItems();
 
 	// Where editing started
 	const root = useTemplateRef<HTMLElement>('root');
@@ -126,6 +129,19 @@
 				</template>
 				<dt class="text-muted text-[13px]">{{ t('entry.folder') }}</dt>
 				<dd>{{ folder }}</dd>
+				<template v-if="tagsOf(item, tags).length > 0">
+					<dt class="text-muted text-[13px]">
+						{{ t('tags.title') }}
+					</dt>
+					<dd class="flex min-w-0 flex-wrap gap-1.5">
+						<TagChip
+							v-for="{ id, name, color } in tagsOf(item, tags)"
+							:key="id"
+							:name="name"
+							:color="color"
+						/>
+					</dd>
+				</template>
 				<dt class="text-muted text-[13px]">{{ t('entry.savedOn') }}</dt>
 				<dd>{{ longDate(item.createdAt, locale) }}</dd>
 			</dl>

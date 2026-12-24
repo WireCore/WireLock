@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
 	OTHER_VAULT,
 	PASSWORD,
+	alertOf,
 	createVault,
 	launchExtension,
 	openApp,
@@ -525,7 +526,7 @@ test('says in the popup that the browser cloud is full', async () => {
 	await field('Notiz', popup).fill(note);
 	await button('Speichern', popup).click();
 
-	await expect(popup.getByRole('alert')).toContainText(FULL_TEXT);
+	await expect(alertOf(popup)).toContainText(FULL_TEXT);
 	await expect(field('Notiz', popup)).toHaveValue(note);
 	expect(await stored('sync')).toEqual(before);
 	// The way out is below the fold of the form, scrolled into view

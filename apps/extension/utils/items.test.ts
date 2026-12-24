@@ -13,8 +13,9 @@ import {
 	previewOf,
 	folderTree,
 	readable,
+	tagsOf,
 } from './items';
-import type { Note, ReadableItem } from '../types/items';
+import type { Note, ReadableItem, Tag } from '../types/items';
 
 const folder = (
 	id: string,
@@ -279,5 +280,27 @@ describe('folderTree', () => {
 			['a', 0],
 			['b', 1],
 		]);
+	});
+});
+
+describe('the tags of an entry', () => {
+	const tag = (id: string, name: string): Tag => ({
+		id,
+		vaultId: 'v',
+		name,
+		color: 'red',
+		createdAt: 1,
+	});
+
+	it('are those which are there, by name', () => {
+		const tags = [tag('1', 'Vue'), tag('2', 'Äpfel'), tag('3', 'Doku')];
+		const item = { ...bookmark('a'), tags: ['1', 'gone', '3', '2'] };
+		expect(tagsOf(item, tags).map((t) => t.name)).toEqual([
+			'Äpfel',
+			'Doku',
+			'Vue',
+		]);
+		expect(tagsOf(bookmark('a'), tags)).toEqual([]);
+		expect(tagsOf(folder('f'), tags)).toEqual([]);
 	});
 });

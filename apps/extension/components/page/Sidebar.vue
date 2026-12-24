@@ -10,6 +10,7 @@
 		LockKeyhole,
 		Plus,
 		SlidersHorizontal,
+		Tag,
 		Trash2,
 	} from '@lucide/vue';
 	import { IconButton } from '@wirecore/wirelayer-vue';
@@ -28,7 +29,8 @@
 		vaults: Vault[];
 		// How much lies in the trash, a folder with its content as one
 		trashed: number;
-		// The kind, `trash`, the vault id or the folder id shown; null in the
+		tags: number;
+		// The kind, `trash`, `tags`, the vault id or the folder id shown; null in the
 		// settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
@@ -41,6 +43,7 @@
 		createVault: [];
 		settings: [];
 		trash: [];
+		tags: [];
 	}>();
 
 	const { t } = useI18n();
@@ -136,6 +139,18 @@
 			<span class="min-w-0 flex-1">{{ t('trash.title') }}</span>
 			<span class="text-muted font-mono text-[11px] font-normal">
 				{{ trashed }}
+			</span>
+		</button>
+		<button
+			type="button"
+			:class="[entry, chosen('tags')]"
+			:aria-current="current === 'tags' || undefined"
+			@click="emit('tags')"
+		>
+			<Tag class="size-4" aria-hidden="true" />
+			<span class="min-w-0 flex-1">{{ t('tags.title') }}</span>
+			<span class="text-muted font-mono text-[11px] font-normal">
+				{{ tags }}
 			</span>
 		</button>
 

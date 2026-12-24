@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 	import {
+		computed,
 		nextTick,
 		onMounted,
 		ref,
@@ -12,10 +13,12 @@
 	import { randomId } from '@wirelock/core';
 	import PlaceFields from '@@/components/PlaceFields.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
+	import TagField from '@@/components/TagField.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
-	import { normalizeUrl, shortUrl } from '@@/utils/items';
+	import { normalizeUrl, shortUrl, tagsOf } from '@@/utils/items';
 	import { vFocus } from '@@/utils/focus';
+	import { tagKey, uniqueNames, withColors } from '@@/utils/tags';
 	import type { Bookmark, Place, ReadableItem, Note } from '@@/types/items';
 
 	const props = defineProps<{
@@ -32,7 +35,7 @@
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { vaults, load, save } = useItems();
+	const { tags, vaults, load, save } = useItems();
 	onMounted(() =>
 		load().catch((error: unknown) => {
 			// eslint-disable-next-line no-console -- submitting reads again if there is no vault yet
@@ -57,6 +60,28 @@
 	} = usePlace();
 	begin(id, props.place);
 
+	// The tags are names here: they stay when the vault changes
+	const shownTags = props.item ? tagsOf(props.item, tags.value) : [];
+	const tagNames = ref(
+		uniqueNames(
+			shownTags.map(({ name }) => name),
+			shownTags
+		)
+	);
+	const keysOf = (names: string[]) => names.map(tagKey).sort().join('\n');
+	const startTags = keysOf(tagNames.value);
+	const tagsChanged = computed(() => keysOf(tagNames.value) !== startTags);
+	const inVault = (vaultId: string) =>
+		tags.value.filter((tag) => tag.vaultId === vaultId);
+	const colors = new Map<string, string>();
+	watch(
+		() => target.value.vaultId,
+		(_, before) => {
+			for (const { name, color } of inVault(before))
+				colors.set(tagKey(name), color);
+		}
+	);
+
 	const start = {
 		title: title.value,
 		url: url.value,
@@ -71,6 +96,7 @@
 			url.value !== start.url ||
 			content.value !== start.content ||
 			note.value !== start.note ||
+			tagsChanged.value ||
 			moved.value,
 		(value) => (dirty.value = value)
 	);
@@ -112,6 +138,28 @@
 		};
 	}
 
+	// Unchanged ones are left out: the store keeps what it has. An id which the
+	// form could not show stays too.
+	function withTags(item: Bookmark | Note) {
+		if (!tagsChanged.value) return { item, newTags: [] };
+		const names = new Set(tagNames.value.map(tagKey));
+		const removed = shownTags
+			.filter(({ name }) => !names.has(tagKey(name)))
+			.map((tag) => tag.id);
+		for (const { name } of shownTags) names.delete(tagKey(name));
+		return {
+			item: {
+				...item,
+				tags: props.item?.tags?.filter((i) => !removed.includes(i)),
+			},
+			newTags: withColors(
+				tagNames.value.filter((name) => names.has(tagKey(name))),
+				inVault(item.vaultId),
+				colors
+			),
+		};
+	}
+
 	async function submit() {
 		if (busy.value) return;
 		invalid.value = '';
@@ -127,8 +175,10 @@
 					return placeFields.value?.focusVault();
 				}
 			}
-			const item = entry();
-			if (item) emit('saved', await save(item));
+			const valid = entry();
+			if (!valid) return;
+			const { item, newTags } = withTags(valid);
+			emit('saved', await save(item, newTags));
 		} catch (error) {
 			await refused(error);
 			failed.value = error;
@@ -181,6 +231,7 @@
 				v-model="target"
 				:folder-label="t('entry.folder')"
 			/>
+			<TagField v-model="tagNames" :vault-id="target.vaultId" />
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
 				<Textarea v-model="note" :rows="3" />
 			</Field>

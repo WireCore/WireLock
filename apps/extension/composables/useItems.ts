@@ -1,20 +1,26 @@
 import { ref, watch } from 'vue';
 import {
 	createVault as newVault,
-	openItem,
-	openVault,
+	randomId,
 	sealItem,
 	withVaultName,
-	type ItemContent,
-	type ItemRecord,
 } from '@wirelock/core';
-import type { Item, Place, ReadableItem, Trashed, Vault } from '../types/items';
+import type {
+	Item,
+	NewTag,
+	Place,
+	ReadableItem,
+	Tag,
+	Trashed,
+	Vault,
+} from '../types/items';
 import {
 	MAX_VAULT_NAME,
 	canMove,
 	descendantIds,
 	readable,
 } from '../utils/items';
+import { isElsewhere, openContent, openItems, openVaults } from '../utils/open';
 import {
 	ITEM,
 	VAULT,
@@ -24,6 +30,7 @@ import {
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
+import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, purgeExpired, trashGroup } from '../utils/trash';
 import {
 	areaName,
@@ -32,17 +39,22 @@ import {
 	withItemsLock,
 	withVaultLock,
 } from '../utils/vault';
-import { useAuth, type Opened } from './useAuth';
+import { useAuth } from './useAuth';
 import { useApp } from './useApp';
 
-type OpenVaults = Map<string, { name: string; key: CryptoKey }>;
 type State = Awaited<ReturnType<typeof current>>;
+interface Written {
+	items: ReadableItem[];
+	// Created along with them
+	tags: Tag[];
+}
 
 const { userKey, accountId, confirmVault } = useAuth();
 
 // Singletons: one store per page
 const _items = ref<Item[]>([]);
 const _trash = ref<Trashed[]>([]);
+const _tags = ref<Tag[]>([]);
 const _vaults = ref<Vault[]>([]);
 let listening = false;
 let generation = 0;
@@ -55,87 +67,19 @@ watch(
 	() => {
 		_items.value = [];
 		_trash.value = [];
+		_tags.value = [];
 		_vaults.value = [];
 		clearing = undefined;
 	},
 	{ flush: 'sync' }
 );
 
-// The vaults of the account, without those which do not open
-async function openVaults(
-	{ vaults }: Records,
-	opened: Opened
-): Promise<OpenVaults> {
-	const open: OpenVaults = new Map();
-	for (const [id, record] of vaults) {
-		if (record.account !== opened.accountId) continue;
-		await openVault(id, record, opened.userKey).then(
-			(vault) => open.set(id, vault),
-			() => {}
-		);
-	}
-	return open;
-}
-
 const entriesOf = ({ items }: Records, vaultId: string) =>
 	[...items].filter(([, item]) => item.v === vaultId).map(([id]) => id);
-
-async function openContent(
-	id: string,
-	record: ItemRecord,
-	vaults: OpenVaults
-): Promise<ItemContent | null> {
-	const vault = vaults.get(record.v);
-	return vault ? openItem(id, record, vault.key).catch(() => null) : null;
-}
-
-// A folder which is in another vault now is none, one which is damaged or not
-// there may still come back
-const isElsewhere = ({ items }: Records, id: string, vaultId: string) => {
-	const vault = items.get(id)?.v;
-	return !!vault && vault !== vaultId;
-};
 
 // Nothing new goes into a folder in the trash either
 const isGone = (records: Records, id: string, vaultId: string) =>
 	isElsewhere(records, id, vaultId) || isTrashed(records.items.get(id)?.t);
-
-// Leaves out the entries of other accounts and tags
-async function openItems(
-	records: Records,
-	vaults: OpenVaults,
-	opened: Opened
-): Promise<{ items: Item[]; trash: Trashed[] }> {
-	const all = await Promise.all(
-		[...records.items].map(async ([id, record]): Promise<Item | null> => {
-			const account = records.vaults.get(record.v)?.account;
-			if (account !== undefined && account !== opened.accountId)
-				return null;
-			const content = await openContent(id, record, vaults);
-			if (content?.type === 'tag') return null;
-			const stored = { id, vaultId: record.v };
-			if (!content)
-				return { ...stored, type: 'unreadable', parentId: null };
-			const { parentId } = content;
-			const lost = parentId && isElsewhere(records, parentId, record.v);
-			return { ...content, ...stored, parentId: lost ? null : parentId };
-		})
-	);
-	const items: Item[] = [];
-	const trash: Trashed[] = [];
-	for (const item of all) {
-		if (!item) continue;
-		const t = records.items.get(item.id)?.t;
-		if (!isTrashed(t)) items.push(item);
-		else if (
-			item.type === 'unreadable' &&
-			!records.vaults.has(item.vaultId)
-		)
-			trash.push({ ...item, noVault: true, deletedAt: t });
-		else trash.push({ ...item, deletedAt: t });
-	}
-	return { items, trash };
-}
 
 async function read(call: number) {
 	if (!accountId.value || !userKey.value) throw new StorageError('locked');
@@ -146,16 +90,19 @@ async function read(call: number) {
 		readRecords(areaOf(await storedMethod()))
 	);
 	const vaults = await openVaults(records, opened);
-	const { items, trash } = await openItems(records, vaults, opened);
+	const { items, trash, tags } = await openItems(records, vaults, opened);
 	// A newer call has read newer data, and a locked page shows nothing
 	if (call !== generation || accountId.value !== opened.accountId) return;
 	_items.value = items;
 	_trash.value = trash;
+	_tags.value = tags;
 	_vaults.value = [...vaults]
 		.map(([id, { name }]) => ({
 			id,
 			name,
-			size: entriesOf(records, id).length,
+			size:
+				entriesOf(records, id).length -
+				tags.filter((tag) => tag.vaultId === id).length,
 		}))
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -184,62 +131,120 @@ async function current() {
 
 // Call inside the items lock. A folder which changes its vault takes along what
 // opens inside it, and one in the trash brings back what was deleted along with
-// it, also both at once, all in one write: a refused one changes nothing.
+// it, also both at once. Tags follow into another vault by name; missing ones
+// and `newTags` of `item` are created. All in one write: a refused one changes
+// nothing.
 async function write(
 	{ method, opened, records, vaults }: State,
-	item: ReadableItem
-): Promise<ReadableItem[]> {
-	const vault = vaults.get(item.vaultId);
+	item: ReadableItem,
+	newTags: NewTag[] = []
+): Promise<Written> {
+	const { vaultId } = item;
+	const vault = vaults.get(vaultId);
 	if (!vault) throw new StorageError('noVault');
-	const written = [item];
+	let written = [item];
 	const stored = records.items.get(item.id);
 	const from = stored?.v;
 	const back = isTrashed(stored?.t);
-	const moved = !!from && from !== item.vaultId;
-	if (item.type === 'folder' && (back || moved)) {
-		const { items, trash } = await openItems(records, vaults, opened);
-		const deleted = back ? readable(trashGroup(trash, item.id)) : [];
-		const live = moved
-			? readable(items).filter((i) => i.vaultId === from)
-			: [];
-		const inside = new Set(descendantIds([...deleted, ...live], item.id));
-		inside.delete(item.id);
-		for (const child of live)
-			if (inside.has(child.id))
-				written.push({ ...child, vaultId: item.vaultId });
-		for (const { id } of deleted) {
-			const record = records.items.get(id);
-			// Without the `deletedAt` of the list
-			const content = record && (await openContent(id, record, vaults));
-			if (inside.has(id) && content && content.type !== 'tag')
-				written.push({ ...content, id, vaultId: item.vaultId });
+	const moved = !!from && from !== vaultId;
+	const takesAlong = item.type === 'folder' && (back || moved);
+	let created: Tag[] = [];
+	if (
+		takesAlong ||
+		newTags.length > 0 ||
+		tagIds(item).some((id) => records.items.get(id)?.v !== vaultId)
+	) {
+		const { items, trash, tags } = await openItems(records, vaults, opened);
+		if (takesAlong) {
+			const deleted = back ? readable(trashGroup(trash, item.id)) : [];
+			const live = moved
+				? readable(items).filter((i) => i.vaultId === from)
+				: [];
+			const inside = new Set(
+				descendantIds([...deleted, ...live], item.id)
+			);
+			inside.delete(item.id);
+			for (const child of live)
+				if (inside.has(child.id)) written.push({ ...child, vaultId });
+			for (const { id } of deleted) {
+				const record = records.items.get(id);
+				// Without the `deletedAt` of the list
+				const content =
+					record && (await openContent(id, record, vaults));
+				if (inside.has(id) && content && content.type !== 'tag')
+					written.push({ ...content, id, vaultId });
+			}
 		}
+		const finder = tagFinder(tags, vaultId);
+		const added = newTags.map((tag) =>
+			finder.named({
+				...tag,
+				name: checkedName(tag.name, MAX_TAG_NAME),
+			})
+		);
+		written = written.map((i) => {
+			// Comes back within its vault, as it is
+			if (!moved && i.id !== item.id) return i;
+			const ids = tagIds(i);
+			const more = i.id === item.id ? added : [];
+			if (ids.length + more.length === 0) return i;
+			const all = [...finder.moved(ids, !moved), ...more];
+			return { ...i, tags: [...new Set(all)] };
+		});
+		created = finder.created;
 	}
-	const sealed = await Promise.all(
-		written.map(async ({ id, vaultId, ...content }) => [
+	const sealed = await Promise.all([
+		...written.map(async ({ id, vaultId, ...content }) => [
 			ITEM + id,
 			// What comes back within its vault stays as it is
 			id !== item.id && vaultId === from
 				? { ...records.items.get(id), t: undefined }
 				: await sealItem(vaultId, vault.key, id, content),
-		])
-	);
+		]),
+		...created.map(async (tag) => [
+			ITEM + tag.id,
+			await sealTag(vault.key, tag),
+		]),
+	]);
 	await writeRecords(
 		method,
 		Object.fromEntries(sealed) as Record<string, unknown>
 	);
-	return written;
+	return { items: written, tags: created };
 }
+
+const tagIds = (item: ReadableItem) =>
+	(item.type !== 'folder' && item.tags) || [];
+
+// `before`: fields of a later version, which stay
+const sealTag = (
+	key: CryptoKey,
+	{ id, vaultId, name, color, createdAt }: Tag,
+	before?: object
+) =>
+	sealItem(vaultId, key, id, {
+		...before,
+		type: 'tag',
+		parentId: null,
+		name,
+		color,
+		createdAt,
+	});
 
 // Shows what was written, unless the page has been locked meanwhile
-function show(account: string, written: ReadableItem[]) {
+function show(account: string, { items, tags }: Written) {
 	if (accountId.value !== account) return;
-	const ids = new Set(written.map((i) => i.id));
-	_items.value = [..._items.value.filter((i) => !ids.has(i.id)), ...written];
+	const ids = new Set([...items, ...tags].map((i) => i.id));
+	_items.value = [..._items.value.filter((i) => !ids.has(i.id)), ...items];
 	_trash.value = _trash.value.filter((i) => !ids.has(i.id));
+	_tags.value = [..._tags.value.filter((i) => !ids.has(i.id)), ...tags];
 }
 
-async function save(item: ReadableItem): Promise<ReadableItem> {
+// `newTags` belong to the entry too; one whose name is taken by now is that tag
+async function save(
+	item: ReadableItem,
+	newTags?: NewTag[]
+): Promise<ReadableItem> {
 	const { id, vaultId, ...fields } = item;
 	const [written, account] = await withItemsLock(async () => {
 		const state = await current();
@@ -278,16 +283,17 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 			)
 		) as unknown as typeof fields;
 		return [
-			await write(state, { ...content, id, vaultId }),
+			await write(state, { ...content, id, vaultId }, newTags),
 			opened.accountId,
 		] as const;
 	});
 	show(account, written);
-	return written[0];
+	return written.items[0];
 }
 
 // Within its vault or into another one, folders with everything inside
 async function moveItem(id: string, to: Place): Promise<void> {
+	const nothing: Written = { items: [], tags: [] };
 	const [written, account] = await withItemsLock(async () => {
 		const state = await current();
 		const { opened, records, vaults } = state;
@@ -298,7 +304,7 @@ async function moveItem(id: string, to: Place): Promise<void> {
 		if (!item) throw new Error('No such entry');
 		// Also with a folder which has not arrived yet
 		if (item.vaultId === vaultId && item.parentId === parentId)
-			return [[] as ReadableItem[], opened.accountId] as const;
+			return [nothing, opened.accountId] as const;
 		// First: its folders are gone with it
 		if (!vaults.has(vaultId)) throw new StorageError('noVault');
 		if (!canMove(all, id, parentId)) throw new StorageError('cycle');
@@ -434,6 +440,55 @@ async function remove(id: string): Promise<void> {
 	});
 }
 
+// Creates a tag or changes the one with `id`, also if it is gone by now. The
+// name must be free in its vault, unless it is the one the tag has.
+async function saveTag(input: NewTag & Pick<Tag, 'vaultId'> & { id?: string }) {
+	const [tag, account] = await withItemsLock(async () => {
+		const { method, opened, records, vaults } = await current();
+		const { vaultId, color } = input;
+		const name = checkedName(input.name, MAX_TAG_NAME);
+		const vault = vaults.get(vaultId);
+		if (!vault) throw new StorageError('noVault');
+		const id = input.id ?? randomId();
+		const stored = records.items.get(id);
+		const before = stored && (await openContent(id, stored, vaults));
+		if (stored && (before?.type !== 'tag' || stored.v !== vaultId))
+			throw new Error('No such tag');
+		const key = tagKey(name);
+		if (before?.type !== 'tag' || tagKey(before.name) !== key) {
+			const { tags } = await openItems(records, vaults, opened);
+			if (
+				tags.some(
+					(i) => i.vaultId === vaultId && tagKey(i.name) === key
+				)
+			)
+				throw new StorageError('tagExists');
+		}
+		const createdAt = before?.createdAt ?? Date.now();
+		const tag: Tag = { id, vaultId, name, color, createdAt };
+		await writeRecords(method, {
+			[ITEM + id]: await sealTag(vault.key, tag, before ?? undefined),
+		});
+		return [tag, opened.accountId] as const;
+	});
+	show(account, { items: [], tags: [tag] });
+	return tag;
+}
+
+// Its entries keep the id, which nothing shows any more. The list follows as
+// after `moveToTrash`.
+async function removeTag(id: string): Promise<void> {
+	await withItemsLock(async () => {
+		const { method, records, vaults } = await current();
+		const record = records.items.get(id);
+		// Another page was faster
+		if (!record) return;
+		if ((await openContent(id, record, vaults))?.type !== 'tag')
+			throw new Error('No such tag');
+		await writeRecords(method, {}, [ITEM + id]);
+	});
+}
+
 // Call inside the items lock. A vault of the open account; no other one opens
 function ownVault({ records, vaults }: State, id: string) {
 	const vault = vaults.get(id);
@@ -445,17 +500,16 @@ function ownVault({ records, vaults }: State, id: string) {
 const changeVaults = <T>(change: (state: State) => Promise<T>) =>
 	withVaultLock(() => withItemsLock(async () => change(await current())));
 
-function checkedName(input: string): string {
+function checkedName(input: string, max: number): string {
 	const name = input.trim();
-	if (!name || name.length > MAX_VAULT_NAME)
-		throw new Error('Not a vault name');
+	if (!name || name.length > max) throw new Error('Not a name');
 	return name;
 }
 
 // The list follows with the next load, as after `remove`
 function createVault(input: string): Promise<Vault> {
 	return changeVaults(async ({ method, opened }) => {
-		const name = checkedName(input);
+		const name = checkedName(input, MAX_VAULT_NAME);
 		const { accountId, userKey } = opened;
 		const { id, record } = await newVault(accountId, userKey, name);
 		await writeRecords(method, { [VAULT + id]: record });
@@ -465,7 +519,7 @@ function createVault(input: string): Promise<Vault> {
 
 function renameVault(id: string, input: string): Promise<void> {
 	return changeVaults(async (state) => {
-		const name = checkedName(input);
+		const name = checkedName(input, MAX_VAULT_NAME);
 		const { record, key } = ownVault(state, id);
 		await writeRecords(state.method, {
 			[VAULT + id]: await withVaultName(id, record, key, name),
@@ -515,6 +569,7 @@ export function useItems() {
 	return {
 		items: _items,
 		trash: _trash,
+		tags: _tags,
 		vaults: _vaults,
 		load,
 		save,
@@ -523,6 +578,8 @@ export function useItems() {
 		restore,
 		emptyTrash,
 		remove,
+		saveTag,
+		removeTag,
 		createVault,
 		renameVault,
 		deleteVault,

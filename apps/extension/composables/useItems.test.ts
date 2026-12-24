@@ -15,6 +15,7 @@ import {
 	OTHER,
 	PASSWORD,
 	bookmark,
+	closePages,
 	folder,
 	keyOf,
 	onOtherDevice,
@@ -25,7 +26,10 @@ import {
 	type NewItem,
 	type Page,
 } from '../test/pages';
+import type { Bookmark } from '../types/items';
+import { readable, tagsOf, unreadableOf } from '../utils/items';
 import { SYNC_ITEM_QUOTA, SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
+import { MAX_TAG_NAME } from '../utils/tags';
 import { trashRoots } from '../utils/trash';
 
 const local = () => browser.storage.local;
@@ -989,11 +993,369 @@ describe('useItems', () => {
 		});
 	});
 
+	describe('tags', () => {
+		async function twoVaults(method?: 'browsercloud') {
+			const page = await openVault(method);
+			const { id: b } = await page.store.createVault('Work');
+			await page.store.load();
+			const a = page.store.vaults.value.find((v) => v.id !== b)!.id;
+			const tag = (vaultId: string, name: string, color = 'red') =>
+				page.store.saveTag({ vaultId, name, color });
+			const named = (vaultId: string) =>
+				page.store.tags.value
+					.filter((t) => t.vaultId === vaultId)
+					.map((t) => `${t.name} ${t.color}`)
+					.sort();
+			// The names of the tags of an entry as stored
+			const of = async (id: string) => {
+				await page.store.load();
+				const item = readable(page.store.items.value).find(
+					(i) => i.id === id
+				)!;
+				expect(
+					tagsOf(item, page.store.tags.value).every(
+						(t) => t.vaultId === item.vaultId
+					)
+				).toBe(true);
+				return tagsOf(item, page.store.tags.value).map((t) => t.name);
+			};
+			return { page, a, b, tag, named, of };
+		}
+		const tagged = (id: string, tags: string[], parentId?: string) =>
+			({ ...bookmark(id, parentId), tags }) as Omit<Bookmark, 'vaultId'>;
+
+		it('takes the tags along by name into another vault', async () => {
+			const { page, a, b, tag, named, of } = await twoVaults();
+			const { id: doku } = await tag(a, 'Doku', 'blue');
+			const { id: vue } = await tag(a, 'Vue', 'mauve');
+			const { id: there } = await tag(b, 'doku', 'pink');
+			const x = { ...tagged('x', [doku, vue]), vaultId: a };
+			await page.store.save(x);
+			const set = vi.spyOn(settable('local'), 'set');
+
+			const saved = await page.store.save({ ...x, vaultId: b });
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(saved).toMatchObject({
+				tags: [there, expect.any(String)],
+			});
+			expect(named(b)).toEqual(['Vue mauve', 'doku pink']);
+			expect(await of('x')).toEqual(['doku', 'Vue']);
+			expect(named(b)).toEqual(['Vue mauve', 'doku pink']);
+			expect(named(a)).toEqual(['Doku blue', 'Vue mauve']);
+		});
+
+		it.each(['live', 'deleted'])(
+			'takes the tags of everything in a folder along, each once: %s',
+			async (where) => {
+				const { page, a, b, tag, named, of } = await twoVaults();
+				const { id: doku } = await tag(a, 'Doku', 'blue');
+				const { id: vue } = await tag(a, 'Vue', 'green');
+				await tag(b, 'Doku', 'pink');
+				await page.store.save({ ...folder('f'), vaultId: a });
+				for (const [id, tags] of [
+					['x', [doku, vue]],
+					['y', [vue, 'unknown']],
+				] as const)
+					await page.store.save({
+						...tagged(id, [...tags], 'f'),
+						vaultId: a,
+					});
+				if (where === 'deleted') await page.store.moveToTrash('f');
+				const set = vi.spyOn(settable('local'), 'set');
+
+				if (where === 'deleted')
+					await page.store.save({ ...folder('f'), vaultId: b });
+				else
+					await page.store.moveItem('f', {
+						vaultId: b,
+						parentId: null,
+					});
+
+				expect(set).toHaveBeenCalledOnce();
+				expect(await of('x')).toEqual(['Doku', 'Vue']);
+				expect(await of('y')).toEqual(['Vue']);
+				expect(named(b)).toEqual(['Doku pink', 'Vue green']);
+				// What means nothing in the new vault is gone
+				expect(
+					page.store.items.value.find((i) => i.id === 'y')
+				).toMatchObject({ tags: [expect.any(String)] });
+			}
+		);
+
+		it('keeps the ids of tags which have not arrived', async () => {
+			const { page, a, tag } = await twoVaults();
+			const { id: doku } = await tag(a, 'Doku');
+			const x = { ...tagged('x', ['unknown', doku]), vaultId: a };
+			await page.store.save(x);
+
+			await page.store.save({ ...x, title: 'Changed' });
+
+			expect(await page.list()).toEqual([
+				{ ...tagged('x', ['unknown', doku]), title: 'Changed' },
+			]);
+		});
+
+		it('leaves the tags of the trash alone when restoring', async () => {
+			const { page, a, tag, of } = await twoVaults();
+			const { id: doku } = await tag(a, 'Doku');
+			await page.store.save({
+				...tagged('x', ['unknown', doku]),
+				vaultId: a,
+			});
+			const before = await itemRecord('x');
+
+			await page.store.moveToTrash('x');
+			await page.store.restore('x');
+
+			expect(await itemRecord('x')).toEqual(before);
+			expect(await of('x')).toEqual(['Doku']);
+		});
+
+		it('a removed tag disappears from its entries', async () => {
+			const { page, a, tag, of } = await twoVaults();
+			const { id } = await tag(a, 'Doku');
+			await page.store.save({ ...tagged('x', [id]), vaultId: a });
+			const before = await itemRecord('x');
+
+			await page.store.removeTag(id);
+			// Another window was faster
+			await page.store.removeTag(id);
+
+			expect(await of('x')).toEqual([]);
+			expect(page.store.tags.value).toEqual([]);
+			expect(await storedIds()).toEqual(['x']);
+			expect(await itemRecord('x')).toEqual(before);
+		});
+
+		it('removes nothing but tags', async () => {
+			const { page, a } = await twoVaults();
+			await page.store.save({ ...bookmark('x'), vaultId: a });
+			await expect(page.store.removeTag('x')).rejects.toThrow();
+			await expect(
+				page.store.saveTag({
+					id: 'x',
+					vaultId: a,
+					name: 'n',
+					color: 'red',
+				})
+			).rejects.toThrow();
+			expect(await page.list()).toEqual([bookmark('x')]);
+		});
+
+		it('refuses the same name in one vault, allows it in another', async () => {
+			const { page, a, b, tag, named } = await twoVaults();
+			await tag(a, ' Doku ');
+			const { id, createdAt } = await tag(a, 'Vue', 'blue');
+			const before = await local().get(null);
+			const exists = { code: 'tagExists' };
+
+			await expect(tag(a, 'doku')).rejects.toMatchObject(exists);
+			await expect(
+				page.store.saveTag({
+					id,
+					vaultId: a,
+					name: 'DOKU',
+					color: 'blue',
+				})
+			).rejects.toMatchObject(exists);
+			for (const name of ['  ', 'x'.repeat(MAX_TAG_NAME + 1)])
+				await expect(tag(a, name)).rejects.toThrow();
+			expect(await local().get(null)).toEqual(before);
+
+			await tag(b, 'doku');
+			const changed = await page.store.saveTag({
+				id,
+				vaultId: a,
+				name: 'vue',
+				color: 'mauve',
+			});
+			expect(changed).toEqual({
+				id,
+				vaultId: a,
+				name: 'vue',
+				color: 'mauve',
+				createdAt,
+			});
+			await page.store.load();
+			expect(named(a)).toEqual(['Doku red', 'vue mauve']);
+			expect(named(b)).toEqual(['doku red']);
+		});
+
+		it('judges a name by what is stored, not by what this page shows', async () => {
+			const { a, tag } = await twoVaults();
+			const other = await openPage();
+			await other.store.load();
+			closePages();
+			await tag(a, 'Doku');
+			await expect(
+				other.store.saveTag({ vaultId: a, name: 'Doku', color: 'red' })
+			).rejects.toMatchObject({ code: 'tagExists' });
+		});
+
+		it('shows two tags of the same name, which still can be changed', async () => {
+			const { page, a, named } = await twoVaults();
+			const content = { type: 'tag', name: 'Doku', later: 1 };
+			// As two devices could create them
+			await put({ s: { ...content, color: 'red' } }, {}, a);
+			await put({ t: { ...content, color: 'blue' } }, {}, a);
+			await page.store.load();
+			expect(named(a)).toEqual(['Doku blue', 'Doku red']);
+
+			await page.store.saveTag({
+				id: 't',
+				vaultId: a,
+				name: 'Doku',
+				color: 'pink',
+			});
+			await page.store.load();
+			expect(named(a)).toEqual(['Doku pink', 'Doku red']);
+			const { key } = await vault(a);
+			expect(
+				await openItem('t', (await itemRecord('t')) as ItemRecord, key)
+			).toMatchObject({ later: 1, color: 'pink', createdAt: 1 });
+		});
+
+		it('creates new tags with their entry in one write', async () => {
+			const { page, a, b, tag, named, of } = await twoVaults();
+			const { id: old } = await tag(a, 'Old');
+			await tag(b, 'Node', 'pink');
+			// Another window was faster
+			await (
+				await openPage()
+			).store.saveTag({
+				vaultId: a,
+				name: 'Doku',
+				color: 'blue',
+			});
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.save({ ...tagged('x', [old]), vaultId: a }, [
+				{ name: 'doku', color: 'red' },
+				{ name: ' Node ', color: 'green' },
+				{ name: 'node', color: 'teal' },
+			]);
+
+			expect(set).toHaveBeenCalledOnce();
+			expect(await of('x')).toEqual(['Doku', 'Node', 'Old']);
+			expect(named(a)).toEqual(['Doku blue', 'Node green', 'Old red']);
+			expect(named(b)).toEqual(['Node pink']);
+		});
+
+		it('finds the tags again when another window has moved the entry', async () => {
+			const { page, a, b, tag, of } = await twoVaults();
+			const { id: doku } = await tag(a, 'Doku');
+			await page.store.save({ ...tagged('x', [doku]), vaultId: a });
+			await (
+				await openPage()
+			).store.moveItem('x', {
+				vaultId: b,
+				parentId: null,
+			});
+
+			// The form still has the ids of the old vault
+			await page.store.save({ ...tagged('x', [doku]), vaultId: b });
+
+			expect(await of('x')).toEqual(['Doku']);
+		});
+
+		it.each([
+			['full', 'QUOTA_BYTES quota exceeded'],
+			['itemTooLarge', 'QUOTA_BYTES_PER_ITEM quota exceeded'],
+		])(
+			'changes nothing when a write is refused: %s',
+			async (code, text) => {
+				const { page, a, b, tag } = await twoVaults('browsercloud');
+				const { id } = await tag(a, 'Doku');
+				const x = { ...tagged('x', [id]), vaultId: a };
+				await page.store.save(x);
+				const { sync } = browser.storage;
+				const before = await sync.get(null);
+				const shown = page.store.tags.value;
+				vi.spyOn(settable('sync'), 'set').mockRejectedValue(
+					new Error(text)
+				);
+
+				for (const attempt of [
+					() => page.store.save(x, [{ name: 'New', color: 'red' }]),
+					() => page.store.save({ ...x, vaultId: b }),
+					() => tag(a, 'New'),
+				])
+					await expect(attempt()).rejects.toMatchObject({ code });
+
+				expect(await sync.get(null)).toEqual(before);
+				expect(page.store.tags.value).toEqual(shown);
+			}
+		);
+
+		it('are no entries, but one which does not open shows as one', async () => {
+			const { page, a, tag } = await twoVaults();
+			await tag(a, 'Doku');
+			const { id } = await tag(a, 'Vue');
+			await page.store.save({ ...bookmark('x'), vaultId: a });
+			// Anyone who writes the storage can set a time
+			const record = (await itemRecord(id)) as object;
+			await local().set({ [`wl1:item:${id}`]: { ...record, t: 5 } });
+
+			expect(await page.list()).toEqual([bookmark('x')]);
+			expect(page.store.trash.value).toEqual([]);
+			expect(page.store.tags.value).toHaveLength(2);
+			expect(
+				page.store.vaults.value.find((v) => v.id === a)
+			).toMatchObject({ size: 1 });
+
+			await local().set({ [`wl1:item:${id}`]: { ...record, d: 'x' } });
+			expect(await page.list()).toHaveLength(2);
+			expect(unreadableOf(page.store.items.value)).toMatchObject([
+				{ id },
+			]);
+			expect(
+				page.store.vaults.value.find((v) => v.id === a)
+			).toMatchObject({ size: 2 });
+		});
+
+		it('go with their vault and with the page when it locks', async () => {
+			const { page, a, b, tag } = await twoVaults();
+			await tag(a, 'Doku');
+			await tag(b, 'Vue');
+			await page.store.deleteVault(b);
+			expect(await storedIds()).toHaveLength(1);
+
+			await page.app.lock();
+
+			expect(page.store.tags.value).toEqual([]);
+			await expect(tag(a, 'New')).rejects.toMatchObject(locked);
+			await expect(page.store.removeTag('x')).rejects.toMatchObject(
+				locked
+			);
+		});
+
+		it('saves a tag into no vault which is gone', async () => {
+			const { page, b, tag } = await twoVaults();
+			await page.store.deleteVault(b);
+			await expect(tag(b, 'Doku')).rejects.toMatchObject({
+				code: 'noVault',
+			});
+		});
+	});
+
 	it('writes nothing readable', async () => {
 		const page = await openVault();
 		await page.add();
+		await page.store.saveTag({
+			vaultId: page.store.vaults.value[0].id,
+			name: 'My tag',
+			color: 'purple',
+		});
 		const text = JSON.stringify(await local().get(null));
-		for (const secret of ['Title of', 'example.com', 'Private', PASSWORD])
+		for (const secret of [
+			'Title of',
+			'example.com',
+			'Private',
+			'My tag',
+			'purple',
+			PASSWORD,
+		])
 			expect(text).not.toContain(secret);
 	});
 
@@ -1068,9 +1430,11 @@ describe('useItems', () => {
 				target: [b, null],
 			});
 			expect(await page.list()).toEqual(
-				before.map((i) =>
-					i.id === 'f' ? { ...i, parentId: 'target' } : i
-				)
+				before.map((i) => {
+					if (i.id === 'f') return { ...i, parentId: 'target' };
+					// An unknown tag means nothing in the new vault
+					return 'tags' in i ? { ...i, tags: [] } : i;
+				})
 			);
 		});
 

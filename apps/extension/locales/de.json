@@ -313,5 +313,35 @@
 		"holds": "Im Papierkorb liegen {size} KB. Wenn du ihn leerst, passt der Eintrag wieder.",
 		"unreadable": "ein unlesbarer Eintrag | {n} unlesbare Einträge",
 		"tooLargeInside": "Ein Eintrag darin ist zu groß für den Papierkorb. Verschiebe oder lösche ihn zuerst einzeln."
+	},
+	"tags": {
+		"title": "Tags",
+		"text": "Die Farbe hilft dir beim Wiederfinden. Name und Farbe werden verschlüsselt.",
+		"create": "Tag anlegen",
+		"new": "Neuer Tag",
+		"color": "Farbe",
+		"preview": "So sieht er aus",
+		"private": "Name und Farbe werden verschlüsselt gespeichert.",
+		"none": "Es gibt noch keine Tags.",
+		"count": "{n} Eintrag | {n} Einträge",
+		"changeColor": "Farbe von {name} ändern",
+		"rename": "Tag {name} umbenennen",
+		"remove": "Tag {name} löschen",
+		"edit": "Tag „{name}“ bearbeiten",
+		"removeTitle": "Tag „{name}“ löschen?",
+		"removeText": "Kein Eintrag trägt „{name}“. | „{name}“ wird von einem Eintrag entfernt. | „{name}“ wird von {n} Einträgen entfernt.",
+		"exists": "Diesen Tag gibt es in diesem Tresor schon."
+	},
+	"tagColor": {
+		"red": "Rot",
+		"orange": "Orange",
+		"amber": "Gelb",
+		"lime": "Oliv",
+		"green": "Grün",
+		"teal": "Türkis",
+		"cyan": "Cyan",
+		"blue": "Blau",
+		"purple": "Violett",
+		"pink": "Pink"
 	}
 }

@@ -2,6 +2,25 @@
 @import '@wirecore/wirelayer-vue/theme.css';
 @import '@wirecore/wirelayer-vue/fonts.css';
 
+/* The colours of tags: the names of docs/format.md, the hues of utils/tags.ts */
+:root {
+	--tl: 0.6;
+	--tag-red: oklch(var(--tl) 0.15 25);
+	--tag-orange: oklch(var(--tl) 0.15 55);
+	--tag-amber: oklch(var(--tl) 0.15 85);
+	--tag-lime: oklch(var(--tl) 0.15 110);
+	--tag-green: oklch(var(--tl) 0.15 145);
+	--tag-teal: oklch(var(--tl) 0.15 170);
+	--tag-cyan: oklch(var(--tl) 0.15 200);
+	--tag-blue: oklch(var(--tl) 0.15 250);
+	--tag-purple: oklch(var(--tl) 0.15 300);
+	--tag-pink: oklch(var(--tl) 0.15 340);
+
+	@variant dark {
+		--tl: 0.74;
+	}
+}
+
 body {
 	font-family: var(--font-sans);
 }
