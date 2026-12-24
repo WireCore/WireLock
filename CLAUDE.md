@@ -10,6 +10,26 @@ exceptions in `.prettierignore`). Before a task is finished,
 
 All text files use LF, see `.gitattributes`.
 
+## Structure (`apps/extension`)
+
+- `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
+  full page: setup, entries, `#settings`, `#recover`, `#new`), `background.ts`
+  (locks on the session alarm).
+- `components/popup`, `components/page`, shared ones in `components/`.
+- `composables/` (`useApp` state and storage moves, `useAuth` keys and session,
+  `useItems` entries), `utils/`, `locales/{de,en}.json`.
+- `e2e/` Playwright, `test/fixtures` vaults of earlier formats.
+
+## Interface
+
+- UI from `@wirecore/wirelayer-vue` (exact versions), icons from `@lucide/vue`;
+  own plain markup where WireLayer has no component.
+- No visible text in code: every text is in `locales/de.json` and
+  `locales/en.json`. `utils/i18n.test.ts` checks this; a key built in code
+  (``t(`prefix.${value}`)``) has to be listed there with its values.
+- Locks in this order only: `wirelock-vault`, `wirelock-items`,
+  `wirelock-session` (`utils/vault.ts`, `utils/session.ts`).
+
 ## Environment
 
 Node and npm run in containers only, never on the host:
@@ -46,6 +66,8 @@ container. Not started by `docker compose up`; never run it next to heavy jobs
 ```bash
 docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
 ```
+
+The browser tests run in Chromium only. Firefox is checked by hand.
 
 The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 `.docker/e2e/Dockerfile`.

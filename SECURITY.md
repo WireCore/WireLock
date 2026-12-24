@@ -38,9 +38,6 @@ planned.
 
 These are known; a report that goes beyond them is welcome.
 
-- **Website icons come from Google.** The extension loads them from
-  `www.google.com/s2/favicons`, which sends the domain of each displayed
-  bookmark to Google, also in local mode. This is planned to change.
 - 100,000 PBKDF2 iterations are low by current recommendations, and the master
   password only has to be 8 characters long. Whoever obtains the stored data
   can try passwords offline; choose a long one.

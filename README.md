@@ -23,16 +23,15 @@ You choose a master password; titles, addresses, folder names and notes are
 encrypted in the browser before they are stored. You decide whether they stay
 on this device or go into the browser's own sync storage. Syncing between
 devices is untested for self-built installs and not to be relied on; it is no
-backup. Keep the build folder where it is: loaded from another folder, the
-extension shows an empty vault.
+backup. In Chrome, keep the build folder where it is: loaded from another
+folder, the extension shows an empty vault.
 
 There is no WireLock server and no account today. The extension is not publicly
 listed in a browser store; to use it, build it yourself (see
-[Development](#development)). Its user interface is in German only; English is
-planned.
+[Development](#development)). Its user interface is available in English and
+German.
 
-**Please note:** the encryption has not been independently audited, and the
-website icons next to bookmarks are loaded from Google. Read
+**Please note:** the encryption has not been independently audited. Read
 [Privacy](#privacy) and [SECURITY.md](SECURITY.md) before you rely on it.
 
 ### Why WireLock
@@ -60,37 +59,48 @@ website icons next to bookmarks are loaded from Google. Read
 ## Features
 
 - **Bookmarks, notes and folders** – save the current tab or any address,
-  nest folders, move entries by drag and drop, edit and delete them.
-- **Opening** – a bookmark in a new tab, or a bookmark or a whole folder in
-  tabs, a new window or a private window (a whole folder in a private window
-  needs the extension to be allowed there).
-- **Two places to store** – _Local_ (this device only) or _Browser cloud_, the
-  browser's sync storage (`storage.sync`), where the browser vendor holds the
-  encrypted data. Syncing between devices is untested for self-built installs:
-  do not rely on it or treat it as a backup. You can switch later in the settings. The browser limits sync
-  storage tightly: expect room for about 200 entries at most, fewer with long
-  notes. The settings show a higher number (412), which is a known bug. In
-  browser sync storage a note longer than about 5,900 characters is currently not
-  saved and the extension shows no message.
+  nest folders, move entries by drag and drop, edit and delete them. Deleting
+  asks first and is permanent.
+- **Popup** – your folders and the entries without one, saving the current
+  page, new notes, and the details of an entry. A click on a bookmark opens it.
+- **Full page** – a sidebar with all entries, bookmarks, notes and the folder
+  tree, the list, the selected entry next to it, and the settings. The popup
+  opens it with _Open full page_ or the settings button.
+- **Opening** – by right-click, a bookmark or a whole folder in tabs, a new
+  window or a private window (a private window needs the extension to be
+  allowed there). The popup and the folder actions of the full page also open
+  all links of a folder in tabs. From 11 links on, WireLock asks first.
+- **Two places to store** – _Only in this browser_ (this device only) or
+  _Browser cloud_, the browser's sync storage (`storage.sync`), where the
+  browser vendor holds the encrypted data. Syncing between devices is untested
+  for self-built installs: do not rely on it or treat it as a backup. You can
+  move later in the settings. The browser limits sync storage tightly: 100 KB
+  in all, roughly 200 bookmarks, fewer with long notes, and 8 KB per entry;
+  the settings show how much is used. A save which the browser refuses
+  shows a message, and your input stays.
 - **Recovery key** – shown when the vault is created, to set a new master
-  password if you forget yours. Without password and recovery key the data is
-  lost.
-- **Lock timer** – by default the password is asked every time the popup
-  opens; you can stay unlocked for a number of minutes after closing it, and
-  lock at once with one click.
+  password if you forget yours; you can copy, save or print it and create a new
+  one in the settings. Without password and recovery key the data is lost.
+- **Locking** – WireLock stays unlocked until you have not used it for 15
+  minutes (also 5 minutes, 1 hour, or until the browser closes). The popup and
+  the full page share this session, and _Lock_ ends it at once.
+- **Appearance** – language (as the browser, German or English) and colours (as
+  the system, light or dark).
 
 ## Privacy
 
 - **Vault data** is stored encrypted, either on this device or in the
   browser's sync storage. The preference which of the two you use is itself
   kept in sync storage.
-- **Website icons:** to show the icon of a bookmark, the extension asks
-  `www.google.com/s2/favicons` for it. **This sends the domain of each
-  displayed bookmark to Google**, also when you store locally. This is a known
-  limitation and is planned to change.
-- **Traces in the browser:** the domains of your bookmarks can also remain in
-  the browser's cache in clear text, and opened bookmarks land in the browser
-  history.
+- **Website icons:** in Chrome, the icon of a bookmark comes from the icons the
+  browser already has (`favicon` permission); the extension contacts no server
+  for it. Firefox has no such source, so there you see the first letter of the
+  title.
+- **Traces in the browser:** opened bookmarks land in the browser history, and
+  what you copy lands in the clipboard.
+- **Permissions:** `storage` for the vault, `tabs` to read the address and
+  title of the page you save and to find an open WireLock tab, `alarms` to
+  lock on time, and in Chrome `favicon`. No host permissions.
 - WireCore receives nothing: there is no WireCore server, no analytics and no
   telemetry in the extension.
 
@@ -107,10 +117,14 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run build -w @wirel
 
 To try the extension in Chrome or Chromium, open `chrome://extensions`, turn on
 developer mode and load `apps/extension/.output/chrome-mv3` as an unpacked
-extension. `npm run build:firefox -w @wirelock/extension` builds
-`apps/extension/.output/firefox-mv2`; the Firefox build does not work yet: loaded
-as a temporary add-on it stops at the loading screen, because the manifest has no
-add-on ID, which `storage.sync` needs.
+extension.
+
+For Firefox (153 or newer), run
+`npm run build:firefox -w @wirelock/extension` in the container, open
+`about:debugging#/runtime/this-firefox`, choose _Load Temporary Add-on_ and pick
+`apps/extension/.output/firefox-mv2/manifest.json`. Firefox removes a temporary
+add-on when it closes: load it again after each start, and do not rely on the
+vault there surviving that.
 
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
@@ -147,8 +161,8 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, sign-in with WireCloud, import and export, search and tags, an
-English user interface, and a new encryption format.
+with teams, sign-in with WireCloud, import and export, search and tags, a
+trash, and a new encryption format.
 
 ## Documentation
 
