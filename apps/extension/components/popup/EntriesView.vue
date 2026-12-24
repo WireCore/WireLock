@@ -44,6 +44,7 @@
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { notify, toast, toaster } from '@@/utils/toast';
 	import {
+		readable,
 		childrenOf,
 		domainOf,
 		folderLabel,
@@ -55,7 +56,7 @@
 	import type {
 		Bookmark,
 		Folder,
-		Item,
+		ReadableItem,
 		Note,
 		SavingMethod,
 	} from '@@/types/items';
@@ -64,7 +65,8 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items, load, save } = useItems();
+	const { items: stored, load, save } = useItems();
+	const items = computed(() => readable(stored.value));
 
 	type View =
 		| { name: 'list' }
@@ -166,7 +168,7 @@
 		(row ?? root.value?.querySelector('h1'))?.focus();
 	});
 
-	function showItem(item: Item, editing = false) {
+	function showItem(item: ReadableItem, editing = false) {
 		left = item.type === 'folder' ? '' : item.id;
 		if (item.type === 'folder') show(item.id);
 		else if (item.type === 'note') view.value = { name: 'note', item };
@@ -174,7 +176,7 @@
 	}
 
 	// As stored now; another window may have changed or deleted it
-	const latest = <T extends Item>(item: T) =>
+	const latest = <T extends ReadableItem>(item: T) =>
 		(items.value.find((i) => i.id === item.id) as T | undefined) ?? item;
 
 	// Also when editing ends: the entry may be gone by then
@@ -195,7 +197,7 @@
 		() => toast.dismiss()
 	);
 
-	async function saved(item: Item) {
+	async function saved(item: ReadableItem) {
 		await load().catch(() => {});
 		const stored = latest(item);
 		left = stored.id;
@@ -248,8 +250,8 @@
 	}
 
 	const deleteDialog = ref(false);
-	const deleting = ref<Item>();
-	function askDelete(item: Item) {
+	const deleting = ref<ReadableItem>();
+	function askDelete(item: ReadableItem) {
 		deleting.value = item;
 		deleteDialog.value = true;
 	}

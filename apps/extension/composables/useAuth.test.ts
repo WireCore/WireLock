@@ -1,28 +1,30 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { encrypt } from '../utils/crypto';
-import type { Item } from '../types/items';
+import {
+	NEW_PASSWORD,
+	PASSWORD,
+	bookmark,
+	closePages,
+	keyOf,
+	openPage,
+	vaultData,
+} from '../test/pages';
+import type { AccountRecord } from '@wirelock/core';
 
-const PASSWORD = 'correct horse';
-const NEW_PASSWORD = 'battery staple';
-
-const bookmark: Item = {
-	id: 'b1',
-	type: 'bookmark',
-	title: 'Beispiel',
-	url: 'https://example.com',
-	parentId: null,
-	createdAt: 1,
+// Simulates a freshly opened popup, without a stored method: that means local
+async function openPopup() {
+	closePages();
+	return openPage();
+}
+const account = async () => {
+	const key = await keyOf('local', 'wl1:account:');
+	return {
+		key,
+		record: (await vaultData('local'))[key] as AccountRecord,
+	};
 };
 
-// Simulates a freshly opened popup: module singletons are reset
-async function openPopup() {
-	vi.resetModules();
-	const { useAuth } = await import('./useAuth');
-	const { useItems } = await import('./useItems');
-	return { auth: useAuth(), useItems };
-}
-
+// The id of the last account also stays
 async function storedKeys() {
 	return Object.keys(await browser.storage.local.get(null));
 }
@@ -37,54 +39,52 @@ describe('useAuth', () => {
 	it('sets up a vault and unlocks only with the correct password', async () => {
 		let { auth } = await openPopup();
 		expect(await auth.hasVault(area())).toBe(false);
-		await auth.setup(PASSWORD, area());
-		expect(auth.vaultKey.value).not.toBeNull();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		expect(auth.userKey.value).not.toBeNull();
 		expect(auth.pendingRecoveryKey.value).toMatch(
 			/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/
 		);
 
 		({ auth } = await openPopup());
 		expect(await auth.hasVault(area())).toBe(true);
-		expect(await auth.unlock('falsch', area())).toBe(false);
-		expect(auth.vaultKey.value).toBeNull();
-		expect(await auth.unlock(PASSWORD, area())).toBe(true);
-		expect(auth.vaultKey.value).not.toBeNull();
+		expect(await auth.unlock('falsch')).toBe(false);
+		expect(auth.userKey.value).toBeNull();
+		expect(await auth.unlock(PASSWORD)).toBe(true);
+		expect(auth.userKey.value).not.toBeNull();
 	});
 
 	it('shows an unacknowledged recovery key again after reopening', async () => {
 		let { auth } = await openPopup();
-		await auth.setup(PASSWORD, area());
+		await auth.setup(PASSWORD, 'local', 'Private');
 		const recoveryKey = auth.pendingRecoveryKey.value;
 
 		({ auth } = await openPopup());
-		await auth.unlock(PASSWORD, area());
+		await auth.unlock(PASSWORD);
 		expect(auth.pendingRecoveryKey.value).toBe(recoveryKey);
 
-		await auth.acknowledgeRecoveryKey(area());
+		await auth.acknowledgeRecoveryKey();
 		expect(auth.pendingRecoveryKey.value).toBeNull();
 
 		({ auth } = await openPopup());
-		await auth.unlock(PASSWORD, area());
+		await auth.unlock(PASSWORD);
 		expect(auth.pendingRecoveryKey.value).toBeNull();
 	});
 
 	it('sets a new password with the recovery key without losing data', async () => {
-		let { auth, useItems } = await openPopup();
-		await auth.setup(PASSWORD, area());
+		const page = await openPopup();
+		let { auth } = page;
+		await auth.setup(PASSWORD, 'local', 'Private');
 		const recoveryKey = auth.pendingRecoveryKey.value!;
-		await auth.acknowledgeRecoveryKey(area());
-		await useItems().save(bookmark);
+		await auth.acknowledgeRecoveryKey();
+		await page.add();
 
 		({ auth } = await openPopup());
-		expect(await auth.recover('AAAA-BBBB', NEW_PASSWORD, area())).toBe(
-			false
-		);
+		expect(await auth.recover('AAAA-BBBB', NEW_PASSWORD)).toBe(false);
 		// Lower case and spaces are tolerated
 		expect(
 			await auth.recover(
 				` ${recoveryKey.toLowerCase().replaceAll('-', ' ')} `,
-				NEW_PASSWORD,
-				area()
+				NEW_PASSWORD
 			)
 		).toBe(true);
 		// The used key is replaced
@@ -92,63 +92,30 @@ describe('useAuth', () => {
 		expect(newRecoveryKey).not.toBeNull();
 		expect(newRecoveryKey).not.toBe(recoveryKey);
 
-		({ auth, useItems } = await openPopup());
-		expect(await auth.unlock(PASSWORD, area())).toBe(false);
-		expect(await auth.unlock(NEW_PASSWORD, area())).toBe(true);
-		const items = useItems();
-		await items.load();
-		expect(items.items.value).toEqual([bookmark]);
+		const reopened = await openPopup();
+		({ auth } = reopened);
+		expect(await auth.unlock(PASSWORD)).toBe(false);
+		expect(await auth.unlock(NEW_PASSWORD)).toBe(true);
+		expect(await reopened.list()).toEqual([bookmark()]);
 
 		({ auth } = await openPopup());
-		expect(await auth.recover(recoveryKey, 'egal1234', area())).toBe(false);
+		expect(await auth.recover(recoveryKey, 'egal1234')).toBe(false);
 	});
 
 	it('changes the password and keeps the items readable', async () => {
-		let { auth, useItems } = await openPopup();
-		await auth.setup(PASSWORD, area());
-		await useItems().save(bookmark);
+		const page = await openPopup();
+		let { auth } = page;
+		await auth.setup(PASSWORD, 'local', 'Private');
+		await page.add();
 
-		expect(await auth.changePassword('falsch', NEW_PASSWORD, area())).toBe(
-			false
-		);
-		expect(await auth.changePassword(PASSWORD, NEW_PASSWORD, area())).toBe(
-			true
-		);
+		expect(await auth.changePassword('falsch', NEW_PASSWORD)).toBe(false);
+		expect(await auth.changePassword(PASSWORD, NEW_PASSWORD)).toBe(true);
 
-		({ auth, useItems } = await openPopup());
-		expect(await auth.unlock(PASSWORD, area())).toBe(false);
-		expect(await auth.unlock(NEW_PASSWORD, area())).toBe(true);
-		const items = useItems();
-		await items.load();
-		expect(items.items.value).toEqual([bookmark]);
-	});
-
-	it('migrates a legacy vault (v1) on first unlock', async () => {
-		await area().set({
-			'auth:verification': await encrypt('WireLock-v1', PASSWORD),
-			'items:index': [bookmark.id],
-			[`item:${bookmark.id}`]: await encrypt(
-				JSON.stringify(bookmark),
-				PASSWORD
-			),
-		});
-
-		let { auth, useItems } = await openPopup();
-		expect(await auth.hasVault(area())).toBe(true);
-		expect(await auth.unlock('falsch', area())).toBe(false);
-		expect(await auth.unlock(PASSWORD, area())).toBe(true);
-		expect(auth.pendingRecoveryKey.value).not.toBeNull();
-		expect(await storedKeys()).not.toContain('auth:verification');
-
-		let items = useItems();
-		await items.load();
-		expect(items.items.value).toEqual([bookmark]);
-
-		({ auth, useItems } = await openPopup());
-		expect(await auth.unlock(PASSWORD, area())).toBe(true);
-		items = useItems();
-		await items.load();
-		expect(items.items.value).toEqual([bookmark]);
+		const reopened = await openPopup();
+		({ auth } = reopened);
+		expect(await auth.unlock(PASSWORD)).toBe(false);
+		expect(await auth.unlock(NEW_PASSWORD)).toBe(true);
+		expect(await reopened.list()).toEqual([bookmark()]);
 	});
 
 	it('normalizes unknown lock times to 15 minutes', async () => {
@@ -164,13 +131,13 @@ describe('useAuth', () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {
 			let { auth } = await openPopup();
-			await auth.setup(PASSWORD, area());
+			await auth.setup(PASSWORD, 'local', 'Private');
 			await auth.setSessionTimeout(-1);
 			expect(await browser.alarms.getAll()).toEqual([]);
 
 			vi.advanceTimersByTime(24 * 60 * 60_000);
 			({ auth } = await openPopup());
-			expect(await auth.restoreSession(area())).toBe(true);
+			expect(await auth.restoreSession()).toBe(true);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -179,28 +146,28 @@ describe('useAuth', () => {
 	it('stays unlocked for the configured session timeout', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {
-			let { auth, useItems } = await openPopup();
-			await auth.setup(PASSWORD, area());
-			await useItems().save(bookmark);
+			const page = await openPopup();
+			let { auth } = page;
+			await auth.setup(PASSWORD, 'local', 'Private');
+			await page.add();
 			await auth.setSessionTimeout(15);
 
 			vi.advanceTimersByTime(14 * 60_000);
-			({ auth, useItems } = await openPopup());
-			expect(await auth.restoreSession(area())).toBe(true);
-			const items = useItems();
-			await items.load();
-			expect(items.items.value).toEqual([bookmark]);
+			const reopened = await openPopup();
+			({ auth } = reopened);
+			expect(await auth.restoreSession()).toBe(true);
+			expect(await reopened.list()).toEqual([bookmark()]);
 			// Popup open: the session is extended
 			await auth.refreshSession();
 
 			vi.advanceTimersByTime(14 * 60_000);
 			({ auth } = await openPopup());
-			expect(await auth.restoreSession(area())).toBe(true);
+			expect(await auth.restoreSession()).toBe(true);
 
 			vi.advanceTimersByTime(16 * 60_000);
 			({ auth } = await openPopup());
-			expect(await auth.restoreSession(area())).toBe(false);
-			expect(auth.vaultKey.value).toBeNull();
+			expect(await auth.restoreSession()).toBe(false);
+			expect(auth.userKey.value).toBeNull();
 			expect(await browser.storage.session.get(null)).toEqual({});
 		} finally {
 			vi.useRealTimers();
@@ -209,27 +176,27 @@ describe('useAuth', () => {
 
 	it('ends the session on reset', async () => {
 		let { auth } = await openPopup();
-		await auth.setup(PASSWORD, area());
+		await auth.setup(PASSWORD, 'local', 'Private');
 		await auth.setSessionTimeout(5);
-		await auth.resetVault(area());
+		await auth.resetVault();
 		expect(await browser.storage.session.get(null)).toEqual({});
 		({ auth } = await openPopup());
-		expect(await auth.restoreSession(area())).toBe(false);
+		expect(await auth.restoreSession()).toBe(false);
 	});
 
 	it('locks immediately and ends the session', async () => {
 		let { auth } = await openPopup();
-		await auth.setup(PASSWORD, area());
+		await auth.setup(PASSWORD, 'local', 'Private');
 		await auth.setSessionTimeout(5);
 
 		await auth.lock();
-		expect(auth.vaultKey.value).toBeNull();
+		expect(auth.userKey.value).toBeNull();
 		expect(auth.pendingRecoveryKey.value).toBeNull();
 		expect(await browser.storage.session.get(null)).toEqual({});
 
 		({ auth } = await openPopup());
-		expect(await auth.restoreSession(area())).toBe(false);
-		expect(await auth.unlock(PASSWORD, area())).toBe(true);
+		expect(await auth.restoreSession()).toBe(false);
+		expect(await auth.unlock(PASSWORD)).toBe(true);
 	});
 
 	// Holds the session lock, as a refresh in another page would
@@ -251,52 +218,52 @@ describe('useAuth', () => {
 		'%s shows nothing as locked before the session is gone',
 		async (action) => {
 			const { auth } = await openPopup();
-			await auth.setup(PASSWORD, area());
+			await auth.setup(PASSWORD, 'local', 'Private');
 			const release = holdSession();
 
-			const locking = auth[action](area());
+			const locking = auth[action]();
 			// Long enough for all that does not need the session
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			expect(auth.vaultKey.value).not.toBeNull();
+			expect(auth.userKey.value).not.toBeNull();
 
 			await release();
 			await locking;
-			expect(auth.vaultKey.value).toBeNull();
+			expect(auth.userKey.value).toBeNull();
 			expect(await browser.storage.session.get(null)).toEqual({});
 		}
 	);
 
 	it('locks and reports when the session cannot be ended', async () => {
 		const { auth } = await openPopup();
-		await auth.setup(PASSWORD, area());
+		await auth.setup(PASSWORD, 'local', 'Private');
 		const remove = vi
 			.spyOn(browser.storage.session, 'remove')
 			.mockRejectedValue(new Error('broken'));
 
 		await expect(auth.lock()).rejects.toThrow('broken');
 
-		expect(auth.vaultKey.value).toBeNull();
+		expect(auth.userKey.value).toBeNull();
 		remove.mockRestore();
 	});
 
 	it('resets the vault completely', async () => {
-		const { auth, useItems } = await openPopup();
-		await auth.setup(PASSWORD, area());
-		await useItems().save(bookmark);
+		const { auth, add } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		await add();
 		await area().set({ unrelated: 1 });
 
-		await auth.resetVault(area());
-		expect(auth.vaultKey.value).toBeNull();
+		await auth.resetVault();
+		expect(auth.userKey.value).toBeNull();
 		expect(auth.pendingRecoveryKey.value).toBeNull();
 		expect(await auth.hasVault(area())).toBe(false);
-		expect(await storedKeys()).toEqual(['unrelated']);
+		expect((await storedKeys()).sort()).toEqual(['accountId', 'unrelated']);
 	});
 
 	it('ends a session on its alarm only once it has expired', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {
 			const { auth } = await openPopup();
-			await auth.setup(PASSWORD, area());
+			await auth.setup(PASSWORD, 'local', 'Private');
 			const { onSessionAlarm } = await import('../utils/session');
 			await browser.alarms.clear('session-lock');
 
@@ -313,29 +280,129 @@ describe('useAuth', () => {
 		}
 	});
 
-	it('migrates a legacy vault once when two pages unlock it', async () => {
+	it('opens beside damaged accounts', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const recoveryKey = auth.pendingRecoveryKey.value!;
+		const { record } = await account();
+		const { password } = record;
 		await area().set({
-			'auth:verification': await encrypt('WireLock-v1', PASSWORD),
-			'items:index': [bookmark.id],
-			[`item:${bookmark.id}`]: await encrypt(
-				JSON.stringify(bookmark),
-				PASSWORD
-			),
+			'wl1:account:a': 'x',
+			'wl1:account:b': { ...record, password: 5, recovery: null },
+			'wl1:account:c': {
+				...record,
+				password: { ...password, kdf: { m: 4194304, t: 3, p: 1 } },
+			},
 		});
-		const first = await openPopup();
-		const second = await openPopup();
 
-		expect(
-			await Promise.all([
-				first.auth.unlock(PASSWORD, area()),
-				second.auth.unlock(PASSWORD, area()),
-			])
-		).toEqual([true, true]);
+		({ auth } = await openPopup());
+		expect(await auth.unlock(PASSWORD)).toBe(true);
+		await auth.lock();
+		expect(await auth.unlock('wrong')).toBe(false);
+		expect(await auth.recover(recoveryKey, NEW_PASSWORD)).toBe(true);
+	});
 
-		for (const page of [first, second]) {
-			const items = page.useItems();
-			await items.load();
-			expect(items.items.value).toEqual([bookmark]);
-		}
+	it('reports when no account can judge the secret', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const { key, record } = await account();
+		await area().set({ [key]: { ...record, password: 5 } });
+
+		({ auth } = await openPopup());
+		await expect(auth.unlock(PASSWORD)).rejects.toMatchObject({
+			code: 'format',
+		});
+	});
+
+	it('recovers with a damaged password', async () => {
+		const page = await openPopup();
+		let { auth } = page;
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const recoveryKey = auth.pendingRecoveryKey.value!;
+		await page.add();
+		const { key, record } = await account();
+		await area().set({ [key]: { ...record, password: 5, pending: 5 } });
+
+		const reopened = await openPopup();
+		({ auth } = reopened);
+		expect(await auth.recover(recoveryKey, NEW_PASSWORD)).toBe(true);
+		await auth.lock();
+		expect(await auth.unlock(NEW_PASSWORD)).toBe(true);
+		expect(await reopened.list()).toEqual([bookmark()]);
+	});
+
+	it('counts a damaged pending recovery key as none', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const { key, record } = await account();
+		await area().set({ [key]: { ...record, pending: 'damaged' } });
+
+		({ auth } = await openPopup());
+		expect(await auth.unlock(PASSWORD)).toBe(true);
+		expect(auth.pendingRecoveryKey.value).toBeNull();
+		await auth.createRecoveryKey();
+		expect(auth.pendingRecoveryKey.value).not.toBeNull();
+	});
+
+	it('tries the account opened last first', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'First');
+		const first = await vaultData('local');
+		await auth.resetVault();
+		await auth.setup(PASSWORD, 'local', 'Second');
+		const second = auth.accountId.value;
+		await area().set(first);
+
+		// Both have the same password
+		({ auth } = await openPopup());
+		await auth.unlock(PASSWORD);
+		expect(auth.accountId.value).toBe(second);
+
+		const other = Object.keys(first)
+			.find((key) => key.startsWith('wl1:account:'))!
+			.slice('wl1:account:'.length);
+		await auth.lock();
+		await area().set({ accountId: other });
+		await auth.unlock(PASSWORD);
+		expect(auth.accountId.value).toBe(other);
+	});
+
+	it('acknowledges only the recovery key which it shows', async () => {
+		const { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const second = await openPage();
+		await second.auth.restoreSession();
+		closePages();
+		await second.auth.createRecoveryKey();
+		const newer = second.auth.pendingRecoveryKey.value;
+
+		await auth.acknowledgeRecoveryKey();
+		expect(auth.pendingRecoveryKey.value).toBe(newer);
+		await auth.acknowledgeRecoveryKey();
+		expect(auth.pendingRecoveryKey.value).toBeNull();
+		expect((await account()).record.pending).toBeUndefined();
+	});
+
+	it('writes no recovery key when it only restores a session', async () => {
+		let { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		const { key, record } = await account();
+		await area().set({ [key]: { ...record, recovery: 5, pending: 5 } });
+		const before = await area().get(null);
+
+		({ auth } = await openPopup());
+		expect(await auth.restoreSession()).toBe(true);
+		expect(auth.pendingRecoveryKey.value).toBeNull();
+		expect(await area().get(null)).toEqual(before);
+	});
+
+	it('keeps only the user key and its account in the session', async () => {
+		const { auth } = await openPopup();
+		await auth.setup(PASSWORD, 'local', 'Private');
+		expect(Object.keys(await browser.storage.session.get(null))).toEqual([
+			'session:userKey',
+			'session:accountId',
+			'session:expiresAt',
+		]);
 	});
 });

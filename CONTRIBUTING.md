@@ -30,8 +30,8 @@ browser tests (the CI runs them). Add or adjust tests for what you change.
   short lowercase sentences.
 - Every text of the user interface is in `apps/extension/locales/de.json` and
   `en.json`.
-- Vaults written by earlier versions must stay readable (see the fixtures in
-  `apps/extension/test/fixtures/`).
+- Vaults written by earlier versions must stay readable, from the `wl1` format
+  ([docs/format.md](docs/format.md)) on.
 - The extension's permissions are `storage`, `tabs` and `alarms`, plus
   `favicon` in Chrome, and no host permissions. A change that needs more has to
   be discussed first.

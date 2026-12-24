@@ -9,15 +9,16 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useApp } from '@@/composables/useApp';
-	import { descendantIds, titleOf } from '@@/utils/items';
-	import type { Item } from '@@/types/items';
+	import { readable, descendantIds, titleOf } from '@@/utils/items';
+	import type { ReadableItem } from '@@/types/items';
 
-	const props = defineProps<{ item: Item }>();
+	const props = defineProps<{ item: ReadableItem }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ deleted: [] }>();
 
 	const { t } = useI18n();
-	const { items, load, remove } = useItems();
+	const { items: stored, load, remove } = useItems();
+	const items = computed(() => readable(stored.value));
 	const { savingMethod } = useApp();
 
 	const failed = ref(false);

@@ -81,8 +81,8 @@ const dialog = (root: Page = page) =>
 
 const storedCount = () =>
 	page.evaluate(async () => {
-		const all = await chrome.storage.local.get('items:index');
-		return ((all['items:index'] ?? []) as string[]).length;
+		const all = await chrome.storage.local.get(null);
+		return Object.keys(all).filter((k) => k.startsWith('wl1:item:')).length;
 	});
 const breakStorage = () =>
 	page.evaluate(() => {
@@ -889,7 +889,7 @@ test('keeps a changed form while another window moves the vault', async () => {
 	expect(
 		await page.evaluate(async () =>
 			Object.keys(await chrome.storage.local.get(null)).filter((k) =>
-				/^(auth:|items:|item:)/.test(k)
+				k.startsWith('wl1:')
 			)
 		)
 	).toEqual([]);

@@ -8,7 +8,6 @@
 		DownloadTrigger,
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp } from '@@/composables/useApp';
 
 	// `replaced`: this page knows that the key replaced an older one.
 	// `resumed`: the page did not run the setup itself, so there may be one.
@@ -20,7 +19,6 @@
 
 	const { t, locale } = useI18n();
 	const { acknowledgeRecoveryKey } = useAuth();
-	const { area } = useApp();
 
 	const groups = computed(() => props.recoveryKey.split('-'));
 	const stored = ref(false);
@@ -52,7 +50,7 @@
 		error.value = '';
 		busy.value = true;
 		try {
-			await acknowledgeRecoveryKey(area());
+			await acknowledgeRecoveryKey();
 		} catch {
 			// If the page locked meanwhile, the unlock screen replaces this one
 			error.value = 'recoveryKey.failed';

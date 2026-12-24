@@ -6,6 +6,14 @@ import {
 	type Worker,
 } from '@playwright/test';
 import { resolve } from 'node:path';
+import {
+	importUserKey,
+	openVault,
+	sealItem,
+	type AccountRecord,
+	type ItemContent,
+	type VaultRecord,
+} from '@wirelock/core';
 
 const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 
@@ -13,6 +21,13 @@ const extensionPath = resolve(import.meta.dirname, '../.output/chrome-mv3');
 declare const chrome: typeof import('wxt/browser').browser;
 
 export const PASSWORD = 'correct horse battery';
+
+// What another device could have put into the browser cloud
+export const OTHER_VAULT = {
+	'wl1:account:other': { keyId: 1, publicKey: 'p' },
+	'wl1:vault:other': { account: 'other', key: 'k', name: 'n' },
+	'wl1:item:other': { v: 'other', k: 'k', d: 'd' },
+};
 
 // Starts the built extension in the browser profile `userDataDir`, which keeps
 // the vault across a restart.
@@ -110,34 +125,34 @@ export async function seed(
 	page: Page,
 	items: { id: string; [key: string]: unknown }[]
 ) {
-	await page.evaluate(async (list) => {
-		const session = await chrome.storage.session.get('session:vaultKey');
-		const bytes = (b64: string) =>
-			Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-		const key = await crypto.subtle.importKey(
-			'raw',
-			bytes(session['session:vaultKey'] as string),
-			'AES-GCM',
-			false,
-			['encrypt']
-		);
-		const data: Record<string, unknown> = {};
-		for (const item of list) {
-			const iv = crypto.getRandomValues(new Uint8Array(12));
-			const sealed = new Uint8Array(
-				await crypto.subtle.encrypt(
-					{ name: 'AES-GCM', iv },
-					key,
-					new TextEncoder().encode(JSON.stringify(item))
-				)
-			);
-			data[`item:${item.id}`] = btoa(
-				String.fromCharCode(...iv, ...sealed)
-			);
-		}
-		await chrome.storage.local.set({
-			...data,
-			'items:index': list.map((i) => i.id),
-		});
-	}, items);
+	const [session, local] = await page.evaluate(() =>
+		Promise.all([
+			chrome.storage.session.get<Record<string, string>>(null),
+			chrome.storage.local.get<Record<string, unknown>>(null),
+		])
+	);
+	const stored = new Map(Object.entries(local));
+	const { publicKey } = stored.get(
+		`wl1:account:${session['session:accountId']}`
+	) as AccountRecord;
+	const userKey = await importUserKey(session['session:userKey'], publicKey);
+	const vaultKey = [...stored.keys()].find((k) =>
+		k.startsWith('wl1:vault:')
+	)!;
+	const vaultId = vaultKey.slice('wl1:vault:'.length);
+	const { key } = await openVault(
+		vaultId,
+		stored.get(vaultKey) as VaultRecord,
+		userKey
+	);
+	const records = await Promise.all(
+		items.map(async ({ id, ...content }) => [
+			`wl1:item:${id}`,
+			await sealItem(vaultId, key, id, content as unknown as ItemContent),
+		])
+	);
+	await page.evaluate(
+		(data) => chrome.storage.local.set(data),
+		Object.fromEntries(records) as Record<string, unknown>
+	);
 }

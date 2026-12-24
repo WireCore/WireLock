@@ -28,14 +28,22 @@ export default defineConfig({
 		action: {
 			default_title: 'WireLock',
 		},
-		...(browser === 'firefox' && {
-			browser_specific_settings: {
-				gecko: {
-					id: 'wirelock@wirecore.net',
-					strict_min_version: '153.0',
-				},
-			},
-		}),
+		// Argon2id is WebAssembly
+		content_security_policy: {
+			extension_pages:
+				"script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+		},
+		...(browser === 'firefox'
+			? {
+					browser_specific_settings: {
+						gecko: {
+							id: 'wirelock@wirecore.net',
+							strict_min_version: '153.0',
+						},
+					},
+				}
+			: // The first one with X25519 in WebCrypto
+				{ minimum_chrome_version: '133' }),
 	}),
 	vite: () => ({
 		plugins: [wirelayer(), tailwindcss()],

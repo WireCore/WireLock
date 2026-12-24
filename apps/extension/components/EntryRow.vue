@@ -4,11 +4,11 @@
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { folderUrls, titleOf } from '@@/utils/items';
-	import type { Item } from '@@/types/items';
+	import type { ReadableItem } from '@@/types/items';
 
 	const props = defineProps<{
-		item: Item;
-		items: Item[];
+		item: ReadableItem;
+		items: ReadableItem[];
 		sub?: string;
 		drag: ReturnType<typeof useDragMove>;
 		selected?: boolean;

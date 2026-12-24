@@ -10,15 +10,18 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import { randomId } from '@wirelock/core';
+	import { StorageError } from '@@/utils/records';
 	import { useItems } from '@@/composables/useItems';
-	import { folderOptions } from '@@/utils/items';
+	import { readable, folderOptions } from '@@/utils/items';
 	import type { Folder } from '@@/types/items';
 
 	const props = defineProps<{ folder?: Folder; parentId: string | null }>();
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { items, load, save } = useItems();
+	const { items: stored, vaults, load, save } = useItems();
+	const items = computed(() => readable(stored.value));
 
 	let id = '';
 	const name = ref('');
@@ -42,7 +45,7 @@
 		open,
 		(value) => {
 			if (!value) return;
-			id = props.folder?.id ?? crypto.randomUUID();
+			id = props.folder?.id ?? randomId();
 			name.value = props.folder?.name ?? '';
 			chosen.value = props.folder
 				? props.folder.parentId
@@ -65,6 +68,7 @@
 		try {
 			await save({
 				id,
+				vaultId: props.folder?.vaultId ?? vaults.value[0]?.id ?? '',
 				type: 'folder',
 				name: name.value.trim(),
 				parentId: chosen.value,
@@ -72,7 +76,8 @@
 			});
 			open.value = false;
 		} catch (error) {
-			const cycle = error instanceof Error && error.message === 'CYCLE';
+			const cycle =
+				error instanceof StorageError && error.code === 'cycle';
 			// The field shows none by now; keep it that way
 			if (cycle) chosen.value = null;
 			failed.value = cycle ? 'folder.cycle' : 'entry.saveFailed';

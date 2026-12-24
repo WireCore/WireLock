@@ -1,45 +1,33 @@
-// Where a vault lives in storage, what identifies it and who may write it
+// Where the vaults live in storage and who may write them
 import { storage } from 'wxt/utils/storage';
 import type { SavingMethod } from '../types/items';
-
-// Vault key, encrypted with the master password
-export const PASSWORD_WRAP_KEY = 'auth:vaultKey:password';
-// Vault key, encrypted with the recovery key
-export const RECOVERY_WRAP_KEY = 'auth:vaultKey:recovery';
-// Not yet acknowledged recovery key, encrypted with the vault key,
-// so it is shown again after the popup was closed
-export const RECOVERY_PENDING_KEY = 'auth:recoveryPending';
-// Legacy (v1): items encrypted directly with the master password
-export const VERIFICATION_KEY = 'auth:verification';
-export const INDEX_KEY = 'items:index';
 
 export type StorageArea =
 	typeof browser.storage.sync | typeof browser.storage.local;
 
-// Chosen per device: another one may keep its vault elsewhere
+// Chosen per device: another one may keep its vaults elsewhere
 export const savingMethodItem =
 	storage.defineItem<SavingMethod>('local:savingMethod');
+
+// The account opened last on this device, tried first when unlocking
+export const accountIdItem = storage.defineItem<string>('local:accountId');
+
+// The method as stored; another page may have changed it just now
+export async function storedMethod(): Promise<SavingMethod> {
+	return (await savingMethodItem.getValue()) ?? 'local';
+}
 
 export const areaName = (method: SavingMethod | null) =>
 	method === 'browsercloud' ? 'sync' : 'local';
 export const areaOf = (method: SavingMethod | null): StorageArea =>
 	method === 'browsercloud' ? browser.storage.sync : browser.storage.local;
 
-// The area of the stored method, which a move may just have changed
-export async function storedArea(fallback: StorageArea): Promise<StorageArea> {
-	const method = await savingMethodItem.getValue();
-	return method ? areaOf(method) : fallback;
-}
-
-export function isVaultData(key: string): boolean {
-	return (
-		key === INDEX_KEY || key.startsWith('item:') || key.startsWith('auth:')
-	);
-}
+// Data of versions before `wl1` is none
+export const isVaultData = (key: string) => key.startsWith('wl1:');
 
 // Locks across all pages and the background. Always taken in this order, never
-// the other way round: vault (keys, method), items (entries, index), session
-// (`withSessionLock`). None of them is reentrant.
+// the other way round: vault (accounts, vaults, method), items (entries),
+// session (`withSessionLock`). None of them is reentrant.
 export function withVaultLock<T>(task: () => Promise<T>): Promise<T> {
 	return navigator.locks.request('wirelock-vault', task);
 }

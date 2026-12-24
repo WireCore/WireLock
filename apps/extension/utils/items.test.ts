@@ -12,28 +12,38 @@ import {
 	folderOptions,
 	previewOf,
 	folderTree,
+	readable,
 } from './items';
-import type { Item } from '../types/items';
+import type { ReadableItem } from '../types/items';
 
 const folder = (
 	id: string,
 	parentId: string | null = null,
 	createdAt = 1
-): Item => ({ id, type: 'folder', name: id, parentId, createdAt });
+): ReadableItem => ({
+	id,
+	vaultId: 'v',
+	type: 'folder',
+	name: id,
+	parentId,
+	createdAt,
+});
 const bookmark = (
 	id: string,
 	parentId: string | null = null,
 	createdAt = 1
-): Item => ({
+): ReadableItem => ({
 	id,
+	vaultId: 'v',
 	type: 'bookmark',
 	title: id,
 	url: `https://${id}.example/`,
 	parentId,
 	createdAt,
 });
-const note = (content: string, createdAt = 1): Item => ({
+const note = (content: string, createdAt = 1): ReadableItem => ({
 	id: 'n',
+	vaultId: 'v',
 	type: 'note',
 	content,
 	parentId: null,
@@ -65,6 +75,31 @@ describe('items', () => {
 			'late',
 			'n',
 		]);
+	});
+
+	it('lists an entry at the top whose folder is missing or none', () => {
+		const items = [
+			bookmark('lost', 'gone'),
+			bookmark('inside', 'lost'),
+			folder('f', 'gone'),
+			bookmark('kept', 'f'),
+		];
+		expect(childrenOf(items, null).map((i) => i.id)).toEqual([
+			'f',
+			'lost',
+			'inside',
+		]);
+		expect(childrenOf(items, 'f').map((i) => i.id)).toEqual(['kept']);
+	});
+
+	it('leaves out what does not open', () => {
+		const damaged = {
+			id: 'x',
+			vaultId: 'v',
+			type: 'unreadable',
+			parentId: null,
+		} as const;
+		expect(readable([damaged, ...tree])).toEqual(tree);
 	});
 
 	it('forbids moving an item into itself or a descendant', () => {
@@ -149,6 +184,7 @@ describe('previewOf', () => {
 	const note = (content: string) =>
 		({
 			id: 'n',
+			vaultId: 'v',
 			type: 'note',
 			content,
 			parentId: null,
@@ -163,7 +199,14 @@ describe('previewOf', () => {
 
 describe('folderTree', () => {
 	const folder = (id: string, parentId: string | null, createdAt = 0) =>
-		({ id, type: 'folder', name: id, parentId, createdAt }) as const;
+		({
+			id,
+			vaultId: 'v',
+			type: 'folder',
+			name: id,
+			parentId,
+			createdAt,
+		}) as const;
 
 	it('lists folders depth first with their depth', () => {
 		const tree = folderTree([

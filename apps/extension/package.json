@@ -8,11 +8,11 @@
 	"type": "module",
 	"scripts": {
 		"dev": "wxt",
-		"dev:firefox": "wxt -b firefox",
+		"dev:firefox": "wxt -b firefox --mv3",
 		"build": "wxt build",
-		"build:firefox": "wxt build -b firefox",
+		"build:firefox": "wxt build -b firefox --mv3",
 		"zip": "wxt zip",
-		"zip:firefox": "wxt zip -b firefox",
+		"zip:firefox": "wxt zip -b firefox --mv3",
 		"typecheck": "vue-tsc --noEmit",
 		"test": "vitest run --maxWorkers=2",
 		"e2e": "wxt build && playwright test",
@@ -23,6 +23,7 @@
 		"@tailwindcss/vite": "^4.3.1",
 		"@wirecore/wirelayer-recipes": "0.19.0",
 		"@wirecore/wirelayer-vue": "0.21.2",
+		"@wirelock/core": "*",
 		"tailwindcss": "^4.3.1",
 		"vue": "^3.5.29",
 		"vue-i18n": "11.6.0"

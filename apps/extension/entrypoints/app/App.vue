@@ -36,7 +36,12 @@
 		busy.value = settingUp.value = true;
 		failed.value = false;
 		try {
-			exists.value = (await completeSetup(method, password)) === 'exists';
+			exists.value =
+				(await completeSetup(
+					method,
+					password,
+					t('setup.vaultName')
+				)) === 'exists';
 			if (exists.value) settingUp.value = false;
 		} catch {
 			failed.value = true;

@@ -3,9 +3,9 @@
 	import { Folder, FileText } from '@lucide/vue';
 	import { faviconUrl } from '@@/utils/favicon';
 	import { titleOf } from '@@/utils/items';
-	import type { Item } from '@@/types/items';
+	import type { ReadableItem } from '@@/types/items';
 
-	const props = defineProps<{ item: Item }>();
+	const props = defineProps<{ item: ReadableItem }>();
 
 	const icon = computed(() =>
 		props.item.type === 'bookmark' ? faviconUrl(props.item.url) : null

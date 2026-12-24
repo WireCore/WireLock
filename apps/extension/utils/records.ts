@@ -1,0 +1,153 @@
+// The `wl1:` records of docs/format.md in a storage area
+import type { AccountRecord, ItemRecord, VaultRecord } from '@wirelock/core';
+import type { SavingMethod } from '../types/items';
+import { areaOf, type StorageArea } from './vault';
+
+export const ACCOUNT = 'wl1:account:';
+export const VAULT = 'wl1:vault:';
+export const ITEM = 'wl1:item:';
+
+// The limits of the browser cloud, in bytes
+export const SYNC_QUOTA = 102_400;
+export const SYNC_ITEM_QUOTA = 8_192;
+
+type StorageErrorCode =
+	| 'full'
+	| 'itemTooLarge'
+	| 'locked'
+	| 'cycle'
+	| 'occupied'
+	| 'inUse'
+	| 'differs';
+
+export class StorageError extends Error {
+	readonly code: StorageErrorCode;
+
+	constructor(code: StorageErrorCode) {
+		super(code);
+		this.name = 'StorageError';
+		this.code = code;
+	}
+}
+
+export interface Records {
+	accounts: Map<string, AccountRecord>;
+	vaults: Map<string, VaultRecord>;
+	items: Map<string, ItemRecord>;
+}
+
+const field = (value: unknown, name: string): unknown =>
+	typeof value === 'object' && value !== null
+		? Reflect.get(value, name)
+		: undefined;
+
+// Checks only what says to whom a record belongs; packages/core checks the
+// rest when it opens one
+export function parseRecords(data: Record<string, unknown>): Records {
+	const records: Records = {
+		accounts: new Map(),
+		vaults: new Map(),
+		items: new Map(),
+	};
+	for (const [key, value] of Object.entries(data)) {
+		if (key.startsWith(ACCOUNT)) {
+			if (
+				field(value, 'keyId') === 1 &&
+				typeof field(value, 'publicKey') === 'string'
+			)
+				records.accounts.set(
+					key.slice(ACCOUNT.length),
+					value as AccountRecord
+				);
+		} else if (key.startsWith(VAULT)) {
+			if (typeof field(value, 'account') === 'string')
+				records.vaults.set(
+					key.slice(VAULT.length),
+					value as VaultRecord
+				);
+		} else if (key.startsWith(ITEM)) {
+			records.items.set(
+				key.slice(ITEM.length),
+				typeof field(value, 'v') === 'string'
+					? (value as ItemRecord)
+					: // Damaged: of no vault, and it does not open
+						{ v: '', k: '', d: '' }
+			);
+		}
+	}
+	return records;
+}
+
+export async function readRecords(area: StorageArea): Promise<Records> {
+	return parseRecords(await area.get<Record<string, unknown>>(null));
+}
+
+export async function readAccount(
+	area: StorageArea,
+	id: string
+): Promise<AccountRecord | undefined> {
+	const data = await area.get<Record<string, unknown>>(ACCOUNT + id);
+	return parseRecords(data).accounts.get(id);
+}
+
+// The keys of an account, its vaults and their entries
+export function keysOf(
+	{ accounts, vaults, items }: Records,
+	accountId: string
+): string[] {
+	const own = [...vaults].filter(([, v]) => v.account === accountId);
+	const ids = new Set(own.map(([id]) => id));
+	return [
+		...(accounts.has(accountId) ? [ACCOUNT + accountId] : []),
+		...own.map(([id]) => VAULT + id),
+		...[...items]
+			.filter(([, item]) => ids.has(item.v))
+			.map(([id]) => ITEM + id),
+	];
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+// As the browsers count
+const sizes = (data: Record<string, unknown>) =>
+	Object.entries(data)
+		.filter(([, value]) => value !== undefined)
+		.map(([key, value]) => bytes(key) + bytes(JSON.stringify(value)));
+const total = (data: Record<string, unknown>) =>
+	sizes(data).reduce((sum, size) => sum + size, 0);
+
+async function checkQuota(set: Record<string, unknown>): Promise<void> {
+	const { sync } = browser.storage;
+	if (sizes(set).some((size) => size > SYNC_ITEM_QUOTA))
+		throw new StorageError('itemTooLarge');
+	const replaced = await sync.get<Record<string, unknown>>(Object.keys(set));
+	// Not every browser can tell
+	const used =
+		typeof sync.getBytesInUse === 'function'
+			? await sync.getBytesInUse(null)
+			: total(await sync.get(null));
+	if (used - total(replaced) + total(set) > SYNC_QUOTA)
+		throw new StorageError('full');
+}
+
+function translate(error: unknown): unknown {
+	const text = error instanceof Error ? error.message : String(error);
+	// Too many writes in a short time pass by themselves
+	if (!/quota/i.test(text) || /WRITE_?OPERATIONS/i.test(text)) return error;
+	return new StorageError(/PER_?ITEM/i.test(text) ? 'itemTooLarge' : 'full');
+}
+
+// Writes all of `set` or nothing, and only then removes
+export async function writeRecords(
+	method: SavingMethod,
+	set: Record<string, unknown>,
+	remove: string[] = []
+): Promise<void> {
+	const area = areaOf(method);
+	if (Object.keys(set).length > 0) {
+		if (method === 'browsercloud') await checkQuota(set);
+		await area.set(set).catch((error: unknown) => {
+			throw translate(error);
+		});
+	}
+	if (remove.length > 0) await area.remove(remove);
+}

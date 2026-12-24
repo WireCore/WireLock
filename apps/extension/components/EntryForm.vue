@@ -9,10 +9,16 @@
 		NativeSelect,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
+	import { randomId } from '@wirelock/core';
 	import { useItems } from '@@/composables/useItems';
-	import { folderOptions, normalizeUrl, shortUrl } from '@@/utils/items';
+	import {
+		readable,
+		folderOptions,
+		normalizeUrl,
+		shortUrl,
+	} from '@@/utils/items';
 	import { vFocus } from '@@/utils/focus';
-	import type { Bookmark, Item, Note } from '@@/types/items';
+	import type { Bookmark, ReadableItem, Note } from '@@/types/items';
 
 	const props = defineProps<{
 		item?: Bookmark | Note;
@@ -24,10 +30,11 @@
 		// In a dialog, which places the focus itself
 		noFocus?: boolean;
 	}>();
-	const emit = defineEmits<{ saved: [item: Item]; cancel: [] }>();
+	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { items, load, save } = useItems();
+	const { items: stored, vaults, load, save } = useItems();
+	const items = computed(() => readable(stored.value));
 	onMounted(() =>
 		load().catch((error: unknown) => {
 			// eslint-disable-next-line no-console -- without folders the form still saves
@@ -36,7 +43,7 @@
 	);
 
 	// Stays the same when saving is tried again
-	const id = props.item?.id ?? crypto.randomUUID();
+	const id = props.item?.id ?? randomId();
 	const bookmark = props.item?.type === 'bookmark' ? props.item : undefined;
 	const title = ref(bookmark?.title ?? props.preset?.title ?? '');
 	const url = ref(bookmark?.url ?? props.preset?.url ?? '');
@@ -83,6 +90,7 @@
 		const now = items.value.find((i) => i.id === id);
 		const base = {
 			id,
+			vaultId: props.item?.vaultId ?? vaults.value[0]?.id ?? '',
 			parentId:
 				now && chosen.value === start.folder
 					? now.parentId
@@ -115,8 +123,7 @@
 		if (!item) return;
 		busy.value = true;
 		try {
-			await save(item);
-			emit('saved', item);
+			emit('saved', await save(item));
 		} catch {
 			failed.value = true;
 		} finally {

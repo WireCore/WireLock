@@ -85,14 +85,14 @@ const storedItems = () =>
 		const all = await chrome.storage.local.get(null);
 		return {
 			all: JSON.stringify(all),
-			ids: (all['items:index'] ?? []) as string[],
-			keys: Object.keys(all),
+			ids: Object.keys(all).filter((k) => k.startsWith('wl1:item:')),
 		};
 	});
 
 const breakStorage = () =>
 	popup.evaluate(() => {
-		chrome.storage.local.set = () => Promise.reject(new Error('full'));
+		chrome.storage.local.set = chrome.storage.local.remove = () =>
+			Promise.reject(new Error('full'));
 	});
 
 async function addBookmark(title: string, url: string, folder?: string) {
@@ -139,7 +139,6 @@ test('saves the current page and keeps it after a browser restart', async () => 
 
 	const stored = await storedItems();
 	expect(stored.ids).toHaveLength(1);
-	expect(stored.keys).toContain(`item:${stored.ids[0]}`);
 	expect(stored.all).not.toContain('Worker');
 	expect(stored.all).not.toContain('nodejs.org');
 
@@ -525,7 +524,7 @@ test('locking removes the key from the session storage', async () => {
 		popup.evaluate(() => chrome.storage.session.get(null));
 	await expect
 		.poll(session)
-		.toHaveProperty(['session:vaultKey'], expect.any(String));
+		.toHaveProperty(['session:userKey'], expect.any(String));
 
 	await button('Sperren').click();
 
@@ -731,7 +730,7 @@ test('keeps an open note while the full page moves the vault', async () => {
 		.poll(async () =>
 			Object.keys(
 				await popup.evaluate(() => chrome.storage.sync.get(null))
-			).filter((k) => k.startsWith('item:'))
+			).filter((k) => k.startsWith('wl1:item:'))
 		)
 		.toHaveLength(1);
 });
@@ -785,16 +784,20 @@ const toastCount = () =>
 		).toasts.getCount()
 	);
 
-// Saving waits until `release`
+// Saving and deleting wait until `release`
 const holdStorage = () =>
 	popup.evaluate(() => {
-		const set = chrome.storage.local.set.bind(chrome.storage.local);
-		chrome.storage.local.set = (data: Record<string, unknown>) =>
-			new Promise<void>((resolve, reject) =>
-				Object.assign(window, {
-					release: () => set(data).then(resolve, reject),
-				})
-			);
+		const { local } = chrome.storage;
+		const hold =
+			<T>(write: (data: T) => Promise<void>) =>
+			(data: T) =>
+				new Promise<void>((resolve, reject) =>
+					Object.assign(window, {
+						release: () => write(data).then(resolve, reject),
+					})
+				);
+		local.set = hold<Record<string, unknown>>(local.set.bind(local));
+		local.remove = hold<string | string[]>(local.remove.bind(local));
 	});
 // Once the write is waiting
 async function release() {

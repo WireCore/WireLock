@@ -10,7 +10,8 @@
 		Field,
 		Input,
 	} from '@wirecore/wirelayer-vue';
-	import { useApp } from '@@/composables/useApp';
+	import { useStorageMove } from '@@/composables/useStorageMove';
+	import { StorageError } from '@@/utils/records';
 	import { vFocus } from '@@/utils/focus';
 	import type { SavingMethod } from '@@/types/items';
 
@@ -23,7 +24,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { changeMethod, deleteVaultAt } = useApp();
+	const { changeMethod, deleteVaultAt } = useStorageMove();
 
 	const target = computed<SavingMethod>(() =>
 		props.savingMethod === 'local' ? 'browsercloud' : 'local'
@@ -54,7 +55,7 @@
 			await changeMethod(target.value);
 			open.value = false;
 		} catch (error) {
-			if (error instanceof Error && error.message === 'TARGET_HAS_VAULT')
+			if (error instanceof StorageError && error.code === 'occupied')
 				occupied.value = true;
 			else failed.value = true;
 		} finally {

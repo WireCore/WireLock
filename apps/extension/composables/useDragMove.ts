@@ -1,13 +1,14 @@
 import { ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { canMove } from '../utils/items';
+import { StorageError } from '../utils/records';
 import { notify } from '../utils/toast';
-import type { Item } from '../types/items';
+import type { ReadableItem } from '../types/items';
 
 // Drag and drop; by keyboard the folder field of the forms does the same
 export function useDragMove(
-	items: Ref<Item[]>,
-	save: (item: Item) => Promise<void>
+	items: Ref<ReadableItem[]>,
+	save: (item: ReadableItem) => Promise<unknown>
 ) {
 	const { t } = useI18n();
 	const dragging = ref<string | null>(null);
@@ -35,7 +36,8 @@ export function useDragMove(
 		try {
 			await save({ ...item, parentId: target });
 		} catch (error) {
-			const cycle = error instanceof Error && error.message === 'CYCLE';
+			const cycle =
+				error instanceof StorageError && error.code === 'cycle';
 			notify({
 				title: t(cycle ? 'folder.cycle' : 'entry.saveFailed'),
 				type: 'error',

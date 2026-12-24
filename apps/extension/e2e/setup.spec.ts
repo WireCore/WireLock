@@ -45,9 +45,7 @@ const stored = (area: 'local' | 'sync' | 'session') =>
 	page.evaluate((name) => chrome.storage[name].get(null), area);
 
 const vaultKeys = async () =>
-	Object.keys(await stored('local')).filter((key) =>
-		/^(auth:|items:|item:)/.test(key)
-	);
+	Object.keys(await stored('local')).filter((key) => key.startsWith('wl1:'));
 
 const button = (name: string) => page.getByRole('button', { name });
 const field = (label: string) => page.getByLabel(label, { exact: true });
@@ -100,7 +98,31 @@ test('sets up a local vault in three steps', async () => {
 	await expect(
 		page.getByRole('button', { name: 'Sperren', exact: true })
 	).toBeVisible();
-	expect(await vaultKeys()).toContain('auth:vaultKey:password');
+	expect((await vaultKeys()).sort()).toEqual([
+		expect.stringMatching(/^wl1:account:[\w-]{22}$/),
+		expect.stringMatching(/^wl1:vault:[\w-]{22}$/),
+	]);
+});
+
+test('unlocks with the password and stores nothing readable', async () => {
+	await createVault(page);
+	await button('Neu').click();
+	await field('Titel').fill('Readable title');
+	await field('Adresse').fill('readable.example');
+	await button('Speichern').click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+
+	await lock();
+	expect(await stored('session')).toEqual({});
+	const data = JSON.stringify(await stored('local'));
+	expect(data).toContain('wl1:item:');
+	for (const secret of ['Readable title', 'readable', 'Privat', PASSWORD])
+		expect(data).not.toContain(secret);
+
+	await unlock(PASSWORD);
+	await expect(page.locator('li button[data-row]')).toContainText(
+		'Readable title'
+	);
 });
 
 test('asks to confirm the first recovery key also after a reload', async () => {
@@ -184,9 +206,7 @@ test('treats a key shown again after a lock as resumed', async () => {
 	await setUpVault(page);
 	await expect(text(ONLY_THIS_KEY)).toBeHidden();
 
-	await page.evaluate(() =>
-		chrome.storage.session.remove('session:vaultKey')
-	);
+	await page.evaluate(() => chrome.storage.session.remove('session:userKey'));
 	await unlock(PASSWORD);
 
 	await expect(text('Recovery-Key aufbewahren')).toBeVisible();
@@ -254,7 +274,7 @@ test('resets the vault only after the word is typed', async () => {
 	await createVault(page);
 	// What a stored entry leaves behind
 	await page.evaluate(() =>
-		chrome.storage.local.set({ 'items:index': ['x'], 'item:x': 'sealed' })
+		chrome.storage.local.set({ 'wl1:item:x': 'sealed' })
 	);
 	await lock();
 	await button('Recovery-Key verwenden').click();
@@ -346,7 +366,7 @@ test('saves the recovery key as a file and prints nothing but the key', async ()
 test('shows a failed acknowledgement of the recovery key', async () => {
 	await setUpVault(page);
 	await page.evaluate(() => {
-		chrome.storage.local.remove = () => Promise.reject(new Error('full'));
+		chrome.storage.local.set = () => Promise.reject(new Error('full'));
 	});
 
 	await text('Ich habe den Key an einem sicheren Ort abgelegt.').click();
@@ -357,28 +377,24 @@ test('shows a failed acknowledgement of the recovery key', async () => {
 	);
 });
 
-// Makes reads of `keys` in `area` fail until the returned function is called
-async function breakStorage(area: 'local' | 'sync', keys: string[]) {
+// Makes reads of `keys` fail until the returned function is called
+async function breakStorage(keys: string[]) {
 	// WXT reads each item once when it is defined and leaves that rejection
 	// unhandled; only the injected error is tolerated
 	page.removeAllListeners('pageerror');
 	page.on('pageerror', (error) => {
 		if (error.message !== 'unreadable') throw error;
 	});
-	await page.addInitScript(
-		([name, broken]) => {
-			const storage =
-				name === 'sync' ? chrome.storage.sync : chrome.storage.local;
-			const get = storage.get.bind(storage) as (
-				key: unknown
-			) => Promise<unknown>;
-			storage.get = ((key: string) =>
-				!('repaired' in window) && broken.includes(key)
-					? Promise.reject(new Error('unreadable'))
-					: get(key)) as typeof storage.get;
-		},
-		[area, keys] as const
-	);
+	await page.addInitScript((broken) => {
+		const storage = chrome.storage.local;
+		const get = storage.get.bind(storage) as (
+			key: unknown
+		) => Promise<unknown>;
+		storage.get = ((key: string) =>
+			!('repaired' in window) && broken.includes(key)
+				? Promise.reject(new Error('unreadable'))
+				: get(key)) as typeof storage.get;
+	}, keys);
 	await page.reload();
 	return () =>
 		page.evaluate(() => {
@@ -387,7 +403,7 @@ async function breakStorage(area: 'local' | 'sync', keys: string[]) {
 }
 
 test('offers a retry when the storage cannot be read', async () => {
-	const repair = await breakStorage('sync', ['savingMethod']);
+	const repair = await breakStorage(['savingMethod']);
 
 	await expect(page.getByRole('alert')).toContainText(
 		'WireLock konnte deine Daten nicht laden.'
@@ -399,7 +415,7 @@ test('offers a retry when the storage cannot be read', async () => {
 });
 
 test('falls back to the system settings when a preference cannot be read', async () => {
-	await breakStorage('local', ['language', 'colorMode']);
+	await breakStorage(['language', 'colorMode']);
 
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'de');

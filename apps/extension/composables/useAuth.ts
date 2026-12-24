@@ -1,94 +1,61 @@
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import {
-	encrypt,
-	decrypt,
-	generateVaultKey,
-	importVaultKey,
-	exportVaultKey,
-	encryptWithKey,
-	decryptWithKey,
-	generateRecoveryKey,
-	normalizeRecoveryKey,
-} from '../utils/crypto';
+	createAccount,
+	createVault,
+	exportUserKey,
+	importUserKey,
+	openAccount,
+	openPending,
+	withNewRecoveryKey,
+	withPassword,
+	type AccountRecord,
+	type UserKey,
+} from '@wirelock/core';
 import {
 	sessionTimeout,
 	normalizeTimeout,
 	withSessionLock,
 	saveSession,
 	loadSession,
-	loadPasswordWrap,
-	savePasswordWrap,
 	clearSession,
 	endSession,
 } from '../utils/session';
 import {
-	PASSWORD_WRAP_KEY,
-	RECOVERY_WRAP_KEY,
-	RECOVERY_PENDING_KEY,
-	VERIFICATION_KEY,
-	INDEX_KEY,
-	storedArea,
+	ACCOUNT,
+	VAULT,
+	StorageError,
+	keysOf,
+	parseRecords,
+	readAccount,
+	readRecords,
+	writeRecords,
+} from '../utils/records';
+import {
+	accountIdItem,
+	areaOf,
 	isVaultData,
+	storedMethod,
 	withVaultLock,
 	withItemsLock,
 	type StorageArea,
 } from '../utils/vault';
+import type { SavingMethod } from '../types/items';
 
-const VERIFICATION_PLAINTEXT = 'WireLock-v1';
+export interface Opened {
+	accountId: string;
+	userKey: UserKey;
+}
 
 // Singletons: stay in memory for the lifetime of the page
-const _vaultKey = ref<CryptoKey | null>(null);
+const _userKey = shallowRef<UserKey | null>(null);
+const _accountId = ref<string | null>(null);
 const _pendingRecoveryKey = ref<string | null>(null);
 // This page replaced an older recovery key; no secret is kept for this
 const _keyReplaced = ref(false);
 
-async function getString(
-	area: StorageArea,
-	key: string
-): Promise<string | undefined> {
-	const result = await area.get<Record<string, unknown>>(key);
-	return result[key] as string | undefined;
-}
-
-// Returns the vault key (Base64), or null if the secret is wrong
-async function unwrap(
-	wrapped: string | undefined,
-	secret: string
-): Promise<string | null> {
-	if (!wrapped) return null;
-	try {
-		return await decrypt(wrapped, secret);
-	} catch {
-		return null;
-	}
-}
-
-// Creates a new recovery key, replacing an existing one, in the vault which
-// `passwordWrap` identifies
-async function writeRecoveryKey(
-	vaultKey: CryptoKey,
-	area: StorageArea,
-	passwordWrap: string | undefined
-): Promise<string> {
-	const recoveryKey = generateRecoveryKey();
-	const wrapped = await encrypt(
-		await exportVaultKey(vaultKey),
-		normalizeRecoveryKey(recoveryKey)
-	);
-	const pending = await encryptWithKey(recoveryKey, vaultKey);
-	// Deriving the key takes long: another vault may have arrived meanwhile
-	const current = await getString(area, PASSWORD_WRAP_KEY);
-	if (!passwordWrap || current !== passwordWrap)
-		throw new Error('Not unlocked');
-	await area.set({
-		[RECOVERY_WRAP_KEY]: wrapped,
-		[RECOVERY_PENDING_KEY]: pending,
-	});
-	return recoveryKey;
-}
-
 function forget() {
-	_vaultKey.value = null;
+	_userKey.value = null;
+	_accountId.value = null;
 	_pendingRecoveryKey.value = null;
 	_keyReplaced.value = false;
 }
@@ -108,269 +75,288 @@ async function lockMinutes(): Promise<number> {
 }
 
 async function hasVault(area: StorageArea): Promise<boolean> {
-	const result = await area.get<Record<string, unknown>>([
-		PASSWORD_WRAP_KEY,
-		VERIFICATION_KEY,
-	]);
-	return !!result[PASSWORD_WRAP_KEY] || !!result[VERIFICATION_KEY];
+	return (await readRecords(area)).accounts.size > 0;
 }
 
-// Call inside the session lock. The key of the session if it belongs to the
-// vault in `area`; a session of another vault is ended.
-async function sessionFor(area: StorageArea): Promise<string | null> {
-	const vaultKeyB64 = await loadSession();
-	if (!vaultKeyB64) return null;
-	const known = await loadPasswordWrap();
-	if (!known || known !== (await getString(area, PASSWORD_WRAP_KEY))) {
-		await clearSession();
-		return null;
-	}
-	return vaultKeyB64;
+// Call inside the session lock. The account of the session if it is in `area`
+// with the same public key; any other session is ended.
+async function sessionFor(area: StorageArea): Promise<Opened | null> {
+	const session = await loadSession();
+	if (!session) return null;
+	const { accountId } = session;
+	const record = await readAccount(area, accountId);
+	const userKey =
+		record &&
+		(await importUserKey(session.userKey, record.publicKey).catch(
+			() => null
+		));
+	if (userKey) return { accountId, userKey };
+	await clearSession();
+	return null;
 }
 
-// Keeps this page unlocked only while its key belongs to the vault in `area`
-async function confirmVault(area: StorageArea): Promise<boolean> {
+// Keeps this page unlocked only while its account is in `area`, and returns it
+async function confirmVault(area: StorageArea): Promise<Opened | null> {
 	return withSessionLock(async () => {
-		const vaultKey = _vaultKey.value;
-		if (!vaultKey) return false;
-		if ((await sessionFor(area)) === (await exportVaultKey(vaultKey)))
-			return true;
+		const accountId = _accountId.value;
+		if (!accountId) return null;
+		const opened = await sessionFor(area);
+		if (opened?.accountId === accountId) return opened;
 		forget();
-		return false;
+		return null;
 	});
 }
 
-// A write with or for the key of this page: under the vault lock, in the area
-// where the vault is now, and only if it is still the same vault
-function writeToOpenVault<T>(
-	fallback: StorageArea,
-	write: (area: StorageArea, vaultKey: CryptoKey) => Promise<T>
+// A write for the account of this page: under the vault lock, where the vaults
+// are now, and only while the account is there
+function writeToOpenAccount<T>(
+	write: (
+		opened: Opened,
+		record: AccountRecord,
+		method: SavingMethod
+	) => Promise<T>
 ): Promise<T> {
 	return withVaultLock(async () => {
-		const area = await storedArea(fallback);
-		const vaultKey = _vaultKey.value;
-		if (!vaultKey || !(await confirmVault(area)))
-			throw new Error('Not unlocked');
-		return write(area, vaultKey);
+		const method = await storedMethod();
+		const opened = await confirmVault(areaOf(method));
+		const record =
+			opened && (await readAccount(areaOf(method), opened.accountId));
+		if (!record) throw new StorageError('locked');
+		return write(opened, record, method);
 	});
+}
+
+// Changes only the given fields: deriving a key takes long, and sync may have
+// changed the others or removed the account meanwhile
+async function updateAccount(
+	{ accountId, userKey }: Opened,
+	method: SavingMethod,
+	change: Partial<AccountRecord>
+): Promise<void> {
+	const now = await readAccount(areaOf(method), accountId);
+	if (now?.publicKey !== userKey.publicKey) throw new StorageError('locked');
+	await writeRecords(method, {
+		[ACCOUNT + accountId]: { ...now, ...change },
+	});
+}
+
+// A damaged one counts as none: the settings can create a new key
+const pendingOf = ({ accountId, userKey }: Opened, record: AccountRecord) =>
+	openPending(accountId, record, userKey).catch(() => null);
+
+// The first account which the secret opens, beginning with the last opened. A
+// damaged one is skipped.
+async function find(
+	area: StorageArea,
+	kind: 'password' | 'recovery',
+	secret: string
+): Promise<(Opened & { record: AccountRecord }) | null> {
+	const { accounts } = await readRecords(area);
+	const last = await accountIdItem.getValue();
+	const ids = [...accounts.keys()].sort(
+		(a, b) => Number(b === last) - Number(a === last)
+	);
+	let judged = ids.length === 0;
+	let failure: unknown;
+	for (const accountId of ids) {
+		const record = accounts.get(accountId)!;
+		try {
+			const userKey = await openAccount(accountId, record, kind, secret);
+			if (userKey) return { accountId, userKey, record };
+			judged = true;
+		} catch (error) {
+			failure = error;
+		}
+	}
+	// Nothing could tell whether the secret is wrong
+	if (!judged) throw failure;
+	return null;
+}
+
+// Unlocks this page and shows a not yet acknowledged recovery key again.
+// Refs are set last so that the entries do not flash up briefly.
+// `entered`: a secret has just opened or created the account. Otherwise it
+// comes from a session, which must still exist and is not extended.
+async function activate(
+	opened: Opened,
+	area: StorageArea,
+	entered: boolean
+): Promise<boolean> {
+	const { accountId, userKey } = opened;
+	const record = await readAccount(area, accountId);
+	const recoveryKey = record ? await pendingOf(opened, record) : null;
+	const exported = await exportUserKey(userKey);
+
+	const unlocked = await withSessionLock(async () => {
+		if (entered)
+			await saveSession(await lockMinutes(), {
+				accountId,
+				userKey: exported,
+			});
+		// Already unlocked: a late restore must not bring back an
+		// acknowledged recovery key
+		else if (_userKey.value) return false;
+		if ((await sessionFor(area))?.accountId !== accountId) return false;
+		_pendingRecoveryKey.value = recoveryKey;
+		_accountId.value = accountId;
+		_userKey.value = userKey;
+		return true;
+	});
+	// Only saves time at the next unlock
+	if (unlocked && entered)
+		await accountIdItem.setValue(accountId).catch(() => {});
+	return unlocked;
 }
 
 // Another page may acknowledge or replace the key which this page shows
-async function followRecoveryKey(fallback: StorageArea): Promise<void> {
+async function followRecoveryKey(): Promise<void> {
 	await withVaultLock(async () => {
-		const vaultKey = _vaultKey.value;
-		if (!vaultKey || _pendingRecoveryKey.value === null) return;
-		const area = await storedArea(fallback);
-		const pending = await getString(area, RECOVERY_PENDING_KEY);
-		_pendingRecoveryKey.value = pending
-			? await decryptWithKey(pending, vaultKey).catch(() => null)
+		const userKey = _userKey.value;
+		const accountId = _accountId.value;
+		if (!userKey || !accountId || _pendingRecoveryKey.value === null)
+			return;
+		const record = await readAccount(
+			areaOf(await storedMethod()),
+			accountId
+		);
+		const pending = record
+			? await pendingOf({ accountId, userKey }, record)
 			: null;
+		// It may have been locked meanwhile
+		if (_accountId.value === accountId) _pendingRecoveryKey.value = pending;
 	});
-}
-
-// Unlocks this page; shows a not yet acknowledged
-// recovery key again, or creates a missing one after a secret was entered.
-// Refs are set last so that the entries do not flash up briefly.
-// `passwordWrap`: the wrap which an entered secret has just opened or which was
-// just written. Without it the key comes from a session, which must still exist
-// and is not extended.
-async function activate(
-	vaultKeyB64: string,
-	area: StorageArea,
-	passwordWrap?: string
-): Promise<boolean> {
-	const vaultKey = await importVaultKey(vaultKeyB64);
-
-	const result = await area.get<Record<string, unknown>>([
-		RECOVERY_WRAP_KEY,
-		RECOVERY_PENDING_KEY,
-	]);
-	const pending = result[RECOVERY_PENDING_KEY] as string | undefined;
-
-	let recoveryKey: string | null = null;
-	if (!result['auth:vaultKey:recovery'] && passwordWrap) {
-		recoveryKey = await writeRecoveryKey(vaultKey, area, passwordWrap);
-	} else if (pending) {
-		try {
-			recoveryKey = await decryptWithKey(pending, vaultKey);
-		} catch {
-			// Corrupted: can be regenerated in the settings
-		}
-	}
-
-	return withSessionLock(async () => {
-		if (passwordWrap)
-			await saveSession(vaultKeyB64, await lockMinutes(), passwordWrap);
-		// Already unlocked: a late restore must not bring back an
-		// acknowledged recovery key
-		else if (_vaultKey.value) return false;
-		if ((await sessionFor(area)) !== vaultKeyB64) return false;
-		_pendingRecoveryKey.value = recoveryKey;
-		_vaultKey.value = vaultKey;
-		return true;
-	});
-}
-
-// v1 → v2: create a vault key and re-encrypt all items with it
-async function migrateLegacy(password: string, area: StorageArea) {
-	const vaultKeyB64 = generateVaultKey();
-	const vaultKey = await importVaultKey(vaultKeyB64);
-
-	const indexResult = await area.get<Record<string, unknown>>(INDEX_KEY);
-	const ids: string[] =
-		(indexResult['items:index'] as string[] | undefined) ?? [];
-	const itemKeys = ids.map((id) => `item:${id}`);
-	const itemData =
-		itemKeys.length > 0
-			? await area.get<Record<string, unknown>>(itemKeys)
-			: {};
-
-	const toWrite: Record<string, string> = {};
-	for (const key of itemKeys) {
-		const encrypted = itemData[key] as string | undefined;
-		if (encrypted) {
-			try {
-				const plaintext = await decrypt(encrypted, password);
-				toWrite[key] = await encryptWithKey(plaintext, vaultKey);
-			} catch {
-				// Skip the corrupted item
-			}
-		}
-	}
-	toWrite[PASSWORD_WRAP_KEY] = await encrypt(vaultKeyB64, password);
-
-	// A single set call; the legacy verifier is only removed afterwards.
-	// If it aborts in between, the v2 path wins on the next unlock.
-	await area.set(toWrite);
-	await area.remove(VERIFICATION_KEY);
-
-	return { vaultKeyB64, wrapped: toWrite[PASSWORD_WRAP_KEY] };
 }
 
 export function useAuth() {
-	// False if there is a vault already; it is never overwritten.
-	// `beforeUnlock` runs once the vault is written. The caller holds the vault
-	// lock.
+	// False if there is an account already.
+	// `beforeUnlock` runs once account and vault are written. The caller holds
+	// the vault lock.
 	async function setup(
 		password: string,
-		area: StorageArea,
+		method: SavingMethod,
+		vaultName: string,
 		beforeUnlock?: () => Promise<void>
 	): Promise<boolean> {
-		const vaultKeyB64 = generateVaultKey();
-		const wrapped = await encrypt(vaultKeyB64, password);
+		const area = areaOf(method);
+		const { id, record, userKey } = await createAccount(password);
+		const vault = await createVault(id, userKey, vaultName);
 		if (await hasVault(area)) return false;
-		await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
+		await writeRecords(method, {
+			[ACCOUNT + id]: record,
+			[VAULT + vault.id]: vault.record,
+		});
 		await beforeUnlock?.();
-		await activate(vaultKeyB64, area, wrapped);
+		await activate({ accountId: id, userKey }, area, true);
 		return true;
 	}
 
-	async function unlock(
-		attempt: string,
-		fallback: StorageArea
-	): Promise<boolean> {
+	async function unlock(attempt: string): Promise<boolean> {
 		return withVaultLock(async () => {
-			const area = await storedArea(fallback);
-			const wrapped = await getString(area, PASSWORD_WRAP_KEY);
-			if (wrapped) {
-				const vaultKeyB64 = await unwrap(wrapped, attempt);
-				if (!vaultKeyB64) return false;
-				return activate(vaultKeyB64, area, wrapped);
-			}
-
-			// Legacy vault
-			const token = await getString(area, VERIFICATION_KEY);
-			if (!token) return false;
-			try {
-				if ((await decrypt(token, attempt)) !== VERIFICATION_PLAINTEXT)
-					return false;
-			} catch {
-				return false;
-			}
-			const migrated = await withItemsLock(() =>
-				migrateLegacy(attempt, area)
-			);
-			return activate(migrated.vaultKeyB64, area, migrated.wrapped);
+			const area = areaOf(await storedMethod());
+			const found = await find(area, 'password', attempt);
+			return !!found && activate(found, area, true);
 		});
 	}
 
 	async function recover(
 		recoveryKey: string,
-		newPwd: string,
-		fallback: StorageArea
+		newPwd: string
 	): Promise<boolean> {
 		return withVaultLock(async () => {
-			const area = await storedArea(fallback);
-			const vaultKeyB64 = await unwrap(
-				await getString(area, RECOVERY_WRAP_KEY),
-				normalizeRecoveryKey(recoveryKey)
-			);
-			if (!vaultKeyB64) return false;
+			const method = await storedMethod();
+			const area = areaOf(method);
+			const found = await find(area, 'recovery', recoveryKey);
+			if (!found) return false;
 
-			const vaultKey = await importVaultKey(vaultKeyB64);
-			const wrapped = await encrypt(vaultKeyB64, newPwd);
-			await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
+			const { accountId, userKey } = found;
+			const { password } = await withPassword(
+				accountId,
+				found.record,
+				userKey,
+				newPwd
+			);
 			// Replace the used key
-			await writeRecoveryKey(vaultKey, area, wrapped);
+			const { record } = await withNewRecoveryKey(
+				accountId,
+				found.record,
+				userKey
+			);
+			await updateAccount(found, method, {
+				password,
+				recovery: record.recovery,
+				pending: record.pending,
+			});
 			_keyReplaced.value = true;
-			return activate(vaultKeyB64, area, wrapped);
+			return activate(found, area, true);
 		});
 	}
 
 	async function changePassword(
 		oldPwd: string,
-		newPwd: string,
-		fallback: StorageArea
+		newPwd: string
 	): Promise<boolean> {
-		return writeToOpenVault(fallback, async (area, vaultKey) => {
-			const old = await getString(area, PASSWORD_WRAP_KEY);
-			const vaultKeyB64 = await unwrap(old, oldPwd);
-			// Another vault may have the same password: never adopt it
-			if (
-				!vaultKeyB64 ||
-				vaultKeyB64 !== (await exportVaultKey(vaultKey))
-			)
+		return writeToOpenAccount(async (opened, record, method) => {
+			const { accountId, userKey } = opened;
+			if (!(await openAccount(accountId, record, 'password', oldPwd)))
 				return false;
-			const wrapped = await encrypt(vaultKeyB64, newPwd);
-			// Together: a check in another page sees both old or both new
-			await withSessionLock(async () => {
-				if ((await getString(area, PASSWORD_WRAP_KEY)) !== old)
-					throw new Error('Not unlocked');
-				await area.set({ [PASSWORD_WRAP_KEY]: wrapped });
-				if (await loadSession()) await savePasswordWrap(wrapped);
-			});
+			const { password } = await withPassword(
+				accountId,
+				record,
+				userKey,
+				newPwd
+			);
+			await updateAccount(opened, method, { password });
 			return true;
 		});
 	}
 
-	async function createRecoveryKey(fallback: StorageArea): Promise<void> {
-		await writeToOpenVault(fallback, async (area, vaultKey) => {
-			const recoveryKey = await writeRecoveryKey(
-				vaultKey,
-				area,
-				await loadPasswordWrap()
+	async function createRecoveryKey(): Promise<void> {
+		await writeToOpenAccount(async (opened, record, method) => {
+			const { accountId, userKey } = opened;
+			const renewed = await withNewRecoveryKey(
+				accountId,
+				record,
+				userKey
 			);
+			await updateAccount(opened, method, {
+				recovery: renewed.record.recovery,
+				pending: renewed.record.pending,
+			});
+			// It may have been locked meanwhile
+			if (_accountId.value !== accountId) return;
 			_keyReplaced.value = true;
-			_pendingRecoveryKey.value = recoveryKey;
+			_pendingRecoveryKey.value = renewed.recoveryKey;
 		});
 	}
 
-	async function acknowledgeRecoveryKey(
-		fallback: StorageArea
-	): Promise<void> {
-		await writeToOpenVault(fallback, async (area) => {
-			await area.remove(RECOVERY_PENDING_KEY);
+	async function acknowledgeRecoveryKey(): Promise<void> {
+		await writeToOpenAccount(async (opened, record, method) => {
+			const pending = await pendingOf(opened, record);
+			// Locked meanwhile: this page must not keep a key
+			if (_accountId.value !== opened.accountId)
+				throw new StorageError('locked');
+			// One which replaced it meanwhile has not been shown yet
+			if (pending !== null && pending !== _pendingRecoveryKey.value) {
+				_pendingRecoveryKey.value = pending;
+				return;
+			}
+			await updateAccount(opened, method, { pending: undefined });
 			_pendingRecoveryKey.value = null;
 		});
 	}
 
-	// Last resort: irrevocably delete all items and keys
-	async function resetVault(fallback: StorageArea): Promise<void> {
+	// Last resort: irrevocably delete the open account with its vaults, or
+	// everything if no account can be opened anymore
+	async function resetVault(): Promise<void> {
+		// As the user saw it: locking while this waits must not widen it
+		const accountId = _accountId.value;
 		await withVaultLock(() =>
 			withItemsLock(async () => {
-				const area = await storedArea(fallback);
+				const area = areaOf(await storedMethod());
 				const all = await area.get<Record<string, unknown>>(null);
-				const keys = Object.keys(all).filter(isVaultData);
+				const keys = accountId
+					? keysOf(parseRecords(all), accountId)
+					: Object.keys(all).filter(isVaultData);
 				if (keys.length > 0) await area.remove(keys);
 				await endSessionAndForget();
 			})
@@ -381,21 +367,19 @@ export function useAuth() {
 	// if the user was active
 	async function refreshSession(active = true): Promise<void> {
 		await withSessionLock(async () => {
-			const vaultKey = _vaultKey.value;
-			if (!vaultKey) return;
-			const vaultKeyB64 = await exportVaultKey(vaultKey);
-			if ((await loadSession()) !== vaultKeyB64) return forget();
-			if (active) await saveSession(vaultKeyB64, await lockMinutes());
+			const accountId = _accountId.value;
+			if (!accountId) return;
+			if ((await loadSession())?.accountId !== accountId) return forget();
+			if (active) await saveSession(await lockMinutes());
 		});
 	}
 
 	// Unlocks from a still valid session, without the password
-	async function restoreSession(fallback: StorageArea): Promise<boolean> {
+	async function restoreSession(): Promise<boolean> {
 		return withVaultLock(async () => {
-			const area = await storedArea(fallback);
-			const vaultKeyB64 = await withSessionLock(() => sessionFor(area));
-			if (!vaultKeyB64) return false;
-			return activate(vaultKeyB64, area);
+			const area = areaOf(await storedMethod());
+			const opened = await withSessionLock(() => sessionFor(area));
+			return !!opened && activate(opened, area, false);
 		});
 	}
 
@@ -410,7 +394,8 @@ export function useAuth() {
 	}
 
 	return {
-		vaultKey: _vaultKey as Readonly<typeof _vaultKey>,
+		userKey: _userKey as Readonly<typeof _userKey>,
+		accountId: _accountId as Readonly<typeof _accountId>,
 		pendingRecoveryKey: _pendingRecoveryKey as Readonly<
 			typeof _pendingRecoveryKey
 		>,
@@ -426,7 +411,7 @@ export function useAuth() {
 		resetVault,
 		refreshSession,
 		restoreSession,
-		// Call inside the vault lock
+		// Call inside the vault or the items lock
 		confirmVault,
 		lock,
 		setSessionTimeout,

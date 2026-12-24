@@ -5,13 +5,13 @@
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
 	import { copyText } from '@@/utils/clipboard';
-	import type { Item, Note } from '@@/types/items';
+	import type { ReadableItem, Note } from '@@/types/items';
 
 	defineProps<{ item?: Note; parentId: string | null }>();
 	const emit = defineEmits<{
 		back: [];
 		delete: [];
-		saved: [item: Item];
+		saved: [item: ReadableItem];
 	}>();
 
 	const busy = ref(false);

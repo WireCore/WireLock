@@ -35,6 +35,7 @@
 	import { useMedia } from '@@/utils/media';
 	import { toaster } from '@@/utils/toast';
 	import {
+		readable,
 		byOrder,
 		folderLabel,
 		folderPath,
@@ -45,7 +46,7 @@
 	import type {
 		Bookmark,
 		Folder,
-		Item,
+		ReadableItem,
 		Kind,
 		Note,
 		SavingMethod,
@@ -57,7 +58,8 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items, load, save } = useItems();
+	const { items: stored, load, save } = useItems();
+	const items = computed(() => readable(stored.value));
 	const drag = useDragMove(items, save);
 
 	const loaded = ref(false);
@@ -309,12 +311,12 @@
 		},
 	});
 
-	async function saved(item: Item) {
+	async function saved(item: ReadableItem) {
 		await load().catch(() => {});
 		editing.value = undefined;
 		selectedId.value = item.id;
 	}
-	async function created(item: Item) {
+	async function created(item: ReadableItem) {
 		await load().catch(() => {});
 		setView(false);
 		// Show where it went
@@ -360,15 +362,15 @@
 	}
 
 	const moveDialog = ref(false);
-	const moving = ref<Item>();
-	function askMove(item: Item) {
+	const moving = ref<ReadableItem>();
+	function askMove(item: ReadableItem) {
 		moving.value = item;
 		moveDialog.value = true;
 	}
 
 	const deleteDialog = ref(false);
-	const deleting = ref<Item>();
-	function askDelete(item: Item) {
+	const deleting = ref<ReadableItem>();
+	function askDelete(item: ReadableItem) {
 		deleting.value = item;
 		deleteDialog.value = true;
 	}

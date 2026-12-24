@@ -1,20 +1,35 @@
-import type { Folder, Item, Note } from '../types/items';
+import type { Folder, Item, Note, ReadableItem } from '../types/items';
 
 const TYPE_ORDER = { folder: 0, bookmark: 1, note: 2 };
 const MAX_TITLE = 60;
 // Would run script in whatever opens the address
 const FORBIDDEN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
 
-export const byOrder = (a: Item, b: Item) =>
+// The views leave out what does not open
+export const readable = (items: Item[]): ReadableItem[] =>
+	items.filter((i) => i.type !== 'unreadable');
+
+export const byOrder = (a: ReadableItem, b: ReadableItem) =>
 	TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.createdAt - b.createdAt;
 
-export function childrenOf(items: Item[], parentId: string | null): Item[] {
-	return items.filter((i) => i.parentId === parentId).sort(byOrder);
+export function childrenOf(
+	items: ReadableItem[],
+	parentId: string | null
+): ReadableItem[] {
+	// An entry whose folder is gone or does not open is shown at the top
+	const folders = new Set(
+		items.filter((i) => i.type === 'folder').map((i) => i.id)
+	);
+	const parentOf = (i: ReadableItem) =>
+		i.parentId !== null && folders.has(i.parentId) ? i.parentId : null;
+	return items.filter((i) => parentOf(i) === parentId).sort(byOrder);
 }
 
 // Depth first, every folder once. A folder whose parent is gone is a root, and
 // so is the first one of a cycle: it must stay reachable to be repaired.
-export function folderTree(items: Item[]): { folder: Folder; depth: number }[] {
+export function folderTree(
+	items: ReadableItem[]
+): { folder: Folder; depth: number }[] {
 	const folders = items
 		.filter((i): i is Folder => i.type === 'folder')
 		.sort(byOrder);
@@ -41,7 +56,7 @@ export function folderTree(items: Item[]): { folder: Folder; depth: number }[] {
 }
 
 // Includes `id`; a Set visits every member once, so cycles end
-export function descendantIds(items: Item[], id: string): string[] {
+export function descendantIds(items: ReadableItem[], id: string): string[] {
 	const ids = new Set([id]);
 	for (const parent of ids) {
 		for (const item of items) {
@@ -52,7 +67,7 @@ export function descendantIds(items: Item[], id: string): string[] {
 }
 
 export function canMove(
-	items: Item[],
+	items: ReadableItem[],
 	id: string,
 	target: string | null
 ): boolean {
@@ -60,7 +75,7 @@ export function canMove(
 }
 
 // Root first
-export function folderPath(items: Item[], id: string | null): Folder[] {
+export function folderPath(items: ReadableItem[], id: string | null): Folder[] {
 	const path: Folder[] = [];
 	const seen = new Set<string>();
 	while (id !== null && !seen.has(id)) {
@@ -73,7 +88,7 @@ export function folderPath(items: Item[], id: string | null): Folder[] {
 	return path;
 }
 
-export function folderUrls(items: Item[], id: string): string[] {
+export function folderUrls(items: ReadableItem[], id: string): string[] {
 	const ids = new Set(descendantIds(items, id));
 	return items.flatMap((i) =>
 		i.type === 'bookmark' && i.parentId !== null && ids.has(i.parentId)
@@ -82,7 +97,7 @@ export function folderUrls(items: Item[], id: string): string[] {
 	);
 }
 
-export function titleOf(item: Item): string {
+export function titleOf(item: ReadableItem): string {
 	if (item.type === 'folder') return item.name;
 	if (item.type === 'bookmark') return item.title;
 	const line = item.content.split('\n').find((l) => l.trim()) ?? '';
@@ -97,7 +112,7 @@ export function previewOf(note: Note): string {
 
 // Folders to choose from, as paths; never `without` or anything inside it
 export function folderOptions(
-	items: Item[],
+	items: ReadableItem[],
 	without?: string
 ): { value: string; label: string }[] {
 	const gone = new Set(without ? descendantIds(items, without) : []);
@@ -110,7 +125,7 @@ export function folderOptions(
 		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export function folderLabel(items: Item[], id: string | null): string {
+export function folderLabel(items: ReadableItem[], id: string | null): string {
 	return folderPath(items, id)
 		.map((f) => f.name)
 		.join(' / ');

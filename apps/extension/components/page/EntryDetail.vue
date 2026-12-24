@@ -6,7 +6,7 @@
 	import EntryForm from '@@/components/EntryForm.vue';
 	import { copyText } from '@@/utils/clipboard';
 	import { longDate, shortUrl, titleOf } from '@@/utils/items';
-	import type { Bookmark, Item, Note } from '@@/types/items';
+	import type { Bookmark, ReadableItem, Note } from '@@/types/items';
 
 	defineProps<{ item: Bookmark | Note; folder: string }>();
 	const editing = defineModel<boolean>('editing', { required: true });
@@ -16,7 +16,7 @@
 		open: [url: string];
 		move: [];
 		delete: [];
-		saved: [item: Item];
+		saved: [item: ReadableItem];
 	}>();
 
 	const { t, locale } = useI18n();

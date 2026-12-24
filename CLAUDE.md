@@ -16,9 +16,12 @@ All text files use LF, see `.gitattributes`.
   full page: setup, entries, `#settings`, `#recover`), `background.ts`
   (locks on the session alarm).
 - `components/popup`, `components/page`, shared ones in `components/`.
-- `composables/` (`useApp` state and storage moves, `useAuth` keys and session,
-  `useItems` entries), `utils/`, `locales/{de,en}.json`.
-- `e2e/` Playwright, `test/fixtures` vaults of earlier formats.
+- `composables/` (`useApp` state, `useAuth` accounts and session, `useItems`
+  vaults and entries, one store per page, `useStorageMove`), `utils/`
+  (`records.ts` is the only writer of `wl1:` records),
+  `locales/{de,en}.json`.
+- `e2e/` Playwright, `test/` setup and helpers of the unit tests, which replace
+  Argon2id by a fast function.
 
 ## Structure (`packages/core`)
 
@@ -92,7 +95,8 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
 - Manifest permissions are exactly `storage`, `tabs`, `alarms`, plus `favicon`
   in Chrome only; no host permissions; never add a manifest `key`.
-- Vaults written by earlier versions must stay readable.
+- Vaults in the `wl1` format must stay readable. Data of versions before it is
+  neither read nor deleted.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
 - Code, identifiers and docs are English; the local `BAUPLAN.md` (not in git)
   stays German.

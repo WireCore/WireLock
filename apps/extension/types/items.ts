@@ -1,31 +1,30 @@
+import type { ItemContent } from '@wirelock/core';
+
 export type SavingMethod = 'browsercloud' | 'local' | 'custom';
 
-export interface Bookmark {
+interface Stored {
 	id: string;
-	type: 'bookmark';
-	title: string;
-	url: string;
-	parentId: string | null;
-	createdAt: number;
+	vaultId: string;
+}
+type Content<T extends ItemContent['type']> = Extract<ItemContent, { type: T }>;
+
+export type Bookmark = Stored & Content<'bookmark'>;
+export type Folder = Stored & Content<'folder'>;
+export type Note = Stored & Content<'note'>;
+export type ReadableItem = Bookmark | Folder | Note;
+
+// An entry which does not open, or whose vault is not there (yet)
+export interface Unreadable extends Stored {
+	type: 'unreadable';
+	parentId: null;
 }
 
-export interface Folder {
+export type Item = ReadableItem | Unreadable;
+
+export interface Vault {
 	id: string;
-	type: 'folder';
 	name: string;
-	parentId: string | null;
-	createdAt: number;
 }
-
-export interface Note {
-	id: string;
-	type: 'note';
-	content: string;
-	parentId: string | null;
-	createdAt: number;
-}
-
-export type Item = Bookmark | Folder | Note;
 
 // What the sidebar of the full page filters by
 export type Kind = 'all' | 'bookmark' | 'note';

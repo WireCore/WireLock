@@ -4,13 +4,13 @@
 	import { ArrowLeft } from '@lucide/vue';
 	import { IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
-	import type { Item } from '@@/types/items';
+	import type { ReadableItem } from '@@/types/items';
 
 	defineProps<{
 		preset: { title: string; url: string };
 		parentId: string | null;
 	}>();
-	const emit = defineEmits<{ back: []; saved: [item: Item] }>();
+	const emit = defineEmits<{ back: []; saved: [item: ReadableItem] }>();
 
 	const busy = ref(false);
 	const { t } = useI18n();

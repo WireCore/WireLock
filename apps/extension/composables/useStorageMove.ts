@@ -1,0 +1,143 @@
+import type { SavingMethod } from '../types/items';
+import {
+	StorageError,
+	keysOf,
+	parseRecords,
+	readRecords,
+	writeRecords,
+} from '../utils/records';
+import {
+	areaOf,
+	isVaultData,
+	savingMethodItem,
+	storedMethod,
+	withItemsLock,
+	withVaultLock,
+} from '../utils/vault';
+import { report, useApp } from './useApp';
+import { useAuth } from './useAuth';
+
+type Data = Record<string, unknown>;
+
+async function vaultData(method: SavingMethod): Promise<Data> {
+	const all = await areaOf(method).get<Data>(null);
+	return Object.fromEntries(
+		Object.entries(all).filter(([key]) => isVaultData(key))
+	);
+}
+
+// A browser may return the fields of a record in another order
+const canonical = (value: unknown) =>
+	JSON.stringify(value, (_, part: unknown) =>
+		typeof part === 'object' && part !== null && !Array.isArray(part)
+			? Object.fromEntries(
+					Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1))
+				)
+			: part
+	);
+
+// The keys which the area still holds exactly as `data` has them
+async function asWritten(method: SavingMethod, data: Data): Promise<string[]> {
+	const keys = Object.keys(data);
+	const now = new Map(Object.entries(await areaOf(method).get<Data>(keys)));
+	return Object.entries(data)
+		.filter(([key, value]) => canonical(now.get(key)) === canonical(value))
+		.map(([key]) => key);
+}
+
+export function useStorageMove() {
+	const auth = useAuth();
+	const { follow } = useApp();
+
+	// False if there is nothing to move and nothing to switch to
+	async function move(method: SavingMethod): Promise<boolean> {
+		const current = await storedMethod();
+		if (method === current) return false;
+		const source = await vaultData(current);
+		const target = await vaultData(method);
+		const from = parseRecords(source);
+		const { accounts: there } = parseRecords(target);
+
+		if (from.accounts.size === 0) {
+			if (there.size === 0) return false;
+			await savingMethodItem.setValue(method);
+			return true;
+		}
+		const accountId = auth.accountId.value;
+		if (!accountId || !from.accounts.has(accountId))
+			throw new StorageError('locked');
+		// The same account there is a copy left by an interrupted move
+		if (there.size > 0 && !there.has(accountId))
+			throw new StorageError('occupied');
+
+		// Another account in the same cloud belongs to another device: it stays,
+		// and so does what may be its own. Alone, damaged records come along.
+		const keys = new Set(
+			from.accounts.size > 1
+				? keysOf(from, accountId)
+				: Object.keys(source)
+		);
+		const moving = Object.fromEntries(
+			Object.entries(source).filter(([key]) => keys.has(key))
+		);
+		try {
+			await writeRecords(method, moving);
+			if ((await asWritten(method, moving)).length !== keys.size)
+				throw new StorageError('differs');
+			// Other pages switch over before the source disappears
+			await savingMethodItem.setValue(method);
+		} catch (error) {
+			// The target gets back what it held. Only what is still as written:
+			// anything else may come from another device.
+			await asWritten(method, moving)
+				.then((written) =>
+					writeRecords(
+						method,
+						Object.fromEntries(
+							Object.entries(target).filter(([key]) =>
+								written.includes(key)
+							)
+						),
+						written.filter((key) => !(key in target))
+					)
+				)
+				.catch(report);
+			throw error;
+		}
+		// The move is done; what stays behind shows in the settings
+		await areaOf(current)
+			.remove([...keys])
+			.catch(report);
+		return true;
+	}
+
+	// No save may happen between reading the source and removing it
+	async function changeMethod(method: SavingMethod): Promise<void> {
+		const moved = await withVaultLock(() =>
+			withItemsLock(() => move(method))
+		);
+		if (moved) await follow(method);
+	}
+
+	// An old copy left by an interrupted move, or another vault: only on the
+	// user's request, and never the one in use
+	async function deleteVaultAt(method: SavingMethod): Promise<void> {
+		await withVaultLock(async () => {
+			if (method === (await storedMethod()))
+				throw new StorageError('inUse');
+			await areaOf(method).remove(Object.keys(await vaultData(method)));
+		});
+	}
+
+	// The area not in use, if it holds a vault. Waits for a running move.
+	function vaultElsewhere(): Promise<SavingMethod | null> {
+		return withVaultLock(async () => {
+			const other =
+				(await storedMethod()) === 'local' ? 'browsercloud' : 'local';
+			const { accounts } = await readRecords(areaOf(other));
+			return accounts.size > 0 ? other : null;
+		});
+	}
+
+	return { changeMethod, deleteVaultAt, vaultElsewhere };
+}

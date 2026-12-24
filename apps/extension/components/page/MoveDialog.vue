@@ -9,15 +9,17 @@
 		Field,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import { StorageError } from '@@/utils/records';
 	import { useItems } from '@@/composables/useItems';
-	import { folderOptions, titleOf } from '@@/utils/items';
-	import type { Item } from '@@/types/items';
+	import { readable, folderOptions, titleOf } from '@@/utils/items';
+	import type { ReadableItem } from '@@/types/items';
 
-	const props = defineProps<{ item: Item }>();
+	const props = defineProps<{ item: ReadableItem }>();
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { items, load, save } = useItems();
+	const { items: stored, load, save } = useItems();
+	const items = computed(() => readable(stored.value));
 
 	const chosen = ref<string | null>(null);
 	const failed = ref('');
@@ -74,7 +76,8 @@
 			await save({ ...item, parentId: chosen.value });
 			open.value = false;
 		} catch (error) {
-			const cycle = error instanceof Error && error.message === 'CYCLE';
+			const cycle =
+				error instanceof StorageError && error.code === 'cycle';
 			if (cycle) chosen.value = null;
 			failed.value = cycle ? 'folder.cycle' : 'entry.saveFailed';
 		} finally {

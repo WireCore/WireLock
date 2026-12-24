@@ -124,7 +124,7 @@ extension.
 For Firefox (153 or newer), run
 `npm run build:firefox -w @wirelock/extension` in the container, open
 `about:debugging#/runtime/this-firefox`, choose _Load Temporary Add-on_ and pick
-`apps/extension/.output/firefox-mv2/manifest.json`. Firefox removes a temporary
+`apps/extension/.output/firefox-mv3/manifest.json`. Firefox removes a temporary
 add-on when it closes: load it again after each start, and do not rely on the
 vault there surviving that.
 

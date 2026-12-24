@@ -34,6 +34,7 @@
 		"moveTitle": "Move “{title}”"
 	},
 	"setup": {
+		"vaultName": "Private",
 		"steps": "Setup",
 		"location": "Storage",
 		"locationTitle": "Where should your entries live?",

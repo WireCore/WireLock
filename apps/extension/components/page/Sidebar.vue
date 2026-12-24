@@ -12,13 +12,13 @@
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { folderLabel, folderTree, folderUrls } from '@@/utils/items';
-	import type { Item, Kind } from '@@/types/items';
+	import type { ReadableItem, Kind } from '@@/types/items';
 
 	// A component name needs two words
 	defineOptions({ name: 'PageSidebar' });
 
 	const props = defineProps<{
-		items: Item[];
+		items: ReadableItem[];
 		// The kind or the folder id shown; null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
@@ -32,7 +32,7 @@
 
 	const { t } = useI18n();
 
-	const count = (test: (i: Item) => boolean) =>
+	const count = (test: (i: ReadableItem) => boolean) =>
 		props.items.filter(test).length;
 	const kinds = computed(() =>
 		(

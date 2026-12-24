@@ -9,7 +9,6 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
-	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
@@ -20,7 +19,6 @@
 
 	const { t } = useI18n();
 	const { changePassword } = useAuth();
-	const { area } = useApp();
 
 	const old = ref('');
 	const password = ref('');
@@ -53,7 +51,7 @@
 		wrong.value = failed.value = false;
 		busy.value = true;
 		try {
-			if (await changePassword(old.value, password.value, area())) {
+			if (await changePassword(old.value, password.value)) {
 				open.value = false;
 				notify({
 					title: t('changePassword.changed'),

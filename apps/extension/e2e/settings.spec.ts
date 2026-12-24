@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	OTHER_VAULT,
 	PASSWORD,
 	createVault,
 	launchExtension,
@@ -131,9 +132,7 @@ const stored = (area: 'local' | 'sync') =>
 		area
 	);
 const vaultKeys = async (area: 'local' | 'sync') =>
-	Object.keys(await stored(area)).filter((key) =>
-		/^(auth:|items:|item:)/.test(key)
-	);
+	Object.keys(await stored(area)).filter((key) => key.startsWith('wl1:'));
 
 const failWrites = (area: 'local' | 'sync') =>
 	page.evaluate((name) => {
@@ -333,11 +332,7 @@ test('deletes a vault at the target only after its own confirmation', async () =
 	await vault();
 	await addBookmark('Example');
 	await toSettings();
-	const other = {
-		'auth:vaultKey:password': 'another',
-		'items:index': ['old'],
-		'item:old': 'sealed',
-	};
+	const other = OTHER_VAULT;
 	await page.evaluate((data) => chrome.storage.sync.set(data), other);
 
 	await move();
@@ -409,9 +404,7 @@ test('notices a vault which appears in or leaves the other place', async () => {
 	await vault();
 	await toSettings();
 
-	await page.evaluate(() =>
-		chrome.storage.sync.set({ 'auth:vaultKey:password': 'another' })
-	);
+	await page.evaluate((data) => chrome.storage.sync.set(data), OTHER_VAULT);
 	await expect(text(LEFT)).toBeVisible();
 	await expect(page.locator('main')).toContainText(DEVICES);
 	await expect(page.locator('main')).not.toContainText(EARLIER);
@@ -422,9 +415,7 @@ test('notices a vault which appears in or leaves the other place', async () => {
 	await expect(dialog()).toHaveCount(0);
 	await expect(button('Vorhandenen Tresor löschen')).toBeFocused();
 
-	await page.evaluate(() =>
-		chrome.storage.sync.remove('auth:vaultKey:password')
-	);
+	await page.evaluate(() => chrome.storage.sync.remove('wl1:account:other'));
 	await expect(text(LEFT)).toHaveCount(0);
 });
 
@@ -645,7 +636,7 @@ test('resets the vault and leads to the setup', async () => {
 	await expect(field('Tippe zur Bestätigung: zurücksetzen')).toBeVisible();
 	await expect(text(stays)).toHaveCount(0);
 	await button('Abbrechen', dialog()).click();
-	const other = { 'auth:vaultKey:password': 'another' };
+	const other = OTHER_VAULT;
 	await page.evaluate((data) => chrome.storage.sync.set(data), other);
 	await button('Zurücksetzen').click();
 	await expect(text(stays)).toBeVisible();

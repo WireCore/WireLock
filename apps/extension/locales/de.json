@@ -34,6 +34,7 @@
 		"moveTitle": "„{title}“ verschieben"
 	},
 	"setup": {
+		"vaultName": "Privat",
 		"steps": "Einrichtung",
 		"location": "Speicherort",
 		"locationTitle": "Wo sollen deine Einträge liegen?",

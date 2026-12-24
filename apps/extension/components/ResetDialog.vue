@@ -11,12 +11,14 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { report, useApp } from '@@/composables/useApp';
+	import { useStorageMove } from '@@/composables/useStorageMove';
 
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
 	const { resetVault } = useAuth();
-	const { area, savingMethod, vaultElsewhere } = useApp();
+	const { savingMethod } = useApp();
+	const { vaultElsewhere } = useStorageMove();
 
 	const typed = ref('');
 	const failed = ref(false);
@@ -38,7 +40,7 @@
 		failed.value = false;
 		busy.value = true;
 		try {
-			await resetVault(area());
+			await resetVault();
 		} catch {
 			failed.value = true;
 		} finally {

@@ -10,11 +10,9 @@
 	} from '@wirecore/wirelayer-vue';
 	import ResetDialog from './ResetDialog.vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp } from '@@/composables/useApp';
 
 	const { t } = useI18n();
 	const { recover } = useAuth();
-	const { area } = useApp();
 
 	const recoveryKey = ref('');
 	const password = ref('');
@@ -41,8 +39,7 @@
 		try {
 			wrongKey.value = !(await recover(
 				recoveryKey.value,
-				password.value,
-				area()
+				password.value
 			));
 		} catch {
 			failed.value = true;

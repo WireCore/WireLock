@@ -8,14 +8,12 @@
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
-	import { useApp } from '@@/composables/useApp';
 
 	defineProps<{ notice?: string }>();
 	const emit = defineEmits<{ recover: [] }>();
 
 	const { t } = useI18n();
 	const { unlock } = useAuth();
-	const { area } = useApp();
 
 	const password = ref('');
 	const error = ref('');
@@ -30,8 +28,7 @@
 		error.value = '';
 		busy.value = true;
 		try {
-			if (!(await unlock(password.value, area())))
-				error.value = 'unlock.wrong';
+			if (!(await unlock(password.value))) error.value = 'unlock.wrong';
 		} catch {
 			error.value = 'unlock.failed';
 		} finally {

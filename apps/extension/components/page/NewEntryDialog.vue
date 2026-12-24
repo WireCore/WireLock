@@ -8,7 +8,7 @@
 		SegmentedControlItem,
 	} from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
-	import type { Item } from '@@/types/items';
+	import type { ReadableItem } from '@@/types/items';
 
 	const props = defineProps<{
 		type: 'bookmark' | 'note';
@@ -16,7 +16,7 @@
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 	// Escape and × only ask to close; the parent decides
-	const emit = defineEmits<{ saved: [item: Item]; close: [] }>();
+	const emit = defineEmits<{ saved: [item: ReadableItem]; close: [] }>();
 	const dirty = defineModel<boolean>('dirty', { required: true });
 
 	const { t } = useI18n();
@@ -29,7 +29,7 @@
 		(value) => (dirty.value = value)
 	);
 
-	function saved(item: Item) {
+	function saved(item: ReadableItem) {
 		open.value = false;
 		emit('saved', item);
 	}

@@ -7,7 +7,7 @@
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { longDate, shortUrl } from '@@/utils/items';
-	import type { Bookmark, Item } from '@@/types/items';
+	import type { Bookmark, ReadableItem } from '@@/types/items';
 
 	defineProps<{ item: Bookmark; folder: string }>();
 	const editing = defineModel<boolean>('editing', { required: true });
@@ -15,7 +15,7 @@
 		back: [];
 		delete: [];
 		open: [];
-		saved: [item: Item];
+		saved: [item: ReadableItem];
 	}>();
 
 	const busy = ref(false);

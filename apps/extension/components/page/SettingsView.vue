@@ -19,7 +19,8 @@
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
-	import { report, useApp } from '@@/composables/useApp';
+	import { report } from '@@/composables/useApp';
+	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useAuth } from '@@/composables/useAuth';
 	import {
 		colorMode,
@@ -33,10 +34,9 @@
 		normalizeTimeout,
 		sessionTimeout,
 	} from '@@/utils/session';
+	import { SYNC_QUOTA } from '@@/utils/records';
 	import { isVaultData } from '@@/utils/vault';
 	import type { SavingMethod } from '@@/types/items';
-
-	const SYNC_QUOTA = 102_400;
 
 	const props = defineProps<{
 		savingMethod: SavingMethod;
@@ -45,7 +45,7 @@
 
 	const { t, locale } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
-	const { area, vaultElsewhere } = useApp();
+	const { vaultElsewhere } = useStorageMove();
 
 	const local = computed(() => props.savingMethod === 'local');
 
@@ -99,7 +99,7 @@
 		failed.value = undefined;
 		creating.value = true;
 		try {
-			await createRecoveryKey(area());
+			await createRecoveryKey();
 		} catch {
 			failed.value = 'unlock';
 		} finally {
