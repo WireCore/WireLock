@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import prisma from '../database.js';
 import { auth, authLog } from '../lib/auth.js';
 import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
@@ -17,6 +18,8 @@ const newAccount = z.strictObject({
 	password: text,
 	inviteCode: text.optional(),
 });
+
+const WRONG_CODE = new Set(['INVALID_OTP', 'OTP_EXPIRED', 'TOO_MANY_ATTEMPTS']);
 
 /// The routes of better-auth that the extension uses, with exactly the fields
 /// it needs; any other route or field is refused. better-auth sees no cookie of
@@ -37,7 +40,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		if (authorization) headers.set('authorization', authorization);
 		if (language) headers.set('accept-language', language);
 		const challenge = challengeOf(request);
-		if (challenge) headers.set('cookie', `${challengeCookie}=${challenge}`);
+		if (challenge) {
+			const value = encodeURIComponent(challenge);
+			headers.set('cookie', `${challengeCookie}=${value}`);
+		}
 		return authLog.run(request.log, () =>
 			auth.handler(
 				new Request(`${env.PUBLIC_URL}/api/auth/${path}`, {
@@ -54,7 +60,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		if (response.status >= 500) throw new Error('better-auth failed');
 		if (response.status === 429) return reply.send({ code: 'RL' });
 		const body = (await response.json()) as { code?: string } | null;
-		if (!response.ok) return reply.send({ code: body?.code ?? 'V-IP' });
+		if (!response.ok) {
+			const code = body?.code ?? 'V-IP';
+			// Only an address with an account has a code that can expire or
+			// be tried too often.
+			return WRONG_CODE.has(code)
+				? reply.status(400).send({ code: 'INVALID_OTP' })
+				: reply.send({ code });
+		}
 		const challenge = response.headers
 			.getSetCookie()
 			.find((cookie) => cookie.startsWith(`${challengeCookie}=`))
@@ -86,14 +99,15 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		(request.body as { email: string }).email;
 
 	/// The account whose code is tried: that of the session or of the first
-	/// step. Without either better-auth refuses the request.
+	/// step. Without either no code is tried: nothing would count the tries.
 	async function byUser(request: FastifyRequest): Promise<string> {
 		const signedIn = await sessionOf(request);
 		if (signedIn) return signedIn.user.id;
 		const [id] = challengeOf(request)?.split('.') ?? [];
 		const found =
 			id && (await context.internalAdapter.findVerificationValue(id));
-		return found ? found.value : request.ip;
+		if (!found) throw new ApiError(401, 'INVALID_TWO_FACTOR_COOKIE');
+		return found.value;
 	}
 
 	const mails = limit(5, '1 hour', byEmail);
@@ -132,8 +146,31 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		);
 	}
 
-	app.get('/api/auth/get-session', async (request, reply) =>
-		answer(reply, await call(request, 'get-session'))
+	/// After 10 wrong codes in a row better-auth locks the second step for 15
+	/// minutes. `retry-after` tells it from the limit per minute.
+	function verify(path: string): void {
+		post(path, twoFactorCode, [twoFactorCodes], async (request, reply) => {
+			const response = await call(request, path, request.body as object);
+			if (response.status === 429) {
+				const lock = await prisma.twoFactor.findUnique({
+					where: { userId: await byUser(request) },
+				});
+				const until = lock?.lockedUntil?.getTime() ?? 0;
+				const left = until - Date.now();
+				reply.header(
+					'retry-after',
+					Math.max(1, Math.ceil(left / 1000))
+				);
+			}
+			return response;
+		});
+	}
+
+	app.get(
+		'/api/auth/get-session',
+		{ exposeHeadRoute: false },
+		async (request, reply) =>
+			answer(reply, await call(request, 'get-session'))
 	);
 	post('sign-up/email', newAccount, [], (request, reply) => {
 		const { inviteCode, ...account } = request.body as z.infer<
@@ -156,8 +193,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 	);
 	post('two-factor/enable', ownPassword, [requireFresh]);
 	post('two-factor/disable', ownPassword, [requireFresh]);
-	post('two-factor/verify-totp', twoFactorCode, [twoFactorCodes]);
-	post('two-factor/verify-backup-code', twoFactorCode, [twoFactorCodes]);
+	verify('two-factor/verify-totp');
+	verify('two-factor/verify-backup-code');
 	post(
 		'email-otp/send-verification-otp',
 		z.strictObject({ email, type: z.literal('email-verification') }),
@@ -177,10 +214,15 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 	);
 }
 
-/// Only what a cookie value may hold, so that no second cookie comes with it.
+/// What the server gave out for the second step, `<id>.<signature>`. Decoded
+/// here and encoded again for better-auth, so that both see the same id however
+/// it was written. A bearer token takes precedence, as in better-auth.
 function challengeOf(request: FastifyRequest): string | undefined {
 	const token = request.headers['x-two-factor-token'];
-	return typeof token === 'string' && /^[\w.%-]+$/.test(token)
-		? token
-		: undefined;
+	if (typeof token !== 'string' || request.headers.authorization) return;
+	try {
+		return decodeURIComponent(token);
+	} catch {
+		return;
+	}
 }

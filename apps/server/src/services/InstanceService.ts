@@ -40,6 +40,13 @@ export async function register(
 	inviteCode: string | undefined,
 	signUp: () => Promise<Response>
 ): Promise<Response> {
+	// Without waiting for the lock; what counts is the check below it.
+	const needed = (accounts: unknown) =>
+		Boolean(accounts) && env.REGISTRATION === 'invite';
+	const anyone = { select: { id: true } } as const;
+	if (!inviteCode && needed(await prisma.user.findFirst(anyone))) {
+		throw new ApiError(403, 'I-RQ');
+	}
 	let refused: Response | undefined;
 	const rollback = new Error('sign-up refused');
 	try {
@@ -52,18 +59,16 @@ export async function register(
 					SELECT \`key\` FROM InstanceSetting
 					WHERE \`key\` = 'registration-lock' FOR UPDATE`;
 				if (lock.length !== 1) throw new Error('no registration lock');
-				const first = !(await tx.user.findFirst({
-					select: { id: true },
-				}));
+				const user = await tx.user.findFirst(anyone);
 				let invite: { id: string } | null = null;
-				if (!first && env.REGISTRATION === 'invite') {
+				if (needed(user)) {
 					if (!inviteCode) throw new ApiError(403, 'I-RQ');
 					invite = await invites.find(tx, inviteCode, email);
 					if (!invite) throw new ApiError(403, 'I-IV');
 				}
 				const scope = {
 					tx,
-					role: first ? ('admin' as const) : null,
+					role: user ? null : ('admin' as const),
 					created: false,
 				};
 				const response = await registration.run(scope, signUp);

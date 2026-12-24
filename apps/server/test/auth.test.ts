@@ -137,6 +137,7 @@ describe('other routes of better-auth', () => {
 		['GET', 'sign-in/email'],
 		['POST', 'sign-in/email/'],
 		['POST', 'get-session'],
+		['HEAD', 'get-session'],
 	] as const)('%s %s is unknown', async (method, path) => {
 		const headers = bearerOf(await signUp());
 		const res = await inject({
@@ -146,7 +147,7 @@ describe('other routes of better-auth', () => {
 			...(method === 'POST' && { payload: { email: 'a@example.com' } }),
 		});
 		expect(res.statusCode).toBe(404);
-		expect(res.json()).toEqual({ code: 'NF' });
+		if (method !== 'HEAD') expect(res.json()).toEqual({ code: 'NF' });
 	});
 });
 
@@ -220,6 +221,81 @@ describe('two-factor', () => {
 		expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
 		// Another account still can.
 		await enableTwoFactor(bearerOf(await signUp('b@example.com')));
+	});
+
+	it('counts the same token in another spelling', async () => {
+		await enableTwoFactor(bearerOf(await signUp()));
+		const token = challengeOf(await signIn())['x-two-factor-token'];
+		const spellings = [
+			token,
+			token.replace('2fa', '%32fa'),
+			token.replace('fa-', '%66a-'),
+			token.replace('fa-', 'f%61-'),
+			token.replace('-', '%2D'),
+			token.replace('-', '%2d'),
+		];
+		const answers = [];
+		for (const spelling of spellings) {
+			const res = await auth(
+				'two-factor/verify-totp',
+				{ code: '000000' },
+				{ 'x-two-factor-token': spelling }
+			);
+			answers.push(res.statusCode);
+		}
+		// `enableTwoFactor` has used one of the five.
+		expect(answers).toEqual([401, 401, 401, 401, 429, 429]);
+	});
+
+	it('tries no code without a known account', async () => {
+		await enableTwoFactor(bearerOf(await signUp()));
+		const { 'x-two-factor-token': token } = challengeOf(await signIn());
+		const failures = () =>
+			prisma.twoFactor
+				.findFirstOrThrow()
+				.then((row) => row.failedVerificationCount);
+		for (const headers of <Record<string, string>[]>[
+			{},
+			{ 'x-two-factor-token': 'x' },
+			{ 'x-two-factor-token': '%' },
+			{ 'x-two-factor-token': token.replace('2fa', '%2532fa') },
+			// A bearer token takes precedence, also a dead one.
+			{ 'x-two-factor-token': token, authorization: 'Bearer x.y' },
+		]) {
+			const res = await auth(
+				'two-factor/verify-totp',
+				{ code: '000000' },
+				headers
+			);
+			expect(res.statusCode).toBe(401);
+			expect(res.json()).toEqual({ code: 'INVALID_TWO_FACTOR_COOKIE' });
+		}
+		expect(await failures()).toBe(0);
+	});
+
+	it('locks the account for 15 minutes after 10 wrong codes', async () => {
+		const { totpURI } = await enableTwoFactor(bearerOf(await signUp()));
+		await prisma.twoFactor.updateMany({
+			data: { failedVerificationCount: 9 },
+		});
+		const attempt = async (code: string) =>
+			auth(
+				'two-factor/verify-totp',
+				{ code },
+				challengeOf(await signIn())
+			);
+		expect((await attempt('000000')).statusCode).toBe(401);
+		const res = await attempt(totp(totpURI));
+		expect(res.statusCode).toBe(429);
+		expect(res.json()).toEqual({ code: 'RL' });
+		// The limit per minute never says more than 60.
+		const wait = Number(res.headers['retry-after']);
+		expect(wait).toBeGreaterThan(14 * 60);
+		expect(wait).toBeLessThanOrEqual(15 * 60);
+		await prisma.twoFactor.updateMany({
+			data: { lockedUntil: new Date(Date.now() - 1000) },
+		});
+		expect((await attempt(totp(totpURI))).statusCode).toBe(200);
 	});
 
 	it('refuses to trust a device', async () => {

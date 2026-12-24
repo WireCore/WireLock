@@ -104,11 +104,52 @@ describe('resetting the login password', () => {
 			Object.keys(known.headers)
 		);
 		expect(sendMail).toHaveBeenCalledTimes(1);
-		const wrong = await reset('known@example.com', 'x');
-		const nobody = await reset('unknown@example.com', 'x');
-		expect(nobody.statusCode).toBe(wrong.statusCode);
-		expect(nobody.body).toBe(wrong.body);
 	});
+
+	const expire = () =>
+		prisma.verification.updateMany({
+			data: { expiresAt: new Date(Date.now() - 1000) },
+		});
+	it.each([
+		['reset-password', 'x', NEXT, false],
+		['reset-password', 'x', NEXT, true],
+		['reset-password', 'x', 'short', false],
+		['reset-password', 'x', 'x'.repeat(129), false],
+		['verify-email', 'x', undefined, false],
+		['verify-email', 'x', undefined, true],
+	])(
+		'%s with a wrong code does not tell it either (%#)',
+		async (path, otp, password, expired) => {
+			const known = `known-${path}-${password?.length}-${expired}@example.com`;
+			const unknown = `un${known}`;
+			await confirmed(known);
+			for (const email of [known, unknown]) {
+				await forgot(email);
+				await auth('email-otp/send-verification-otp', {
+					email,
+					type: 'email-verification',
+				});
+			}
+			expect(await prisma.verification.count()).toBe(2);
+			if (expired) await expire();
+			for (let i = 0; i < 4; i++) {
+				const [a, b] = [
+					await auth(`email-otp/${path}`, {
+						email: known,
+						otp,
+						password,
+					}),
+					await auth(`email-otp/${path}`, {
+						email: unknown,
+						otp,
+						password,
+					}),
+				];
+				expect(a.statusCode).toBe(400);
+				expect([b.statusCode, b.body]).toEqual([a.statusCode, a.body]);
+			}
+		}
+	);
 
 	it('sets the password and ends all sessions', async () => {
 		const email = 'reset@example.com';
@@ -134,8 +175,8 @@ describe('resetting the login password', () => {
 			});
 		}
 		const res = await reset(email, otp);
-		expect(res.statusCode).toBe(403);
-		expect(res.json()).toEqual({ code: 'TOO_MANY_ATTEMPTS' });
+		expect(res.statusCode).toBe(400);
+		expect(res.json()).toEqual({ code: 'INVALID_OTP' });
 		expect((await signIn(email)).statusCode).toBe(200);
 	});
 

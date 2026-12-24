@@ -94,6 +94,20 @@ describe('sign-up', () => {
 		expect(res.statusCode).toBe(200);
 	});
 
+	it('refuses a missing code without waiting for other sign-ups', async () => {
+		await signUp();
+		await prisma.$transaction(
+			async (tx) => {
+				await tx.$queryRaw`SELECT 1 FROM InstanceSetting FOR UPDATE`;
+				const start = Date.now();
+				const res = await register('b@example.com');
+				expect(res.json()).toEqual({ code: 'I-RQ' });
+				expect(Date.now() - start).toBeLessThan(1000);
+			},
+			{ timeout: 15_000 }
+		);
+	});
+
 	it('keeps the code when no account comes out of it', async () => {
 		await signUp();
 		const { code } = await invites.create();
