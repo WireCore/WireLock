@@ -507,3 +507,37 @@ test('steps through long lists and empty filters in the popup', async () => {
 	await expect(heading('Nach Tags filtern', popup)).toBeFocused();
 	await expect(rows(popup)).toHaveCount(100);
 });
+
+test('undo leaves the shown entry if the restored one is not in the list', async () => {
+	const detail = page.getByRole('complementary');
+	await row('Worker').click();
+	await button('Löschen', detail).click();
+	await expect(row('Worker')).toHaveCount(0);
+	await side('Docs').click();
+	await expect(detail.getByText('Web Crypto')).toBeVisible();
+	await button('Rückgängig').click();
+	await expect(side('Work').getByText('2', { exact: true })).toBeVisible();
+	await expect(detail.getByText('Web Crypto')).toBeVisible();
+	await expect(detail.getByText('Worker')).toHaveCount(0);
+});
+
+test('a new entry beyond the limit does not raise it', async () => {
+	await many(150);
+	await button('Neu').click();
+	await field('Titel', dialog()).fill('Ganz neu');
+	await field('Adresse', dialog()).fill('new.example');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toBeHidden();
+	await expect(heading('Ganz neu')).toBeVisible();
+	await expect(heading('Alle Einträge')).toBeFocused();
+	await expect(rows()).toHaveCount(100);
+
+	const popup = await openPopup(context, extensionId);
+	await expect(rows(popup)).toHaveCount(100);
+	await button('Neue Notiz', popup).click();
+	await field('Notiz', popup).fill('Kurz');
+	await button('Speichern', popup).click();
+	await expect(text('Gespeichert', popup)).toBeVisible();
+	await expect(heading('WireLock', popup)).toBeFocused();
+	await expect(rows(popup)).toHaveCount(100);
+});

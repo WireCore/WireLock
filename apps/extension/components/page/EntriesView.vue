@@ -506,7 +506,10 @@
 			trail.value = [];
 		}
 		selectedId.value = item.id;
-		await focusRow(item.id);
+		// Beyond the limit only the detail shows it: every save would otherwise
+		// render the whole list
+		if (indexOf(item.id) >= limit.value) await focus('h1');
+		else await focusRow(item.id);
 	}
 
 	const open = (urls: string[]) => void openLinks(urls, 'tab', t);
@@ -597,7 +600,7 @@
 		try {
 			await restore(id);
 			await load();
-			if (!editing.value) selectedId.value = id;
+			if (!editing.value && indexOf(id) >= 0) selectedId.value = id;
 			await focusRow(id);
 		} catch {
 			if (!gone) notify({ title: t('settings.failed'), type: 'error' });

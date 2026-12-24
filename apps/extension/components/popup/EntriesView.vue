@@ -386,9 +386,15 @@
 	);
 
 	async function saved(item: ReadableItem) {
+		const shown = view.value;
+		const isNew =
+			shown.name === 'save' || (shown.name === 'note' && !shown.item);
 		await load().catch(() => {});
 		const stored = latest(item);
-		left = stored.id;
+		const at = rows.value.findIndex((i) => i.id === stored.id);
+		// A new one beyond the limit is only in the toast: every save would
+		// otherwise render the whole list
+		left = isNew && at >= limit.value ? '' : stored.id;
 		if (view.value.name === 'entry')
 			view.value = {
 				name: 'entry',
