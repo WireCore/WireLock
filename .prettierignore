@@ -9,3 +9,4 @@ BAUPLAN.md
 db-data/
 tmp/
 apps/server/src/generated/
+packages/core/test/vectors/vectors.json

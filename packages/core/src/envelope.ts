@@ -1,0 +1,171 @@
+import {
+	concat,
+	fromBase64Url,
+	random,
+	toBase64Url,
+	utf8,
+	type Bytes,
+} from './bytes.ts';
+import { CoreError } from './errors.ts';
+
+const SYMMETRIC = 'a256gcm';
+const TO_PUBLIC_KEY = 'x25519-hkdf-a256gcm';
+const WRAP_INFO = 'wirelock/wrap/v1';
+
+export interface UserKey {
+	privateKey: CryptoKey;
+	publicKey: string;
+}
+
+export async function importAesKey(raw: Bytes): Promise<CryptoKey> {
+	// WebCrypto would take 16 bytes for AES-128 too
+	if (raw.length !== 32) throw new CoreError('format');
+	return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, [
+		'encrypt',
+		'decrypt',
+	]);
+}
+
+// `lengths` of the parts after the algorithm; the last one is a minimum
+function parse(
+	envelope: string,
+	algorithm: string,
+	lengths: number[]
+): Bytes[] {
+	const [version, name, ...parts] =
+		typeof envelope === 'string' ? envelope.split('.') : [];
+	if (
+		version !== 'wl1' ||
+		name !== algorithm ||
+		parts.length !== lengths.length
+	) {
+		throw new CoreError('format');
+	}
+	return parts.map((part, i) => {
+		const bytes = fromBase64Url(part);
+		const length = lengths.at(i)!;
+		const last = i === lengths.length - 1;
+		if (last ? bytes.length < length : bytes.length !== length) {
+			throw new CoreError('format');
+		}
+		return bytes;
+	});
+}
+
+export async function seal(
+	key: CryptoKey,
+	plaintext: Bytes,
+	aad: Bytes
+): Promise<string> {
+	const iv = random(12);
+	const ciphertext = await crypto.subtle.encrypt(
+		{ name: 'AES-GCM', iv, additionalData: aad },
+		key,
+		plaintext
+	);
+	return `wl1.${SYMMETRIC}.${toBase64Url(iv)}.${toBase64Url(new Uint8Array(ciphertext))}`;
+}
+
+async function decrypt(
+	key: CryptoKey,
+	iv: Bytes,
+	ciphertext: Bytes,
+	aad: Bytes
+): Promise<Bytes> {
+	try {
+		return new Uint8Array(
+			await crypto.subtle.decrypt(
+				{ name: 'AES-GCM', iv, additionalData: aad },
+				key,
+				ciphertext
+			)
+		);
+	} catch {
+		throw new CoreError('decrypt');
+	}
+}
+
+export async function open(
+	key: CryptoKey,
+	envelope: string,
+	aad: Bytes
+): Promise<Bytes> {
+	const [iv, ciphertext] = parse(envelope, SYMMETRIC, [12, 16]);
+	return decrypt(key, iv!, ciphertext!, aad);
+}
+
+// The AES key of an envelope to a public key, from either side of X25519
+async function wrapKey(
+	privateKey: CryptoKey,
+	publicKey: Bytes,
+	epk: Bytes,
+	recipient: Bytes
+): Promise<CryptoKey> {
+	let shared: Bytes;
+	try {
+		const peer = await crypto.subtle.importKey(
+			'raw',
+			publicKey,
+			'X25519',
+			false,
+			[]
+		);
+		shared = new Uint8Array(
+			await crypto.subtle.deriveBits(
+				{ name: 'X25519', public: peer },
+				privateKey,
+				256
+			)
+		);
+	} catch {
+		throw new CoreError('key');
+	}
+	// WebCrypto rejects this itself; the format requires it
+	if (shared.every((b) => b === 0)) throw new CoreError('key');
+	const ikm = await crypto.subtle.importKey('raw', shared, 'HKDF', false, [
+		'deriveBits',
+	]);
+	const bits = await crypto.subtle.deriveBits(
+		{
+			name: 'HKDF',
+			hash: 'SHA-256',
+			salt: new Uint8Array(),
+			info: concat(utf8(WRAP_INFO), epk, recipient),
+		},
+		ikm,
+		256
+	);
+	return importAesKey(new Uint8Array(bits));
+}
+
+export async function sealTo(
+	publicKey: string,
+	plaintext: Bytes,
+	aad: Bytes
+): Promise<string> {
+	const recipient = fromBase64Url(publicKey);
+	const eph = await crypto.subtle.generateKey('X25519', false, [
+		'deriveBits',
+	]);
+	const epk = new Uint8Array(
+		await crypto.subtle.exportKey('raw', eph.publicKey)
+	);
+	const key = await wrapKey(eph.privateKey, recipient, epk, recipient);
+	const [, , iv, ciphertext] = (await seal(key, plaintext, aad)).split('.');
+	return `wl1.${TO_PUBLIC_KEY}.${toBase64Url(epk)}.${iv}.${ciphertext}`;
+}
+
+export async function openWith(
+	userKey: UserKey,
+	envelope: string,
+	aad: Bytes
+): Promise<Bytes> {
+	const [epk, iv, ciphertext] = parse(envelope, TO_PUBLIC_KEY, [32, 12, 16]);
+	const key = await wrapKey(
+		userKey.privateKey,
+		epk!,
+		epk!,
+		fromBase64Url(userKey.publicKey)
+	);
+	return decrypt(key, iv!, ciphertext!, aad);
+}

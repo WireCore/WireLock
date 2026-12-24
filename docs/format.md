@@ -1,0 +1,114 @@
+# The `wl1` format
+
+The encryption format of WireLock, implemented in `packages/core`.
+
+Every change to the format needs new test vectors
+(`packages/core/test/vectors`). The vectors are written by `generate.mjs` with
+`node:crypto` only, independently of the implementation.
+
+## Encoding
+
+- Binary parts are base64url without padding.
+- IDs are 16 random bytes in base64url (22 characters).
+- Numbers in AAD fields are u32 big-endian (4 bytes), texts are UTF-8.
+- Ciphers come from WebCrypto, Argon2id from `hash-wasm`. Randomness comes
+  from `crypto.getRandomValues` and `generateKey` only.
+
+## Envelopes
+
+Anything that does not match exactly is rejected.
+
+| Envelope        | Layout                                                         |
+| --------------- | -------------------------------------------------------------- |
+| symmetric       | `wl1.a256gcm.<nonce 12>.<ciphertext+tag>`                      |
+| to a public key | `wl1.x25519-hkdf-a256gcm.<epk 32>.<nonce 12>.<ciphertext+tag>` |
+
+Both use AES-256-GCM with a 16-byte tag. The AAD is authenticated, not stored.
+
+The key of the second envelope is 32 bytes of
+`HKDF-SHA256(salt = empty, ikm = X25519(eph, recipient), info = "wirelock/wrap/v1" || epk || recipient_public)`.
+An `ikm` of all zeros is rejected.
+
+## AAD domains
+
+The AAD is `domain || 0x00`, followed by every field as
+`u32 big-endian length || bytes`.
+
+| Domain                         | Fields                                            | Used for                                           |
+| ------------------------------ | ------------------------------------------------- | -------------------------------------------------- |
+| `wirelock/user-key/v1`         | accountId, keyId, kind (`password` or `recovery`) | user key (pkcs8) under the Argon2id key            |
+| `wirelock/recovery-pending/v1` | accountId, keyId                                  | recovery key not yet acknowledged, to the user key |
+| `wirelock/vault-key/v1`        | vaultId, vaultKeyVersion                          | vault key, to the user key                         |
+| `wirelock/vault-name/v1`       | vaultId, vaultKeyVersion                          | vault name under the vault key                     |
+| `wirelock/item-key/v1`         | vaultId, vaultKeyVersion, itemId                  | item key under the vault key                       |
+| `wirelock/item/v1`             | itemId, itemKeyVersion, schemaVersion             | content under the item key                         |
+
+`keyId`, all versions and `schemaVersion` are 1. Every save of an item uses a
+new item key.
+
+The user key is an X25519 key pair. The pending recovery key is sealed as its
+text, including the dashes. When the private key is opened, the stored public
+key has to belong to it.
+
+## Key derivation
+
+Argon2id version 0x13, 32 bytes of output, 16 bytes of random salt. Parameters
+and salt are stored with every wrap.
+
+| Parameter         | New wraps | Minimum | Maximum |
+| ----------------- | --------- | ------- | ------- |
+| `m` (memory, KiB) | 65536     | 19456   | 262144  |
+| `t` (iterations)  | 3         | 2       | 10      |
+| `p` (lanes)       | 1         | 1       | 8       |
+
+Stored parameters are untrusted: they have to be whole numbers within these
+bounds, checked **before** deriving.
+
+- Master password: NFC.
+- Recovery key: 160 bits in Crockford Base32, 8 groups of 4 characters. Before
+  deriving, only letters and digits are kept, in upper case, with `I` and `L`
+  read as `1` and `O` as `0`.
+
+## Records
+
+The records as they are kept in `storage.local` or `storage.sync`:
+
+```ts
+'wl1:account:<accountId>': {
+	keyId: 1;
+	publicKey: string;
+	password: SecretWrap; // { kdf: { m, t, p }, salt, data }
+	recovery: SecretWrap;
+	pending?: string; // recovery key until acknowledged
+}
+'wl1:vault:<vaultId>': { account: string; key: string; name: string }
+'wl1:item:<itemId>': {
+	v: string; // vaultId
+	k: string; // item key
+	d: string; // content
+	t?: number; // deletedAt, not set yet
+}
+```
+
+The content of an item (the JSON in `d`) has `type`, `parentId` (a folder's ID
+or `null`), `createdAt` and, per type:
+
+| Type       | Fields                           |
+| ---------- | -------------------------------- |
+| `bookmark` | `title`, `url`, `note?`, `tags?` |
+| `note`     | `content`, `title?`, `tags?`     |
+| `folder`   | `name`                           |
+| `tag`      | `name`, `color`                  |
+
+Readers check the type and these fields, and keep fields they do not know.
+
+## What the format does not protect
+
+Someone who can change the stored records cannot read them, but can:
+
+- roll records back to an older state,
+- delete records,
+- see the number and size of the entries,
+- see which entry belongs to which vault, and which vault to which account,
+- add vaults and entries of their own: an envelope to a public key does not
+  show who made it.

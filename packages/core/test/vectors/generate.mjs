@@ -1,0 +1,262 @@
+// Writes vectors.json with node:crypto only, independently of src/.
+// Every key, nonce and salt is fixed, so that each run writes the same file.
+import { Buffer } from 'node:buffer';
+import {
+	argon2Sync,
+	createCipheriv,
+	createHash,
+	createPrivateKey,
+	createPublicKey,
+	diffieHellman,
+	hkdfSync,
+} from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { URL } from 'node:url';
+
+const b64u = (bytes) => Buffer.from(bytes).toString('base64url');
+const fixed = (label, length) =>
+	createHash('sha256').update(label).digest().subarray(0, length);
+const id = (label) => b64u(fixed(label, 16));
+
+function u32(value) {
+	const out = Buffer.alloc(4);
+	out.writeUInt32BE(value);
+	return out;
+}
+
+function aad(domain, ...fields) {
+	const parts = [Buffer.from(domain), Buffer.alloc(1)];
+	for (const field of fields) {
+		const bytes =
+			typeof field === 'number' ? u32(field) : Buffer.from(field);
+		parts.push(u32(bytes.length), bytes);
+	}
+	return Buffer.concat(parts);
+}
+
+function gcm(key, nonce, plaintext, data) {
+	const cipher = createCipheriv('aes-256-gcm', key, nonce);
+	cipher.setAAD(data);
+	return Buffer.concat([
+		cipher.update(plaintext),
+		cipher.final(),
+		cipher.getAuthTag(),
+	]);
+}
+
+function seal(label, key, plaintext, data) {
+	const nonce = fixed(`${label} nonce`, 12);
+	return `wl1.a256gcm.${b64u(nonce)}.${b64u(gcm(key, nonce, plaintext, data))}`;
+}
+
+function x25519(label) {
+	const privateKey = createPrivateKey({
+		key: Buffer.concat([
+			Buffer.from('302e020100300506032b656e04220420', 'hex'),
+			fixed(label, 32),
+		]),
+		format: 'der',
+		type: 'pkcs8',
+	});
+	const publicKey = createPublicKey(privateKey);
+	return {
+		privateKey,
+		publicKey,
+		raw: Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url'),
+		pkcs8: privateKey.export({ format: 'der', type: 'pkcs8' }),
+	};
+}
+
+function sealTo(label, recipient, plaintext, data) {
+	const eph = x25519(`${label} ephemeral`);
+	const shared = diffieHellman({
+		privateKey: eph.privateKey,
+		publicKey: recipient.publicKey,
+	});
+	const info = Buffer.concat([
+		Buffer.from('wirelock/wrap/v1'),
+		eph.raw,
+		recipient.raw,
+	]);
+	const key = Buffer.from(
+		hkdfSync('sha256', shared, Buffer.alloc(0), info, 32)
+	);
+	const nonce = fixed(`${label} nonce`, 12);
+	return `wl1.x25519-hkdf-a256gcm.${b64u(eph.raw)}.${b64u(nonce)}.${b64u(gcm(key, nonce, plaintext, data))}`;
+}
+
+const params = { m: 65536, t: 3, p: 1 };
+const argon = (secret, salt) =>
+	argon2Sync('argon2id', {
+		message: Buffer.from(secret),
+		nonce: salt,
+		memory: params.m,
+		passes: params.t,
+		parallelism: params.p,
+		tagLength: 32,
+	});
+
+const kdfSalt = fixed('kdf salt', 16);
+const symmetricKey = fixed('symmetric key', 32);
+const recipient = x25519('recipient');
+
+const password = 'Grüße, WireLock'.normalize('NFD');
+const recoveryKey = '0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ';
+const accountId = id('account');
+const user = x25519('user');
+
+function secretWrap(kind, secret) {
+	const salt = fixed(`${kind} salt`, 16);
+	return {
+		kdf: params,
+		salt: b64u(salt),
+		data: seal(
+			kind,
+			argon(secret, salt),
+			user.pkcs8,
+			aad('wirelock/user-key/v1', accountId, 1, kind)
+		),
+	};
+}
+
+const account = {
+	keyId: 1,
+	publicKey: b64u(user.raw),
+	password: secretWrap('password', password.normalize('NFC')),
+	recovery: secretWrap('recovery', recoveryKey.replaceAll('-', '')),
+	pending: sealTo(
+		'pending',
+		user,
+		Buffer.from(recoveryKey),
+		aad('wirelock/recovery-pending/v1', accountId, 1)
+	),
+};
+
+const vaultId = id('vault');
+const vaultKey = fixed('vault key', 32);
+const vaultName = 'Privat – 秘密';
+const vault = {
+	account: accountId,
+	key: sealTo(
+		'vault key',
+		user,
+		vaultKey,
+		aad('wirelock/vault-key/v1', vaultId, 1)
+	),
+	name: seal(
+		'vault name',
+		vaultKey,
+		vaultName,
+		aad('wirelock/vault-name/v1', vaultId, 1)
+	),
+};
+
+const folderId = id('folder');
+const createdAt = 1700000000000;
+const contents = [
+	[folderId, { type: 'folder', parentId: null, createdAt, name: 'Server' }],
+	[
+		id('bookmark'),
+		{
+			type: 'bookmark',
+			parentId: folderId,
+			createdAt,
+			title: 'Example',
+			url: 'https://example.com/',
+			note: 'Zeile 1\nZeile 2',
+			tags: [id('tag')],
+		},
+	],
+	[
+		id('note'),
+		{
+			type: 'note',
+			parentId: null,
+			createdAt,
+			content: 'Grüße 👋',
+			title: 'Hallo',
+			tags: [],
+		},
+	],
+	[
+		id('tag'),
+		{
+			type: 'tag',
+			parentId: null,
+			createdAt,
+			name: 'Doku',
+			color: '#3366ff',
+		},
+	],
+];
+
+const items = contents.map(([itemId, content]) => {
+	const itemKey = fixed(`item key ${itemId}`, 32);
+	return {
+		id: itemId,
+		content,
+		record: {
+			v: vaultId,
+			k: seal(
+				`item key ${itemId}`,
+				vaultKey,
+				itemKey,
+				aad('wirelock/item-key/v1', vaultId, 1, itemId)
+			),
+			d: seal(
+				`item ${itemId}`,
+				itemKey,
+				JSON.stringify(content),
+				aad('wirelock/item/v1', itemId, 1, 1)
+			),
+		},
+	};
+});
+
+const plaintext = 'wl1 test vector';
+const vectors = {
+	kdf: {
+		password: password.normalize('NFC'),
+		salt: b64u(kdfSalt),
+		params,
+		key: b64u(argon(password.normalize('NFC'), kdfSalt)),
+	},
+	symmetric: {
+		key: b64u(symmetricKey),
+		aad: b64u(aad('wirelock/test', 'text', 7)),
+		plaintext,
+		envelope: seal(
+			'symmetric',
+			symmetricKey,
+			plaintext,
+			aad('wirelock/test', 'text', 7)
+		),
+	},
+	asymmetric: {
+		privateKey: b64u(recipient.pkcs8),
+		publicKey: b64u(recipient.raw),
+		aad: b64u(aad('wirelock/test', 'text', 7)),
+		plaintext,
+		envelope: sealTo(
+			'asymmetric',
+			recipient,
+			plaintext,
+			aad('wirelock/test', 'text', 7)
+		),
+	},
+	account: {
+		id: accountId,
+		password,
+		recoveryKey,
+		privateKey: b64u(user.pkcs8),
+		record: account,
+	},
+	vault: { id: vaultId, name: vaultName, record: vault },
+	items,
+};
+
+// eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file
+writeFileSync(
+	new URL('vectors.json', import.meta.url),
+	`${JSON.stringify(vectors, null, '\t')}\n`
+);

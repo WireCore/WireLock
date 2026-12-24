@@ -20,6 +20,14 @@ All text files use LF, see `.gitattributes`.
   `useItems` entries), `utils/`, `locales/{de,en}.json`.
 - `e2e/` Playwright, `test/fixtures` vaults of earlier formats.
 
+## Structure (`packages/core`)
+
+`@wirelock/core`, the only place with cryptography: the `wl1` format of
+`docs/format.md`. Consumed as TypeScript source (no build), so it runs in
+browsers and Node: WebCrypto and `hash-wasm` only, relative imports with
+`.ts`. A format change needs new vectors: `node
+packages/core/test/vectors/generate.mjs`.
+
 ## Interface
 
 - UI from `@wirecore/wirelayer-vue` (exact versions), icons from `@lucide/vue`;

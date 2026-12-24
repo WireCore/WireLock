@@ -5,7 +5,10 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Listed explicitly on purpose; version.test.mjs checks it against the real workspaces.
-export const VERSION_FILES = ['apps/extension/package.json'];
+export const VERSION_FILES = [
+	'apps/extension/package.json',
+	'packages/core/package.json',
+];
 
 // Same pattern as the release tag trigger (no "v").
 const TAG_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+|)$/;
