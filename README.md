@@ -74,10 +74,12 @@ German.
   _Browser cloud_, the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
   for self-built installs: do not rely on it or treat it as a backup. You can
-  move later in the settings. The browser limits sync storage tightly: 100 KB
-  in all, roughly 200 bookmarks, fewer with long notes, and 8 KB per entry;
-  the settings show how much is used. A save which the browser refuses
-  shows a message, and your input stays.
+  move later in the settings. Each device keeps its own choice: to use the
+  same vault on a second device, choose the browser cloud there too.
+  The browser limits sync storage tightly: 100 KB in all, roughly 200
+  bookmarks, fewer with long notes, and 8 KB per entry; the settings show how
+  much is used. A save which the browser refuses shows a message, and your
+  input stays.
 - **Recovery key** – shown when the vault is created, to set a new master
   password if you forget yours; you can copy, save or print it and create a new
   one in the settings. Without password and recovery key the data is lost.
@@ -90,8 +92,8 @@ German.
 ## Privacy
 
 - **Vault data** is stored encrypted, either on this device or in the
-  browser's sync storage. The preference which of the two you use is itself
-  kept in sync storage.
+  browser's sync storage. The preference which of the two you use is kept on
+  this device only.
 - **Website icons:** in Chrome, the icon of a bookmark comes from the icons the
   browser already has (`favicon` permission); the extension contacts no server
   for it. Firefox has no such source, so there you see the first letter of the

@@ -158,7 +158,7 @@ test('stores nothing when the setup is left after the first step', async () => {
 test('asks to unlock a vault that is already there', async () => {
 	await createVault(page, 'browsercloud');
 	await lock();
-	await page.evaluate(() => chrome.storage.sync.remove('savingMethod'));
+	await page.evaluate(() => chrome.storage.local.remove('savingMethod'));
 	await page.reload();
 
 	await page.getByRole('radio', { name: 'Browsercloud' }).check({

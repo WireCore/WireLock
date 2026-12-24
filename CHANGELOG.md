@@ -21,6 +21,8 @@ All notable changes to WireLock. The format follows
 - Deleting asks first.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different vault there.
+- Each device keeps its own choice of the storage location. It used to be
+  synced, so that a setup or move on one device switched the others too.
 
 ### Added
 

@@ -136,12 +136,28 @@ export function useApp() {
 		}, TICK_MS);
 	}
 
+	// Older versions kept the method in sync storage, for all devices at once.
+	// Without an own one it is taken over, if there is a vault where it points.
+	// The old key stays as it is: another device may still use it.
+	function ownMethod(): Promise<SavingMethod | null> {
+		return withVaultLock(async () => {
+			const own = await savingMethodItem.getValue();
+			if (own) return own;
+			const { savingMethod: synced } = await browser.storage.sync.get<{
+				savingMethod?: SavingMethod;
+			}>('savingMethod');
+			if (!synced || !(await auth.hasVault(areaOf(synced)))) return null;
+			await savingMethodItem.setValue(synced);
+			return synced;
+		});
+	}
+
 	async function load() {
 		if (!listening) {
 			listen();
 			listening = true;
 		}
-		_method.value = await savingMethodItem.getValue();
+		_method.value = await ownMethod();
 		if (_method.value) {
 			await restore();
 			await checkVault();

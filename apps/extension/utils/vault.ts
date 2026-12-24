@@ -16,8 +16,9 @@ export const INDEX_KEY = 'items:index';
 export type StorageArea =
 	typeof browser.storage.sync | typeof browser.storage.local;
 
+// Chosen per device: another one may keep its vault elsewhere
 export const savingMethodItem =
-	storage.defineItem<SavingMethod>('sync:savingMethod');
+	storage.defineItem<SavingMethod>('local:savingMethod');
 
 export const areaName = (method: SavingMethod | null) =>
 	method === 'browsercloud' ? 'sync' : 'local';
