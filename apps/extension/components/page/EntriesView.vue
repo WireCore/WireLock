@@ -30,6 +30,7 @@
 	import NewEntryDialog from '@@/components/page/NewEntryDialog.vue';
 	import PageShell from '@@/components/page/PageShell.vue';
 	import SettingsView from '@@/components/page/SettingsView.vue';
+	import TrashView from '@@/components/page/TrashView.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import VaultDialog from '@@/components/page/VaultDialog.vue';
@@ -37,7 +38,8 @@
 	import { useItems } from '@@/composables/useItems';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { useMedia } from '@@/utils/media';
-	import { toaster } from '@@/utils/toast';
+	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
+	import { trashRoots } from '@@/utils/trash';
 	import {
 		readable,
 		byOrder,
@@ -68,7 +70,7 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, vaults, load } = useItems();
+	const { items: stored, trash, vaults, load, restore } = useItems();
 	const items = computed(() => readable(stored.value));
 	const unreadable = computed(() => unreadableOf(stored.value));
 	const drag = useDragMove(items);
@@ -89,13 +91,23 @@
 	watch(() => props.savingMethod, start);
 	// The toasts name entries and folders; none may follow after locking.
 	// Not `dismiss`: without its Toaster a toast would stay in the store.
-	onUnmounted(() => toaster.remove());
+	let gone = false;
+	onUnmounted(() => {
+		gone = true;
+		toaster.remove();
+	});
 
 	// What the list shows. The open folder with its parents, root first: a
 	// folder which is gone is skipped, so the nearest one above it shows.
-	// app.html#settings
-	const SETTINGS = '#settings';
-	const settings = ref(location.hash === SETTINGS);
+	// app.html#settings and app.html#trash show instead of the list
+	type Section = 'settings' | 'trash' | null;
+	const hashSection = (): Section =>
+		location.hash === '#settings'
+			? 'settings'
+			: location.hash === '#trash'
+				? 'trash'
+				: null;
+	const section = ref(hashSection());
 	const kind = ref<Kind>('all');
 	const vaultId = ref<string | null>(null);
 	const trail = ref<string[]>([]);
@@ -133,6 +145,8 @@
 	]);
 	const heading = computed(
 		() =>
+			// Until the entries are read
+			(section.value === 'trash' ? t('trash.title') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
 			t(
@@ -265,15 +279,15 @@
 		pending = undefined;
 	}
 
-	function setView(value: boolean, push = true) {
-		settings.value = value;
-		if ((location.hash === SETTINGS) === value) return;
-		const url = value ? SETTINGS : location.pathname;
+	function setView(value: Section, push = true) {
+		section.value = value;
+		if (hashSection() === value) return;
+		const url = value ? `#${value}` : location.pathname;
 		if (push) history.pushState(null, '', url);
 		else history.replaceState(null, '', url);
 	}
 
-	function show(next: () => void, toSettings = false, push = true) {
+	function show(next: () => void, to: Section = null, push = true) {
 		if (busy.value) return;
 		void guard(
 			unsaved(),
@@ -281,7 +295,7 @@
 				editing.value = undefined;
 				selectedId.value = null;
 				detailOpen.value = drawer.value = false;
-				setView(toSettings, push);
+				setView(to, push);
 				next();
 			},
 			'h1'
@@ -306,22 +320,27 @@
 			vaultId.value = null;
 			trail.value = folderPath(items.value, id).map((f) => f.id);
 		});
-	const current = computed(() =>
-		settings.value
-			? null
-			: (folder.value?.id ?? vault.value?.id ?? kind.value)
-	);
-	const showSettings = () => show(() => {}, true);
-	// Back, forward, or the popup opening the settings in this page
+	const current = computed(() => {
+		if (section.value) return section.value === 'trash' ? 'trash' : null;
+		return folder.value?.id ?? vault.value?.id ?? kind.value;
+	});
+	const showSettings = () => show(() => {}, 'settings');
+	const showTrash = () => show(() => {}, 'trash');
+	// From a dialog, which was opened from what is not there any more
+	function openTrash() {
+		showTrash();
+		void focus('h1');
+	}
+	// Back, forward, or the popup opening a section in this page
 	function followHash() {
-		const wanted = location.hash === SETTINGS;
-		if (wanted === settings.value) return;
+		const wanted = hashSection();
+		if (wanted === section.value) return;
 		// Until the change is allowed, the address says what shows. Keeping the
 		// input after "back" can so leave an extra history entry.
 		history.replaceState(
 			null,
 			'',
-			settings.value ? SETTINGS : location.pathname
+			section.value ? `#${section.value}` : location.pathname
 		);
 		show(() => {}, wanted, false);
 	}
@@ -376,7 +395,7 @@
 	}
 	async function created(item: ReadableItem) {
 		await load().catch(() => {});
-		setView(false);
+		setView(null);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
 			kind.value = 'all';
@@ -447,14 +466,26 @@
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
-	async function deleted() {
+	async function deleted(trashed?: { id: string; title: string }) {
 		detailOpen.value = false;
 		await load().catch(() => {});
 		await focus('h1');
+		if (trashed && !gone)
+			notifyTrashed(t, trashed.title, () => void undo(trashed.id));
+	}
+	async function undo(id: string) {
+		try {
+			await restore(id);
+			await load();
+			await focus(rowOf(id));
+		} catch {
+			if (!gone) notify({ title: t('settings.failed'), type: 'error' });
+		}
 	}
 
-	// "Move" where the browser cloud is full. The dialogs close on the way
-	provide('toMove', () => {
+	// "Move" and "open trash" where the browser cloud is full. The dialogs
+	// close on the way
+	provide('toPage', (to: Section) => {
 		void guard(
 			unsaved() ||
 				(newDialog.value && newDirty.value) ||
@@ -464,7 +495,8 @@
 				newDialog.value = folderDialog.value = false;
 				moveDialog.value = vaultDialog.value = false;
 				editing.value = undefined;
-				show(() => {}, true);
+				show(() => {}, to);
+				void focus('h1');
 			},
 			'h1'
 		);
@@ -502,6 +534,7 @@
 					:unreadable="unreadable"
 					:vaults="vaults"
 					:current="current"
+					:trashed="trashRoots(trash).length"
 					:drag="drag"
 					@kind="showKind"
 					@vault="showVault"
@@ -509,11 +542,12 @@
 					@create-vault="editVault()"
 					@create-folder="editFolder()"
 					@settings="showSettings"
+					@trash="showTrash"
 				/>
 			</template>
 
 			<SettingsView
-				v-if="settings"
+				v-if="section === 'settings'"
 				:key="savingMethod"
 				:saving-method="savingMethod"
 				:entries="
@@ -521,6 +555,7 @@
 					unreadable.length
 				"
 			/>
+			<TrashView v-else-if="section === 'trash' && loaded" />
 			<section v-else :aria-label="t('page.list')">
 				<div class="flex items-center gap-2.5 px-6 pt-5 pb-3">
 					<h1
@@ -607,7 +642,7 @@
 
 			<template #aside>
 				<aside
-					v-if="!narrow && !settings"
+					v-if="!narrow && !section"
 					:aria-label="t('entry.entry')"
 					class="border-line w-[432px] shrink-0 overflow-y-auto border-l p-6"
 				>
@@ -692,9 +727,11 @@
 		/>
 		<DeleteDialog
 			v-if="deleting && deleteDialog"
+			:key="deleting.id"
 			v-model:open="deleteDialog"
 			:item="deleting"
 			@deleted="deleted"
+			@open-trash="openTrash"
 		/>
 		<OpenDialog
 			v-model:open="confirmOpen"

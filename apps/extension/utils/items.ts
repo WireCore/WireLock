@@ -7,11 +7,15 @@ export const MAX_VAULT_NAME = 60;
 const FORBIDDEN_PROTOCOLS = ['javascript:', 'data:', 'vbscript:'];
 
 // The views leave out what does not open
-export const readable = (items: Item[]): ReadableItem[] =>
-	items.filter((i) => i.type !== 'unreadable');
+export const readable = <T extends Item>(items: T[]) =>
+	items.filter(
+		(i): i is Exclude<T, { type: 'unreadable' }> => i.type !== 'unreadable'
+	);
 
-export const unreadableOf = (items: Item[]) =>
-	items.filter((i) => i.type === 'unreadable');
+export const unreadableOf = <T extends Item>(items: T[]) =>
+	items.filter(
+		(i): i is Extract<T, { type: 'unreadable' }> => i.type === 'unreadable'
+	);
 
 export const byOrder = (a: ReadableItem, b: ReadableItem) =>
 	TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.createdAt - b.createdAt;

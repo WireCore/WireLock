@@ -100,8 +100,7 @@ const isElsewhere = ({ items }: Records, id: string, vaultId: string) => {
 const isGone = (records: Records, id: string, vaultId: string) =>
 	isElsewhere(records, id, vaultId) || isTrashed(records.items.get(id)?.t);
 
-// Leaves out the entries of other accounts, tags and what does not open in the
-// trash
+// Leaves out the entries of other accounts and tags
 async function openItems(
 	records: Records,
 	vaults: OpenVaults,
@@ -127,9 +126,8 @@ async function openItems(
 	for (const item of all) {
 		if (!item) continue;
 		const t = records.items.get(item.id)?.t;
-		if (!isTrashed(t)) items.push(item);
-		else if (item.type !== 'unreadable')
-			trash.push({ ...item, deletedAt: t });
+		if (isTrashed(t)) trash.push({ ...item, deletedAt: t });
+		else items.push(item);
 	}
 	return { items, trash };
 }
@@ -181,7 +179,7 @@ async function current() {
 
 // Call inside the items lock. A folder which changes its vault takes along what
 // opens inside it, and one in the trash brings back what was deleted along with
-// it, all in one write: a refused one changes nothing.
+// it, also both at once, all in one write: a refused one changes nothing.
 async function write(
 	{ method, opened, records, vaults }: State,
 	item: ReadableItem
@@ -191,22 +189,26 @@ async function write(
 	const written = [item];
 	const stored = records.items.get(item.id);
 	const from = stored?.v;
-	if (item.type === 'folder' && isTrashed(stored?.t)) {
-		const { trash } = await openItems(records, vaults, opened);
-		for (const { id } of trashGroup(trash, item.id)) {
+	const back = isTrashed(stored?.t);
+	const moved = !!from && from !== item.vaultId;
+	if (item.type === 'folder' && (back || moved)) {
+		const { items, trash } = await openItems(records, vaults, opened);
+		const deleted = back ? readable(trashGroup(trash, item.id)) : [];
+		const live = moved
+			? readable(items).filter((i) => i.vaultId === from)
+			: [];
+		const inside = new Set(descendantIds([...deleted, ...live], item.id));
+		inside.delete(item.id);
+		for (const child of live)
+			if (inside.has(child.id))
+				written.push({ ...child, vaultId: item.vaultId });
+		for (const { id } of deleted) {
 			const record = records.items.get(id);
 			// Without the `deletedAt` of the list
 			const content = record && (await openContent(id, record, vaults));
-			if (id !== item.id && content && content.type !== 'tag')
+			if (inside.has(id) && content && content.type !== 'tag')
 				written.push({ ...content, id, vaultId: item.vaultId });
 		}
-	} else if (item.type === 'folder' && from && from !== item.vaultId) {
-		const { items } = await openItems(records, vaults, opened);
-		const all = readable(items).filter((i) => i.vaultId === from);
-		const inside = new Set(descendantIds(all, item.id));
-		for (const child of all)
-			if (child.id !== item.id && inside.has(child.id))
-				written.push({ ...child, vaultId: item.vaultId });
 	}
 	const sealed = await Promise.all(
 		written.map(async ({ id, vaultId, ...content }) => [
@@ -257,7 +259,7 @@ async function save(item: ReadableItem): Promise<ReadableItem> {
 			(back || before?.parentId !== fields.parentId)
 		) {
 			const { items, trash } = await openItems(records, vaults, opened);
-			const all = [...readable(items), ...trashGroup(trash, id)];
+			const all = readable([...items, ...trashGroup(trash, id)]);
 			if (!canMove(all, id, fields.parentId)) {
 				if (!back) throw new StorageError('cycle');
 				// As `restore` does
@@ -347,23 +349,26 @@ async function restore(id: string): Promise<void> {
 		if (stored && !isTrashed(stored.t)) return;
 		const { items, trash } = await openItems(records, vaults, opened);
 		const group = trashGroup(trash, id);
-		const content = stored && (await openContent(id, stored, vaults));
-		const vault = stored && vaults.get(stored.v);
-		if (group.length === 0 || !content || !vault)
-			throw new Error('No such entry');
+		if (!stored || group.length === 0) throw new Error('No such entry');
 		const restored = new Map<string, unknown>(
 			group.map((i) => [
 				ITEM + i.id,
 				{ ...records.items.get(i.id), t: undefined },
 			])
 		);
-		const { parentId } = content;
+		// What does not open keeps its folder: only the time is dropped
+		const vault = vaults.get(stored.v);
+		const content = await openContent(id, stored, vaults);
+		const parentId =
+			content && content.type !== 'tag' ? content.parentId : null;
 		if (
+			content &&
+			vault &&
 			parentId !== null &&
 			(!records.items.has(parentId) ||
 				isGone(records, parentId, stored.v) ||
 				// Another device may have moved it into this one
-				!canMove([...readable(items), ...group], id, parentId))
+				!canMove(readable([...items, ...group]), id, parentId))
 		)
 			restored.set(
 				ITEM + id,

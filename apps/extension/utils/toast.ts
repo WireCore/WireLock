@@ -11,3 +11,19 @@ export function notify(options: Parameters<typeof toast>[0]): void {
 	toast.dismiss();
 	toast(options);
 }
+
+// Not `notify`: every deletion keeps its own way back
+export function notifyTrashed(
+	t: (key: string) => string,
+	title: string,
+	undo: () => void
+): void {
+	toast({
+		title: t('trash.moved'),
+		description: title,
+		type: 'success',
+		// With an action it would stay until closed
+		duration: 8000,
+		action: { label: t('trash.undo'), onClick: undo },
+	});
+}

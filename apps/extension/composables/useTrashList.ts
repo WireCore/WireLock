@@ -1,0 +1,129 @@
+import { computed, nextTick, ref, type Ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { Item, SavingMethod, Trashed } from '../types/items';
+import { folderLabel, readable, titleOf, vaultLabel } from '../utils/items';
+import { daysLeft, trashGroup, trashRoots } from '../utils/trash';
+import { useItems } from './useItems';
+
+type Translate = ReturnType<typeof useI18n>['t'];
+
+// The question before something is deleted for good. `inside`: of a folder
+export function finalText(
+	t: Translate,
+	method: SavingMethod | null,
+	item: Item,
+	inside: number
+): string {
+	let what = '';
+	if (item.type === 'folder')
+		what = inside
+			? t('delete.folder', { n: inside }, inside)
+			: t('delete.emptyFolder');
+	// Only the browser cloud has other devices
+	else if (method === 'browsercloud') what = t('delete.entry');
+	return `${what} ${t('delete.final')}`.trim();
+}
+
+// The trash of the popup and of the full page. A row has a restore button with
+// `data-restore`; the page has its heading in `root`.
+export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
+	const { t, locale } = useI18n();
+	const { items, trash, vaults, load, restore } = useItems();
+
+	const rows = computed(() => {
+		const live = readable(items.value);
+		const date = new Intl.DateTimeFormat(locale.value, {
+			day: 'numeric',
+			month: 'long',
+		});
+		return trashRoots(trash.value)
+			.sort((a, b) => b.deletedAt - a.deletedAt)
+			.map((item) => {
+				const inside = trashGroup(trash.value, item.id).length - 1;
+				const folder =
+					item.type === 'folder'
+						? t('trash.folder', { n: inside }, inside)
+						: '';
+				const place = [
+					vaultLabel(vaults.value, item.vaultId),
+					item.type !== 'unreadable' &&
+						(folderLabel(live, item.parentId) ||
+							(!folder && t('entry.noFolder'))),
+				]
+					.filter(Boolean)
+					.join(' / ');
+				const days = daysLeft(item.deletedAt);
+				return {
+					item,
+					title:
+						item.type === 'unreadable'
+							? t('unreadable.title')
+							: titleOf(item),
+					folder,
+					place,
+					days,
+					left: t('trash.days', { n: days }, days),
+					deleted: t('trash.deletedOn', {
+						date: date.format(item.deletedAt),
+					}),
+				};
+			});
+	});
+
+	const indexOf = (id: string) =>
+		rows.value.findIndex(({ item }) => item.id === id);
+	// The row which has moved up, else the heading
+	async function focusRow(index: number) {
+		await nextTick();
+		const buttons =
+			root.value?.querySelectorAll<HTMLElement>('[data-restore]');
+		(
+			Array.from(buttons ?? []).at(index) ??
+			root.value?.querySelector('h1')
+		)?.focus();
+	}
+
+	const message = ref('');
+	const failed = ref(false);
+	let busy = false;
+	async function bringBack(item: Trashed, title: string) {
+		if (busy) return;
+		busy = true;
+		message.value = '';
+		failed.value = false;
+		const index = indexOf(item.id);
+		try {
+			await restore(item.id);
+			await load();
+			const now = items.value.find((i) => i.id === item.id);
+			const moved = item.parentId && now?.parentId !== item.parentId;
+			message.value = t(
+				moved ? 'trash.restoredLoose' : 'trash.restored',
+				{ title }
+			);
+			await focusRow(index);
+		} catch {
+			failed.value = true;
+		} finally {
+			busy = false;
+		}
+	}
+
+	// The question before deleting for good: one row, or without it all of them
+	const asking = ref(false);
+	const asked = ref<Trashed>();
+	let askedAt = Infinity;
+	function ask(item?: Trashed) {
+		asked.value = item;
+		askedAt = item ? indexOf(item.id) : Infinity;
+		message.value = '';
+		failed.value = false;
+		asking.value = true;
+	}
+	async function done() {
+		await load().catch(() => {});
+		await focusRow(askedAt);
+	}
+
+	return { rows, message, failed, bringBack, asking, asked, ask, done };
+}

@@ -21,7 +21,7 @@ export interface Unreadable extends Stored {
 
 export type Item = ReadableItem | Unreadable;
 
-export type Trashed = ReadableItem & { deletedAt: number };
+export type Trashed = Item & { deletedAt: number };
 
 export interface Vault {
 	id: string;

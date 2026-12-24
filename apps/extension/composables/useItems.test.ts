@@ -26,6 +26,7 @@ import {
 	type Page,
 } from '../test/pages';
 import { SYNC_ITEM_QUOTA, SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
+import { trashRoots } from '../utils/trash';
 
 const local = () => browser.storage.local;
 const locked = { code: 'locked' };
@@ -604,6 +605,79 @@ describe('useItems', () => {
 				page.store.items.value.every((i) => i.vaultId === work)
 			).toBe(true);
 			expect(await itemRecord('early')).toEqual(early);
+		});
+
+		it('takes the live entries of the old vault along when a folder of the trash is saved into another one', async () => {
+			const page = await nested();
+			const { id: work } = await page.store.createVault('Work');
+			await page.store.moveToTrash('f');
+			const { v } = (await itemRecord('f')) as ItemRecord;
+			// As sync may bring them from another device
+			await put(
+				{
+					late: { ...bookmark(), id: undefined, parentId: 'g' },
+					sub: { type: 'folder', name: 'sub', parentId: 'f' },
+					deep: { ...bookmark(), id: undefined, parentId: 'sub' },
+				},
+				{},
+				v
+			);
+			const set = vi.spyOn(settable('local'), 'set');
+
+			await page.store.save({ ...folder('f'), vaultId: work });
+
+			expect(set).toHaveBeenCalledOnce();
+			await page.list();
+			const at = Object.fromEntries(
+				page.store.items.value.map((i) => [
+					i.id,
+					[i.vaultId, i.parentId],
+				])
+			);
+			expect(at).toEqual({
+				f: [work, null],
+				g: [work, 'f'],
+				x: [work, 'g'],
+				late: [work, 'g'],
+				sub: [work, 'f'],
+				deep: [work, 'sub'],
+			});
+		});
+
+		it('shows what does not open in the trash, restores it and deletes it for good', async () => {
+			const page = await nested();
+			await page.add(bookmark('other'));
+			await page.store.moveToTrash('f');
+			// A folder which got damaged: what was inside stays on its own
+			const broken = async (id: string) => {
+				const record = (await itemRecord(id)) as object;
+				await local().set({
+					[`wl1:item:${id}`]: { ...record, d: 'damaged' },
+				});
+			};
+			await broken('f');
+			await page.store.load();
+
+			expect(page.store.trash.value).toContainEqual(
+				expect.objectContaining({
+					id: 'f',
+					type: 'unreadable',
+					parentId: null,
+					deletedAt: expect.any(Number) as number,
+				})
+			);
+			expect(trashRoots(page.store.trash.value)).toHaveLength(2);
+			const record = (await itemRecord('f')) as ItemRecord;
+
+			await page.store.restore('f');
+
+			expect(await itemRecord('f')).toEqual({ ...record, t: undefined });
+			expect(await trashIds(page)).toEqual(['g', 'x']);
+
+			await local().set({ 'wl1:item:f': record });
+			await page.store.emptyTrash(['f']);
+
+			expect(await storedIds()).toEqual(['g', 'other', 'x']);
 		});
 
 		it('saves a folder of the trash into none which lies in it by now', async () => {

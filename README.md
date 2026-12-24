@@ -60,7 +60,13 @@ German.
 
 - **Bookmarks, notes and folders** – save the current tab or any address, add
   a note to a bookmark or a title to a note, nest folders, move entries by drag
-  and drop, edit and delete them. Deleting asks first and is permanent.
+  and drop, edit and delete them.
+- **Trash** – what you delete goes to the trash, with an undo right after; a
+  folder with something in it asks first and comes back as a whole. In the
+  popup and on the full page you can restore it, delete it for good or empty
+  the trash. After 30 days it is removed for good. An unreadable entry, and
+  what does not fit into a full browser cloud any more, is deleted for good
+  after a question.
 - **Several vaults** – one master password opens all of them, and they are
   stored in the same place. Create, rename and delete them on the full page,
   and move entries and folders between them. Every vault has its own key;
@@ -118,7 +124,8 @@ German.
   what you copy lands in the clipboard.
 - **Permissions:** `storage` for the vault, `tabs` to read the address and
   title of the page you save and to find an open WireLock tab, `alarms` to
-  lock on time, and in Chrome `favicon`. No host permissions.
+  lock on time and to clear the trash after 30 days, and in Chrome `favicon`.
+  No host permissions.
 - WireCore receives nothing: there is no WireCore server, no analytics and no
   telemetry in the extension.
 
@@ -180,7 +187,7 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ## Planned
 
 Not available today: a server with synchronisation between devices, sharing
-with teams, import and export, search and tags, and a trash.
+with teams, import and export, and search and tags.
 
 ## Documentation
 

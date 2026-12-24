@@ -179,7 +179,8 @@
 		"gone": "This vault no longer exists.",
 		"nextTry": "The next try saves to “{name}”.",
 		"none": "There is no vault. Create one on the full page with “New vault”.",
-		"noneHere": "There is no vault. Create one with “New vault”."
+		"noneHere": "There is no vault. Create one with “New vault”.",
+		"deleteTrash": "Its trash is deleted too."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -279,5 +280,36 @@
 		"title": "There are other vaults here.",
 		"text": "They were set up separately and share the space with yours. You open them on the lock screen with their password.",
 		"samePassword": "Do they have the same password as yours? Change yours here first. Then lock WireLock and enter the old password. Or use their recovery key."
+	},
+	"trash": {
+		"title": "Trash",
+		"text": "What you delete stays here for 30 days and is then removed for good. It does not show up in search or tags.",
+		"popupText": "Entries stay here for 30 days and are then deleted for good.",
+		"none": "The trash is empty.",
+		"empty": "Empty trash",
+		"emptyShort": "Empty",
+		"emptyTitle": "Empty the trash?",
+		"restore": "Restore",
+		"restoreOf": "Restore {title}",
+		"removeOf": "Delete {title} for good",
+		"restored": "“{title}” is back where it was.",
+		"restoredLoose": "“{title}” is now without a folder.",
+		"days": "{n} day left | {n} days left",
+		"deletedOn": "deleted on {date}",
+		"folder": "Folder | Folder with one entry | Folder with {n} entries",
+		"in": "{what} in {place}",
+		"entries": "one entry | {n} entries",
+		"folderNamed": "the folder “{name}” | the folder “{name}” with one entry | the folder “{name}” with {n} entries",
+		"emptying": "{what} will be deleted for good. | {what} will be deleted for good.",
+		"moved": "Moved to the trash",
+		"undo": "Undo",
+		"move": "Move to trash",
+		"askTitle": "Delete “{title}”?",
+		"askFolderTitle": "Delete the folder “{name}”?",
+		"askFolder": "The folder goes to the trash with its entry. For 30 days you can restore it completely. | The folder goes to the trash with its {n} entries. For 30 days you can restore it completely.",
+		"full": "No space left in the browser cloud. This no longer fits into the trash.",
+		"tooLarge": "The entry is too large for the trash.",
+		"open": "Open trash",
+		"holds": "The trash holds {size} KB. If you empty it, the entry fits again."
 	}
 }

@@ -189,6 +189,7 @@
 				:error="failed"
 				:dirty="dirty"
 				:vault="vaultName"
+				entry
 			/>
 		</div>
 		<div

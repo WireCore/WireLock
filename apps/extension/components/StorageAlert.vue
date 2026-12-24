@@ -15,17 +15,20 @@
 	import { useItems } from '@@/composables/useItems';
 	import { openPage } from '@@/utils/pages';
 	import { StorageError } from '@@/utils/records';
+	import { trashBytes } from '@@/utils/trash';
 
 	// Why something could not be saved
 	// `dirty`: there is input which closing the popup would lose
 	// `vault`: the name of the one where the next try goes
+	// `entry`: what failed to save is one, which the trash may make room for
 	const props = defineProps<{
 		error: unknown;
 		dirty?: boolean;
 		vault?: string;
+		entry?: boolean;
 	}>();
 
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const { vaults } = useItems();
 	const code = computed(() =>
 		props.error instanceof StorageError ? props.error.code : undefined
@@ -35,15 +38,34 @@
 		return code.value === 'cycle' ? 'folder.cycle' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input
-	const toPage = inject<(() => void) | null>('toMove', null);
+	type Target = 'settings' | 'trash' | undefined;
+	const toPage = inject<((view: Target) => void) | null>('toPage', null);
 	const asking = ref(false);
-	const leave = () =>
-		void openPage(code.value === 'full' ? 'settings' : undefined);
-	function askToLeave() {
-		if (props.dirty) asking.value = true;
+	let target: Target;
+	const leave = () => void openPage(target);
+	function go(view: Target) {
+		target = view;
+		if (toPage) toPage(view);
+		else if (props.dirty) asking.value = true;
 		else leave();
 	}
-	const toMove = () => (toPage ? toPage() : askToLeave());
+
+	// What the trash holds, if emptying it makes enough room
+	const holds = ref<number>();
+	const size = computed(() =>
+		new Intl.NumberFormat(locale.value, {
+			maximumFractionDigits: 1,
+		}).format((holds.value ?? 0) / 1024)
+	);
+	onMounted(() => {
+		const { error } = props;
+		const missing =
+			error instanceof StorageError ? error.missing : undefined;
+		if (!props.entry || missing === undefined) return;
+		trashBytes().then((bytes) => {
+			if (bytes >= missing) holds.value = bytes;
+		}, report);
+	});
 
 	// Not every browser can tell how full its cloud is
 	const used = ref<number>();
@@ -52,7 +74,7 @@
 	const box = useTemplateRef<{ $el: HTMLElement }>('box');
 	const reveal = () => box.value?.$el.scrollIntoView({ block: 'nearest' });
 	onMounted(reveal);
-	watch(used, reveal, { flush: 'post' });
+	watch([used, holds], reveal, { flush: 'post' });
 	onMounted(() => {
 		const { sync } = browser.storage;
 		if (code.value !== 'full' || typeof sync.getBytesInUse !== 'function')
@@ -67,7 +89,13 @@
 			<span class="font-semibold">{{ t('storage.full') }}</span>
 			<span>{{ t('storage.fullText') }}</span>
 			<CloudUsage v-if="used !== undefined" :used="used" class="w-full" />
-			<Button variant="link" @click="toMove">
+			<template v-if="holds !== undefined">
+				<span>{{ t('trash.holds', { size }) }}</span>
+				<Button variant="link" @click="go('trash')">
+					{{ t('trash.open') }}
+				</Button>
+			</template>
+			<Button variant="link" @click="go('settings')">
 				{{ t('settings.move') }}
 			</Button>
 		</div>
@@ -76,7 +104,7 @@
 			class="flex flex-col items-start gap-2"
 		>
 			<span>{{ t(toPage ? 'vault.noneHere' : 'vault.none') }}</span>
-			<Button v-if="!toPage" variant="link" @click="askToLeave">
+			<Button v-if="!toPage" variant="link" @click="go(undefined)">
 				{{ t('page.open') }}
 			</Button>
 		</div>

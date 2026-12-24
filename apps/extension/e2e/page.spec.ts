@@ -191,11 +191,11 @@ test('creates, edits, moves and deletes an entry', async () => {
 	await expect(side('Docs')).toHaveText(/1$/);
 
 	await button('Löschen', detail()).click();
-	await button('Endgültig löschen').click();
-	await expect(dialog()).toBeHidden();
-	await expect(page.getByText('Noch nichts gespeichert')).toBeHidden();
 	await expect(row('Changed')).toBeHidden();
-	expect(await storedCount()).toBe(1);
+	await expect(dialog()).toHaveCount(0);
+	await expect(page.getByText('Noch nichts gespeichert')).toBeHidden();
+	// The folder and the entry in the trash
+	expect(await storedCount()).toBe(2);
 });
 
 test('keeps a note on a bookmark, also when moved', async () => {
@@ -353,14 +353,14 @@ test('creates a subfolder, renames, moves and deletes folders', async () => {
 	await folderAction('Ordner löschen');
 	await expect(
 		page.getByText(
-			'Der Ordner wird mit 3 Einträgen und Unterordnern gelöscht.'
+			'Der Ordner kommt mit seinen 3 Einträgen in den Papierkorb. 30 Tage lang kannst du ihn vollständig wiederherstellen.'
 		)
 	).toBeVisible();
-	await button('Endgültig löschen').click();
+	await button('In den Papierkorb', dialog()).click();
 
 	await expect(heading('Alle Einträge')).toBeVisible();
 	await expect(side('Archive')).toBeHidden();
-	expect(await storedCount()).toBe(0);
+	await expect(side('Papierkorb')).toContainText('1');
 });
 
 test('opens all links of a folder from its actions', async () => {
@@ -473,7 +473,6 @@ test('selects the first entry when another window deletes the chosen one', async
 		.getByRole('complementary')
 		.getByRole('button', { name: 'Löschen' })
 		.click();
-	await button('Endgültig löschen', other).click();
 
 	await expect(heading('First', detail())).toBeVisible();
 });
@@ -487,7 +486,6 @@ test('keeps an open form when another window deletes its entry', async () => {
 		.getByRole('complementary')
 		.getByRole('button', { name: 'Löschen' })
 		.click();
-	await button('Endgültig löschen', other).click();
 	await expect(row('Example')).toBeHidden();
 
 	await expect(field('Titel', detail())).toHaveValue('Still typing');
@@ -495,8 +493,10 @@ test('keeps an open form when another window deletes its entry', async () => {
 
 test('keeps nothing of the page after locking', async () => {
 	await addFolder('Secretfolder');
-	await addBookmark('Secret', 'example.com');
-	await button('Löschen', detail()).click();
+	await addBookmark('Secret', 'example.com', 'Secretfolder');
+	await side('Secretfolder').click();
+	await folderAction('Ordner löschen');
+	await expect(dialog()).toBeVisible();
 	const other = await openPage();
 
 	await button('Sperren', other).click();
@@ -535,16 +535,11 @@ test('is usable by keyboard from creating to deleting', async () => {
 	await press('Escape');
 	await expect(button('Verschieben', detail())).toBeFocused();
 
-	await button('Löschen', detail()).press('Enter');
-	await press('Escape');
-	await expect(button('Löschen', detail())).toBeFocused();
 	await button('Ordner anlegen', nav()).press('Enter');
 	await press('Escape');
 	await expect(button('Ordner anlegen', nav())).toBeFocused();
 
 	await button('Löschen', detail()).press('Enter');
-	await expect(button('Endgültig löschen')).toBeEnabled();
-	await button('Endgültig löschen').press('Enter');
 	await expect(heading('Alle Einträge')).toBeFocused();
 
 	await button('Ordner anlegen', nav()).press('Enter');
@@ -553,8 +548,6 @@ test('is usable by keyboard from creating to deleting', async () => {
 	await side('Docs').press('Enter');
 	await button('Ordner-Aktionen').press('Enter');
 	await button('Ordner löschen', dialog()).press('Enter');
-	await expect(button('Endgültig löschen')).toBeEnabled();
-	await button('Endgültig löschen').press('Enter');
 	await expect(heading('Alle Einträge')).toBeFocused();
 });
 
@@ -599,8 +592,6 @@ test('drops the columns on small screens', async () => {
 	await page.keyboard.press('Escape');
 	await expect(button('Verschieben', dialog())).toBeFocused();
 	await button('Löschen', dialog()).click();
-	await button('Endgültig löschen').click();
-	// Both close at once
 	await expect(dialog()).toHaveCount(0);
 	await expect(heading('Alle Einträge')).toBeFocused();
 
@@ -759,7 +750,7 @@ test('keeps a changed form over deleting a folder and a new entry', async () => 
 	await addBookmark('Inside', 'example.net');
 	await editTitle('Typed again');
 	await folderAction('Ordner löschen');
-	await button('Endgültig löschen').click();
+	await button('In den Papierkorb', dialog()).click();
 
 	await expect(dialog()).toHaveCount(0);
 	await expect(field('Titel', detail())).toHaveValue('Typed again');
@@ -789,7 +780,6 @@ test('closes the detail dialog after cancelling a deleted entry', async () => {
 		.getByRole('complementary')
 		.getByRole('button', { name: 'Löschen' })
 		.click();
-	await button('Endgültig löschen', other).click();
 	await expect(list().getByText('Second')).toHaveCount(0);
 
 	await button('Abbrechen', dialog()).click();
@@ -858,7 +848,7 @@ test('follows a shown folder which another window moves or deletes', async () =>
 
 	await button('Ordner-Aktionen', other).click();
 	await button('Ordner löschen', dialog(other)).click();
-	await button('Endgültig löschen', other).click();
+	await button('In den Papierkorb', other).click();
 
 	await expect(heading('Work')).toBeVisible();
 });

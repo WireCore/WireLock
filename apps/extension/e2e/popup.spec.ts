@@ -113,11 +113,11 @@ async function addFolder(name: string, page = popup) {
 	await expect(row(name, page)).toBeVisible();
 }
 
+// An empty one, which goes without a question
 async function deleteFolder(page: Page, name: string) {
 	await row(name, page).click();
 	await button('Ordner bearbeiten', page).click();
 	await page.getByRole('menuitem', { name: 'Ordner löschen' }).click();
-	await button('Endgültig löschen', page).click();
 	await expect(row(name, page)).toBeHidden();
 }
 
@@ -191,14 +191,10 @@ test('creates, edits, moves and deletes a bookmark', async () => {
 
 	await button('Details zu „Changed“').click();
 	await button('Löschen').click();
-	await expect(text('„Changed“ endgültig löschen?')).toBeVisible();
-	await button('Abbrechen').click();
-	await button('Löschen').click();
-	await button('Endgültig löschen').click();
 
 	await expect(popup.getByRole('heading', { name: 'Docs' })).toBeVisible();
 	await expect(row('Changed')).toBeHidden();
-	expect((await storedItems()).ids).toHaveLength(1);
+	await expect(popup.getByRole('alertdialog')).toHaveCount(0);
 });
 
 test('opens a bookmark on click and copies its link', async () => {
@@ -460,7 +456,6 @@ test('shows a failed folder and a failed delete', async () => {
 	await row('Docs').click();
 	await button('Ordner bearbeiten').click();
 	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
-	await button('Endgültig löschen').click();
 	await expect(popup.getByRole('alert')).toContainText(
 		'Das Löschen hat nicht geklappt.'
 	);
@@ -491,13 +486,12 @@ test('renames, moves and deletes folders', async () => {
 	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
 	await expect(
 		popup.getByText(
-			'Der Ordner wird mit 2 Einträgen und Unterordnern gelöscht.'
+			'Der Ordner kommt mit seinen 2 Einträgen in den Papierkorb. 30 Tage lang kannst du ihn vollständig wiederherstellen.'
 		)
 	).toBeVisible();
-	await button('Endgültig löschen').click();
+	await button('In den Papierkorb').click();
 
 	await expect(text('Noch nichts gespeichert')).toBeVisible();
-	expect((await storedItems()).ids).toHaveLength(0);
 });
 
 test('moves entries by dragging', async () => {
@@ -576,7 +570,6 @@ test('opens all links of a folder, asking from eleven on', async () => {
 
 	await button('Details zu „Link 11“').click();
 	await button('Löschen').click();
-	await button('Endgültig löschen').click();
 	await popup.evaluate(() => delete document.body.dataset.opened);
 	await button('Alle 10 Links in Tabs öffnen').click();
 	await expect.poll(opened).toBe(10);
@@ -640,11 +633,15 @@ test('keeps nothing of an open form after locking', async () => {
 });
 
 test('closes an open dialog and the toast when locked', async () => {
-	await button('Diese Seite speichern').click();
+	await addFolder('Worker');
+	await button('Seite speichern').click();
+	await field('Ordner').selectOption({ label: 'Worker' });
 	await button('Speichern').click();
 	await expect(text('Gespeichert')).toBeVisible();
-	await button(`Details zu „${PAGE.title}“`).click();
-	await button('Löschen').click();
+	await row('Worker').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
+	await expect(popup.getByRole('alertdialog')).toBeVisible();
 	const other = await openPopup();
 
 	await button('Sperren', other).click();
@@ -743,7 +740,10 @@ test('fits a long title and many entries without sideways scrolling', async () =
 	await button(`Details zu „${long}“`).click();
 	expect(await overflow()).toBe(false);
 	await button('Löschen').click();
-	const box = await popup.getByRole('alertdialog').boundingBox();
+	const box = await popup
+		.getByRole('status')
+		.filter({ hasText: 'In den Papierkorb gelegt' })
+		.boundingBox();
 	expect(box!.x + box!.width).toBeLessThanOrEqual(380);
 });
 
@@ -776,7 +776,6 @@ test('returns the focus to what was left', async () => {
 
 	await button('Details zu „Example“').click();
 	await button('Löschen').click();
-	await button('Endgültig löschen').click();
 	await expect(
 		popup.getByRole('heading', { name: 'WireLock' })
 	).toBeFocused();
@@ -785,6 +784,7 @@ test('returns the focus to what was left', async () => {
 test('cannot be left while it saves', async () => {
 	await addFolder('Docs');
 	await button('Neue Notiz').click();
+	await field('Ordner').selectOption({ label: 'Docs' });
 	await field('Notiz').fill('Slow');
 	await holdStorage();
 	await button('Speichern').click();
@@ -792,7 +792,7 @@ test('cannot be left while it saves', async () => {
 	await expect(button('Zurück')).toBeDisabled();
 	await expect(button('Abbrechen')).toBeDisabled();
 	await release();
-	await expect(row('Slow')).toBeVisible();
+	await expect(button('Neue Notiz')).toBeVisible();
 
 	await row('Docs').click();
 	await button('Ordner bearbeiten').click();
@@ -809,7 +809,7 @@ test('cannot be left while it saves', async () => {
 
 	await button('Ordner bearbeiten').click();
 	await popup.getByRole('menuitem', { name: 'Ordner löschen' }).click();
-	await button('Endgültig löschen').click();
+	await button('In den Papierkorb').click();
 	await expect(button('Abbrechen')).toBeDisabled();
 	await popup.keyboard.press('Escape');
 	await expect(popup.getByRole('alertdialog')).toBeVisible();
@@ -863,10 +863,11 @@ test('promises other devices only for the browser cloud', async () => {
 	await addBookmark('Example', 'example.com');
 	await button('Details zu „Example“').click();
 	await button('Löschen').click();
+	await popup.locator('[data-row="trash"]').click();
+	await button('Example endgültig löschen').click();
 	await expect(text('Das lässt sich nicht rückgängig machen.')).toBeVisible();
 	await expect(devices).toBeHidden();
 	await button('Abbrechen').click();
-	await button('Zurück').click();
 
 	const app = await openApp(context, extensionId, 'settings');
 	await button('Umziehen', app).click();
@@ -876,8 +877,7 @@ test('promises other devices only for the browser cloud', async () => {
 		.click();
 	await expect(app.getByRole('dialog')).toHaveCount(0);
 	await app.close();
-	await button('Details zu „Example“').click();
-	await button('Löschen').click();
+	await button('Example endgültig löschen').click();
 	await expect(devices).toBeVisible();
 });
 
@@ -888,7 +888,6 @@ test('does not show an entry which was deleted while it was edited', async () =>
 	const other = await openPopup();
 	await button('Details zu „Example“', other).click();
 	await button('Löschen', other).click();
-	await button('Endgültig löschen', other).click();
 	await expect(text('Noch nichts gespeichert', other)).toBeVisible();
 
 	await button('Abbrechen').click();

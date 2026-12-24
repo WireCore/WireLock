@@ -179,7 +179,8 @@
 		"gone": "Diesen Tresor gibt es nicht mehr.",
 		"nextTry": "Beim nächsten Versuch wird in „{name}“ gespeichert.",
 		"none": "Es gibt keinen Tresor. Lege auf der Vollseite mit „Neuer Tresor“ einen an.",
-		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an."
+		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an.",
+		"deleteTrash": "Auch sein Papierkorb wird gelöscht."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -279,5 +280,36 @@
 		"title": "Hier liegen noch andere Tresore.",
 		"text": "Sie wurden getrennt eingerichtet und teilen sich den Platz mit deinen. Auf dem Sperrbildschirm öffnest du sie mit ihrem Passwort.",
 		"samePassword": "Haben sie dasselbe Passwort wie deine? Ändere zuerst hier deins. Sperre dann WireLock und gib das alte Passwort ein. Oder verwende ihren Recovery-Key."
+	},
+	"trash": {
+		"title": "Papierkorb",
+		"text": "Gelöschtes bleibt hier 30 Tage und wird dann endgültig entfernt. Es taucht in Suche und Tags nicht auf.",
+		"popupText": "Einträge bleiben hier 30 Tage und werden dann endgültig gelöscht.",
+		"none": "Der Papierkorb ist leer.",
+		"empty": "Papierkorb leeren",
+		"emptyShort": "Leeren",
+		"emptyTitle": "Papierkorb leeren?",
+		"restore": "Wiederherstellen",
+		"restoreOf": "{title} wiederherstellen",
+		"removeOf": "{title} endgültig löschen",
+		"restored": "„{title}“ liegt wieder am alten Platz.",
+		"restoredLoose": "„{title}“ liegt jetzt ohne Ordner.",
+		"days": "noch {n} Tag | noch {n} Tage",
+		"deletedOn": "gelöscht am {date}",
+		"folder": "Ordner | Ordner mit einem Eintrag | Ordner mit {n} Einträgen",
+		"in": "{what} in {place}",
+		"entries": "ein Eintrag | {n} Einträge",
+		"folderNamed": "der Ordner „{name}“ | der Ordner „{name}“ mit einem Eintrag | der Ordner „{name}“ mit {n} Einträgen",
+		"emptying": "{what} wird endgültig gelöscht. | {what} werden endgültig gelöscht.",
+		"moved": "In den Papierkorb gelegt",
+		"undo": "Rückgängig",
+		"move": "In den Papierkorb",
+		"askTitle": "„{title}“ löschen?",
+		"askFolderTitle": "Ordner „{name}“ löschen?",
+		"askFolder": "Der Ordner kommt mit seinem Eintrag in den Papierkorb. 30 Tage lang kannst du ihn vollständig wiederherstellen. | Der Ordner kommt mit seinen {n} Einträgen in den Papierkorb. 30 Tage lang kannst du ihn vollständig wiederherstellen.",
+		"full": "Kein Platz mehr in der Browsercloud. In den Papierkorb passt das nicht mehr.",
+		"tooLarge": "Für den Papierkorb ist der Eintrag zu groß.",
+		"open": "Papierkorb öffnen",
+		"holds": "Im Papierkorb liegen {size} KB. Wenn du ihn leerst, passt der Eintrag wieder."
 	}
 }

@@ -1,7 +1,7 @@
 // Deleted entries: they keep their record, with the time `t` of docs/format.md
 import type { Trashed } from '../types/items';
-import { childrenOf, descendantIds } from './items';
-import { ITEM, readRecords, writeRecords } from './records';
+import { childrenOf, descendantIds, readable, unreadableOf } from './items';
+import { ITEM, bytesOf, readRecords, writeRecords } from './records';
 import { accountIdItem, areaOf, storedMethod, withItemsLock } from './vault';
 
 export const TRASH_DAYS = 30;
@@ -25,31 +25,54 @@ const deletedAt = (items: Trashed[], time: number) =>
 
 // What was deleted itself, not along with its folder
 export const trashRoots = (items: Trashed[]): Trashed[] =>
-	[...new Set(items.map((i) => i.deletedAt))].flatMap((time) =>
-		childrenOf(deletedAt(items, time), null)
-	);
+	[...new Set(items.map((i) => i.deletedAt))].flatMap((time) => {
+		const together = deletedAt(items, time);
+		return [
+			...childrenOf(readable(together), null),
+			...unreadableOf(together),
+		];
+	});
 
 // With what was deleted along with it
 export function trashGroup(items: Trashed[], id: string): Trashed[] {
 	const root = items.find((i) => i.id === id);
 	if (!root) return [];
-	const together = deletedAt(items, root.deletedAt);
+	// What does not open takes nothing along, which would go unseen
+	if (root.type === 'unreadable') return [root];
+	const together = readable(deletedAt(items, root.deletedAt));
 	const ids = new Set(descendantIds(together, id));
 	return together.filter((i) => ids.has(i.id));
 }
 
-// Without a key, so also while locked: only for the account opened last. What
-// belongs to a vault which is not there (yet) stays.
+// Without a key: the records of the account opened last. What belongs to a
+// vault which is not there (yet) is left out.
+async function ownRecords() {
+	const accountId = await accountIdItem.getValue();
+	const method = await storedMethod();
+	const { vaults, items } = await readRecords(areaOf(method));
+	const own = [...items].filter(
+		([, { v }]) => !!accountId && vaults.get(v)?.account === accountId
+	);
+	return { method, own };
+}
+
+// What emptying the trash would free
+export async function trashBytes(): Promise<number> {
+	const { own } = await ownRecords();
+	return bytesOf(
+		Object.fromEntries(
+			own
+				.filter(([, { t }]) => isTrashed(t))
+				.map(([id, record]) => [ITEM + id, record])
+		)
+	);
+}
+
+// Also while locked
 export async function purgeExpired(): Promise<void> {
 	await withItemsLock(async () => {
-		const accountId = await accountIdItem.getValue();
-		if (!accountId) return;
-		const method = await storedMethod();
-		const { vaults, items } = await readRecords(areaOf(method));
-		const expired = [...items].filter(
-			([, { v, t }]) =>
-				vaults.get(v)?.account === accountId && isExpired(t)
-		);
+		const { method, own } = await ownRecords();
+		const expired = own.filter(([, { t }]) => isExpired(t));
 		await writeRecords(
 			method,
 			{},

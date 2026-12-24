@@ -1,6 +1,6 @@
 // Focuses an open app tab, else opens a new one; closes the popup.
 // `view`: app.html#<view>
-export async function openPage(view?: 'settings'): Promise<void> {
+export async function openPage(view?: 'settings' | 'trash'): Promise<void> {
 	const page = browser.runtime.getURL('/app.html');
 	const url = view ? `${page}#${view}` : page;
 	const tab = (await browser.tabs.query({})).find((t) =>

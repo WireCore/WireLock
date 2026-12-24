@@ -8,6 +8,7 @@ import {
 	daysLeft,
 	isExpired,
 	purgeExpired,
+	trashBytes,
 	trashGroup,
 	trashRoots,
 } from './trash';
@@ -63,6 +64,18 @@ describe('what was deleted together', () => {
 		expect(ids(trashGroup([F, a, b], 'F'))).toEqual(['F', 'b']);
 		expect(ids(trashGroup([F, a, b], 'a'))).toEqual(['a']);
 		expect(trashGroup([F, a, b], 'gone')).toEqual([]);
+	});
+
+	it('has each entry which does not open on its own, alone', () => {
+		const broken = {
+			id: 'F',
+			vaultId: 'v',
+			type: 'unreadable' as const,
+			parentId: null,
+			deletedAt: 2,
+		};
+		expect(ids(trashRoots([broken, b])).sort()).toEqual(['F', 'b']);
+		expect(ids(trashGroup([broken, b], 'F'))).toEqual(['F']);
 	});
 
 	it('is reachable without its folder and in a cycle of folders', () => {
@@ -142,6 +155,23 @@ describe('purgeExpired', () => {
 		expect(await local().get(Object.keys(EXPIRED))).toEqual({
 			'wl1:item:old': item('own'),
 		});
+	});
+});
+
+describe('trashBytes', () => {
+	it('counts what emptying would free for the last account', async () => {
+		await accountIdItem.setValue('me');
+		await local().set(KEPT);
+		const gone = {
+			'wl1:item:recent': KEPT['wl1:item:recent'],
+			'wl1:item:future': KEPT['wl1:item:future'],
+		};
+		const size = Object.entries(gone).reduce(
+			(sum, [key, value]) =>
+				sum + key.length + JSON.stringify(value).length,
+			0
+		);
+		expect(await trashBytes()).toBe(size);
 	});
 });
 

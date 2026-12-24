@@ -21,6 +21,7 @@
 		Info,
 		Lock,
 		Settings,
+		Trash2,
 	} from '@lucide/vue';
 	import {
 		Alert,
@@ -38,13 +39,15 @@
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
+	import TrashView from '@@/components/popup/TrashView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
 	import { openPage } from '@@/utils/pages';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
-	import { notify, toast, toaster } from '@@/utils/toast';
+	import { notify, notifyTrashed, toast, toaster } from '@@/utils/toast';
+	import { trashRoots } from '@@/utils/trash';
 	import {
 		readable,
 		childrenOf,
@@ -72,14 +75,15 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, vaults, load } = useItems();
+	const { items: stored, trash, vaults, load, restore } = useItems();
 	const items = computed(() => readable(stored.value));
 
 	type View =
 		| { name: 'list' }
 		| { name: 'entry'; item: Bookmark | Unreadable; editing: boolean }
 		| { name: 'note'; item?: Note }
-		| { name: 'save'; preset: { title: string; url: string } };
+		| { name: 'save'; preset: { title: string; url: string } }
+		| { name: 'trash' };
 	const view = ref<View>({ name: 'list' });
 	const showList = () => (view.value = { name: 'list' });
 
@@ -210,13 +214,20 @@
 		const id = left;
 		left = '';
 		await nextTick();
-		const row = id
-			? root.value?.querySelector<HTMLElement>(
-					`[data-row="${CSS.escape(id)}"]`
-				)
-			: null;
-		(row ?? root.value?.querySelector('h1'))?.focus();
+		focusRow(id);
 	});
+
+	const rowOf = (id: string) =>
+		root.value?.querySelector<HTMLElement>(
+			`[data-row="${CSS.escape(id)}"]`
+		);
+	const focusRow = (id: string) =>
+		((id && rowOf(id)) || root.value?.querySelector('h1'))?.focus();
+
+	function showTrash() {
+		left = 'trash';
+		view.value = { name: 'trash' };
+	}
 
 	function showItem(item: Item, editing = false) {
 		left = item.type === 'folder' ? '' : item.id;
@@ -315,10 +326,24 @@
 		deleting.value = item;
 		deleteDialog.value = true;
 	}
-	async function deleted() {
+	async function deleted(trashed?: { id: string; title: string }) {
 		await load().catch(() => {});
 		left = '';
 		showList();
+		// After the watcher which closes toasts
+		await nextTick();
+		if (trashed && !gone)
+			notifyTrashed(t, trashed.title, () => void undo(trashed.id));
+	}
+	async function undo(id: string) {
+		try {
+			await restore(id);
+			await load();
+			await nextTick();
+			focusRow(id);
+		} catch {
+			if (!gone) notify({ title: t('settings.failed'), type: 'error' });
+		}
 	}
 
 	const drag = useDragMove(items);
@@ -353,6 +378,8 @@
 			@back="showList"
 			@saved="saved"
 		/>
+
+		<TrashView v-else-if="view.name === 'trash'" @back="showList" />
 
 		<template v-else>
 			<header
@@ -596,6 +623,28 @@
 						{{ t('folder.new') }}
 					</Button>
 				</template>
+
+				<button
+					v-if="
+						loaded &&
+						!folder &&
+						(stored.length > 0 || trash.length > 0)
+					"
+					type="button"
+					data-row="trash"
+					class="border-line focus-visible:outline-fg mt-auto flex h-11 shrink-0 cursor-pointer items-center gap-2.5 border-t px-1.5 text-left font-medium focus-visible:outline-2"
+					@click="showTrash"
+				>
+					<Trash2 class="size-4" aria-hidden="true" />
+					<span class="flex-1">{{ t('trash.title') }}</span>
+					<span class="text-muted font-mono text-[11px]">
+						{{ trashRoots(trash).length }}
+					</span>
+					<ChevronRight
+						class="text-muted size-3.5"
+						aria-hidden="true"
+					/>
+				</button>
 			</main>
 
 			<footer class="border-line flex shrink-0 border-t p-2.5">
@@ -636,6 +685,7 @@
 			v-model:open="deleteDialog"
 			:item="deleting"
 			@deleted="deleted"
+			@open-trash="showTrash"
 		/>
 		<OpenDialog
 			v-model:open="confirmOpen"

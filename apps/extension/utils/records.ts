@@ -26,8 +26,12 @@ type StorageErrorCode =
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;
 
-	constructor(code: StorageErrorCode) {
+	// With `full`: the bytes which were missing, unless the browser refused
+	readonly missing?: number;
+
+	constructor(code: StorageErrorCode, missing?: number) {
 		super(code);
+		this.missing = missing;
 		this.name = 'StorageError';
 		this.code = code;
 	}
@@ -117,7 +121,7 @@ const sizes = (data: Record<string, unknown>) =>
 	Object.entries(data)
 		.filter(([, value]) => value !== undefined)
 		.map(([key, value]) => bytes(key) + bytes(JSON.stringify(value)));
-const total = (data: Record<string, unknown>) =>
+export const bytesOf = (data: Record<string, unknown>) =>
 	sizes(data).reduce((sum, size) => sum + size, 0);
 
 async function checkQuota(set: Record<string, unknown>): Promise<void> {
@@ -127,16 +131,19 @@ async function checkQuota(set: Record<string, unknown>): Promise<void> {
 	const keys = Object.keys(set);
 	const replaced = await sync.get<Record<string, unknown>>(keys);
 	const changesAccount =
-		keys.length === 1 && keys[0].startsWith(ACCOUNT) && total(replaced) > 0;
+		keys.length === 1 &&
+		keys[0].startsWith(ACCOUNT) &&
+		bytesOf(replaced) > 0;
 	const limit = changesAccount ? SYNC_QUOTA : SYNC_QUOTA - SYNC_RESERVE;
 	// Not every browser can tell
 	const used =
 		typeof sync.getBytesInUse === 'function'
 			? await sync.getBytesInUse(null)
-			: total(await sync.get(null));
-	const growth = total(set) - total(replaced);
+			: bytesOf(await sync.get(null));
+	const growth = bytesOf(set) - bytesOf(replaced);
 	// A full cloud must not block what makes room in it
-	if (growth > 0 && used + growth > limit) throw new StorageError('full');
+	if (growth > 0 && used + growth > limit)
+		throw new StorageError('full', used + growth - limit);
 }
 
 function translate(error: unknown): unknown {

@@ -20,7 +20,7 @@
 
 	const { t } = useI18n();
 	const { savingMethod } = useApp();
-	const { vaults, load, deleteVault, hasVaultRecord } = useItems();
+	const { vaults, trash, load, deleteVault, hasVaultRecord } = useItems();
 	// As stored now: another page may have renamed or filled it
 	const vault = computed(
 		() => vaults.value.find((v) => v.id === props.vault.id) ?? props.vault
@@ -62,6 +62,8 @@
 		const { size } = vault.value;
 		return [
 			t('vault.deleteText', { n: size }, size),
+			trash.value.some((i) => i.vaultId === props.vault.id) &&
+				t('vault.deleteTrash'),
 			savingMethod.value === 'browsercloud' && t('reset.allDevices'),
 			t('delete.final'),
 		]
