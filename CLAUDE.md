@@ -93,8 +93,9 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 ## Rules
 
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
-- Manifest permissions are exactly `storage`, `tabs`, `alarms`, plus `favicon`
-  in Chrome only; no host permissions; never add a manifest `key`.
+- Manifest permissions are exactly `storage`, `tabs`, `alarms`, `contextMenus`,
+  plus `favicon` in Chrome only, and the optional `bookmarks`; no host
+  permissions; never add a manifest `key`.
 - Vaults in the `wl1` format must stay readable. Data of versions before it is
   neither read nor deleted.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
