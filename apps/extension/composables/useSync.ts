@@ -1,5 +1,6 @@
 import { computed, shallowRef, triggerRef, watch } from 'vue';
 import { finishSync } from '../utils/afterSync';
+import { VAULT } from '../utils/records';
 import { report } from '../utils/report';
 import {
 	changedMarks,
@@ -27,10 +28,22 @@ let again = false;
 
 const _count = computed(() => Object.keys(_pending.value).length);
 // Those which a merge still needs come later: the same question would come back
-const _toConfirm = computed(() => {
-	const merging = mergingVaults(_pending.value);
-	return (status.value.toConfirm ?? []).filter((id) => !merging.has(id));
-});
+const _here = shallowRef(new Set<string>());
+const _merging = computed(() => mergingVaults(_pending.value));
+const settledVaults = (ids: string[] = []) =>
+	ids.filter((id) => _here.value.has(id) && !_merging.value.has(id));
+const _toConfirm = computed(() => settledVaults(status.value.toConfirm));
+const _lostVaults = computed(() => settledVaults(status.value.lostVaults));
+
+// Those of the last sync which are still here: one may be deleted since
+async function readVaults() {
+	const { toConfirm = [], lostVaults = [] } = status.value;
+	const keys = [...toConfirm, ...lostVaults].map((id) => VAULT + id);
+	const stored = await serverArea.get(keys);
+	_here.value = new Set(
+		Object.keys(stored).map((key) => key.slice(VAULT.length))
+	);
+}
 
 async function readConflicts() {
 	const names = new Map(
@@ -103,13 +116,16 @@ async function load() {
 			)
 		)
 			void readConflicts().catch(report);
+		if (changedRecords(changes).some((key) => key.startsWith(VAULT)))
+			void readVaults().catch(report);
 	});
 	watch([status, userKey], () => void finish());
+	watch(status, () => void readVaults().catch(report));
 	await startServer();
 	_pending.value = await readPending();
 	follow(early);
 	early = undefined;
-	await readConflicts();
+	await Promise.all([readConflicts(), readVaults()]);
 	void finish();
 }
 
@@ -137,6 +153,11 @@ export function useSync() {
 		// Ids of vaults deleted here which are back
 		toConfirm: _toConfirm,
 		dismissReturned,
+		// Ids of vaults which the server has no more, with something in them here
+		// that is never sent
+		lostVaults: _lostVaults,
+		// Merges what needs no user, as after each sync
+		finish,
 		// Throws what `runSync` throws; `null` as in `syncInUse`
 		syncNow: syncInUse,
 	};

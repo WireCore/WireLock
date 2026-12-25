@@ -468,6 +468,7 @@
 			@sign-in="askToSignIn"
 			@settings="openSection('settings')"
 			@conflicts="openSection('conflicts')"
+			@delete-vault="dialogs.askDeleteVault"
 		>
 			<template #search>
 				<SearchField

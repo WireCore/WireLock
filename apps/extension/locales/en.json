@@ -694,7 +694,12 @@
 		"refused": "The server does not accept an entry",
 		"refusedText": "It stays on this device only. It may be too long: shorten it or split it up.",
 		"failing": "Sync is not working right now",
-		"failingText": "You can still use your entries on this device. WireLock keeps trying."
+		"failingText": "You can still use your entries on this device. WireLock keeps trying.",
+		"returned": "The vault “{name}” is back.",
+		"returnedText": "You deleted it here, but something about it was changed on another device.",
+		"keepVault": "Keep it",
+		"lostVault": "The server no longer has the vault “{name}”.",
+		"lostVaultText": "What is still in it stays on this device only. Move what you want to keep to another vault. Then delete this vault here."
 	},
 	"older": {
 		"title": "The server has older keys",
@@ -846,11 +851,14 @@
 		"failed": "The two versions could not be read.",
 		"heading": "Two versions",
 		"notice": "There are two versions of “{name}”.",
-		"noticeMany": "There are two versions of {n} entries.",
+		"noticeMany": "In {n} cases there are two versions.",
 		"noticeText": "Here you see the one of this device.",
 		"solve": "Resolve",
 		"here": "You see the version of this device. The server has another one.",
 		"inVault": "Something in it has two versions. First decide what should stay. Then you can delete the vault.",
-		"compare": "Compare versions"
+		"compare": "Compare versions",
+		"lostVault": "The server no longer has the vault “{name}”. In it, the entry stays on this device only. Move it to another vault afterwards, so that it syncs.",
+		"stuck": "The version of the server does not open here",
+		"stuckText": "The last sync has not changed that. It may work on another device. A backup saves the content of this device. You find it under “Import and export”."
 	}
 }

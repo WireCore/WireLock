@@ -267,7 +267,7 @@ test('shows a newer version, and closes if another window was faster', async () 
 test('goes through several, also after a break', async () => {
 	const { one } = await changedOnBoth(['A', 'B', 'C']);
 	const notice = one.locator('[data-notice]');
-	await expect(notice).toContainText('3 Einträge gibt es in zwei Fassungen.');
+	await expect(notice).toContainText('In 3 Fällen gibt es zwei Fassungen.');
 	await button(notice, 'Lösen').click();
 	await expect(view(one).getByText('Noch 3 offen')).toBeVisible();
 
@@ -285,7 +285,7 @@ test('goes through several, also after a break', async () => {
 	// What was settled stays
 	await one.goto(one.url().replace(/#.*/, ''));
 	await expect(row(one, 'B dort')).toBeVisible();
-	await expect(notice).toContainText('2 Einträge');
+	await expect(notice).toContainText('In 2 Fällen');
 
 	// An entry with two versions can still be changed and deleted
 	await change(one, 'A hier', { Titel: 'A wieder' });

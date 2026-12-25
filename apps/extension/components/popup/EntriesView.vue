@@ -675,6 +675,7 @@
 				popup
 				@settings="openPage('settings')"
 				@conflicts="openPage('conflicts')"
+				@page="openPage()"
 			/>
 			<SignedOutView v-if="isSignedOut" />
 			<template v-else>

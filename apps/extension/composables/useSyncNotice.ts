@@ -14,6 +14,9 @@ export type Notice =
 	| 'accountFull'
 	| 'failing'
 	| 'older'
+	// A vault which was deleted, here or on another device
+	| 'returned'
+	| 'lostVault'
 	// The user has to choose between two versions
 	| 'conflict'
 	| 'refused'
@@ -28,7 +31,13 @@ const ASK_MS = 8_000;
 function create() {
 	const { savingMethod } = useApp();
 	const { state, status } = useServer();
-	const { pendingCount, conflicts: merges } = useSync();
+	const {
+		pendingCount,
+		conflicts: merges,
+		toConfirm,
+		lostVaults,
+		dismissReturned,
+	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
 
 	const isOffline = ref(false);
@@ -65,7 +74,7 @@ function create() {
 	);
 
 	// The one which matters most: first what keeps everything from getting
-	// through, then what keeps single entries. A conflict comes before a refused
+	// through, then a whole vault, then single entries. A conflict comes before a refused
 	// one, as it can be solved at once.
 	const notice = computed<Notice | undefined>(() => {
 		if (savingMethod.value !== 'server')
@@ -81,10 +90,21 @@ function create() {
 		if (error && error !== 'RL' && error !== 'A-UA' && failures > 1)
 			return 'failing';
 		if (keys === 'older') return 'older';
+		if (toConfirm.value.length > 0) return 'returned';
+		if (lostVaults.value.length > 0) return 'lostVault';
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
 		return undefined;
 	});
+
+	// The id of the one which the notice is about
+	const vault = computed(() =>
+		notice.value === 'returned'
+			? toConfirm.value[0]
+			: notice.value === 'lostVault'
+				? lostVaults.value[0]
+				: undefined
+	);
 
 	// Until the storage has answered: the question must not flash up
 	const isWithoutLogin = ref(true);
@@ -98,7 +118,15 @@ function create() {
 		.then((value) => (isWithoutLogin.value = value));
 	const goOn = () => withoutLogin.setValue(true);
 
-	return { notice, conflicts, pendingCount, isWithoutLogin, goOn };
+	return {
+		notice,
+		vault,
+		dismissReturned,
+		conflicts,
+		pendingCount,
+		isWithoutLogin,
+		goOn,
+	};
 }
 
 let shared: ReturnType<typeof create> | undefined;

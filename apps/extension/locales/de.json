@@ -694,7 +694,12 @@
 		"refused": "Der Server nimmt einen Eintrag nicht an",
 		"refusedText": "Er bleibt nur auf diesem Gerät. Vielleicht ist er zu lang: Kürze ihn oder teile ihn auf.",
 		"failing": "Der Abgleich klappt gerade nicht",
-		"failingText": "Deine Einträge bleiben auf diesem Gerät nutzbar. WireLock versucht es weiter."
+		"failingText": "Deine Einträge bleiben auf diesem Gerät nutzbar. WireLock versucht es weiter.",
+		"returned": "Der Tresor „{name}“ ist wieder da.",
+		"returnedText": "Du hast ihn hier gelöscht, aber auf einem anderen Gerät wurde etwas daran geändert.",
+		"keepVault": "Behalten",
+		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
+		"lostVaultText": "Was noch darin liegt, bleibt nur auf diesem Gerät. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier."
 	},
 	"older": {
 		"title": "Der Server hat ältere Schlüssel",
@@ -846,11 +851,14 @@
 		"failed": "Die beiden Fassungen ließen sich nicht lesen.",
 		"heading": "Zwei Fassungen",
 		"notice": "„{name}“ gibt es in zwei Fassungen.",
-		"noticeMany": "{n} Einträge gibt es in zwei Fassungen.",
+		"noticeMany": "In {n} Fällen gibt es zwei Fassungen.",
 		"noticeText": "Hier siehst du die von diesem Gerät.",
 		"solve": "Lösen",
 		"here": "Hier siehst du die Fassung von diesem Gerät. Auf dem Server liegt eine andere.",
 		"inVault": "Darin gibt es etwas in zwei Fassungen. Entscheide zuerst, was bleiben soll. Danach kannst du den Tresor löschen.",
-		"compare": "Fassungen vergleichen"
+		"compare": "Fassungen vergleichen",
+		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr. Dort bleibt der Eintrag nur auf diesem Gerät. Verschiebe ihn danach in einen anderen Tresor, damit er abgeglichen wird.",
+		"stuck": "Die Fassung vom Server lässt sich hier nicht öffnen",
+		"stuckText": "Auch der letzte Abgleich hat daran nichts geändert. Vielleicht klappt es auf einem anderen Gerät. Mit einem Backup sicherst du den Inhalt von diesem Gerät. Du findest es unter „Import und Export“."
 	}
 }

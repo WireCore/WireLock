@@ -11,7 +11,7 @@
 	import SyncBanner from '@@/components/SyncBanner.vue';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { useMedia } from '@@/utils/media';
-	import type { SavingMethod } from '@@/types/items';
+	import type { SavingMethod, Vault } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
 	// `settings`, `choosing`: these, or the conflicts, show
@@ -27,6 +27,7 @@
 		signIn: [];
 		settings: [];
 		conflicts: [];
+		deleteVault: [vault: Vault];
 	}>();
 
 	const { t } = useI18n();
@@ -38,7 +39,9 @@
 		if (props.savingMethod === 'browsercloud')
 			return { color: 'bg-success', text: t('setup.browsercloud') };
 		switch (notice.value) {
+			// The second one works too, and only wants to be known
 			case undefined:
+			case 'returned':
 				return { color: 'bg-success', text: t('sync.upToDate') };
 			case 'signedOut':
 				return { color: 'bg-warn', text: t('sync.signedOut') };
@@ -138,6 +141,7 @@
 				@sign-in="emit('signIn')"
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"
+				@delete-vault="emit('deleteVault', $event)"
 			/>
 			<div class="flex min-h-0 flex-1">
 				<main class="min-w-0 flex-1 overflow-y-auto">

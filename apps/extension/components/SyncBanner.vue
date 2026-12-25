@@ -7,6 +7,7 @@
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { titleOf } from '@@/utils/items';
 	import { report } from '@@/utils/report';
+	import type { Vault } from '@@/types/items';
 
 	// `popup`: little room, and being signed out has a view of its own there.
 	// `settings`, `choosing`: this is the way there, not shown in them.
@@ -15,12 +16,33 @@
 		settings?: boolean;
 		choosing?: boolean;
 	}>();
-	const emit = defineEmits<{ signIn: []; settings: []; conflicts: [] }>();
+	const emit = defineEmits<{
+		signIn: [];
+		settings: [];
+		conflicts: [];
+		page: [];
+		deleteVault: [vault: Vault];
+	}>();
 
 	const { t } = useI18n();
-	const { notice, conflicts, pendingCount, isWithoutLogin, goOn } =
-		useSyncNotice();
+	const {
+		notice,
+		vault,
+		dismissReturned,
+		conflicts,
+		pendingCount,
+		isWithoutLogin,
+		goOn,
+	} = useSyncNotice();
 	const { items, trash, tags, vaults } = useItems();
+
+	// Undefined also if it does not open
+	const shownVault = computed(() =>
+		vaults.value.find(({ id }) => id === vault.value)
+	);
+	const vaultName = computed(
+		() => shownVault.value?.name ?? t('unreadable.title')
+	);
 
 	const conflictTitle = computed(() => {
 		const [key, ...more] = conflicts.value;
@@ -81,6 +103,16 @@
 					title: t('sync.refused'),
 					text: t('sync.refusedText'),
 				};
+			case 'returned':
+				return {
+					title: t('sync.returned', { name: vaultName.value }),
+					text: t('sync.returnedText'),
+				};
+			case 'lostVault':
+				return {
+					title: t('sync.lostVault', { name: vaultName.value }),
+					text: t('sync.lostVaultText'),
+				};
 			case 'conflict':
 				return props.choosing
 					? undefined
@@ -103,6 +135,9 @@
 				};
 		}
 	});
+	const isVault = computed(
+		() => notice.value === 'returned' || notice.value === 'lostVault'
+	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
 	);
@@ -140,6 +175,7 @@
 			v-if="
 				notice === 'signedOut' ||
 				notice === 'conflict' ||
+				isVault ||
 				(!isPlain && !settings)
 			"
 			#actions
@@ -150,6 +186,32 @@
 				</Button>
 				<Button size="sm" variant="text" @click="goOn().catch(report)">
 					{{ t('sync.goOn') }}
+				</Button>
+			</template>
+			<Button
+				v-else-if="isVault && popup"
+				size="sm"
+				variant="soft"
+				@click="emit('page')"
+			>
+				{{ t('page.open') }}
+			</Button>
+			<template v-else-if="isVault">
+				<Button
+					v-if="notice === 'returned'"
+					size="sm"
+					variant="soft"
+					@click="dismissReturned(vault!).catch(report)"
+				>
+					{{ t('sync.keepVault') }}
+				</Button>
+				<Button
+					v-if="shownVault"
+					size="sm"
+					variant="text"
+					@click="emit('deleteVault', shownVault)"
+				>
+					{{ t('vault.delete') }}
 				</Button>
 			</template>
 			<Button

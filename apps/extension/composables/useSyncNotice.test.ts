@@ -143,6 +143,58 @@ describe('two versions of an entry', () => {
 	});
 });
 
+describe('a vault', () => {
+	const vaultId = async () =>
+		Object.keys(await browser.storage.local.get(null))
+			.find((key) => key.startsWith('srv:wl1:vault:'))!
+			.slice('srv:wl1:vault:'.length);
+	const merging = (v: string) =>
+		browser.storage.local.set({
+			'srv:wl1:item:x': { v, k: 'k', d: 'd' },
+			'srv:mark:wl1:item:x': {
+				revision: 1,
+				base: null,
+				theirs: { record: { v, k: 'k', d: 'other' }, revision: 1 },
+			},
+			'srv:conflict:x': { key: 'wl1:item:x', at: 1 },
+		});
+
+	it.each([
+		['returned', 'toConfirm'],
+		['lostVault', 'lostVaults'],
+	])(
+		'%s comes after what stops everything, and before single entries',
+		async (name, field) => {
+			const { notice, vault } = await open();
+			const id = await vaultId();
+			const refused = { a: 'V-IP' } as const;
+			await setStatus({ [field]: [id], refused });
+			await vi.waitFor(() => expect(notice.value).toBe(name));
+			expect(vault.value).toBe(id);
+			await setStatus({ [field]: [id], keys: 'older' });
+			expect(notice.value).toBe('older');
+			await setStatus({ [field]: [id] });
+			// The merge which needs it comes first
+			await merging(id);
+			await vi.waitFor(() => expect(notice.value).toBe('conflict'));
+			await merging('another');
+			await vi.waitFor(() => expect(notice.value).toBe(name));
+			// Deleted here since
+			await browser.storage.local.set({ [`srv:wl1:vault:${id}`]: null });
+			await vi.waitFor(() => expect(notice.value).toBe('conflict'));
+		}
+	);
+
+	it('which is back is told until the user has seen it', async () => {
+		const { notice, dismissReturned } = await open();
+		const id = await vaultId();
+		await setStatus({ toConfirm: [id] });
+		await vi.waitFor(() => expect(notice.value).toBe('returned'));
+		await dismissReturned(id);
+		await vi.waitFor(() => expect(notice.value).toBeUndefined());
+	});
+});
+
 it('tells that the login is over, until the user goes on without', async () => {
 	const { notice, goOn, isWithoutLogin } = await open();
 	const signedOut = { origin: ORIGIN, email: LOGIN.email, token: null };
