@@ -1,0 +1,334 @@
+// The login at the server of the user, and what goes there beside the sync
+import { ApiError, Unreachable, createCall } from '@wirelock/client';
+import {
+	proofTag,
+	type AccountRecord,
+	type UserKey,
+	type VaultRecord,
+} from '@wirelock/core';
+import { storage } from 'wxt/utils/storage';
+import { language, resolveLanguage } from './preferences';
+import { report } from './report';
+import { withSessionLock } from './session';
+
+// `token` null: signed out, or not signed in yet. It is sent to `origin` only.
+export interface Login {
+	origin: string;
+	email?: string;
+	token: string | null;
+}
+
+export const loginItem = storage.defineItem<Login>('local:srv:session');
+
+export interface Instance {
+	wirelock: 'server';
+	version: string;
+	authMode: 'local';
+	registration: 'setup' | 'invite' | 'open';
+	mail: boolean;
+}
+
+type ConnectCode =
+	// Not an address, or one with more than a host and a port
+	| 'address'
+	// `http` is for this device only
+	| 'insecure'
+	// The user refuses the permission
+	| 'denied'
+	// No answer, or one which leads elsewhere
+	| 'unreachable'
+	// Something else than a WireLock server
+	| 'foreign';
+
+export class ConnectError extends Error {
+	readonly code: ConnectCode;
+
+	constructor(code: ConnectCode) {
+		super(code);
+		this.name = 'ConnectError';
+		this.code = code;
+	}
+}
+
+// The user waits for these answers, and other windows for the vault lock
+const TIMEOUT = 20_000;
+
+export function normalizeAddress(input: string): string {
+	const text = input.trim();
+	const url = URL.parse(
+		/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`
+	);
+	if (
+		!url ||
+		!['https:', 'http:'].includes(url.protocol) ||
+		url.href !== `${url.origin}/` ||
+		// `*` would ask for every site
+		!/^([a-z\d.-]+|\[[a-f\d:.]+\])$/.test(url.hostname)
+	)
+		throw new ConnectError('address');
+	if (
+		url.protocol === 'http:' &&
+		!['localhost', '127.0.0.1'].includes(url.hostname)
+	)
+		throw new ConnectError('insecure');
+	return url.origin;
+}
+
+// Without the port: Firefox takes none in a pattern
+export function permissionOf(origin: string) {
+	const { protocol, hostname } = new URL(origin);
+	return { origins: [`${protocol}//${hostname}/*`] };
+}
+
+// `seen` gets the headers of the answer
+const send =
+	(
+		headers: Record<string, string> = {},
+		seen: (headers: Headers) => void = () => {}
+	): NonNullable<Parameters<typeof createCall>[2]> =>
+	async (url, init) => {
+		const response = await fetch(url, {
+			...init,
+			headers: {
+				...init.headers,
+				...headers,
+				// In which the server writes its mails
+				'accept-language': resolveLanguage(
+					await language.getValue(),
+					navigator.language
+				),
+			},
+			signal: AbortSignal.timeout(TIMEOUT),
+		});
+		seen(response.headers);
+		return response;
+	};
+
+const isObject = (value: unknown): value is object =>
+	typeof value === 'object' && value !== null;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- names the type
+const anything = (value: unknown): value is unknown => true;
+
+function isInstance(value: unknown): value is Instance {
+	if (!isObject(value)) return false;
+	const { wirelock, version, authMode, registration, mail } =
+		value as Partial<Instance>;
+	return (
+		wirelock === 'server' &&
+		typeof version === 'string' &&
+		authMode === 'local' &&
+		['setup', 'invite', 'open'].includes(registration!) &&
+		typeof mail === 'boolean'
+	);
+}
+
+export async function readInstance(origin: string): Promise<Instance> {
+	const call = createCall(origin, async () => null, send());
+	try {
+		return await call('GET', '/api/v1/instance', undefined, isInstance);
+	} catch (error) {
+		throw new ConnectError(
+			error instanceof ApiError &&
+				error.status < 500 &&
+				error.status !== 429
+				? 'foreign'
+				: 'unreachable'
+		);
+	}
+}
+
+// Changes the login as it is stored now
+export async function updateLogin(
+	change: (now: Login | null) => Login | null
+): Promise<void> {
+	await withSessionLock(async () => {
+		const now = await loginItem.getValue();
+		const next = change(now);
+		if (next !== now) await loginItem.setValue(next);
+	});
+}
+
+const signedOut = () => new ApiError('A-UA', 401);
+
+export async function currentLogin(): Promise<Login & { token: string }> {
+	const login = await loginItem.getValue();
+	if (!login?.token) throw signedOut();
+	return { ...login, token: login.token };
+}
+
+// The server does not know the token any more. Another window can have a new one.
+export const expireToken = (token: string): Promise<void> =>
+	updateLogin((now) =>
+		now?.token === token ? { ...now, token: null } : now
+	);
+
+type Method = Parameters<ReturnType<typeof createCall>>[0];
+
+// A request with the login as it is now
+export async function request<T = unknown>(
+	method: Method,
+	path: string,
+	body?: unknown,
+	check: (answer: unknown) => answer is T = anything as never
+): Promise<T> {
+	const { origin, email, token } = await currentLogin();
+	let next: string | null = null;
+	const call = createCall(
+		origin,
+		async () => token,
+		send({}, (headers) => (next = headers.get('set-auth-token')))
+	);
+	try {
+		return await call(method, path, body, check);
+	} catch (error) {
+		if (error instanceof ApiError && error.code === 'A-UA')
+			await expireToken(token);
+		throw error;
+	} finally {
+		// The old one is dead then
+		if (next !== null)
+			await updateLogin((now) =>
+				now?.origin === origin && now.email === email
+					? { ...now, token: next }
+					: now
+			);
+	}
+}
+
+// A request to `/api/auth/` without the login: a token would take precedence
+// over `challenge`, also a dead one
+export async function authRequest(
+	origin: string,
+	path: string,
+	body: object,
+	challenge?: string
+): Promise<{ token: string | null; challenge: string | null }> {
+	let headers = new Headers();
+	const call = createCall(
+		origin,
+		async () => null,
+		send(
+			challenge ? { 'x-two-factor-token': challenge } : {},
+			(seen) => (headers = seen)
+		)
+	);
+	await call('POST', `/api/auth/${path}`, body, anything);
+	return {
+		token: headers.get('set-auth-token'),
+		challenge: headers.get('set-two-factor-token'),
+	};
+}
+
+// The second step: a code of the app, else one of the backup codes
+export async function verifyCode(
+	origin: string,
+	challenge: string,
+	code: string
+): Promise<string> {
+	const digits = code.replace(/\s/g, '');
+	const isTotp = /^\d{6}$/.test(digits);
+	const { token } = await authRequest(
+		origin,
+		`two-factor/${isTotp ? 'verify-totp' : 'verify-backup-code'}`,
+		{ code: isTotp ? digits : code.trim() },
+		challenge
+	);
+	if (!token) throw new Unreachable();
+	return token;
+}
+
+// Signs in once more, as the server wants it before it changes an account.
+// 'code': it also needs one of the second factor, nothing has changed.
+export async function confirmFresh(
+	password: string,
+	code?: string
+): Promise<'done' | 'code'> {
+	const { origin, email } = (await loginItem.getValue()) ?? {};
+	if (!origin || !email) throw signedOut();
+	const first = await authRequest(origin, 'sign-in/email', {
+		email,
+		password,
+	});
+	if (first.challenge && !code) return 'code';
+	const token = first.challenge
+		? await verifyCode(origin, first.challenge, code!)
+		: first.token;
+	if (!token) throw new Unreachable();
+	let old: string | null = null;
+	let isSame = false;
+	await updateLogin((now) => {
+		isSame = now?.origin === origin && now.email === email;
+		if (!isSame) return now;
+		old = now!.token;
+		return { ...now!, token };
+	});
+	if (!isSame) throw signedOut();
+	if (old) await endToken(origin, old).catch(report);
+	return 'done';
+}
+
+export async function endToken(origin: string, token: string): Promise<void> {
+	const call = createCall(origin, async () => token, send());
+	await call('POST', '/api/auth/sign-out', undefined, anything);
+}
+
+const KEYS = '/api/v1/keys/me';
+
+// A new account, or one which the server has lost, with its vaults. Never with
+// `again`: only a move which the user has started undoes a deletion.
+export async function createKeys(
+	accountId: string,
+	record: AccountRecord,
+	vaults: Map<string, VaultRecord>
+): Promise<void> {
+	await request('POST', KEYS, {
+		accountId,
+		record,
+		vaults: [...vaults].map(([id, { key, name }]) => ({ id, key, name })),
+	});
+}
+
+const isRevision = (value: unknown): value is { revision: number } =>
+	isObject(value) && Number.isSafeInteger(Reflect.get(value, 'revision'));
+const isChallenge = (
+	value: unknown
+): value is { id: string; serverPublicKey: string; nonce: string } =>
+	isObject(value) &&
+	['id', 'serverPublicKey', 'nonce'].every(
+		(name) => typeof Reflect.get(value, name) === 'string'
+	);
+
+export type KeyChange = Partial<
+	Pick<AccountRecord, 'password' | 'recovery' | 'pending'>
+>;
+
+// Returns the new revision. The proof is made for every change: it counts once,
+// and only for the session it was made in.
+export async function changeKeys(
+	userKey: UserKey,
+	revision: number,
+	change: KeyChange
+): Promise<number> {
+	const { id, serverPublicKey, nonce } = await request(
+		'POST',
+		`${KEYS}/proof/challenge`,
+		undefined,
+		isChallenge
+	);
+	const tag = await proofTag(userKey, serverPublicKey, nonce);
+	await request('POST', `${KEYS}/proof`, { id, tag });
+	const answer = await request('PUT', KEYS, { revision, change }, isRevision);
+	return answer.revision;
+}
+
+export async function clearPending(revision: number): Promise<number> {
+	const body = { revision, pending: null };
+	return (await request('PUT', `${KEYS}/pending`, body, isRevision)).revision;
+}
+
+// `K-NF`: an earlier request has arrived
+export async function deleteKeys(): Promise<void> {
+	await request('DELETE', KEYS).catch((error: unknown) => {
+		if (!(error instanceof ApiError && error.code === 'K-NF')) throw error;
+	});
+}

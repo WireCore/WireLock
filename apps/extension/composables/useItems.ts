@@ -16,10 +16,12 @@ import {
 	ITEM,
 	VAULT,
 	StorageError,
+	readRecords,
 	writeRecords,
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
+import { checkRemovable, runSync } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
@@ -457,10 +459,32 @@ async function hasVaultRecord(id: string): Promise<boolean> {
 	return Reflect.get(data, VAULT + id) !== undefined;
 }
 
-// With every entry which names it, readable or not
-function deleteVault(id: string): Promise<void> {
+// The records of a vault, to see whether they are still the ones shown
+async function recordsIn(id: string): Promise<Map<string, string>> {
+	const records = await readRecords(areaOf(await storedMethod()));
+	return new Map(
+		entriesOf(records, id).map((i) => [
+			i,
+			JSON.stringify(records.items.get(i)),
+		])
+	);
+}
+
+// With every entry which names it, readable or not. With a server only while it
+// is there: what the others have changed is known then, and nothing unsent goes.
+async function deleteVault(id: string): Promise<void> {
+	const shown = await recordsIn(id);
+	const isOnServer = (await storedMethod()) === 'server';
+	if (isOnServer && !(await runSync())) throw new StorageError('unsent');
 	return changeVaults(async (state) => {
 		ownVault(state, id);
+		if (isOnServer) {
+			await checkRemovable(id);
+			// The user has not seen that yet
+			for (const i of entriesOf(state.records, id))
+				if (shown.get(i) !== JSON.stringify(state.records.items.get(i)))
+					throw new StorageError('changed');
+		}
 		if (state.vaults.size === 1) throw new StorageError('inUse');
 		await writeRecords(state.method, {}, [
 			VAULT + id,

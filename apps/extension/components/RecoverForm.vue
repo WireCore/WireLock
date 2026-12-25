@@ -9,10 +9,12 @@
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import ResetDialog from './ResetDialog.vue';
+	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 
 	const { t } = useI18n();
 	const { recover } = useAuth();
+	const { isCutOff } = useApp();
 
 	const recoveryKey = ref('');
 	const password = ref('');
@@ -27,6 +29,7 @@
 	);
 	const valid = computed(
 		() =>
+			!isCutOff.value &&
 			!!recoveryKey.value.trim() &&
 			password.value.length >= 8 &&
 			password.value === repeat.value
@@ -76,6 +79,9 @@
 			>
 				<PasswordInput v-model="repeat" autocomplete="off" />
 			</Field>
+			<Alert v-if="isCutOff" status="warn">
+				{{ t('server.needed') }}
+			</Alert>
 			<Alert v-if="failed" status="danger">
 				{{ t('recover.failed') }}
 			</Alert>

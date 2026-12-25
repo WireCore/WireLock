@@ -1,4 +1,5 @@
 import { ref, shallowRef } from 'vue';
+import { ApiError } from '@wirelock/client';
 import {
 	CoreError,
 	createAccount,
@@ -40,6 +41,21 @@ import {
 	withItemsLock,
 	type StorageArea,
 } from '../utils/vault';
+import {
+	changeKeys,
+	clearPending,
+	confirmFresh,
+	createKeys,
+	deleteKeys,
+} from '../utils/server';
+import {
+	accountRevision,
+	dropBefore,
+	readBefore,
+	removeCopy,
+	storeAccount,
+} from '../utils/serverArea';
+import { statusItem, withSyncLock } from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
 export interface Opened {
@@ -129,13 +145,40 @@ function writeToOpenAccount<T>(
 	});
 }
 
+// Call inside the vault lock. On the server first: two devices must not undo
+// each other's change. Without an answer nothing changes here, and the next sync
+// brings what has arrived there.
+async function updateOnServer(
+	{ accountId, userKey }: Opened,
+	change: Partial<AccountRecord>
+): Promise<void> {
+	const now = await readAccount(areaOf('server'), accountId);
+	if (now?.publicKey !== userKey.publicKey) throw new StorageError('locked');
+	const known = await accountRevision(accountId);
+	const isAcknowledged = 'pending' in change && !change.recovery;
+	const revision = isAcknowledged
+		? await clearPending(known).catch((error: unknown) => {
+				if (error instanceof ApiError && error.code === 'S-CF')
+					throw error;
+				// Must not keep the user out while offline. The others may show
+				// the key once more.
+				return known;
+			})
+		: await changeKeys(userKey, known, change);
+	await withItemsLock(() =>
+		storeAccount(accountId, { ...now, ...change }, revision)
+	);
+}
+
 // Changes only the given fields: deriving a key takes long, and sync may have
 // changed the others or removed the account meanwhile
 async function updateAccount(
-	{ accountId, userKey }: Opened,
+	opened: Opened,
 	method: SavingMethod,
 	change: Partial<AccountRecord>
 ): Promise<void> {
+	if (method === 'server') return updateOnServer(opened, change);
+	const { accountId, userKey } = opened;
 	await withItemsLock(async () => {
 		const now = await readAccount(areaOf(method), accountId);
 		if (now?.publicKey !== userKey.publicKey)
@@ -152,6 +195,26 @@ const pendingOf = ({ accountId, userKey }: Opened, record: AccountRecord) =>
 
 const isMemory = (error: unknown) =>
 	error instanceof CoreError && error.code === 'memory';
+
+// As `openAccount`. A record which came from the server may have a wrap that
+// nothing opens: until it has opened once, the one before it counts as well.
+async function openWithSecret(
+	accountId: string,
+	record: AccountRecord,
+	kind: 'password' | 'recovery',
+	secret: string
+): Promise<UserKey | null> {
+	const before = await readBefore(accountId);
+	const attempt = openAccount(accountId, record, kind, secret);
+	if (!before) return attempt;
+	const userKey = await attempt.catch((error: unknown) => {
+		if (isMemory(error)) throw error;
+		return null;
+	});
+	if (!userKey) return openAccount(accountId, before, kind, secret);
+	await dropBefore(accountId);
+	return userKey;
+}
 
 // The first account which the secret opens, beginning with the last opened. A
 // damaged one is skipped. One which cannot be tried for lack of memory may be
@@ -171,7 +234,12 @@ async function find(
 	for (const accountId of ids) {
 		const record = accounts.get(accountId)!;
 		try {
-			const userKey = await openAccount(accountId, record, kind, secret);
+			const userKey = await openWithSecret(
+				accountId,
+				record,
+				kind,
+				secret
+			);
 			if (userKey) return { accountId, userKey, record };
 			judged = true;
 		} catch (error) {
@@ -290,6 +358,27 @@ export function useAuth() {
 		return 'created';
 	}
 
+	// Creates account and vault on the server. The caller fetches the copy and
+	// then unlocks with `enter`. `null`: the server has keys already.
+	async function createOnServer(
+		password: string,
+		vaultName: string
+	): Promise<Opened | null> {
+		const { id, record, userKey } = await createAccount(password);
+		const vault = await createVault(id, userKey, vaultName);
+		try {
+			await createKeys(id, record, new Map([[vault.id, vault.record]]));
+		} catch (error) {
+			if (error instanceof ApiError && error.code === 'K-EX') return null;
+			throw error;
+		}
+		return { accountId: id, userKey };
+	}
+
+	// Call inside the vault lock, with what `createOnServer` returned
+	const enter = (opened: Opened): Promise<boolean> =>
+		activate(opened, areaOf('server'), true);
+
 	async function unlock(attempt: string): Promise<boolean> {
 		return withVaultLock(async () => {
 			const area = areaOf(await storedMethod());
@@ -337,7 +426,7 @@ export function useAuth() {
 	): Promise<boolean> {
 		return writeToOpenAccount(async (opened, record, method) => {
 			const { accountId, userKey } = opened;
-			if (!(await openAccount(accountId, record, 'password', oldPwd)))
+			if (!(await openWithSecret(accountId, record, 'password', oldPwd)))
 				return false;
 			const { password } = await withPassword(
 				accountId,
@@ -354,7 +443,12 @@ export function useAuth() {
 	async function checkPassword(password: string): Promise<boolean> {
 		return writeToOpenAccount(
 			async ({ accountId }, record) =>
-				!!(await openAccount(accountId, record, 'password', password))
+				!!(await openWithSecret(
+					accountId,
+					record,
+					'password',
+					password
+				))
 		);
 	}
 
@@ -393,11 +487,38 @@ export function useAuth() {
 		});
 	}
 
+	// On the server first. `reset` then tells the other devices to drop theirs.
+	async function resetOnServer(
+		password: string,
+		code?: string
+	): Promise<'done' | 'code'> {
+		if ((await confirmFresh(password, code)) === 'code') return 'code';
+		await withSyncLock(async () => {
+			await deleteKeys();
+			await withVaultLock(() =>
+				withItemsLock(async () => {
+					await removeCopy();
+					await statusItem.removeValue();
+					await endSessionAndForget();
+				})
+			);
+		});
+		return 'done';
+	}
+
 	// Last resort: irrevocably delete the open account with its vaults, or
-	// everything if no account can be opened anymore
-	async function resetVault(): Promise<void> {
+	// everything if no account can be opened anymore. With a server it takes the
+	// login password; 'code': and one of the second factor, nothing is deleted.
+	async function resetVault(
+		loginPassword?: string,
+		code?: string
+	): Promise<'done' | 'code'> {
 		// As the user saw it: locking while this waits must not widen it
 		const accountId = _accountId.value;
+		if ((await storedMethod()) === 'server') {
+			if (!loginPassword) throw new ApiError('A-RA', 403);
+			return resetOnServer(loginPassword, code);
+		}
 		await withVaultLock(() =>
 			withItemsLock(async () => {
 				const area = areaOf(await storedMethod());
@@ -409,6 +530,7 @@ export function useAuth() {
 				await endSessionAndForget();
 			})
 		);
+		return 'done';
 	}
 
 	// Locks this page if the session has expired or is gone, and extends it
@@ -451,6 +573,8 @@ export function useAuth() {
 		enteredHere: _enteredHere as Readonly<typeof _enteredHere>,
 		hasVault,
 		setup,
+		createOnServer,
+		enter,
 		unlock,
 		recover,
 		changePassword,

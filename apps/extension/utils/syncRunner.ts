@@ -1,0 +1,298 @@
+// When the copy of the server is synced, and what is kept of how it ended. It
+// needs no key: what does is in `afterSync.ts`.
+import {
+	ApiError,
+	INVALID,
+	Unreachable,
+	createApi,
+	syncOnce,
+	type RefusalCode,
+	type StoredRecord,
+	type SyncResult,
+} from '@wirelock/client';
+import { storage } from 'wxt/utils/storage';
+import { VAULT, StorageError } from './records';
+import { report } from './report';
+import { currentLogin, expireToken, loginItem } from './server';
+import {
+	changedRecords,
+	createReplicaStore,
+	readPending,
+	removeCopy,
+	serverArea,
+} from './serverArea';
+import { endSession } from './session';
+import {
+	savingMethodItem,
+	storedMethod,
+	withItemsLock,
+	withVaultLock,
+} from './vault';
+
+export interface SyncStatus {
+	// The login whose account the copy is, as `ownerOf`
+	owner?: string;
+	// The last one which went through
+	syncedAt?: number;
+	// No useful answer since then
+	offlineSince?: number;
+	// Why the last one failed: a code of the protocol, `deviceFull` or `other`
+	error?: string;
+	failures?: number;
+	// No other one before that
+	retryAt?: number;
+	// The rest is as in `SyncResult`
+	keys?: SyncResult['keys'];
+	refused?: Record<string, RefusalCode>;
+	lostVaults?: string[];
+	// Until the user has answered
+	toConfirm?: string[];
+	// The account was deleted on another device, and so the copy here
+	reset?: true;
+}
+
+export const statusItem = storage.defineItem<SyncStatus>('local:srv:status', {
+	fallback: {},
+});
+
+const SYNC = 'sync';
+const RETRY = 'sync-retry';
+const EVERY_MINUTES = 5;
+const AFTER_CHANGE_MS = 2_000;
+const MIN_PAUSE_MS = 30_000;
+const MAX_PAUSE_MS = 15 * 60_000;
+
+// Taken before all others. Only one sync at a time, in whatever window.
+export function withSyncLock<T>(task: () => Promise<T>): Promise<T> {
+	return navigator.locks.request('wirelock-sync', task);
+}
+
+export const updateStatus = (
+	change: (now: SyncStatus) => SyncStatus
+): Promise<void> =>
+	withItemsLock(async () =>
+		statusItem.setValue(change(await statusItem.getValue()))
+	);
+
+export const ownerOf = ({
+	origin,
+	email = '',
+}: {
+	origin: string;
+	email?: string;
+}) => `${email} ${origin}`;
+
+// The clock may have been set back since
+const pauseOf = ({ retryAt = 0 }: SyncStatus): number => {
+	const left = retryAt - Date.now();
+	return left > 0 && left <= MAX_PAUSE_MS ? left : 0;
+};
+
+const isOffline = (error: unknown) =>
+	error instanceof Unreachable ||
+	(error instanceof ApiError &&
+		(error.code === INVALID || error.status >= 500));
+
+function codeOf(error: unknown): string {
+	if (error instanceof ApiError) return error.code;
+	return /quota/i.test(String(error)) ? 'deviceFull' : 'other';
+}
+
+async function saveFailure(error: unknown): Promise<void> {
+	// Nothing to wait for: the user has to sign in
+	const isOver = error instanceof ApiError && error.code === 'A-UA';
+	await updateStatus((now) => {
+		const { offlineSince, ...rest } = now;
+		const failures = isOver ? 0 : (now.failures ?? 0) + 1;
+		const wait =
+			error instanceof ApiError && error.retryAfter !== undefined
+				? error.retryAfter * 1000
+				: MIN_PAUSE_MS * 2 ** Math.min(failures - 1, 10);
+		return {
+			...rest,
+			...(isOffline(error) && {
+				offlineSince: offlineSince ?? Date.now(),
+			}),
+			error: isOffline(error) ? undefined : codeOf(error),
+			failures,
+			retryAt: isOver
+				? undefined
+				: Date.now() + Math.min(wait, MAX_PAUSE_MS),
+		};
+	});
+	const left = pauseOf(await statusItem.getValue());
+	if (left > 0)
+		await browser.alarms.create(RETRY, { when: Date.now() + left });
+}
+
+async function saveResult(owner: string, result: SyncResult): Promise<void> {
+	const { keys, refused, lostVaults } = result;
+	const { toConfirm: before = [] } = await statusItem.getValue();
+	const asked = [...new Set([...before, ...result.toConfirm])];
+	const there = await serverArea.get(asked.map((id) => VAULT + id));
+	await updateStatus((now) => ({
+		owner: keys === 'missing' || keys === 'other' ? now.owner : owner,
+		syncedAt: Date.now(),
+		keys,
+		refused: Object.fromEntries(refused),
+		lostVaults,
+		toConfirm: asked.filter((id) => VAULT + id in there),
+		...(now.reset && keys === 'missing' && { reset: now.reset }),
+	}));
+	await browser.alarms.clear(RETRY);
+}
+
+// Syncs now, or after the one which is running. `null`: nobody is signed in, or
+// it has to wait. `force`: also in the pause after a failure, but not in one the
+// server has asked for. What a failed one has done stays; the next continues.
+export const runSync = (force = true): Promise<SyncResult | null> =>
+	withSyncLock(() => syncLocked(force));
+
+async function syncLocked(force: boolean): Promise<SyncResult | null> {
+	const start = await loginItem.getValue();
+	if (!start?.token) return null;
+	const status = await statusItem.getValue();
+	const pause = pauseOf(status);
+	if (pause > 0 && status.error === 'RL') {
+		if (!force) return null;
+		throw new ApiError('RL', 429, Math.ceil(pause / 1000));
+	}
+	if (pause > 0 && !force) return null;
+
+	const owner = ownerOf(start);
+	let used = '';
+	const token = async () => {
+		const login = await currentLogin();
+		// Neither the token nor the copy belongs to another login
+		if (ownerOf(login) !== owner) throw new Error('another login');
+		return (used = login.token);
+	};
+	try {
+		const result = await syncOnce(
+			createApi(start.origin, token),
+			createReplicaStore()
+		);
+		if (result.reset)
+			await withVaultLock(() =>
+				withItemsLock(async () => {
+					await endSession();
+					await removeCopy();
+					await statusItem.setValue({ reset: true });
+				})
+			);
+		else await saveResult(owner, result);
+		return result;
+	} catch (error) {
+		if (error instanceof ApiError && error.code === 'A-UA')
+			await expireToken(used);
+		await saveFailure(error);
+		throw error;
+	}
+}
+
+// Not while a merge or an answer of the user is open: `StorageError`. Call
+// inside the items lock.
+export async function checkRemovable(vaultId: string): Promise<void> {
+	const { lostVaults = [] } = await statusItem.getValue();
+	const pending = await readPending();
+	const records = new Map(
+		Object.entries(await serverArea.get(Object.keys(pending)))
+	);
+	for (const [key, { base, sent, theirs }] of Object.entries(pending)) {
+		const places = [theirs?.record, theirs?.server?.record];
+		// Its key would be gone, and that version could not be opened any more
+		if (
+			(theirs && key === VAULT + vaultId) ||
+			places.some((record) => record?.v === vaultId)
+		)
+			throw new StorageError('unmerged');
+		// If the vault comes back, what was not sent from it does not. One which
+		// is lost cannot be sent any more.
+		if (lostVaults.includes(vaultId)) continue;
+		if (
+			key === VAULT + vaultId ||
+			[records.get(key) as StoredRecord | undefined, base, sent].some(
+				(record) => record?.v === vaultId
+			)
+		)
+			throw new StorageError('unsent');
+	}
+}
+
+const START_SYNC = 'startSync';
+
+// For a page which has just opened, or is online again. `force` as in `runSync`.
+export const askForSync = (force = false): Promise<void> =>
+	browser.runtime.sendMessage({ type: START_SYNC, force }).then(
+		() => {},
+		// No background to hear it, and it comes by itself every 5 minutes
+		() => {}
+	);
+
+// In the background
+export function startSyncing(): void {
+	// One that waits for the running one is enough
+	let waiting: { force: boolean } | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	async function sync(force = false) {
+		if ((await storedMethod()) !== 'server') return;
+		if (waiting) {
+			waiting.force ||= force;
+			return;
+		}
+		const next = (waiting = { force });
+		try {
+			await withSyncLock(() => {
+				waiting = undefined;
+				return syncLocked(next.force);
+			});
+		} catch (error) {
+			const isKnown =
+				error instanceof ApiError || error instanceof Unreachable;
+			if (!isKnown) report(error);
+		}
+	}
+
+	// Only while there is something to sync
+	async function setAlarm() {
+		if ((await storedMethod()) !== 'server') {
+			await browser.alarms.clear(SYNC);
+			await browser.alarms.clear(RETRY);
+		} else if (!(await browser.alarms.get(SYNC)))
+			await browser.alarms.create(SYNC, {
+				periodInMinutes: EVERY_MINUTES,
+			});
+	}
+	const start = () => void setAlarm().catch(report);
+	start();
+	// Firefox forgets alarms when it quits
+	browser.runtime.onStartup.addListener(() => {
+		start();
+		void sync(true);
+	});
+	savingMethodItem.watch(start);
+	browser.alarms.onAlarm.addListener(({ name }) => {
+		if (name === SYNC || name === RETRY) void sync();
+	});
+	browser.runtime.onMessage.addListener(
+		(message: { type?: string; force?: boolean }, sender) => {
+			if (sender.id === browser.runtime.id && message.type === START_SYNC)
+				void sync(message.force);
+		}
+	);
+	globalThis.addEventListener('online', () => void sync(true));
+
+	// Changes of the user, not what the sync itself writes: it sends those
+	async function onRecords(keys: string[]) {
+		const pending = new Map(Object.entries(await readPending()));
+		if (!keys.some((key) => pending.has(key))) return;
+		clearTimeout(timer);
+		timer = setTimeout(() => void sync(), AFTER_CHANGE_MS);
+	}
+	browser.storage.onChanged.addListener((changes, area) => {
+		if (area !== 'local') return;
+		const keys = changedRecords(changes);
+		if (keys.length > 0) void onRecords(keys).catch(report);
+	});
+}

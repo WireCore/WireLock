@@ -10,6 +10,7 @@ import {
 	openPage,
 	openVault,
 } from '../test/pages';
+import { TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import type { SavingMethod } from '../types/items';
 import { writeRecords } from './records';
@@ -27,7 +28,12 @@ const X = 'wl1:item:x';
 const [A, B, C] = ['a', 'b', 'c'].map((d) => ({ v: 'v', k: 'k', d }));
 const area = areaOf('server');
 const local = () => browser.storage.local;
-const all = () => local().get<Record<string, unknown>>(null);
+// Without the stamp, which is another one after each write
+const all = async () => {
+	const stored = await local().get<Record<string, unknown>>(null);
+	delete stored['srv:stamp'];
+	return stored;
+};
 const pending = async () => ((await all())[PENDING] ?? {}) as Pending;
 // As a finished sync leaves it
 const synced = (key: string, record: unknown, revision: number) =>
@@ -101,6 +107,38 @@ describe('the server area', () => {
 		expect(await all()).toEqual({
 			[`srv:${X}`]: null,
 			[PENDING]: { [X]: mark },
+		});
+	});
+
+	it('marks the removal of a new one with a version of the server', async () => {
+		await area.set({ [X]: A });
+		const server = { record: C, revision: 9 };
+		const mark = {
+			revision: 0,
+			base: null,
+			theirs: { record: B, revision: 5, server },
+		};
+		await local().set({ [PENDING]: { [X]: mark } });
+		await area.remove([X]);
+		expect(await all()).toEqual({
+			[`srv:${X}`]: null,
+			[PENDING]: { [X]: mark },
+		});
+	});
+
+	it('takes no account: that changes on the server first', async () => {
+		await expect(area.set({ 'wl1:account:a': A })).rejects.toThrow();
+		expect(await all()).toEqual({});
+	});
+
+	it('refuses an entry which the server would not take', async () => {
+		const large = { ...A, d: 'd'.repeat(1024 * 1024 + 1) };
+		await expect(
+			writeRecords('server', { [X]: large, 'wl1:item:y': B })
+		).rejects.toMatchObject({ code: 'tooLarge' });
+		expect(await all()).toEqual({});
+		await writeRecords('server', {
+			[X]: { ...A, d: 'd'.repeat(1024 * 1024) },
 		});
 	});
 
@@ -207,6 +245,7 @@ describe('watchArea', () => {
 });
 
 describe('pages with a copy of the server', () => {
+	beforeEach(() => signIn(new TestServer()));
 	const marked = async () => Object.keys(await pending()).sort();
 
 	it('work as with the vault on this device', async () => {
@@ -223,8 +262,8 @@ describe('pages with a copy of the server', () => {
 		await first.store.restore('F');
 		await first.store.remove('F');
 		await vi.waitFor(() => expect(second.store.items.value).toEqual([]));
-		// The account and its vault
-		expect(await marked()).toHaveLength(2);
+		// The server has the account and its vault already
+		expect(await marked()).toEqual([]);
 		const keys = Object.keys(await all());
 		expect(keys.filter((key) => key.startsWith('wl1:'))).toEqual([]);
 
@@ -266,7 +305,6 @@ describe('pages with a copy of the server', () => {
 			first.add(bookmark('c')),
 		]);
 		expect(await marked()).toEqual([
-			expect.stringMatching(/^wl1:account:/),
 			'wl1:item:a',
 			'wl1:item:b',
 			'wl1:item:c',
@@ -276,6 +314,7 @@ describe('pages with a copy of the server', () => {
 });
 
 it('restores what looks expired: the server counts the days', async () => {
+	await signIn(new TestServer());
 	const page = await openVault('server');
 	await page.store.load();
 	const [{ id, name }] = page.store.vaults.value;

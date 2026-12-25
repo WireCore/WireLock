@@ -1,0 +1,176 @@
+import { vi } from 'vitest';
+import type { AccountRecord } from '@wirelock/core';
+import { FakeServer } from '../../../packages/client/test/fakeServer.ts';
+
+export const ORIGIN = 'https://lock.example.com';
+export const LOGIN = { email: 'a@example.com', password: 'login password' };
+export const CODE = '123456';
+
+interface Call {
+	method: string;
+	path: string;
+	body: unknown;
+	headers: Headers;
+}
+
+// The server of the tests of the client, with one login and its keys. The browser
+// tests have the real one.
+export class TestServer {
+	readonly data = new FakeServer();
+	readonly calls: Call[] = [];
+	isDown = false;
+	needsCode = false;
+	// Called before each answer; what it returns is the answer instead
+	intercept: (call: Call) => Response | undefined | void = () => {};
+	// Called after a request was handled: throws to lose the answer
+	after: (call: Call) => void = () => {};
+	private tokens = new Map<string, { fresh: boolean; proven: boolean }>();
+	private count = 0;
+
+	constructor() {
+		vi.stubGlobal('fetch', this.fetch);
+	}
+
+	token(fresh = true): string {
+		const token = `token${++this.count}`;
+		this.tokens.set(token, { fresh, proven: false });
+		return token;
+	}
+
+	// Every session is over
+	expire = () => this.tokens.clear();
+	age = () => this.tokens.forEach((session) => (session.fresh = false));
+
+	paths = () => this.calls.map(({ path }) => path);
+
+	fetch = async (url: string, init: RequestInit): Promise<Response> => {
+		const { method = 'GET', body } = init;
+		const call = {
+			method,
+			path: new URL(url).pathname,
+			body: body ? (JSON.parse(body as string) as unknown) : undefined,
+			headers: new Headers(init.headers),
+		};
+		if (this.isDown) throw new TypeError('Failed to fetch');
+		this.calls.push(call);
+		const response = this.intercept(call) ?? this.handle(call);
+		this.after(call);
+		return response;
+	};
+
+	private handle({ method, path, body, headers }: Call): Response {
+		const answer = (status: number, body?: unknown, token?: object) =>
+			new Response(body === undefined ? null : JSON.stringify(body), {
+				status,
+				headers: { ...token },
+			});
+		const bearer = headers.get('authorization')?.slice('Bearer '.length);
+		const session = this.tokens.get(bearer ?? '');
+		const signedIn = () => ({ 'set-auth-token': this.token() });
+		if (path === '/api/v1/instance')
+			return answer(200, {
+				wirelock: 'server',
+				version: '0.2.0',
+				authMode: 'local',
+				registration: 'invite',
+				mail: false,
+			});
+		if (path === '/api/auth/sign-in/email') {
+			const { email, password } = body as typeof LOGIN;
+			if (email !== LOGIN.email || password !== LOGIN.password)
+				return answer(401, { code: 'INVALID_EMAIL_OR_PASSWORD' });
+			return this.needsCode
+				? answer(
+						200,
+						{ twoFactorRedirect: true },
+						{ 'set-two-factor-token': 'challenge' }
+					)
+				: answer(200, {}, signedIn());
+		}
+		if (path === '/api/auth/two-factor/verify-totp')
+			return !headers.has('authorization') &&
+				headers.get('x-two-factor-token') === 'challenge' &&
+				(body as { code: string }).code === CODE
+				? answer(200, {}, signedIn())
+				: answer(401, { code: 'INVALID_CODE' });
+		if (!session) return answer(401, { code: 'A-UA' });
+		if (path === '/api/auth/sign-out') {
+			this.tokens.delete(bearer!);
+			return answer(200, { success: true });
+		}
+		if (path === '/api/v1/sync' || path === '/api/v1/changes') {
+			const result = this.data.handle(path.split('/').at(-1)!, body);
+			return answer(result.status, result.body);
+		}
+		return this.keys(method, path, body, session, answer);
+	}
+
+	private keys(
+		method: string,
+		path: string,
+		body: unknown,
+		session: { fresh: boolean; proven: boolean },
+		answer: (status: number, body?: unknown) => Response
+	): Response {
+		const { data } = this.data;
+		const known = body as { revision: number };
+		if (path.endsWith('/proof/challenge'))
+			return answer(201, {
+				id: 'challenge',
+				// A point which X25519 takes, and any 32 bytes
+				serverPublicKey: `CQ${'A'.repeat(41)}`,
+				nonce: 'A'.repeat(43),
+			});
+		if (path.endsWith('/proof')) {
+			session.proven = true;
+			return answer(204);
+		}
+		if (method === 'POST') {
+			const { accountId, record, vaults } = body as {
+				accountId: string;
+				record: AccountRecord;
+				vaults: { id: string; key: string; name: string }[];
+			};
+			if (data.keys) return answer(409, { code: 'K-EX' });
+			if (data.resets.has(accountId))
+				return answer(409, { code: 'K-RS' });
+			const revision = Math.max(1, this.data.seconds);
+			data.keys = { accountId, record, revision };
+			for (const { id, key, name } of vaults)
+				this.data.handle('changes', {
+					epochs: {},
+					changes: [{ kind: 'vault', id, revision: 0, key, name }],
+				});
+			return answer(201);
+		}
+		if (!data.keys) return answer(404, { code: 'K-NF' });
+		if (method === 'DELETE') {
+			if (!session.fresh) return answer(403, { code: 'A-RA' });
+			data.resets.add(data.keys.accountId);
+			data.keys = null;
+			data.vaults.clear();
+			data.items.clear();
+			return answer(204);
+		}
+		const isPending = path.endsWith('/pending');
+		if (!isPending && !session.fresh) return answer(403, { code: 'A-RA' });
+		if (!isPending && !session.proven) return answer(403, { code: 'K-PR' });
+		if (known.revision !== data.keys.revision)
+			return answer(409, { code: 'S-CF' });
+		session.proven = false;
+		const { change } = body as { change?: Partial<AccountRecord> };
+		const record = { ...data.keys.record, ...change };
+		if (isPending || (change?.recovery && !change.pending))
+			delete record.pending;
+		const revision = data.keys.revision + 1;
+		data.keys = { ...data.keys, record, revision };
+		return answer(200, { revision });
+	}
+}
+
+// Signed in, without anything of it on this device
+export async function signIn(server: TestServer): Promise<void> {
+	const { email } = LOGIN;
+	const login = { origin: ORIGIN, email, token: server.token() };
+	await browser.storage.local.set({ 'srv:session': login });
+}

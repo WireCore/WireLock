@@ -31,6 +31,7 @@
 	import { useItems } from '@@/composables/useItems';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useApp } from '@@/composables/useApp';
 	import {
 		colorMode,
 		language,
@@ -59,6 +60,7 @@
 
 	const { t } = useI18n();
 	const { createRecoveryKey, setSessionTimeout } = useAuth();
+	const { isCutOff } = useApp();
 	const { items: stored, vaults } = useItems();
 	const { vaultElsewhere, accountsBeside } = useStorageMove();
 
@@ -403,11 +405,15 @@
 					variant="outline"
 					size="sm"
 					:loading="creating"
+					:disabled="isCutOff"
 					@click="newRecoveryKey"
 				>
 					{{ t('settings.newKey') }}
 				</Button>
 			</div>
+			<Alert v-if="isCutOff" status="warn">
+				{{ t('server.needed') }}
+			</Alert>
 			<Alert v-if="failed === 'unlock'" status="danger">
 				{{ t('settings.failed') }}
 			</Alert>

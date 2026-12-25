@@ -9,6 +9,7 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
@@ -19,6 +20,7 @@
 
 	const { t } = useI18n();
 	const { changePassword } = useAuth();
+	const { isCutOff } = useApp();
 
 	const old = ref('');
 	const password = ref('');
@@ -32,14 +34,15 @@
 	);
 	const valid = computed(
 		() =>
+			!isCutOff.value &&
 			!!old.value &&
 			password.value.length >= 8 &&
 			password.value === repeat.value
 	);
-	// Only the browser cloud has other devices
+	// Only a vault in this browser has no other devices
 	const text = computed(() =>
 		[
-			...(props.savingMethod === 'browsercloud'
+			...(props.savingMethod !== 'local'
 				? [t('changePassword.devices')]
 				: []),
 			t('changePassword.keyStays'),
@@ -103,6 +106,9 @@
 					<PasswordInput v-model="repeat" autocomplete="off" />
 				</Field>
 				<p class="text-muted text-pretty">{{ text }}</p>
+				<Alert v-if="isCutOff" status="warn">
+					{{ t('server.needed') }}
+				</Alert>
 				<Alert v-if="failed" status="danger">
 					{{ t('changePassword.failed') }}
 				</Alert>

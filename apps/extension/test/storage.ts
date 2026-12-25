@@ -49,5 +49,8 @@ export function keepNull() {
 			)
 		)
 	);
+	vi.spyOn(local as { clear(): Promise<void> }, 'clear').mockImplementation(
+		() => change(new Map([...data.keys()].map((key) => [key, undefined])))
+	);
 	return { set };
 }

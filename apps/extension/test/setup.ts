@@ -27,3 +27,5 @@ Object.assign(fakeBrowser.contextMenus, {
 });
 Object.assign(fakeBrowser.permissions, { remove: async () => true });
 Object.assign(fakeBrowser.commands, { onCommand: { ...noEvent } });
+// Workers have it, Node does not
+Object.assign(globalThis, { addEventListener: () => {} });

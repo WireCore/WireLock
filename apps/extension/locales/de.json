@@ -285,7 +285,8 @@
 		"full": "Kein Platz mehr in der Browsercloud",
 		"fullText": "Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert.",
 		"failed": "Das Speichern hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal.",
-		"deviceFull": "Kein Platz mehr im Speicher dieses Browsers. Es wurde nichts gespeichert."
+		"deviceFull": "Kein Platz mehr im Speicher dieses Browsers. Es wurde nichts gespeichert.",
+		"tooLarge": "Ein einzelner Eintrag darf auf dem Server höchstens rund 750 KB groß sein. Es wurde nichts gespeichert."
 	},
 	"unreadable": {
 		"title": "Unlesbarer Eintrag",
@@ -494,5 +495,8 @@
 		"changed": "Die Einträge haben sich geändert",
 		"changedText": "Es wurde nichts gespeichert. Hier steht der jetzige Stand.",
 		"tooLarge": "Ein Eintrag würde dabei zu groß: Ein einzelner darf höchstens 8 KB groß sein. Es wurde nichts geändert."
+	},
+	"server": {
+		"needed": "Das geht nur mit Verbindung zu deinem Server."
 	}
 }

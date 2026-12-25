@@ -1,6 +1,7 @@
 // The `wl1:` records of docs/format.md in a storage area
 import type { AccountRecord, ItemRecord, VaultRecord } from '@wirelock/core';
 import type { SavingMethod } from '../types/items';
+import { isTooLarge } from './serverArea';
 import { areaOf, type StorageArea } from './vault';
 
 export const ACCOUNT = 'wl1:account:';
@@ -24,7 +25,13 @@ type StorageErrorCode =
 	| 'noVault'
 	| 'tagExists'
 	| 'differs'
-	| 'changed';
+	| 'changed'
+	// Of a vault or a copy with something in it which the server lacks
+	| 'unsent'
+	// Of a vault which a merge still needs
+	| 'unmerged'
+	// More than the server takes for one entry
+	| 'tooLarge';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;
@@ -173,6 +180,8 @@ export async function writeRecords(
 	};
 	if (Object.keys(set).length > 0) {
 		if (method === 'browsercloud') await checkQuota(set);
+		if (method === 'server' && Object.values(set).some(isTooLarge))
+			throw new StorageError('tooLarge');
 		await area.set(set).catch(refused);
 	}
 	// The server area keeps what is removed until the sync, which takes room

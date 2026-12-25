@@ -10,6 +10,7 @@ import {
 } from '@@/utils/quickSave';
 import { report } from '@@/utils/report';
 import { SESSION_ALARM, onSessionAlarm } from '@@/utils/session';
+import { startSyncing } from '@@/utils/syncRunner';
 import { TRASH_ALARM, purgeExpired } from '@@/utils/trash';
 
 // An alarm which is there keeps its time: the background starts often
@@ -85,6 +86,7 @@ async function quickSave(
 }
 
 export default defineBackground(() => {
+	startSyncing();
 	browser.alarms.onAlarm.addListener((alarm) => {
 		// Session expired: lock the vault
 		if (alarm.name === SESSION_ALARM) void onSessionAlarm();

@@ -38,6 +38,7 @@
 	);
 	const message = computed(() => {
 		if (code.value === 'itemTooLarge') return 'settings.itemLimit';
+		if (code.value === 'tooLarge') return 'storage.tooLarge';
 		if (code.value === 'deviceFull') return 'storage.deviceFull';
 		if (code.value === 'cycle') return 'folder.cycle';
 		return props.noInput ? 'storage.failed' : 'entry.saveFailed';

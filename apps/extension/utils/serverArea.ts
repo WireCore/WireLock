@@ -1,26 +1,49 @@
 // The storage area `server`: an encrypted copy in `storage.local` with the
 // queue of what the server does not have yet. The sync fills and empties both.
 //
-//   srv:wl1:…      a record; `null`: removed here, the server does not know yet
-//   srv:rev:wl1:…  its revision on the server, written by the sync only
-//   srv:pending    the queue
+//   srv:wl1:…          a record; `null`: removed here, the server does not know yet
+//   srv:rev:wl1:…      its revision on the server, written by the sync only
+//   srv:pending        the queue
+//   srv:vaults         what of each vault was synced last, by id
+//   srv:stamp          another value after each write of what is above
+//   srv:before:<id>    the account record before the last change from outside
+//   srv:conflict:<id>  only the user can merge this entry or vault
+//   srv:status         how the last sync ended (`syncRunner.ts`)
+//   srv:session        the login (`server.ts`); stays when the copy goes
+import {
+	MAX_CONTENT,
+	type Mark,
+	type Replica,
+	type ReplicaPatch,
+	type ReplicaStore,
+	type StoredRecord,
+	type VaultState,
+} from '@wirelock/client';
+import { randomId, type AccountRecord } from '@wirelock/core';
 import { report } from './report';
-import type { StorageArea } from './vault';
+import { withItemsLock, withVaultLock, type StorageArea } from './vault';
 
 const COPY = 'srv:';
 const RECORD = 'srv:wl1:';
+const ACCOUNT = 'wl1:account:';
+const REVISION = 'srv:rev:';
+const VAULTS = 'srv:vaults';
+const STAMP = 'srv:stamp';
+const LOGIN = 'srv:session';
+const CONFLICT = 'srv:conflict:';
 export const PENDING = 'srv:pending';
-export const revisionKey = (key: string) => `srv:rev:${key}`;
+export const revisionKey = (key: string) => REVISION + key;
+const beforeKey = (accountId: string) => `srv:before:${accountId}`;
+export const conflictKey = (key: string) =>
+	CONFLICT + key.slice(key.lastIndexOf(':') + 1);
 
 // By `wl1:` key. `revision` and `base` are the record as it was synced last,
 // however often it has changed since. `base` is `null` as long as the record
 // is new, `revision` 0 until the server has confirmed one. `sent` belongs to
 // the sync: what it has sent (`null`: a removal), until it knows the answer.
-// A new record without it has never left this device.
-export type Pending = Record<
-	string,
-	{ revision: number; base: unknown; sent?: unknown }
->;
+// `theirs` too: what the server has, until both are merged. A new record without
+// either has never left this device.
+export type Pending = Record<string, Mark>;
 
 const local = () => browser.storage.local;
 
@@ -30,6 +53,9 @@ const local = () => browser.storage.local;
 // shortcut: every save writes the whole queue with each `base`, a key per mark
 // once thousands of unsent changes make saving slow
 async function change(data: Map<string, unknown>): Promise<void> {
+	// They have no place in the queue: `storeAccount`
+	if ([...data.keys()].some((key) => key.startsWith(ACCOUNT)))
+		throw new Error('Accounts change on the server first');
 	const stored = new Map(
 		Object.entries(
 			await local().get<Record<string, unknown>>([
@@ -57,7 +83,8 @@ async function change(data: Map<string, unknown>): Promise<void> {
 		} else if (
 			value === null &&
 			mark.base === null &&
-			mark.sent === undefined
+			mark.sent === undefined &&
+			mark.theirs === undefined
 		) {
 			// The server has never heard of it
 			pending.delete(key);
@@ -68,6 +95,7 @@ async function change(data: Map<string, unknown>): Promise<void> {
 	await local().set({
 		...Object.fromEntries(written),
 		[PENDING]: Object.fromEntries(pending),
+		[STAMP]: randomId(),
 	});
 	// Removed already: what stays behind is not shown
 	if (gone.length > 0) await local().remove(gone).catch(report);
@@ -100,3 +128,196 @@ export const changedRecords = (
 				key.startsWith(RECORD) && (oldValue ?? newValue) != null
 		)
 		.map(([key]) => key.slice(COPY.length));
+
+export const isTooLarge = (record: unknown): boolean =>
+	String((record as StoredRecord | null)?.d ?? '').length > MAX_CONTENT;
+
+function parse(stored: Record<string, unknown>) {
+	// eslint-disable-next-line security/detect-object-injection -- a constant key
+	const marks = new Map(Object.entries((stored[PENDING] ?? {}) as Pending));
+	const now: Replica = {
+		records: new Map(),
+		revisions: new Map(),
+		marks,
+		vaults: new Map(
+			// eslint-disable-next-line security/detect-object-injection -- a constant key
+			Object.entries((stored[VAULTS] ?? {}) as Record<string, VaultState>)
+		),
+	};
+	// Left behind by a removal or a merge which was interrupted
+	const leftover: string[] = [];
+	const merging = new Set(
+		[...marks]
+			.filter(([, { theirs }]) => theirs)
+			.map(([k]) => conflictKey(k))
+	);
+	for (const [name, value] of Object.entries(stored)) {
+		if (name.startsWith(RECORD)) {
+			const key = name.slice(COPY.length);
+			if (value === null && !marks.has(key)) leftover.push(name);
+			else now.records.set(key, value as StoredRecord | null);
+		} else if (name.startsWith(REVISION)) {
+			const key = name.slice(REVISION.length);
+			if (value === null) leftover.push(name);
+			else now.revisions.set(key, value as number);
+		} else if (name.startsWith(CONFLICT) && !merging.has(name))
+			leftover.push(name);
+	}
+	return { now, leftover };
+}
+
+function update<T>(
+	map: Map<string, T>,
+	changes: Map<string, T | undefined> = new Map()
+) {
+	for (const [key, value] of changes)
+		if (value === undefined) map.delete(key);
+		else map.set(key, value);
+}
+
+// The copy as the sync needs it. Reads it as a whole once, and again only after
+// somebody else has written, which the stamp tells: one of these per sync.
+export function createReplicaStore(): ReplicaStore {
+	let stamp: unknown;
+	let copy: ReturnType<typeof parse> | undefined;
+
+	async function current() {
+		if (copy && stamp !== undefined) {
+			const stored = await local().get<Record<string, unknown>>(STAMP);
+			// eslint-disable-next-line security/detect-object-injection -- a constant key
+			if (stored[STAMP] === stamp) return copy;
+		}
+		const all = await local().get<Record<string, unknown>>(null);
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		stamp = all[STAMP];
+		return (copy = parse(all));
+	}
+
+	async function write(
+		{ now, leftover }: ReturnType<typeof parse>,
+		patch: ReplicaPatch
+	) {
+		const { records, revisions, marks, vaults } = patch;
+		const set = new Map<string, unknown>();
+		const gone = [...leftover];
+		for (const [key, value] of records ?? []) {
+			if (value !== undefined) {
+				set.set(COPY + key, value);
+				if (value && key.startsWith(ACCOUNT)) {
+					const before = now.records.get(key);
+					const id = key.slice(ACCOUNT.length);
+					// Until a secret has opened the new one: `dropBefore`
+					if (
+						before &&
+						JSON.stringify(before) !== JSON.stringify(value) &&
+						!(await readBefore(id))
+					)
+						set.set(beforeKey(id), before);
+				}
+			} else if (now.records.has(key)) {
+				set.set(COPY + key, null);
+				gone.push(COPY + key);
+			}
+		}
+		for (const [key, value] of revisions ?? []) {
+			if (value === undefined && !now.revisions.has(key)) continue;
+			set.set(revisionKey(key), value ?? null);
+			if (value === undefined) gone.push(revisionKey(key));
+		}
+		for (const [key, mark] of marks ?? [])
+			if (!mark?.theirs && now.marks.get(key)?.theirs)
+				gone.push(conflictKey(key));
+		const nextMarks = new Map(now.marks);
+		update(nextMarks, marks);
+		const nextVaults = new Map(now.vaults);
+		update(nextVaults, vaults);
+		if (marks?.size) set.set(PENDING, Object.fromEntries(nextMarks));
+		if (vaults?.size) set.set(VAULTS, Object.fromEntries(nextVaults));
+		if (set.size > 0) {
+			const next = randomId();
+			await local().set({ ...Object.fromEntries(set), [STAMP]: next });
+			stamp = next;
+			update(now.records, records);
+			update(now.revisions, revisions);
+			copy = {
+				now: { ...now, marks: nextMarks, vaults: nextVaults },
+				leftover: [],
+			};
+		}
+		// Removed already: what stays behind counts as nothing
+		if (gone.length > 0) await local().remove(gone).catch(report);
+	}
+
+	return {
+		read: async () => (await current()).now,
+		apply: (change) =>
+			withVaultLock(() =>
+				withItemsLock(async () => {
+					const before = await current();
+					await write(before, change(before.now));
+				})
+			),
+	};
+}
+
+export async function readPending(): Promise<Pending> {
+	const stored = await local().get<Record<string, Pending>>(PENDING);
+	// eslint-disable-next-line security/detect-object-injection -- a constant key
+	return stored[PENDING] ?? {};
+}
+
+// The vaults which a merge that is still open may choose, or needs the key of
+export const mergingVaults = (pending: Pending): Set<string> =>
+	new Set(
+		Object.entries(pending).flatMap(([key, { theirs }]) =>
+			theirs
+				? [
+						theirs.record?.v,
+						theirs.server?.record?.v,
+						key.startsWith('wl1:vault:')
+							? key.slice('wl1:vault:'.length)
+							: undefined,
+					].filter((id) => id !== undefined)
+				: []
+		)
+	);
+
+// The record of the account before another device, or the server, changed it
+export async function readBefore(
+	accountId: string
+): Promise<AccountRecord | undefined> {
+	const key = beforeKey(accountId);
+	return Reflect.get(await local().get(key), key) as
+		AccountRecord | undefined;
+}
+
+export const dropBefore = (accountId: string): Promise<void> =>
+	local().remove(beforeKey(accountId));
+
+export async function accountRevision(accountId: string): Promise<number> {
+	const key = revisionKey(ACCOUNT + accountId);
+	return (Reflect.get(await local().get(key), key) ?? 0) as number;
+}
+
+// Call inside the items lock, once the server has taken the change
+export async function storeAccount(
+	accountId: string,
+	record: AccountRecord,
+	revision: number
+): Promise<void> {
+	const key = ACCOUNT + accountId;
+	await local().set({
+		[COPY + key]: record,
+		[revisionKey(key)]: revision,
+		[STAMP]: randomId(),
+	});
+	await dropBefore(accountId).catch(report);
+}
+
+// Call inside the items lock. Everything but the login, with what was not sent
+export async function removeCopy(): Promise<void> {
+	const all = await local().get(null);
+	await local().remove(
+		Object.keys(all).filter((k) => k.startsWith(COPY) && k !== LOGIN)
+	);
+}

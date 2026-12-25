@@ -1,8 +1,9 @@
 import { computed, ref, type Ref } from 'vue';
 import type { SavingMethod } from '../types/items';
-import { ACCOUNT } from '../utils/records';
+import { ACCOUNT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { SESSION_KEY } from '../utils/session';
+import { runSync } from '../utils/syncRunner';
 import {
 	savingMethodItem,
 	areaOf,
@@ -11,6 +12,8 @@ import {
 	withVaultLock,
 } from '../utils/vault';
 import { useAuth } from './useAuth';
+import { useServer } from './useServer';
+import { useSync } from './useSync';
 
 export type AppState = 'loading' | 'setup' | 'locked' | 'recoveryKey' | 'open';
 
@@ -28,6 +31,12 @@ let active = false;
 
 export function useApp() {
 	const auth = useAuth();
+	const sync = useSync();
+	const server = useServer();
+	// The master password and the recovery key change on the server first
+	const isCutOff = computed(
+		() => _method.value === 'server' && server.state.value !== 'connected'
+	);
 
 	const state = computed<AppState>(() => {
 		if (_loading.value) return 'loading';
@@ -112,6 +121,8 @@ export function useApp() {
 			await checkVault();
 		}
 		_loading.value = false;
+		// Unlocking works without it
+		void sync.start().catch(report);
 	}
 
 	// Once per page; after a failure it can be called again
@@ -123,6 +134,53 @@ export function useApp() {
 		return started;
 	}
 
+	// A vault which lies here has to be moved instead
+	async function checkNoneHere() {
+		const stored = await savingMethodItem.getValue();
+		if (
+			stored &&
+			stored !== 'server' &&
+			(await auth.hasVault(areaOf(stored)))
+		)
+			throw new StorageError('occupied');
+	}
+
+	// After signing in on a device without a vault: fetches what the server has.
+	// 'empty': `completeSetup` follows. Else there is a vault to unlock.
+	async function openServer(): Promise<'found' | 'empty'> {
+		await checkNoneHere();
+		const result = await runSync();
+		// Signed out meanwhile
+		if (!result) throw new StorageError('locked');
+		return withVaultLock(async () => {
+			if (!(await auth.hasVault(areaOf('server')))) return 'empty';
+			await savingMethodItem.setValue('server');
+			_method.value = 'server';
+			await checkVaultLocked();
+			return 'found';
+		});
+	}
+
+	// The keys are made here and stored there. If what follows fails, the next
+	// attempt finds them: 'exists', and the password entered now opens them.
+	async function setUpOnServer(
+		password: string,
+		vaultName: string
+	): Promise<'created' | 'exists'> {
+		await checkNoneHere();
+		settingUp = true;
+		try {
+			const opened = await auth.createOnServer(password, vaultName);
+			if ((await openServer()) === 'empty')
+				throw new Error('No keys on the server');
+			if (!opened) return 'exists';
+			await withVaultLock(() => auth.enter(opened));
+			return 'created';
+		} finally {
+			settingUp = false;
+		}
+	}
+
 	// Creates nothing next to a vault that is already there: the browser cloud
 	// of a second device may arrive after its setup screen was opened.
 	// `beside`: next to the vaults which are there, wherever they are now.
@@ -132,6 +190,12 @@ export function useApp() {
 		vaultName: string,
 		beside = false
 	): Promise<'created' | 'exists' | 'passwordUsed'> {
+		const before = await savingMethodItem.getValue();
+		if (chosen === 'server' || (beside && before === 'server')) {
+			// A login has one account
+			if (beside) throw new StorageError('occupied');
+			return setUpOnServer(password, vaultName);
+		}
 		const result = await withVaultLock(async () => {
 			const stored = await savingMethodItem.getValue();
 			const method = (beside && stored) || chosen;
@@ -180,9 +244,11 @@ export function useApp() {
 	return {
 		state,
 		savingMethod: _method as Readonly<Ref<SavingMethod | null>>,
+		isCutOff,
 		start,
 		// The method has changed. Call outside the vault lock.
 		follow,
+		openServer,
 		completeSetup,
 		lock,
 	};

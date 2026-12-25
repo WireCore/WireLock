@@ -285,7 +285,8 @@
 		"full": "No room left in the browser cloud",
 		"fullText": "Your browser allows 100 KB. This no longer fits and was not saved.",
 		"failed": "Saving did not work. Nothing was changed. Try again.",
-		"deviceFull": "No more space in the storage of this browser. Nothing was saved."
+		"deviceFull": "No more space in the storage of this browser. Nothing was saved.",
+		"tooLarge": "A single entry on the server can be about 750 KB at most. Nothing was saved."
 	},
 	"unreadable": {
 		"title": "Unreadable entry",
@@ -494,5 +495,8 @@
 		"changed": "The entries have changed",
 		"changedText": "Nothing was saved. This is how they are now.",
 		"tooLarge": "An entry would become too large: a single one can be at most 8 KB. Nothing has changed."
+	},
+	"server": {
+		"needed": "This only works while you are connected to your server."
 	}
 }
