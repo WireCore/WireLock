@@ -30,8 +30,8 @@ All notable changes to WireLock. The format follows
   removing them at once. A folder with something in it asks first.
 - Lists show 100 entries at a time, so that thousands of them stay usable.
 - New permissions `contextMenus` and `unlimitedStorage` (Chrome otherwise allows
-  10 MB on a device), and the optional `bookmarks`, which the browser
-  asks for when you import from it.
+  10 MB on a device). Optional, asked for only when needed: `bookmarks` for an
+  import from the browser, and the address of your server.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different version of your vaults there.
 - Each device keeps its own choice of the storage location. It used to be
@@ -39,6 +39,15 @@ All notable changes to WireLock. The format follows
 
 ### Added
 
+- A third place for your vaults: a server which you
+  [run yourself](docs/self-hosting.md). It syncs several devices, gets only
+  encrypted entries, and every device goes on working offline.
+- Sign-in with e-mail and login password, two-factor sign-in with an
+  authenticator app and backup codes, and invitation codes for a server.
+- If two devices changed the same entry, WireLock merges what it can and asks for
+  the rest: choose a version field by field, or keep both.
+- Moving all vaults to a server and back, which can be continued or cancelled
+  after an interruption.
 - A full page with sidebar, folder tree, list, details and settings.
 - Several vaults, opened by one master password; entries and folders can be
   moved between them.

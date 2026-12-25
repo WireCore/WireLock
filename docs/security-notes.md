@@ -29,6 +29,12 @@ In the database, and so in every backup:
   often each one was changed. The time in the trash comes from the clock of the
   device and is the same for a folder and what was in it, so it shows **which
   entries were deleted together** and how wrong that clock is. IDs of deleted entries and vaults stay,
+- **which entries are copies of each other**, in a few cases. If an ID is taken,
+  WireLock derives the new one from it in a way anybody can repeat
+  (`copyId`, see [format.md](format.md#backup-file)): when a backup is restored,
+  when both versions of an entry are kept after a conflict, and when an entry or
+  vault moves to a server where its ID belongs to someone else. So the server can
+  tell that two accounts have restored the same backup, but not what is in it,
 - the encrypted account record: the public key, and the user key wrapped with the
   master password and with the recovery key. Whoever has it can try master
   passwords offline, slowed down by Argon2id. A long master password is the

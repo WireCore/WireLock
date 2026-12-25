@@ -4,9 +4,6 @@ The WireLock server keeps encrypted vaults for several devices and accounts. It
 never gets a master password, a recovery key or the content of an entry; what it
 does see is in [security-notes.md](security-notes.md).
 
-**The extension cannot connect to a server yet.** You can set the server up and
-create accounts and invitations with the commands below, but not sync with it.
-
 `docker-compose.prod.yml` starts two containers: `wirelock`, the server, and
 `mariadb`, its database. The server listens on `127.0.0.1:8100` only. A reverse
 proxy on the same machine adds TLS.
@@ -85,15 +82,10 @@ chmod 600 account.json
 curl http://127.0.0.1:8100/api/auth/sign-up/email -H 'content-type: application/json' -d @account.json
 ```
 
-The answer contains `"role":"admin"`. If e-mail is on already, the account has to
-be confirmed with the code from the mail:
-
-```bash
-curl http://127.0.0.1:8100/api/auth/email-otp/verify-email -H 'content-type: application/json' \
-  -d '{"email":"you@example.com","otp":"123456"}'
-```
-
-`account.json` is needed for invitations as well. Delete it when you are done.
+The answer contains `"role":"admin"`. Delete `account.json`. Everything else
+happens in the extension, once the proxy is set up: choose **WireLock server**
+as the place for your vaults, enter the address of the server and sign in. If
+e-mail is on already, the extension then asks for the code from the mail.
 
 ## Reverse proxy with TLS
 
@@ -173,27 +165,6 @@ create codes: in the extension under **Settings**, **Invitation codes**, where t
 can also be withdrawn. Invited people choose **Create an account with an invitation
 code** when they set up WireLock.
 
-Without the extension, sign in and keep the token of the session:
-
-```bash
-token=$(curl -sS -o /dev/null -D - http://127.0.0.1:8100/api/auth/sign-in/email \
-  -H 'content-type: application/json' -d @account.json | tr -d '\r' | sed -n 's/^set-auth-token: //p')
-```
-
-Create a code for one address, or with `{}` for anyone:
-
-```bash
-curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token" \
-  -H 'content-type: application/json' -d '{"email":"friend@example.com"}'
-```
-
-List the codes, and withdraw one by its `id`:
-
-```bash
-curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token"
-curl -X DELETE http://127.0.0.1:8100/api/v1/invites/<id> -H "authorization: Bearer $token"
-```
-
 With `REGISTRATION=open`, anyone can create an account. **Do not use it without
 e-mail:** signing up then reveals which addresses have an account, and nobody
 checks that an address belongs to the one who uses it.
@@ -224,14 +195,8 @@ e-mail, or if the mail does not arrive, print one and hand it to the user:
 docker compose exec wirelock node dist/scripts/reset-password.js friend@example.com
 ```
 
-Until the extension can do it, the new password is set like this:
-
-```bash
-curl http://127.0.0.1:8100/api/auth/email-otp/reset-password -H 'content-type: application/json' \
-  -d '{"email":"friend@example.com","otp":"123456","password":"a new login password"}'
-```
-
-A code is valid for 10 minutes and three tries, and there is one per account.
+The user enters it in the extension under **Forgot login password**, with a new
+password. A code is valid for 10 minutes and three tries, and there is one per account.
 Anyone can use up the tries, and with e-mail on, a request for a new code
 replaces yours. If a code does not work, just make a new one.
 
@@ -334,11 +299,11 @@ back is the backup made before the update. Get the old source, in a clone with
 its commit or tag, and **build it before you restore**:
 
 ```bash
-git checkout <commit>
-docker compose build
+git checkout <commit> && docker compose build
 ```
 
-Then [restore](#restore) the backup. Without the build, Docker would start the
+Go on only if this has ended without an error. Then [restore](#restore) the
+backup. Without the build, Docker would start the
 newer server again, which changes the restored database at once. `git checkout`
 with the name of the branch leads back to the newest source.
 

@@ -15,9 +15,9 @@ on a fix and credit you in the release notes unless you prefer otherwise.
 ## Scope
 
 In scope is this repository: the browser extension and how it encrypts, stores
-and reveals data, and the server in `apps/server`. The extension cannot connect to
-the server yet. What a server sees, its known limits and what a malicious one
-could do are in [docs/security-notes.md](docs/security-notes.md).
+and reveals data, and the server in `apps/server`. What a server sees, its known
+limits and what a malicious one could do are in
+[docs/security-notes.md](docs/security-notes.md).
 
 ## Supported versions
 
@@ -48,7 +48,12 @@ implemented in `packages/core`.
 - Entries in the trash stay encrypted in the storage until they are deleted for
   good: when you empty the trash, or after 30 days, also while WireLock is
   locked. The latter covers only the account opened last on this device; the
-  trash of another account is cleared once that one has been opened.
+  trash of another account is cleared once that one has been opened. With a
+  server, the server counts the days and deletes them.
+- With a server, everything is encrypted as above before it is sent, and what
+  comes back is checked as strictly as a foreign file. The master password and the
+  recovery key are never sent. Changing one of them needs a sign-in which is at
+  most 10 minutes old, and a proof that the device holds your user key.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -57,8 +62,8 @@ The design has **not been independently audited**.
 
 ### Permissions
 
-There are no host permissions. [README.md](README.md#privacy) lists all
-permissions; three of them deserve a closer look:
+[README.md](README.md#privacy) lists all permissions; four of them deserve a
+closer look:
 
 - `contextMenus` adds _Save to WireLock_ to the menu of pages and links. The
   browser stores the texts of the menu, so they never name a vault or folder.
@@ -68,6 +73,10 @@ permissions; three of them deserve a closer look:
   opens, without a click in the menu.
 - `bookmarks` is optional. The browser asks you when you import from it.
   WireLock only reads the bookmarks and gives the permission back right after.
+- Access to a website is optional and only for a server of your own. The browser
+  asks you for its address when you connect. WireLock accepts only `https`, or
+  `http` on `localhost` and `127.0.0.1`, and gives the permission back when you
+  sign out.
 
 ## Known limitations
 
@@ -80,11 +89,17 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
-- Account changes made on two devices before they have synced can undo each
-  other, for example a new recovery key on one and a new password on the other:
+- In the browser cloud, account changes made on two devices before they have
+  synced can undo each other, for example a new recovery key on one and a new password on the other:
   the account is one record, and the browser keeps only one version of it. After
   such changes, check that your recovery key still works, or create a new one
-  once the devices have synced.
+  once the devices have synced. A server refuses the second change instead.
+- With a server, the device keeps its address, your e-mail address and the token
+  of the session unencrypted in the browser's storage. The token gives access to
+  the encrypted entries, and lets someone change or delete them. It does not give
+  the login password, the master password or a readable entry. Signing out
+  removes it and the copy from the device and ends the session. If the server
+  cannot be reached then, the session ends after 30 days.
 - Someone who can write to the storage (in the browser cloud, for example) can
   delete, hide or bring back old versions of single records unnoticed, or move
   a vault out of your account. The deletion time of an entry is neither
@@ -107,7 +122,9 @@ These are known; a report that goes beyond them is welcome.
   and their entries. Entries whose vault is not known stay, for example damaged
   ones. A reset from the lock screen deletes every account there, in the browser
   cloud also those of other devices. Both act only on the storage location which
-  this device uses.
+  this device uses. With a server, a reset asks for the login password and
+  deletes the vaults, entries and keys there, for all devices. The sign-in
+  itself stays.
 - The recovery key file that you can download is plain text.
 - The HTML file with exported bookmarks is plain text too: titles, addresses,
   notes, tags and the names of folders and vaults. WireLock asks for the master

@@ -21,17 +21,14 @@
 WireLock is a browser extension that keeps bookmarks and short notes encrypted.
 You choose a master password; titles, addresses, notes and the names of folders
 and vaults are encrypted in the browser before they are stored. You decide
-whether they stay on this device or go into the browser's own sync storage.
-Syncing between devices is untested for self-built installs and not to be
-relied on; it is no backup. In Chrome, keep the build folder where it is:
-loaded from another folder, the extension starts empty.
+whether they stay on this device, go into the browser's own sync storage or to a
+server which you [run yourself](docs/self-hosting.md). The server is in this
+repository too. It syncs several devices and never gets a readable entry.
 
-This repository also holds a server for syncing between devices, which you can
-[run yourself](docs/self-hosting.md). **The extension cannot connect to it yet**,
-so today it works without a server and without an account. It is not publicly
-listed in a browser store; to use it, build it yourself (see
-[Development](#development)). Its user interface is available in English and
-German.
+The extension is not publicly listed in a browser store; to use it, build it
+yourself (see [Development](#development)). In Chrome, keep the build folder
+where it is: loaded from another folder, the extension starts empty. Its user
+interface is available in English and German.
 
 **Please note:** the encryption has not been independently audited. Read
 [Privacy](#privacy) and [SECURITY.md](SECURITY.md) before you rely on it.
@@ -42,15 +39,18 @@ German.
   not reveal titles, addresses or note texts without your password or recovery
   key. Traces the browser keeps itself are not covered, see
   [Privacy](#privacy).
-- **No account.** Once it is loaded, you only set a password.
+- **No account needed.** Once it is loaded, you only set a password. Only a
+  server of your own asks for a sign-in.
 - **Small and open.** The extension asks for few permissions (`storage`,
-  `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, plus `favicon` in Chrome, and `bookmarks`
-  only when you import from the browser) and no host permissions, and its
-  source is here.
+  `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, plus `favicon` in
+  Chrome). It asks for `bookmarks` only when you import from the browser, and
+  for the address of your server only when you connect to one. Its source is
+  here.
 
 ## Contents
 
 - [Features](#features)
+- [Known limits](#known-limits)
 - [Privacy](#privacy)
 - [Development](#development)
 - [Tests](#tests)
@@ -72,8 +72,9 @@ German.
 - **Trash** – what you delete goes to the trash, with an undo right after; a
   folder with something in it asks first and comes back as a whole. In the popup
   and on the full page you can restore it, delete it for good or empty the
-  trash. After 30 days it is removed for good; with several accounts, that of
-  another one once it has been opened. An unreadable entry, and what does not
+  trash. After 30 days it is removed for good; with several accounts in one
+  browser, that of another one once it has been opened. With a server, the
+  server counts the days. An unreadable entry, and what does not
   fit into the trash because the browser cloud is full or the entry too large
   for it, is deleted for good after a question.
 - **Several vaults** – one master password opens all of them, and they are
@@ -110,12 +111,25 @@ German.
   window or a private window (a private window needs the extension to be
   allowed there). The popup and the folder actions of the full page also open
   all links of a folder in tabs. From 11 links on, WireLock asks first.
-- **Two places to store** – _Only in this browser_ (this device only) or
-  _Browser cloud_, the browser's sync storage (`storage.sync`), where the
+- **Three places to store** – _Only in this browser_ (this device only),
+  _Browser cloud_ or _WireLock server_. You can move all your open vaults later
+  in the settings. The old copy goes only when everything has arrived and was
+  checked, and an interrupted move can be continued or cancelled. Each device
+  keeps its own choice.
+- **Your own server** – sign in on every device with an e-mail address and a
+  login password, if you like with an authenticator app and backup codes. The
+  master password never goes to the server. Every device has an encrypted copy:
+  offline everything goes on, and the changes are sent later. If two devices
+  changed different fields of an entry, WireLock merges them; if they changed the
+  same one, it asks which version stays, or keeps both. The settings lead to the
+  login password, two-factor sign-in, invitation codes for the admin, and
+  signing out, which removes the copy from the device and says beforehand what
+  would be lost. An account holds 50,000 entries and 200 vaults, and a single
+  entry about 750 KB.
+- **Browser cloud** – the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
-  for self-built installs: do not rely on it or treat it as a backup. You can
-  move all your vaults later in the settings. Each device keeps its own choice:
-  to use your vaults on a second device, choose the browser cloud there too.
+  for self-built installs: do not rely on it or treat it as a backup. To use
+  your vaults on a second device, choose the browser cloud there too.
   Devices which were set up separately do not merge: their vaults lie side by
   side and share the space, and the password decides which ones open. _Create a
   new vault_ on the lock screen sets up one of your own beside those which are
@@ -143,12 +157,30 @@ German.
 - **Appearance** – language (as the browser, German or English) and colours (as
   the system, light or dark).
 
+## Known limits
+
+- **Browser cloud:** a browser has no lock across devices. If you change the
+  master password or the recovery key on two devices before they have synced,
+  one change undoes the other. And if two devices write at the same time while
+  the browser cloud is almost full, both can find enough room, though together
+  they do not fit.
+- **Interrupted move to a server:** if the account there existed before the move
+  or another device has used it since, what you delete here before you continue
+  can be back afterwards. Delete it again.
+- **A vault whose key on the server does not open on a device** cannot be
+  settled or deleted on that device.
+
 ## Privacy
 
-- **Vault data** is stored encrypted, either on this device or in the
-  browser's sync storage. How many vaults and entries there are and how large
-  they are is not hidden, see [SECURITY.md](SECURITY.md#known-limitations). The
-  preference which of the two places you use is kept on this device only.
+- **Vault data** is stored encrypted: on this device, in the browser's sync
+  storage or on your server, with a copy on each device. How many vaults and
+  entries there are and how large they are is not hidden, see
+  [SECURITY.md](SECURITY.md#known-limitations). The preference which of the
+  places you use is kept on this device only.
+- **Your own server** sees more than that, for example your e-mail address and
+  when you write, see [docs/security-notes.md](docs/security-notes.md). WireLock
+  sends requests only to the address you entered, and only after the browser has
+  asked you.
 - **Website icons:** in Chrome, the icon of a bookmark comes from the icons the
   browser already has (`favicon` permission); the extension contacts no server
   for it. Firefox has no such source, so there you see the first letter of the
@@ -161,7 +193,9 @@ German.
   to WireLock_ on right-click, `unlimitedStorage` because Chrome otherwise
   stops at 10 MB on this device, and in Chrome `favicon`. `bookmarks` is optional:
   the browser asks you when you import from it, WireLock only reads, and gives
-  the permission back right after reading. No host permissions.
+  the permission back right after reading. Access to a website is optional too:
+  the browser asks for the address of your server when you connect, and signing
+  out gives that back.
 - **HTML export:** the exported file is not encrypted. Whoever has it can read
   titles, addresses, notes and tags; delete it when you no longer need it.
 - **Encrypted backup:** without its password, the file shows when it was made and
@@ -171,12 +205,16 @@ German.
   in memory. The context menu never shows the names of your folders or vaults,
   because the browser stores its texts.
 - WireCore receives nothing: there is no WireCore server, no analytics and no
-  telemetry in the extension.
+  telemetry, neither in the extension nor in the server.
 
 ## Development
 
 Everything runs in Docker; nothing needs Node on the host. The containers run
 as user id 1000.
+
+Do not copy `.env.example` to `.env` in a folder you develop in: it switches every
+`docker compose` command there to the production server
+(`docker-compose.prod.yml`).
 
 ```bash
 docker compose up -d --build
@@ -199,13 +237,8 @@ For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
 `apps/extension/.output/chrome-mv3-dev` instead.
 
-Do not copy `.env.example` to `.env` in a folder you develop in: it switches every
-`docker compose` command there to the production server
-(`docker-compose.prod.yml`).
-
-`docker compose up` also
-starts MariaDB, phpMyAdmin and a mail catcher for the server. Create its tables
-once, then start it with reloading:
+`docker compose up` also starts MariaDB, phpMyAdmin and a mail catcher for the
+server. Create its tables once, then start it with reloading:
 
 ```bash
 docker compose exec wirelock_dev sh -c 'cd /workspace/apps/server && npx prisma migrate deploy'
@@ -218,6 +251,8 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run dev -w @wireloc
 | 8101 | phpMyAdmin                |
 | 8102 | maildev UI (SMTP on 1027) |
 | 8103 | WXT dev server            |
+
+In the extension, connect to it with `http://localhost:8100`.
 
 | Folder            | Content                                        |
 | ----------------- | ---------------------------------------------- |
@@ -234,8 +269,8 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm run lint && npm run typecheck && npm run format:check'
 ```
 
-The browser tests (Playwright) build the extension and drive it in Chromium,
-in a container of their own:
+The browser tests (Playwright) build the extension, start a server with a
+database of its own and drive both in Chromium, in a container of their own:
 
 ```bash
 docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
@@ -252,8 +287,7 @@ leads from the first start to backups and updates.
 
 ## Planned
 
-Not available today: connecting the extension to the server, so that devices
-sync, and sharing with teams.
+Not available today: sharing with teams.
 
 ## Documentation
 

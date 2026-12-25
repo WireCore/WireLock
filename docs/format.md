@@ -86,7 +86,8 @@ bounds, checked **before** deriving.
 
 ## Records
 
-The records as they are kept in `storage.local` or `storage.sync`:
+The records as they are kept in `storage.local` or `storage.sync`. With a server,
+the copy on the device has the same records under `srv:wl1:…`:
 
 ```ts
 'wl1:account:<accountId>': {
@@ -143,7 +144,8 @@ is not in the trash with the same `t` was deleted by itself. Restoring removes
 `t`. 30 days after `t` the entry has expired. A device deletes what has expired
 for good, without a key: this only needs the `account` of its vault. It does so
 only for the account opened last on it; the trash of another one is cleared once
-that one has been opened. A `t` in the future has not expired. One which is not
+that one has been opened. With a server, only the server deletes what has expired
+([protocol.md](protocol.md#the-trash)). A `t` in the future has not expired. One which is not
 a finite number does not put an entry into the trash. One which is finite but no
 date (beyond 8.64e15 in either direction) does, but never expires: the entry
 stays there until it is restored or deleted. A backup holds it with 8.64e15. `t`
@@ -217,7 +219,22 @@ unless they are taken. What cannot keep its ID gets one derived from it, so that
 restoring the same file again finds it there instead of adding it once more:
 `copyId` in `packages/core/src/bytes.ts`. This tells whoever sees the IDs that
 one entry is a copy of the other. Only restoring as copies on purpose ("keep
-both") gives random ones.
+both") gives random ones. With a server, `copyId` also gives the ID of an entry
+or vault whose own one belongs to someone else there, and of the second entry if
+both versions are kept after a conflict.
+
+## Known limits of the browser cloud
+
+`storage.sync` has no lock across devices and keeps one version of each record:
+
+- Two changes of the same `wl1:account:` record on two devices which have not
+  synced: one of them is lost, for example a new recovery key.
+- WireLock checks the 100 KB before it writes, but sees only what has arrived on
+  the device. Two devices which write at the same time into an almost full
+  browser cloud can both find enough room, though together they do not fit.
+
+A server has neither: it refuses a change which is based on an older revision,
+and counts for all devices.
 
 ## What the format does not protect
 
