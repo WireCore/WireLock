@@ -371,13 +371,16 @@ describe('an id which belongs to somebody else', () => {
 				throw new Error('no room');
 			return write(values);
 		});
+		// Locked, so that the page itself does not merge in between
+		const keys = opened(page);
+		await page.auth.lock();
 		await runSync();
-		await vi.waitFor(async () =>
-			expect(await find(page, id)).toMatchObject({
-				title: 'Here',
-				url: 'https://example.org/',
-			})
-		);
+		await finishSync(keys);
+		await page.auth.unlock(PASSWORD);
+		expect(await find(page, id)).toMatchObject({
+			title: 'Here',
+			url: 'https://example.org/',
+		});
 	});
 
 	it('is not replaced for a vault deleted on another device', async () => {
