@@ -31,8 +31,8 @@ In the database, and so in every backup:
   entries were deleted together** and how wrong that clock is. IDs of deleted
   entries and vaults stay, and so do those of deleted accounts, with the login they
   belonged to,
-- **when each entry and vault was last changed**, to the second: the number of its
-  version (`revision`) follows the clock of the server,
+- **when each entry, each vault and the account keys were last changed**, to the
+  second: the number of the version (`revision`) follows the clock of the server,
 - **which entries are copies of each other**, in a few cases. If an ID is taken,
   WireLock can derive the new one from it in a way anybody can repeat
   (`copyId`, see [format.md](format.md#backup-file)). It does so when the server

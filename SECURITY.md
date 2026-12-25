@@ -51,9 +51,12 @@ implemented in `packages/core`.
   trash of another account is cleared once that one has been opened. With a
   server, the server counts the days and deletes them.
 - With a server, everything is encrypted as above before it is sent, and what
-  comes back is checked as strictly as a foreign file. The master password and the
-  recovery key are never sent. Changing one of them needs a sign-in which is at
-  most 10 minutes old, and a proof that the device holds your user key.
+  comes back is checked as strictly as a foreign file. WireLock never sends the
+  master password or the recovery key by itself. Never type the master password
+  as the login password: WireLock warns you where it can, but it cannot notice
+  while it is locked or at the first sign-in on a new device. Changing the master
+  password or the recovery key needs a sign-in which is at most 10 minutes old,
+  and a proof that the device holds your user key.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
