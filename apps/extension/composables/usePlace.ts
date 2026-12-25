@@ -83,5 +83,14 @@ export function usePlace() {
 		place.value = { vaultId, parentId: null };
 	}
 
-	return { place, changed, begin, settle, chosen, refused, vaultName };
+	return {
+		place,
+		start,
+		changed,
+		begin,
+		settle,
+		chosen,
+		refused,
+		vaultName,
+	};
 }

@@ -59,6 +59,7 @@
 	const note = ref(bookmark?.note ?? '');
 	const {
 		place: target,
+		start: startPlace,
 		changed: moved,
 		begin,
 		chosen,
@@ -216,7 +217,9 @@
 			const item = entry();
 			if (!item) return;
 			const { added, removed } = tagChanges(item.vaultId);
-			emit('saved', await save(item, added, removed, known));
+			// The list may have shown a move by now, and the form with it
+			const before = known && { ...known, ...startPlace.value };
+			emit('saved', await save(item, added, removed, before));
 		} catch (error) {
 			if (error instanceof ChangedError && known) {
 				const { theirs } = error;

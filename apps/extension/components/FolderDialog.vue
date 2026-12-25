@@ -38,6 +38,7 @@
 	const other = ref<string>();
 	const {
 		place: target,
+		start: startPlace,
 		changed: moved,
 		begin,
 		settle,
@@ -105,7 +106,11 @@
 				},
 				undefined,
 				undefined,
-				folder && { ...folder, name: start.value }
+				folder && {
+					...folder,
+					...startPlace.value,
+					name: start.value,
+				}
 			);
 			open.value = false;
 		} catch (error) {

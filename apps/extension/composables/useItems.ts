@@ -159,7 +159,8 @@ async function save(
 	removedTags?: string[],
 	known?: ReadableItem
 ): Promise<ReadableItem> {
-	const { id, vaultId, ...fields } = item;
+	const { id, ...fields } = item;
+	let { vaultId } = item;
 	const [written, account] = await withItemsLock(async () => {
 		const state = await current();
 		const { opened, records, vaults } = state;
@@ -167,6 +168,17 @@ async function save(
 		const before = stored && (await openContent(id, stored, vaults));
 		if (known && before?.type === fields.type)
 			Object.assign(fields, onlyChanged(fields, known, before));
+		// Its place too
+		if (
+			known &&
+			before &&
+			before.type !== 'tag' &&
+			known.vaultId === vaultId &&
+			known.parentId === fields.parentId
+		) {
+			vaultId = stored.v;
+			fields.parentId = before.parentId;
+		}
 		if (
 			newTags &&
 			fields.type !== 'folder' &&

@@ -502,6 +502,69 @@ describe('useItems', () => {
 			expect(await stored()).toMatchObject({ title: 'Mine', note: 'n' });
 		});
 
+		// In no folder, with a tag, and with another vault and a folder to go to
+		async function movable() {
+			const { page, vaultId } = await changedTo({});
+			const { store } = page;
+			await store.save({ ...folder('f'), vaultId });
+			const own = (await store.save(
+				{ ...known, vaultId, parentId: null },
+				[{ name: 'Red', color: 'red' }]
+			)) as Bookmark;
+			const { id: work } = await store.createVault('Work');
+			// As the form does which was opened before
+			const save = (mine: Partial<Bookmark>) =>
+				store.save(
+					{ ...own, ...mine },
+					[{ name: 'New', color: 'blue' }],
+					[],
+					own
+				);
+			const now = async () => {
+				await store.load();
+				const item = store.items.value.find(
+					(i) => i.id === 'b1'
+				) as Bookmark;
+				const tags = store.tags.value.filter(({ id }) =>
+					item.tags?.includes(id)
+				);
+				return {
+					title: item.title,
+					at: [item.vaultId, item.parentId],
+					tags: tags
+						.map((tag) => `${tag.vaultId} ${tag.name}`)
+						.sort(),
+				};
+			};
+			const at = (vault: string, parentId: string | null) => ({
+				title: 'Mine',
+				at: [vault, parentId],
+				tags: [`${vault} New`, `${vault} Red`],
+			});
+			return { store, vaultId, work, save, now, at };
+		}
+
+		it.each(['folder', 'vault'])(
+			'leaves it in the %s it was moved to',
+			async (to) => {
+				const { store, vaultId, work, save, now, at } = await movable();
+				const [vault, parentId] =
+					to === 'vault'
+						? ([work, null] as const)
+						: ([vaultId, 'f'] as const);
+				await store.moveItem('b1', { vaultId: vault, parentId });
+				await save({ title: 'Mine' });
+				expect(await now()).toEqual(at(vault, parentId));
+			}
+		);
+
+		it('takes it where the form says if a place was chosen there', async () => {
+			const { store, vaultId, work, save, now, at } = await movable();
+			await store.moveItem('b1', { vaultId: work, parentId: null });
+			await save({ title: 'Mine', parentId: 'f' });
+			expect(await now()).toEqual(at(vaultId, 'f'));
+		});
+
 		it('does the same for folders, tags and vaults', async () => {
 			const { page, vaultId } = await changedTo({});
 			const { store } = page;

@@ -537,6 +537,25 @@ test('shows what another window has changed in the same field', async () => {
 	await expect(row('Fourth')).toBeVisible();
 });
 
+test('moves an entry back if the form says so after another window has moved it', async () => {
+	await addFolder('Docs');
+	await side('Alle Einträge').click();
+	await addBookmark('Example', 'example.com');
+	const other = await openPage();
+	await row('Example').click();
+	await button('Bearbeiten', detail()).click();
+	await row('Example', other).click();
+	await button('Verschieben', detail(other)).click();
+	await field('Ordner', dialog(other)).selectOption({ label: 'Docs' });
+	await button('Verschieben', dialog(other)).click();
+	const folder = field('Ordner', detail());
+	await expect(folder.locator('option:checked')).toHaveText('Docs');
+	await folder.selectOption({ label: 'Ohne Ordner' });
+	await button('Speichern', detail()).click();
+	await expect(row('Example')).toContainText('Ohne Ordner');
+	await expect(row('Example', other)).toContainText('Ohne Ordner');
+});
+
 test('shows what another window has named a folder or a vault', async () => {
 	await addFolder('Docs');
 	const other = await openPage();
