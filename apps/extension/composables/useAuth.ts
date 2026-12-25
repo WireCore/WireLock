@@ -47,15 +47,17 @@ import {
 	confirmFresh,
 	createKeys,
 	deleteKeys,
+	readKeys,
 } from '../utils/server';
 import {
 	accountRevision,
+	copyAccountId,
 	dropBefore,
 	readBefore,
 	removeCopy,
 	storeAccount,
 } from '../utils/serverArea';
-import { statusItem, withSyncLock } from '../utils/syncRunner';
+import { statusItem, updateStatus, withSyncLock } from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
 export interface Opened {
@@ -156,18 +158,47 @@ async function updateOnServer(
 	if (now?.publicKey !== userKey.publicKey) throw new StorageError('locked');
 	const known = await accountRevision(accountId);
 	const isAcknowledged = 'pending' in change && !change.recovery;
-	const revision = isAcknowledged
-		? await clearPending(known).catch((error: unknown) => {
-				if (error instanceof ApiError && error.code === 'S-CF')
-					throw error;
-				// Must not keep the user out while offline. The others may show
-				// the key once more.
-				return known;
-			})
-		: await changeKeys(userKey, known, change);
-	await withItemsLock(() =>
-		storeAccount(accountId, { ...now, ...change }, revision)
-	);
+	let isOlder = false;
+	let isBehind = false;
+	const send = async (): Promise<number> => {
+		const there = await readKeys();
+		if (!there) throw new ApiError('K-NF', 404);
+		if (
+			there.accountId !== accountId ||
+			there.record.publicKey !== userKey.publicKey
+		)
+			throw new StorageError('otherAccount');
+		// After a restored backup. Newer ones are refused: `S-CF`.
+		isOlder = there.revision < known;
+		/* eslint-disable security/detect-object-injection -- one of two names */
+		const isMissing = (part: 'password' | 'recovery') =>
+			isOlder &&
+			!change[part] &&
+			there.record[part].data !== now[part].data;
+		/* eslint-enable security/detect-object-injection */
+		isBehind = isMissing('password') || isMissing('recovery');
+		// Another key waits there than the one shown here
+		if (isAcknowledged && isMissing('recovery')) return known;
+		const revision = Math.min(known, there.revision);
+		const next = isAcknowledged
+			? await clearPending(revision)
+			: await changeKeys(userKey, revision, change);
+		// Below what is stored here, the server stays `older` until it has the
+		// other part, too
+		return isBehind ? next + 1 : next;
+	};
+	const revision = await send().catch((error: unknown) => {
+		const isChanged = error instanceof ApiError && error.code === 'S-CF';
+		if (!isAcknowledged || isChanged) throw error;
+		// Must not keep the user out while offline. The others may show the key
+		// once more.
+		return known;
+	});
+	await withItemsLock(() => storeAccount(accountId, now, change, revision));
+	if (isOlder && !isBehind)
+		await updateStatus(({ keys, ...rest }) =>
+			keys === 'older' ? rest : { ...rest, keys }
+		);
 }
 
 // Changes only the given fields: deriving a key takes long, and sync may have
@@ -494,6 +525,9 @@ export function useAuth() {
 	): Promise<'done' | 'code'> {
 		if ((await confirmFresh(password, code)) === 'code') return 'code';
 		await withSyncLock(async () => {
+			const there = await readKeys();
+			if (there && there.accountId !== (await copyAccountId()))
+				throw new StorageError('otherAccount');
 			await deleteKeys();
 			await withVaultLock(() =>
 				withItemsLock(async () => {

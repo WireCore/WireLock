@@ -82,7 +82,7 @@ const isWrap = has({
 		isShort(value) && isEnvelope(value as string, 'a256gcm', 64),
 } satisfies Record<keyof SecretWrap, Check>);
 
-const isKeys = has({
+export const isKeys = has({
 	accountId: isId,
 	record: has({
 		keyId: (value) => value === 1,
@@ -92,7 +92,9 @@ const isKeys = has({
 		pending: optional(isToUserKey),
 	} satisfies Record<keyof AccountRecord, Check>),
 	revision: isCount,
-} satisfies Record<keyof KeysDto, Check>);
+} satisfies Record<keyof KeysDto, Check>) as (
+	value: unknown
+) => value is KeysDto;
 
 const hasItem = has({
 	id: isId,

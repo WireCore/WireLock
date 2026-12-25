@@ -14,7 +14,13 @@ import { TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import type { SavingMethod } from '../types/items';
 import { writeRecords } from './records';
-import { PENDING, revisionKey, type Pending } from './serverArea';
+import {
+	PENDING,
+	conflictKey,
+	createReplicaStore,
+	revisionKey,
+	type Pending,
+} from './serverArea';
 import { purgeExpired } from './trash';
 import {
 	accountIdItem,
@@ -22,6 +28,7 @@ import {
 	savingMethodItem,
 	watchArea,
 	withItemsLock,
+	withVaultLock,
 } from './vault';
 
 const X = 'wl1:item:x';
@@ -195,6 +202,40 @@ describe('the server area', () => {
 		});
 		expect(await area.get(null)).toEqual({ 'wl1:item:y': B });
 		expect(await area.get(X)).toEqual({});
+	});
+});
+
+describe('the store of the sync', () => {
+	it('takes a null without a mark for nothing, and clears it away', async () => {
+		await synced('wl1:item:y', B, 3);
+		const y = await all();
+		await local().set({
+			// As a removal leaves it when it is cut off
+			[`srv:${X}`]: null,
+			[revisionKey(X)]: null,
+			[conflictKey(X)]: { key: X, at: 1 },
+		});
+		const store = createReplicaStore();
+		const { records, revisions } = await store.read();
+		expect([...records.keys()]).toEqual(['wl1:item:y']);
+		expect([...revisions.keys()]).toEqual(['wl1:item:y']);
+		await store.apply(() => ({}));
+		expect(await all()).toEqual(y);
+	});
+
+	it('writes only while no page changes the vault', async () => {
+		let release = () => {};
+		const held = withVaultLock(
+			() => new Promise<void>((resolve) => (release = resolve))
+		);
+		const written = createReplicaStore().apply(() => ({
+			records: new Map([[X, A]]),
+		}));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await all()).toEqual({});
+		release();
+		await Promise.all([held, written]);
+		expect(await all()).toEqual({ [`srv:${X}`]: A });
 	});
 });
 

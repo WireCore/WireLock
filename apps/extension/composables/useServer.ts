@@ -10,12 +10,13 @@ import {
 	normalizeAddress,
 	permissionOf,
 	readInstance,
+	readKeys,
 	updateLogin,
 	verifyCode,
 	type Instance,
 	type Login,
 } from '../utils/server';
-import { readPending, removeCopy } from '../utils/serverArea';
+import { copyAccountId, readPending, removeCopy } from '../utils/serverArea';
 import { endSession } from '../utils/session';
 import {
 	askForSync,
@@ -98,10 +99,23 @@ async function originOf(): Promise<string> {
 }
 
 async function enter(origin: string, email: string, token: string) {
-	await updateLogin((now) => {
-		// Another window has connected elsewhere
-		if (now?.origin !== origin) throw new Error('Not connected');
-		return { origin, email, token };
+	// A sync must not fetch a copy between the check and the change
+	await withSyncLock(async () => {
+		const login = { origin, email, token };
+		try {
+			const mine = await copyAccountId();
+			const keys = mine && (await readKeys(login));
+			if (keys && keys.accountId !== mine)
+				throw new StorageError('otherAccount');
+			await updateLogin((now) => {
+				// Another window has connected elsewhere
+				if (now?.origin !== origin) throw new Error('Not connected');
+				return login;
+			});
+		} catch (error) {
+			await endToken(origin, token).catch(report);
+			throw error;
+		}
 	});
 	step = undefined;
 	// What failed before counts no more
@@ -176,18 +190,31 @@ const requestReset = (email: string) =>
 const resetPassword = (email: string, otp: string, password: string) =>
 	post('reset-password', { email, otp, password });
 
-// Removes the copy, the login and the permission. With `unsent` changes in the
-// queue only on `discard`, after the user was asked: they are gone then.
+// What signing out would lose, the worst first
+async function lossOf(): Promise<
+	'keysMissing' | 'unsent' | 'keysOlder' | undefined
+> {
+	if (!(await copyAccountId())) return undefined;
+	const { keys } = await statusItem.getValue();
+	if (keys === 'missing') return 'keysMissing';
+	if (Object.keys(await readPending()).length > 0) return 'unsent';
+	return keys === 'older' ? 'keysOlder' : undefined;
+}
+
+// Removes the copy, the login and the permission. If something would be lost,
+// only on `discard`, after the user was asked: the code of the `StorageError`
+// says what, as `lossOf`.
 async function signOut(discard = false): Promise<void> {
 	const login = await withSyncLock(async () => {
 		const login = await loginItem.getValue();
 		await withVaultLock(() =>
 			withItemsLock(async () => {
-				const unsent = Object.keys(await readPending()).length;
-				if (unsent > 0 && !discard) throw new StorageError('unsent');
+				const loss = await lossOf();
+				if (loss && !discard) throw new StorageError(loss);
 				// The session may belong to a vault which lies elsewhere
 				if ((await storedMethod()) === 'server') await endSession();
 				await removeCopy();
+				await statusItem.removeValue();
 			})
 		);
 		await updateLogin(() => null);

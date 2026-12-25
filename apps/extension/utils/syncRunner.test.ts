@@ -172,6 +172,24 @@ describe('a sync', () => {
 		expect((await statusItem.getValue()).reset).toBe(true);
 	});
 
+	it('says why the copy is gone, also if the removal was cut off', async () => {
+		await openVault('server');
+		const { keys, resets } = server.data.data;
+		resets.add(keys!.accountId);
+		server.data.data.keys = null;
+		const remove = vi
+			.spyOn(
+				browser.storage.local as {
+					remove(keys: string[]): Promise<void>;
+				},
+				'remove'
+			)
+			.mockRejectedValue(new Error('ended'));
+		await expect(runSync()).rejects.toThrow('ended');
+		remove.mockRestore();
+		expect((await statusItem.getValue()).reset).toBe(true);
+	});
+
 	it('sends no token to another address', async () => {
 		await openVault('server');
 		server.intercept = () => {
@@ -219,6 +237,17 @@ describe('a pause after a failure', () => {
 		await runSync();
 		expect(syncs()).toBe(1);
 		expect(await statusItem.getValue()).not.toHaveProperty('offlineSince');
+	});
+
+	it('ends with an alarm', async () => {
+		server.isDown = true;
+		await at(0);
+		expect(await browser.alarms.get('sync-retry')).toMatchObject({
+			scheduledTime: now + 30_000,
+		});
+		server.isDown = false;
+		await at(30);
+		expect(await browser.alarms.get('sync-retry')).toBeUndefined();
 	});
 
 	it('is as long as the server says, whoever asks', async () => {
@@ -302,6 +331,14 @@ describe('the background', () => {
 		const { length } = server.calls;
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 		expect(server.calls).toHaveLength(length);
+	});
+
+	it('syncs when the browser starts', async () => {
+		await openVault('server');
+		server.calls.length = 0;
+		startSyncing();
+		await fakeBrowser.runtime.onStartup.trigger();
+		await vi.waitFor(() => expect(syncs()).toBe(1));
 	});
 
 	it('syncs on the alarm, only with a server', async () => {

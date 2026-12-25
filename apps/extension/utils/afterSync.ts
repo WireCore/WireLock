@@ -411,7 +411,10 @@ async function sendMissingKeys(
 		if (key.startsWith(VAULT) && record)
 			vaults.set(key.slice(VAULT.length), record as VaultRecord);
 	if (!account || vaults.size === 0) return;
-	await createKeys(accountId, account as unknown as AccountRecord, vaults);
+	await createKeys(accountId, account as unknown as AccountRecord, vaults, {
+		...login,
+		token: login.token,
+	});
 	await runSync();
 }
 
@@ -434,7 +437,9 @@ export async function finishSync(opened: Opened): Promise<void> {
 	}
 	const items = taken.filter((key) => key.startsWith(ITEM));
 	if (items.length > 0)
-		await replace(store, (now) => renameItems(now, items, opened));
+		await replace(store, (now) => renameItems(now, items, opened)).catch(
+			report
+		);
 
 	const { marks } = await store.read();
 	const open = [...marks].flatMap(([key, { theirs }]) =>

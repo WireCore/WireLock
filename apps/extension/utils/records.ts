@@ -28,6 +28,11 @@ type StorageErrorCode =
 	| 'changed'
 	// Of a vault or a copy with something in it which the server lacks
 	| 'unsent'
+	// Of a copy, while the server has lost the account, or has older keys
+	| 'keysMissing'
+	| 'keysOlder'
+	// The login does not belong to the copy on this device
+	| 'otherAccount'
 	// Of a vault which a merge still needs
 	| 'unmerged'
 	// More than the server takes for one entry

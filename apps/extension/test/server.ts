@@ -144,6 +144,7 @@ export class TestServer {
 			return answer(201);
 		}
 		if (!data.keys) return answer(404, { code: 'K-NF' });
+		if (method === 'GET') return answer(200, data.keys);
 		if (method === 'DELETE') {
 			if (!session.fresh) return answer(403, { code: 'A-RA' });
 			data.resets.add(data.keys.accountId);

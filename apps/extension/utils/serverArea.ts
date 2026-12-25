@@ -30,6 +30,7 @@ const REVISION = 'srv:rev:';
 const VAULTS = 'srv:vaults';
 const STAMP = 'srv:stamp';
 const LOGIN = 'srv:session';
+const STATUS = 'srv:status';
 const CONFLICT = 'srv:conflict:';
 export const PENDING = 'srv:pending';
 export const revisionKey = (key: string) => REVISION + key;
@@ -302,22 +303,37 @@ export async function accountRevision(accountId: string): Promise<number> {
 // Call inside the items lock, once the server has taken the change
 export async function storeAccount(
 	accountId: string,
-	record: AccountRecord,
+	now: AccountRecord,
+	change: Partial<AccountRecord>,
 	revision: number
 ): Promise<void> {
 	const key = ACCOUNT + accountId;
+	const before = await readBefore(accountId);
 	await local().set({
-		[COPY + key]: record,
+		[COPY + key]: { ...now, ...change },
 		[revisionKey(key)]: revision,
 		[STAMP]: randomId(),
+		// A secret which was replaced must not go on opening that one
+		...(before && { [beforeKey(accountId)]: { ...before, ...change } }),
 	});
-	await dropBefore(accountId).catch(report);
+	// The other part came from the server, and may never have opened
+	if (change.password && change.recovery)
+		await dropBefore(accountId).catch(report);
 }
 
-// Call inside the items lock. Everything but the login, with what was not sent
+// Whose copy it is
+export const copyAccountId = async (): Promise<string | undefined> =>
+	Object.keys(await serverArea.get(null))
+		.find((key) => key.startsWith(ACCOUNT))
+		?.slice(ACCOUNT.length);
+
+// Call inside the items lock. Everything but the login and the status, with what
+// was not sent
 export async function removeCopy(): Promise<void> {
 	const all = await local().get(null);
 	await local().remove(
-		Object.keys(all).filter((k) => k.startsWith(COPY) && k !== LOGIN)
+		Object.keys(all).filter(
+			(k) => k.startsWith(COPY) && k !== LOGIN && k !== STATUS
+		)
 	);
 }

@@ -100,6 +100,10 @@ It **can**:
 - roll back: give an old version of an entry, a vault name or the account record,
 - keep what was deleted, and the wrap of an old master password: a new master
   password does not lock out someone who knows the old one and has the old data,
+- replace the wrapped key for the recovery key alone. A device keeps the account
+  record it had until the new one has opened once, so nobody is locked out at
+  once. But once the master password has opened the new one, nobody notices that
+  the recovery key opens nothing any more,
 - delete entries and vaults, move them to the trash or out of it, or claim that
   the account was deleted, whereupon devices remove their copies,
 - try master passwords offline against the wrapped key,

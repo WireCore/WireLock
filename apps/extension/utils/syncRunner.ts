@@ -176,8 +176,9 @@ async function syncLocked(force: boolean): Promise<SyncResult | null> {
 			await withVaultLock(() =>
 				withItemsLock(async () => {
 					await endSession();
-					await removeCopy();
+					// First: it says why the copy is gone
 					await statusItem.setValue({ reset: true });
+					await removeCopy();
 				})
 			);
 		else await saveResult(owner, result);

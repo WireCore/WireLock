@@ -14,7 +14,7 @@ import {
 } from '../test/pages';
 import { TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
-import { closeMerge, openMerge } from './afterSync';
+import { closeMerge, finishSync, openMerge } from './afterSync';
 import { createReplicaStore, readPending } from './serverArea';
 import { checkRemovable, runSync, statusItem } from './syncRunner';
 
@@ -348,6 +348,51 @@ describe('an id which belongs to somebody else', () => {
 		expect(await find(page, id)).toBeUndefined();
 	});
 
+	it('does not keep a merge waiting if it cannot be replaced', async () => {
+		const [id, other] = [randomId(), randomId()];
+		const first = await openVault('server');
+		await first.add(bookmark(id));
+		await runSync();
+		await elsewhere((device) =>
+			edit(device, id, { url: 'https://example.org/' })
+		);
+		const page = await openPage();
+		await edit(page, id, { title: 'Here' });
+		await page.add(bookmark(other));
+		server.data.foreign.add(other);
+		// The spy is there already
+		const set = vi.spyOn(
+			browser.storage.local as { set(values: object): Promise<void> },
+			'set'
+		);
+		const write = set.getMockImplementation()!;
+		set.mockImplementation(async (values) => {
+			if (`srv:wl1:item:${copyId(other, 1)}` in values)
+				throw new Error('no room');
+			return write(values);
+		});
+		await runSync();
+		await vi.waitFor(async () =>
+			expect(await find(page, id)).toMatchObject({
+				title: 'Here',
+				url: 'https://example.org/',
+			})
+		);
+	});
+
+	it('is not replaced for a vault deleted on another device', async () => {
+		const page = await openVault('server');
+		const { id } = await page.store.createVault('Work');
+		await statusItem.setValue({
+			refused: { [`wl1:vault:${id}`]: 'EX' },
+			lostVaults: [id],
+		});
+		await finishSync(opened(page));
+		await page.store.load();
+		expect(page.store.vaults.value).toHaveLength(2);
+		expect(page.store.vaults.value.map((vault) => vault.id)).toContain(id);
+	});
+
 	it('is replaced for a vault, which keeps its entries', async () => {
 		const page = await openVault('server');
 		const { id } = await page.store.createVault('Work');
@@ -443,6 +488,34 @@ describe('keys which the server has lost', () => {
 		);
 		expect(created).toHaveLength(2);
 		expect(created[1].body).not.toHaveProperty('again');
+	});
+
+	it('do not go to a login which comes just then', async () => {
+		await openVault('server');
+		await runSync();
+		lose();
+		const { loginItem } = await import('./server');
+		const mine = (await loginItem.getValue())!;
+		// Read once for the check; whoever reads it again gets the other one
+		const page = await openPage();
+		const token = server.token();
+		await statusItem.setValue({
+			keys: 'missing',
+			owner: `${mine.email} ${mine.origin}`,
+		});
+		const read = vi.spyOn(loginItem, 'getValue');
+		read.mockResolvedValueOnce(mine).mockResolvedValue({
+			...mine,
+			email: 'other@example.com',
+			token,
+		});
+		await finishSync(opened(page)).catch(() => {});
+		expect(
+			server.calls
+				.filter(({ method }) => method === 'POST')
+				.filter(({ path }) => path === '/api/v1/keys/me')
+				.map(({ headers }) => headers.get('authorization'))
+		).not.toContain(`Bearer ${token}`);
 	});
 
 	it('do not go to another login', async () => {

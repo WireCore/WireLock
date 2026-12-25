@@ -16,7 +16,7 @@ import { CODE, LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import { loginItem } from '../utils/server';
 import { readPending } from '../utils/serverArea';
-import { runSync } from '../utils/syncRunner';
+import { runSync, statusItem, withSyncLock } from '../utils/syncRunner';
 
 let server: TestServer;
 beforeEach(async () => {
@@ -99,6 +99,26 @@ describe('setting up', () => {
 		).rejects.toMatchObject(refused);
 		expect(server.calls).toEqual([]);
 		expect(page.app.savingMethod.value).toBe('local');
+	});
+
+	it('leaves one alone which another window makes meanwhile', async () => {
+		await onOtherDevice(async () => {
+			await signIn(server);
+			await openVault('server');
+		});
+		const page = await openPage();
+		// As that window leaves it, once the server has answered
+		let made: Promise<void> | undefined;
+		server.after = () => {
+			made ??= browser.storage.local.set({
+				savingMethod: 'local',
+				'wl1:account:other': keys().record,
+			});
+		};
+		await expect(page.app.openServer()).rejects.toMatchObject({
+			code: 'occupied',
+		});
+		expect(await all()).toMatchObject({ savingMethod: 'local' });
 	});
 
 	it('makes no second account beside that of the login', async () => {
@@ -234,6 +254,149 @@ describe('a record which the server has replaced', () => {
 	});
 });
 
+// A record of a hostile server: nothing opens its wraps
+async function bringBogus() {
+	const { password } = keys().record;
+	const wrap = { ...password, salt: 'A'.repeat(22) };
+	server.data.data.keys = {
+		...keys(),
+		record: { ...keys().record, password: wrap, recovery: wrap },
+		revision: keys().revision + 1,
+	};
+	await runSync();
+}
+async function newRecoveryKey(page: Awaited<ReturnType<typeof openPage>>) {
+	await page.auth.createRecoveryKey();
+	const key = page.auth.pendingRecoveryKey.value!;
+	await page.auth.acknowledgeRecoveryKey();
+	return key;
+}
+
+describe('a hostile record, while the page is unlocked', () => {
+	it.each([false, true])(
+		'locks nobody out when the key is acknowledged, offline: %s',
+		async (offline) => {
+			const page = await openPage();
+			await page.app.completeSetup('server', PASSWORD, 'Private');
+			const key = page.auth.pendingRecoveryKey.value!;
+			await bringBogus();
+			server.isDown = offline;
+			await page.auth.acknowledgeRecoveryKey();
+			server.isDown = false;
+			await page.auth.lock();
+			await expect(page.auth.unlock(PASSWORD)).resolves.toBe(true);
+			await page.auth.lock();
+			await expect(page.auth.recover(key, NEW_PASSWORD)).resolves.toBe(
+				true
+			);
+		}
+	);
+
+	it('leaves the password when a recovery key is created', async () => {
+		const page = await openVault('server');
+		const old = await newRecoveryKey(page);
+		await bringBogus();
+		const key = await newRecoveryKey(page);
+		await page.auth.lock();
+		await expect(page.auth.unlock(PASSWORD)).resolves.toBe(true);
+		await page.auth.lock();
+		await expect(page.auth.recover(old, NEW_PASSWORD)).resolves.toBe(false);
+		await expect(page.auth.recover(key, NEW_PASSWORD)).resolves.toBe(true);
+		// Both parts are of this device now
+		await page.auth.lock();
+		await expect(page.auth.unlock(PASSWORD)).resolves.toBe(false);
+	});
+
+	it('leaves the recovery key when the password changes', async () => {
+		const page = await openVault('server');
+		const key = await newRecoveryKey(page);
+		await bringBogus();
+		await expect(
+			page.auth.changePassword(PASSWORD, NEW_PASSWORD)
+		).resolves.toBe(true);
+		await page.auth.lock();
+		await expect(page.auth.unlock(PASSWORD)).resolves.toBe(false);
+		await expect(page.auth.recover(key, 'a third one')).resolves.toBe(true);
+	});
+});
+
+describe('a restored server with older keys', () => {
+	const backup = () => structuredClone(server.data.data);
+	const restore = async (data: ReturnType<typeof backup>) => {
+		server.data.restore(data);
+		await expect(runSync()).resolves.toMatchObject({ keys: 'older' });
+	};
+
+	it('gets the new password, and the next device opens with it', async () => {
+		const page = await openVault('server');
+		const data = backup();
+		server.data.seconds = 100;
+		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
+		await restore(data);
+		await expect(
+			page.auth.changePassword(NEW_PASSWORD, 'a third one')
+		).resolves.toBe(true);
+		expect((await statusItem.getValue()).keys).toBeUndefined();
+		await expect(runSync()).resolves.not.toHaveProperty('keys', 'older');
+		expect(await account()).toEqual(keys().record);
+		await onOtherDevice(async () => {
+			const other = await openServer();
+			await expect(other.auth.unlock('a third one')).resolves.toBe(true);
+		});
+	});
+
+	it('stays older until the recovery key is replaced as well', async () => {
+		const page = await openVault('server');
+		const data = backup();
+		server.data.seconds = 100;
+		await newRecoveryKey(page);
+		await restore(data);
+		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
+		await expect(runSync()).resolves.toMatchObject({ keys: 'older' });
+		const key = await newRecoveryKey(page);
+		await expect(runSync()).resolves.not.toHaveProperty('keys', 'older');
+		expect(await account()).toEqual(keys().record);
+		await onOtherDevice(async () => {
+			const other = await openServer();
+			await expect(other.auth.recover(key, PASSWORD)).resolves.toBe(true);
+		});
+	});
+
+	it('takes the acknowledgement of the key it has', async () => {
+		const page = await openPage();
+		await page.app.completeSetup('server', PASSWORD, 'Private');
+		const data = backup();
+		server.data.seconds = 100;
+		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
+		await restore(data);
+		await page.auth.acknowledgeRecoveryKey();
+		expect(page.app.state.value).toBe('open');
+		expect(keys().record).not.toHaveProperty('pending');
+	});
+
+	it('keeps the key which waits there if another one was shown', async () => {
+		const page = await openPage();
+		await page.app.completeSetup('server', PASSWORD, 'Private');
+		const data = backup();
+		server.data.seconds = 100;
+		await page.auth.createRecoveryKey();
+		await restore(data);
+		await page.auth.acknowledgeRecoveryKey();
+		expect(page.app.state.value).toBe('open');
+		expect(keys().record).toHaveProperty('pending');
+	});
+
+	it('takes no change for another account', async () => {
+		const page = await openVault('server');
+		const before = await account();
+		server.data.data.keys = { ...keys(), accountId: randomId() };
+		await expect(
+			page.auth.changePassword(PASSWORD, NEW_PASSWORD)
+		).rejects.toMatchObject({ code: 'otherAccount' });
+		expect(await account()).toEqual(before);
+	});
+});
+
 describe('the recovery key', () => {
 	it('changes together with the password', async () => {
 		const page = await openVault('server');
@@ -314,6 +477,17 @@ describe('a reset', () => {
 		).resolves.toBe('created');
 	});
 
+	it('spares an account which is not the one here', async () => {
+		const page = await openVault('server');
+		const before = await copy();
+		server.data.data.keys = { ...keys(), accountId: randomId() };
+		await expect(
+			page.auth.resetVault(LOGIN.password)
+		).rejects.toMatchObject({ code: 'otherAccount' });
+		expect(keys()).not.toBeNull();
+		expect(await copy()).toEqual(before);
+	});
+
 	it('is done if only the answer of the server was lost', async () => {
 		const page = await openVault('server');
 		server.after = ({ method }) => {
@@ -329,8 +503,95 @@ describe('a reset', () => {
 	});
 });
 
+const useServer = async () => (await import('./useServer')).useServer();
+
+describe('signing in with a copy on this device', () => {
+	const other = () => {
+		server.data.data.keys = { ...keys(), accountId: randomId() };
+	};
+
+	it.each([false, true])(
+		'refuses the login of another account, with a code: %s',
+		async (withCode) => {
+			await openVault('server');
+			await runSync();
+			const before = await all();
+			other();
+			server.needsCode = withCode;
+			const { signIn: enter, verifyTotp } = await useServer();
+			const signedIn = enter(LOGIN.email, LOGIN.password);
+			if (withCode) await expect(signedIn).resolves.toBe('code');
+			await expect(
+				withCode ? verifyTotp(CODE) : signedIn
+			).rejects.toMatchObject({ code: 'otherAccount' });
+			expect(await all()).toEqual(before);
+			const { path, headers } = server.calls.at(-1)!;
+			expect(path).toBe('/api/auth/sign-out');
+			const { token } = (await loginItem.getValue())!;
+			expect(headers.get('authorization')).not.toBe(`Bearer ${token}`);
+			other();
+		}
+	);
+
+	it('takes that of the same account, and one without any', async () => {
+		await openVault('server');
+		const { signIn: enter } = await useServer();
+		const token = async () => (await loginItem.getValue())!.token;
+		const first = await token();
+		await expect(enter(LOGIN.email, LOGIN.password)).resolves.toBe(
+			'signedIn'
+		);
+		const second = await token();
+		expect(second).not.toBe(first);
+		server.data.data.keys = null;
+		await expect(enter(LOGIN.email, LOGIN.password)).resolves.toBe(
+			'signedIn'
+		);
+		expect(await token()).not.toBe(second);
+	});
+});
+
 describe('signing out', () => {
-	const useServer = async () => (await import('./useServer')).useServer();
+	it('warns if only this device has the vault, or newer keys', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		const data = structuredClone(server.data.data);
+		server.data.seconds = 100;
+		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
+		server.data.restore(data);
+		await page.auth.lock();
+		await runSync();
+		await expect(signOut()).rejects.toMatchObject({ code: 'keysOlder' });
+		server.data.data.keys = null;
+		server.data.data.vaults.clear();
+		await runSync();
+		await expect(signOut()).rejects.toMatchObject({ code: 'keysMissing' });
+		expect(await copy()).not.toEqual([]);
+		await signOut(true);
+		expect(await all()).not.toHaveProperty('srv:status');
+		expect(await copy()).toEqual([]);
+	});
+
+	it('does not warn if nothing is here either', async () => {
+		await expect(runSync()).resolves.toMatchObject({ keys: 'missing' });
+		await (await useServer()).signOut();
+		expect(await loginItem.getValue()).toBeNull();
+	});
+
+	it('waits for a sync which is running', async () => {
+		await openVault('server');
+		const { signOut } = await useServer();
+		let release = () => {};
+		const held = withSyncLock(
+			() => new Promise<void>((resolve) => (release = resolve))
+		);
+		const done = signOut();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await copy()).not.toEqual([]);
+		release();
+		await Promise.all([held, done]);
+		expect(await copy()).toEqual([]);
+	});
 
 	it('removes the copy, the login and the permission', async () => {
 		const page = await openVault('server');

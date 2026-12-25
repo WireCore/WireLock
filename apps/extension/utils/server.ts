@@ -1,5 +1,11 @@
 // The login at the server of the user, and what goes there beside the sync
-import { ApiError, Unreachable, createCall } from '@wirelock/client';
+import {
+	ApiError,
+	Unreachable,
+	createCall,
+	isKeys,
+	type KeysDto,
+} from '@wirelock/client';
 import {
 	proofTag,
 	type AccountRecord,
@@ -164,14 +170,15 @@ export const expireToken = (token: string): Promise<void> =>
 
 type Method = Parameters<ReturnType<typeof createCall>>[0];
 
-// A request with the login as it is now
+// A request with the login as it is now, or with `login`
 export async function request<T = unknown>(
 	method: Method,
 	path: string,
 	body?: unknown,
-	check: (answer: unknown) => answer is T = anything as never
+	check: (answer: unknown) => answer is T = anything as never,
+	login?: Login & { token: string }
 ): Promise<T> {
-	const { origin, email, token } = await currentLogin();
+	const { origin, email, token } = login ?? (await currentLogin());
 	let next: string | null = null;
 	const call = createCall(
 		origin,
@@ -274,18 +281,32 @@ export async function endToken(origin: string, token: string): Promise<void> {
 
 const KEYS = '/api/v1/keys/me';
 
+// `null`: the login has no account yet
+export async function readKeys(
+	login?: Login & { token: string }
+): Promise<KeysDto | null> {
+	return request('GET', KEYS, undefined, isKeys, login).catch(
+		(error: unknown) => {
+			if (error instanceof ApiError && error.code === 'K-NF') return null;
+			throw error;
+		}
+	);
+}
+
 // A new account, or one which the server has lost, with its vaults. Never with
 // `again`: only a move which the user has started undoes a deletion.
 export async function createKeys(
 	accountId: string,
 	record: AccountRecord,
-	vaults: Map<string, VaultRecord>
+	vaults: Map<string, VaultRecord>,
+	login?: Login & { token: string }
 ): Promise<void> {
-	await request('POST', KEYS, {
+	const body = {
 		accountId,
 		record,
 		vaults: [...vaults].map(([id, { key, name }]) => ({ id, key, name })),
-	});
+	};
+	await request('POST', KEYS, body, undefined, login);
 }
 
 const isRevision = (value: unknown): value is { revision: number } =>

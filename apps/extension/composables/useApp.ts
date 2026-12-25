@@ -153,6 +153,8 @@ export function useApp() {
 		// Signed out meanwhile
 		if (!result) throw new StorageError('locked');
 		return withVaultLock(async () => {
+			// Another window may have made one meanwhile
+			await checkNoneHere();
 			if (!(await auth.hasVault(areaOf('server')))) return 'empty';
 			await savingMethodItem.setValue('server');
 			_method.value = 'server';

@@ -1,5 +1,5 @@
 export { createApi, type Api } from './api.ts';
-export { MAX_CONTENT } from './check.ts';
+export { MAX_CONTENT, isKeys } from './check.ts';
 export { ApiError, createCall, INVALID, Unreachable } from './http.ts';
 export {
 	mergeContent,
