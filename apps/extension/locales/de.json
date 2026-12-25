@@ -813,6 +813,8 @@
 		"tagsMerged": "Die Tags führt WireLock zusammen, egal welche Fassung du behältst.",
 		"leftAddress": "Die Adresse eines Servers ist noch gespeichert",
 		"leftAddressText": "Du bist bei {host} nicht angemeldet, und WireLock speichert dort nichts.",
-		"forget": "Adresse entfernen"
+		"forget": "Adresse entfernen",
+		"unconfirmed": "Ein neuer Recovery-Key ist noch nicht bestätigt",
+		"unconfirmedText": "Ein anderes Gerät hat für dieses Konto einen neuen Recovery-Key erzeugt. Bestätige dort zuerst, dass du ihn aufgeschrieben hast. Danach kannst du den Umzug fortsetzen."
 	}
 }

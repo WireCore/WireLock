@@ -474,6 +474,45 @@ test.describe('to the server', () => {
 		expect(await onServer()).toEqual({ entries: 2 });
 	});
 
+	test('closes if the page cannot follow after that', async () => {
+		await createVault(page);
+		await seed(page, bookmarks(2));
+		// This page hears of the new place only from the move itself, and then
+		// fails to look at it
+		await page.addInitScript(() => {
+			const { local } = chrome.storage;
+			const { onChanged } = local;
+			const listen = onChanged.addListener.bind(onChanged);
+			onChanged.addListener = (listener: (changes: object) => void) =>
+				listen((changes) => {
+					if (!('savingMethod' in changes)) listener(changes);
+				});
+			const set = local.set.bind(local);
+			local.set = async (values: object) => {
+				if (!('savingMethod' in values)) return set(values);
+				await new Promise((go) => Object.assign(window, { goOn: go }));
+				await set(values);
+				const { locks } = navigator;
+				const request = locks.request.bind(locks) as (
+					...args: unknown[]
+				) => Promise<unknown>;
+				locks.request = (name: string, ...args: unknown[]) =>
+					name === 'wirelock-vault'
+						? Promise.reject(new Error('fails'))
+						: request(name, ...args);
+			};
+		});
+		await page.reload();
+		await moveToServer();
+		await page.waitForFunction(() => 'goOn' in window);
+		await inDialog('Umzug abbrechen').click();
+		await page.evaluate(() =>
+			(window as unknown as { goOn(): void }).goOn()
+		);
+		await moved();
+		await expect(dialog()).toBeHidden();
+	});
+
 	test('refuses an account with another vault', async () => {
 		const other = await ServerAccount.create(email);
 		await other.add([

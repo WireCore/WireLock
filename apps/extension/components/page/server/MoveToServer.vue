@@ -138,6 +138,15 @@
 		phase.value = 'stopped';
 	}
 
+	// Also if the user has cancelled too late: then `run` and `leave` both come here
+	let isOver = false;
+	function end() {
+		if (isOver) return;
+		isOver = true;
+		notify({ title: t('serverMove.done'), type: 'success' });
+		emit('close');
+	}
+
 	let stop = new AbortController();
 	async function run() {
 		stop = new AbortController();
@@ -146,9 +155,7 @@
 		phase.value = 'running';
 		try {
 			await toServer(signal, (now) => (progress.value = { ...now }));
-			// Also if the user has cancelled too late: `leave` finds nothing
-			notify({ title: t('serverMove.done'), type: 'success' });
-			emit('close');
+			end();
 		} catch (error) {
 			// `leave` goes on, or nobody sees this any more
 			if (signal.aborted) return;
@@ -167,19 +174,11 @@
 	onUnmounted(() => stop.abort());
 
 	async function leave() {
-		const isRunning = phase.value === 'running';
 		stop.abort();
 		phase.value = 'cancelling';
 		try {
 			const result = await cancel();
-			if (result === 'done') {
-				// The move of another window
-				if (!isRunning) {
-					notify({ title: t('serverMove.done'), type: 'success' });
-					emit('close');
-				}
-				return;
-			}
+			if (result === 'done') return end();
 			notify({
 				title: t('serverMove.cancelled'),
 				description: t(

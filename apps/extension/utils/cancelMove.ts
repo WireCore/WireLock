@@ -27,7 +27,8 @@ const MAX_CHANGES = 200;
 // Takes back what this move has brought to the server, and nothing else. `kept`:
 // something of it stays there, because another device has changed it or uses the
 // account by now. It can be repeated after any error. The source is in use all
-// the time. `done`: it was too late, the vaults have moved.
+// the time. `done`: it was too late, the vaults have moved. What an earlier move
+// away has left there is then still to be deleted, or the user leaves it.
 export async function cancelMove(): Promise<'removed' | 'kept' | 'done'> {
 	return withSyncLock(async () => {
 		const move = await moveItem.getValue();
@@ -39,15 +40,21 @@ export async function cancelMove(): Promise<'removed' | 'kept' | 'done'> {
 			!move.created && taken.size === 0
 				? 'removed'
 				: await undo({ ...move, step: 'undo' }, taken);
-		await forgetMove();
-		return result;
+		if (result === 'gone' || !move.erase) {
+			await forgetMove();
+			return result === 'gone' ? 'removed' : result;
+		}
+		const { accountId, owner, origin, erase } = move;
+		const step = 'erase' as const;
+		await forgetMove({ step, accountId, owner, origin, ...erase });
+		return 'kept';
 	});
 }
 
 async function undo(
 	move: Sending,
 	taken: TakenMap
-): Promise<'removed' | 'kept'> {
+): Promise<'removed' | 'kept' | 'gone'> {
 	await moveItem.setValue(move);
 	const { accountId, created, alone, revision } = move;
 	const login = await loginOf(move.owner);
@@ -66,7 +73,7 @@ async function undo(
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		const keys = await patiently(() => readKeys(login));
 		// Deleted meanwhile, or it never arrived
-		if (keys?.accountId !== accountId) return 'removed';
+		if (keys?.accountId !== accountId) return 'gone';
 		if (revision !== undefined && keys.revision !== revision) return 'kept';
 		// If the vaults are gone here, what is there may be all there is
 		const isHere = await readSource(move).then(

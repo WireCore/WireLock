@@ -235,13 +235,14 @@ export function useStorageMove() {
 	// As `cancelMove`
 	async function cancel(): ReturnType<typeof cancelMove> {
 		const result = await cancelMove();
-		await endLogin();
+		// Else the login is needed to delete what is there
+		if (!(await moveItem.getValue())) await endLogin();
 		return result;
 	}
 
 	// The user does not want to wait for the server: what is there stays
 	async function leaveThere(): Promise<void> {
-		await withSyncLock(forgetMove);
+		await withSyncLock(() => forgetMove());
 		await endLogin();
 	}
 

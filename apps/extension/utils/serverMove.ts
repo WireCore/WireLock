@@ -97,6 +97,8 @@ export type ServerMove = {
 			// Of the keys, as this move has left them: another one means that
 			// another device uses the account
 			revision?: number;
+			// What an earlier move away has left there, see `erase`
+			erase?: SeenAccount;
 	  }
 	// The vaults are at another place by now, and still on the server too
 	| ({ step: 'erase' } & SeenAccount)
@@ -120,6 +122,8 @@ export type MoveCode =
 	| 'strays'
 	// The login has the vault of another account
 	| 'otherVault'
+	// Its recovery key was shown on another device and not confirmed yet
+	| 'unconfirmed'
 	// A vault with this id belongs to somebody else on the server
 	| 'taken'
 	// The move belongs to another login or server than the current one
@@ -355,15 +359,17 @@ export const seenAccount = (
 
 // ---- To the server --------------------------------------------------------
 
-// Drops what this device keeps of the move. The server is not asked.
-export const forgetMove = (): Promise<void> =>
+// Drops what this device keeps of the move. The server is not asked. `note`:
+// what is left to do then.
+export const forgetMove = (note?: ServerMove): Promise<void> =>
 	withVaultLock(() =>
 		withItemsLock(async () => {
 			const move = await moveItem.getValue();
 			if (!move) return;
 			// Without the copy, the next try begins from the start
 			if ((await storedMethod()) !== 'server') await removeCopy();
-			await moveItem.removeValue();
+			if (note) await moveItem.setValue(note);
+			else await moveItem.removeValue();
 		})
 	);
 
@@ -417,6 +423,8 @@ async function ensureKeys(
 		);
 		// Before the request: its answer can be lost
 		move = { ...move, created: true, account: accountPrint(account) };
+		// Whatever was left there is gone
+		delete move.erase;
 		const taken = [...vaults].map(([id, vault]) => [
 			VAULT + id,
 			{ by: [printOf(vault)], isNew: true },
@@ -482,6 +490,21 @@ async function sendAccount(
 	return next;
 }
 
+// Whether what is missing at the source goes on the server too
+const mayRemove = (
+	{ alone, revision, accountId }: Sending,
+	{ revisions }: Replica
+) => !!alone && revisions.get(ACCOUNT + accountId) === revision;
+
+// `claim` cannot raise the revision while a recovery key waits to be confirmed,
+// so another device could delete what this move brings
+function checkConfirmed(move: Sending, there: Replica): void {
+	const account = there.records.get(ACCOUNT + move.accountId) as
+		AccountRecord | null | undefined;
+	if (account?.pending !== undefined && !mayRemove(move, there))
+		throw new MoveError('unconfirmed');
+}
+
 // Raises the revision of the keys. Another device which cancels its own move to
 // the same account then sees that somebody relies on what is there. False:
 // the keys have changed meanwhile.
@@ -489,7 +512,8 @@ async function claim(move: Sending): Promise<boolean> {
 	const { accountId } = move;
 	const { records } = await createReplicaStore().read();
 	const there = records.get(ACCOUNT + accountId) as unknown as AccountRecord;
-	// Somebody has not written down their recovery key yet
+	// Clearing it would hide that key from its owner. Nobody else is there:
+	// `checkConfirmed`.
 	if (there.pending !== undefined) return true;
 	try {
 		const known = await accountRevision(accountId);
@@ -556,12 +580,6 @@ async function opensToo(
 	);
 }
 
-// Whether what is missing at the source goes on the server too
-const mayRemove = (
-	{ alone, revision, accountId }: Sending,
-	{ revisions }: Replica
-) => !!alone && revisions.get(ACCOUNT + accountId) === revision;
-
 // The last look, under the locks: only if nothing has changed at the source and
 // the server has exactly what the copy has, the place changes. False: it goes
 // round once more.
@@ -576,6 +594,7 @@ async function finish(
 		withItemsLock(async () => {
 			const own = await readSource(move);
 			checkSource(own);
+			checkConfirmed(move, there);
 			const now = await createReplicaStore().read();
 			if (now.marks.size > 0) return null;
 			const taken = await readTaken();
@@ -682,11 +701,21 @@ async function begin({ accountId }: Opened, login: Login): Promise<Sending> {
 		checkSource(await readSource(known));
 		return known;
 	}
-	if (known && known.owner !== owner) throw new MoveError('notErased');
+	if (known && (known.owner !== owner || known.accountId !== accountId))
+		throw new MoveError('notErased');
 	const from = await storedMethod();
 	if (from === 'server') throw new MoveError('gone');
 	const { origin } = login;
-	const move: Sending = { step: 'send', accountId, owner, origin, from };
+	const move: Sending = {
+		step: 'send',
+		accountId,
+		owner,
+		origin,
+		from,
+		...(known?.step === 'erase' && {
+			erase: { revision: known.revision, vaults: known.vaults },
+		}),
+	};
 	checkSource(await readSource(move));
 	const { records } = await createReplicaStore().read();
 	if (records.size > 0) throw new MoveError('leftover');
@@ -752,9 +781,11 @@ async function moveLocked(
 	const login = await currentLogin();
 	let move = await begin(opened, login);
 	const server = connect(login, signal);
+	let store = createReplicaStore();
 	const sending = {
 		...server,
 		changes: async (request: Parameters<Server['changes']>[0]) => {
+			checkConfirmed(move, await store.read());
 			const isRemoval = request.changes.some(({ kind }) =>
 				['deleteItem', 'deleteVault'].includes(kind)
 			);
@@ -775,7 +806,7 @@ async function moveLocked(
 	let isClaimed = false;
 	for (let round = 1; round <= MAX_ROUNDS; round++) {
 		signal.throwIfAborted();
-		const store = createReplicaStore();
+		store = createReplicaStore();
 		if (!(await store.read()).records.has(ACCOUNT + accountId))
 			move = await ensureKeys(move, opened.userKey, signal);
 		show({ step: 'send', ...(await readProgress(move)) });
@@ -827,6 +858,7 @@ async function moveLocked(
 		if (marks.size > 0) continue;
 
 		signal.throwIfAborted();
+		checkConfirmed(move, await store.read());
 		move = await sendAccount(move, opened);
 		if (!isClaimed) {
 			isClaimed = await patiently(() => claim(move), signal);

@@ -30,6 +30,10 @@ const FAILURES: Record<MoveCode, Failure> = {
 		title: 'serverMove.otherVault',
 		text: 'serverMove.otherVaultText',
 	},
+	unconfirmed: {
+		title: 'serverMove.unconfirmed',
+		text: 'serverMove.unconfirmedText',
+	},
 	taken: { title: 'serverMove.taken', text: 'serverMove.takenText' },
 	otherLogin: {
 		title: 'serverMove.otherLogin',

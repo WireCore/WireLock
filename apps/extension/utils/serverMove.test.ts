@@ -512,17 +512,78 @@ describe('to the server', () => {
 		expect(await place()).toBe('local');
 	});
 
-	it('leaves a recovery key alone which nobody has written down', async () => {
-		const page = await interrupted();
-		const { data } = server.data;
-		const pending = vaults()[0].key!;
-		data.keys = {
-			...data.keys!,
-			record: { ...data.keys!.record, pending },
-			revision: data.keys!.revision + 1,
+	describe('with a recovery key there which nobody has written down', () => {
+		// As another device leaves it
+		const renewKey = () => {
+			const { data } = server.data;
+			const pending = vaults()[0].key!;
+			data.keys = {
+				...data.keys!,
+				record: { ...data.keys!.record, pending },
+				revision: data.keys!.revision + 1,
+			};
+			return pending;
 		};
-		await go(page);
-		expect(data.keys.record.pending).toBe(pending);
+		const written = () =>
+			server.calls.filter(
+				({ method, path }) =>
+					method !== 'GET' && !path.endsWith('/sync')
+			);
+
+		it('sends nothing until it is confirmed', async () => {
+			const page = await interrupted();
+			await page.add(named('Later'));
+			const pending = renewKey();
+			server.calls.length = 0;
+			const refused = { code: 'unconfirmed' };
+			await expect(go(page)).rejects.toMatchObject(refused);
+			// Also with nothing left to send
+			await erase(page, 'Later');
+			await expect(go(page)).rejects.toMatchObject(refused);
+			expect(written()).toEqual([]);
+			const { keys } = server.data.data;
+			expect(keys!.record.pending).toBe(pending);
+			expect(await place()).toBe('local');
+			delete keys!.record.pending;
+			keys!.revision++;
+			await go(page);
+			expect(await place()).toBe('server');
+		});
+
+		it('looks again right before the place changes', async () => {
+			const page = await interrupted();
+			// After the claim, while everything is read once more
+			let isFirst = true;
+			server.intercept = (call) => {
+				if (!isFirst || !isCheck(call)) return;
+				isFirst = false;
+				renewKey();
+			};
+			await expect(go(page)).rejects.toMatchObject({
+				code: 'unconfirmed',
+			});
+			expect(await place()).toBe('local');
+		});
+
+		it('lets no device delete what another has brought', async () => {
+			const page = await interrupted('browsercloud');
+			renewKey();
+			const old = await vaultData('sync');
+			await onOtherDevice(async () => {
+				await browser.storage.local.set({
+					savingMethod: 'browsercloud',
+				});
+				const other = await openPage();
+				await other.auth.unlock(PASSWORD);
+				await signIn(server);
+				await expect(go(other)).rejects.toMatchObject({
+					code: 'unconfirmed',
+				});
+				expect(await place()).toBe('browsercloud');
+				expect(await vaultData('sync')).toEqual(old);
+			});
+			await expect(page.move.cancel()).resolves.toBe('kept');
+		});
 	});
 
 	it('keeps a vault deleted here in which another device writes', async () => {
@@ -1761,6 +1822,49 @@ describe('away from the server', () => {
 		await expect(go(page)).rejects.toMatchObject({ code: 'notErased' });
 		expect(server.calls).toEqual([]);
 		expect(await moveItem.getValue()).toMatchObject({ step: 'erase' });
+	});
+
+	describe('and back again, cancelled, with the old data still there', () => {
+		async function backAgain() {
+			const page = await onServer();
+			server.intercept = ({ method }) => {
+				if (method === 'DELETE') throw new TypeError('lost');
+			};
+			await expect(page.move.fromServer('local')).resolves.toBe('kept');
+			server.intercept = () => {};
+			return page;
+		}
+
+		it.each([
+			['before anything was asked', /keys\/me$/],
+			['after the first look', /pending$/],
+		])('still knows of it (%s)', async (_, path) => {
+			const page = await backAgain();
+			const note = await moveItem.getValue();
+			server.intercept = (call) => {
+				if (path.test(call.path)) throw new TypeError('lost');
+			};
+			await expect(go(page)).rejects.toThrow('unreachable');
+			server.intercept = () => {};
+			await expect(page.move.cancel()).resolves.toBe('kept');
+			expect(live()).toHaveLength(5);
+			expect(await moveItem.getValue()).toEqual(note);
+			await page.move.erase();
+			expect(server.data.data.keys).toBeNull();
+			expect(await moveItem.getValue()).toBeNull();
+			expect(await loginItem.getValue()).toBeNull();
+		});
+
+		it('says nothing of what is gone there', async () => {
+			const page = await backAgain();
+			server.intercept = ({ path }) => {
+				if (path.endsWith('/pending')) throw new TypeError('lost');
+			};
+			await expect(go(page)).rejects.toThrow('unreachable');
+			server.data.data.keys = null;
+			await expect(page.move.cancel()).resolves.toBe('removed');
+			expect(await moveItem.getValue()).toBeNull();
+		});
 	});
 
 	it('waits until a new password has opened here once', async () => {

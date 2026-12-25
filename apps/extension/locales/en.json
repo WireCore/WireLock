@@ -813,6 +813,8 @@
 		"tagsMerged": "WireLock merges the tags, whichever version you keep.",
 		"leftAddress": "The address of a server is still stored",
 		"leftAddressText": "You are not signed in to {host}, and WireLock does not store anything there.",
-		"forget": "Remove the address"
+		"forget": "Remove the address",
+		"unconfirmed": "A new recovery key is not confirmed yet",
+		"unconfirmedText": "Another device has created a new recovery key for this account. First confirm there that you have written it down. Then you can continue the move."
 	}
 }
