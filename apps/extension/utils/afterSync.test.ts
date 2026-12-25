@@ -200,7 +200,7 @@ describe('a vault', () => {
 		});
 		const mark = { revision: 0, base: null, theirs: theirs('a', 'b') };
 		await browser.storage.local.set({
-			'srv:pending': { 'wl1:item:x': mark },
+			'srv:mark:wl1:item:x': mark,
 		});
 		for (const id of ['a', 'b'])
 			await expect(checkRemovable(id)).rejects.toMatchObject({

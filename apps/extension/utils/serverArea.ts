@@ -3,7 +3,7 @@
 //
 //   srv:wl1:…          a record; `null`: removed here, the server does not know yet
 //   srv:rev:wl1:…      its revision on the server, written by the sync only
-//   srv:pending        the queue
+//   srv:mark:wl1:…     what of it the server does not have yet: the queue
 //   srv:vaults         what of each vault was synced last, by id
 //   srv:stamp          another value after each write of what is above
 //   srv:before:<id>    the account record before the last change from outside
@@ -32,7 +32,8 @@ const STAMP = 'srv:stamp';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
 const CONFLICT = 'srv:conflict:';
-export const PENDING = 'srv:pending';
+const MARK = 'srv:mark:';
+export const markKey = (key: string) => MARK + key;
 export const revisionKey = (key: string) => REVISION + key;
 const beforeKey = (accountId: string) => `srv:before:${accountId}`;
 export const conflictKey = (key: string) =>
@@ -48,28 +49,22 @@ export type Pending = Record<string, Mark>;
 
 const local = () => browser.storage.local;
 
-// Call inside the items lock, as every write of the queue: it is read and
-// written as a whole. Records and marks go in one write, so none is ever
-// without the other. `null` removes.
-// shortcut: every save writes the whole queue with each `base`, a key per mark
-// once thousands of unsent changes make saving slow
+// Call inside the items lock, as every write of the queue. Records and marks go
+// in one write, so none is ever without the other. `null` removes.
 async function change(data: Map<string, unknown>): Promise<void> {
 	// They have no place in the queue: `storeAccount`
 	if ([...data.keys()].some((key) => key.startsWith(ACCOUNT)))
 		throw new Error('Accounts change on the server first');
 	const stored = new Map(
 		Object.entries(
-			await local().get<Record<string, unknown>>([
-				PENDING,
-				...[...data.keys()].flatMap((key) => [
+			await local().get<Record<string, unknown>>(
+				[...data.keys()].flatMap((key) => [
 					COPY + key,
 					revisionKey(key),
-				]),
-			])
+					markKey(key),
+				])
+			)
 		)
-	);
-	const pending = new Map(
-		Object.entries((stored.get(PENDING) ?? {}) as Pending)
 	);
 	const written = new Map<string, unknown>();
 	const gone: string[] = [];
@@ -77,10 +72,10 @@ async function change(data: Map<string, unknown>): Promise<void> {
 		const before = stored.get(COPY + key) ?? null;
 		if (value === null && before === null) continue;
 		written.set(COPY + key, value);
-		const mark = pending.get(key);
+		const mark = stored.get(markKey(key)) as Mark | null | undefined;
 		if (!mark) {
 			const revision = (stored.get(revisionKey(key)) ?? 0) as number;
-			pending.set(key, { revision, base: before });
+			written.set(markKey(key), { revision, base: before });
 		} else if (
 			value === null &&
 			mark.base === null &&
@@ -88,14 +83,13 @@ async function change(data: Map<string, unknown>): Promise<void> {
 			mark.theirs === undefined
 		) {
 			// The server has never heard of it
-			pending.delete(key);
-			gone.push(COPY + key);
+			written.set(markKey(key), null);
+			gone.push(COPY + key, markKey(key));
 		}
 	}
 	if (written.size === 0) return;
 	await local().set({
 		...Object.fromEntries(written),
-		[PENDING]: Object.fromEntries(pending),
 		[STAMP]: randomId(),
 	});
 	// Removed already: what stays behind is not shown
@@ -134,8 +128,7 @@ export const isTooLarge = (record: unknown): boolean =>
 	String((record as StoredRecord | null)?.d ?? '').length > MAX_CONTENT;
 
 function parse(stored: Record<string, unknown>) {
-	// eslint-disable-next-line security/detect-object-injection -- a constant key
-	const marks = new Map(Object.entries((stored[PENDING] ?? {}) as Pending));
+	const marks = new Map(Object.entries(marksIn(stored)));
 	const now: Replica = {
 		records: new Map(),
 		revisions: new Map(),
@@ -161,7 +154,10 @@ function parse(stored: Record<string, unknown>) {
 			const key = name.slice(REVISION.length);
 			if (value === null) leftover.push(name);
 			else now.revisions.set(key, value as number);
-		} else if (name.startsWith(CONFLICT) && !merging.has(name))
+		} else if (
+			(name.startsWith(MARK) && value === null) ||
+			(name.startsWith(CONFLICT) && !merging.has(name))
+		)
 			leftover.push(name);
 	}
 	return { now, leftover };
@@ -225,14 +221,17 @@ export function createReplicaStore(): ReplicaStore {
 			set.set(revisionKey(key), value ?? null);
 			if (value === undefined) gone.push(revisionKey(key));
 		}
-		for (const [key, mark] of marks ?? [])
+		for (const [key, mark] of marks ?? []) {
 			if (!mark?.theirs && now.marks.get(key)?.theirs)
 				gone.push(conflictKey(key));
+			if (!mark && !now.marks.has(key)) continue;
+			set.set(markKey(key), mark ?? null);
+			if (!mark) gone.push(markKey(key));
+		}
 		const nextMarks = new Map(now.marks);
 		update(nextMarks, marks);
 		const nextVaults = new Map(now.vaults);
 		update(nextVaults, vaults);
-		if (marks?.size) set.set(PENDING, Object.fromEntries(nextMarks));
 		if (vaults?.size) set.set(VAULTS, Object.fromEntries(nextVaults));
 		if (set.size > 0) {
 			const next = randomId();
@@ -261,11 +260,28 @@ export function createReplicaStore(): ReplicaStore {
 	};
 }
 
-export async function readPending(): Promise<Pending> {
-	const stored = await local().get<Record<string, Pending>>(PENDING);
-	// eslint-disable-next-line security/detect-object-injection -- a constant key
-	return stored[PENDING] ?? {};
-}
+// Of `stored`, whatever else is in it
+const marksIn = (stored: Record<string, unknown>): Pending =>
+	Object.fromEntries(
+		Object.entries(stored)
+			.filter(([key, value]) => key.startsWith(MARK) && value != null)
+			.map(([key, value]) => [key.slice(MARK.length), value as Mark])
+	);
+
+// The whole queue, or what is in it of `keys`
+export const readPending = async (keys?: string[]): Promise<Pending> =>
+	marksIn(await local().get(keys?.map(markKey) ?? null));
+
+// Of a change of `storage.local`: the marks as they are now, `null` without one
+export const changedMarks = (
+	changes: Record<string, { newValue?: unknown }>
+): [key: string, mark: Mark | null][] =>
+	Object.entries(changes)
+		.filter(([key]) => key.startsWith(MARK))
+		.map(([key, { newValue }]) => [
+			key.slice(MARK.length),
+			(newValue ?? null) as Mark | null,
+		]);
 
 // The vaults which a merge that is still open may choose, or needs the key of
 export const mergingVaults = (pending: Pending): Set<string> =>

@@ -290,8 +290,7 @@ export function startSyncing(): void {
 
 	// Changes of the user, not what the sync itself writes: it sends those
 	async function onRecords(keys: string[]) {
-		const pending = new Map(Object.entries(await readPending()));
-		if (!keys.some((key) => pending.has(key))) return;
+		if (Object.keys(await readPending(keys)).length === 0) return;
 		clearTimeout(timer);
 		timer = setTimeout(() => void sync(), AFTER_CHANGE_MS);
 	}

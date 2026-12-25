@@ -55,11 +55,11 @@ test('works on the copy of a server and queues what changes', async () => {
 			page.evaluate(async (key) => {
 				const all = await chrome.storage.local.get<
 					Record<string, object | null>
-				>([`srv:${key}`, 'srv:pending']);
-				const [record, pending] = [`srv:${key}`, 'srv:pending'].map(
+				>([`srv:${key}`, `srv:mark:${key}`]);
+				const [record, mark] = [`srv:${key}`, `srv:mark:${key}`].map(
 					(name) => Object.entries(all).find(([k]) => k === name)?.[1]
 				);
-				return { record, pending };
+				return { record, mark };
 			}, LINK);
 		const synced = (await stored()).record;
 		const row = page.locator('[data-row="link"]');
@@ -76,10 +76,10 @@ test('works on the copy of a server and queues what changes', async () => {
 			.getByRole('button', { name: 'Löschen', exact: true })
 			.click();
 		await expect(popup.getByText('Synced', { exact: true })).toHaveCount(0);
-		const pending = { [LINK]: { revision: 3, base: synced } };
+		const mark = { revision: 3, base: synced };
 		expect(await stored()).toMatchObject({
 			record: { t: expect.any(Number) },
-			pending,
+			mark,
 		});
 
 		// For good: the browser keeps the key without a value
@@ -93,7 +93,7 @@ test('works on the copy of a server and queues what changes', async () => {
 			.getByRole('button', { name: 'Endgültig löschen', exact: true })
 			.click();
 		await expect(page.getByText('Der Papierkorb ist leer.')).toBeVisible();
-		expect(await stored()).toEqual({ record: null, pending });
+		expect(await stored()).toEqual({ record: null, mark });
 	} finally {
 		await context.close();
 		await rm(userDataDir, { recursive: true, force: true });

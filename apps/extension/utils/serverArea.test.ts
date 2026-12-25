@@ -15,11 +15,11 @@ import { keepNull } from '../test/storage';
 import type { SavingMethod } from '../types/items';
 import { writeRecords } from './records';
 import {
-	PENDING,
 	conflictKey,
 	createReplicaStore,
+	markKey,
+	readPending,
 	revisionKey,
-	type Pending,
 } from './serverArea';
 import { purgeExpired } from './trash';
 import {
@@ -41,7 +41,7 @@ const all = async () => {
 	delete stored['srv:stamp'];
 	return stored;
 };
-const pending = async () => ((await all())[PENDING] ?? {}) as Pending;
+const pending = readPending;
 // As a finished sync leaves it
 const synced = (key: string, record: unknown, revision: number) =>
 	local().set({ [`srv:${key}`]: record, [revisionKey(key)]: revision });
@@ -63,8 +63,19 @@ describe('the server area', () => {
 		expect(set).toHaveBeenCalledOnce();
 		expect(await all()).toEqual({
 			[`srv:${X}`]: A,
-			[PENDING]: { [X]: { revision: 0, base: null } },
+			[markKey(X)]: { revision: 0, base: null },
 		});
+	});
+
+	it('writes nothing of the marks of other records', async () => {
+		await area.set({ [X]: A });
+		set.mockClear();
+		await area.set({ 'wl1:item:y': B });
+		expect(Object.keys(set.mock.calls[0][0]).sort()).toEqual([
+			markKey('wl1:item:y'),
+			'srv:stamp',
+			'srv:wl1:item:y',
+		]);
 	});
 
 	it('keeps what was synced last as the base, however often it changes', async () => {
@@ -88,7 +99,7 @@ describe('the server area', () => {
 		expect(set).toHaveBeenCalledOnce();
 		expect(await all()).toMatchObject({
 			[`srv:${X}`]: null,
-			[PENDING]: { [X]: { revision: 7, base: A } },
+			[markKey(X)]: { revision: 7, base: A },
 		});
 		expect(await area.get(X)).toEqual({});
 		expect(await area.get([X, 'wl1:item:y'])).toEqual({ 'wl1:item:y': B });
@@ -101,7 +112,7 @@ describe('the server area', () => {
 		await area.remove([X]);
 		expect(await all()).toEqual({
 			'srv:wl1:item:y': B,
-			[PENDING]: { 'wl1:item:y': { revision: 0, base: null } },
+			[markKey('wl1:item:y')]: { revision: 0, base: null },
 		});
 	});
 
@@ -109,11 +120,11 @@ describe('the server area', () => {
 		await area.set({ [X]: A });
 		// As the sync does before it sends it
 		const mark = { revision: 0, base: null, sent: A };
-		await local().set({ [PENDING]: { [X]: mark } });
+		await local().set({ [markKey(X)]: mark });
 		await area.remove([X]);
 		expect(await all()).toEqual({
 			[`srv:${X}`]: null,
-			[PENDING]: { [X]: mark },
+			[markKey(X)]: mark,
 		});
 	});
 
@@ -125,11 +136,11 @@ describe('the server area', () => {
 			base: null,
 			theirs: { record: B, revision: 5, server },
 		};
-		await local().set({ [PENDING]: { [X]: mark } });
+		await local().set({ [markKey(X)]: mark });
 		await area.remove([X]);
 		expect(await all()).toEqual({
 			[`srv:${X}`]: null,
-			[PENDING]: { [X]: mark },
+			[markKey(X)]: mark,
 		});
 	});
 
@@ -156,13 +167,13 @@ describe('the server area', () => {
 		await synced(X, A, 7);
 		await area.set({ [X]: { ...A, t: 5 } });
 		const mark = { revision: 7, base: A, sent };
-		await local().set({ [PENDING]: { [X]: mark } });
+		await local().set({ [markKey(X)]: mark });
 		// Edited, removed, and back as it was synced last
 		for (const next of [B, null, A]) {
 			await (next ? area.set({ [X]: next }) : area.remove([X]));
 			expect(await all()).toMatchObject({
 				[`srv:${X}`]: next,
-				[PENDING]: { [X]: mark },
+				[markKey(X)]: mark,
 			});
 		}
 	});
@@ -254,7 +265,7 @@ describe('watchArea', () => {
 		await area.remove([X]);
 		expect(seen.mock.calls).toEqual([[[X]], [[X]]]);
 		// What only the sync changes: the queue, and what is gone already
-		await local().set({ [PENDING]: {}, [revisionKey(X)]: 8 });
+		await local().set({ [markKey(X)]: null, [revisionKey(X)]: 8 });
 		await local().remove(`srv:${X}`);
 		await local().set({ [X]: A, savingMethod: 'server' });
 		await browser.storage.sync.set({ [X]: A });
@@ -337,7 +348,7 @@ describe('pages with a copy of the server', () => {
 		const first = await openVault('server');
 		const second = await openPage();
 		// Nothing is waiting to be sent
-		await local().set({ [PENDING]: {} });
+		await local().remove(Object.keys(await pending()).map(markKey));
 		await Promise.all([
 			first.add(bookmark('a')),
 			second.auth.changePassword(PASSWORD, NEW_PASSWORD),

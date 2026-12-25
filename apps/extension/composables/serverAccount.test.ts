@@ -566,7 +566,7 @@ describe('a reset', () => {
 			page.auth.resetVault({ ...proof, code: CODE })
 		).resolves.toBe('done');
 		expect(server.data.data.keys).toBeNull();
-		expect(Object.keys(await all()).sort()).not.toContain('srv:pending');
+		expect(await readPending()).toEqual({});
 		expect(await copy()).toEqual([]);
 		expect(await session()).toEqual({});
 		await vi.waitFor(() => expect(page.app.state.value).toBe('setup'));
@@ -729,7 +729,7 @@ describe('signing out', () => {
 		const key = `wl1:account:${page.auth.accountId.value}`;
 		await browser.storage.local.set({
 			'srv:status': { keys: 'waiting' },
-			'srv:pending': { [key]: { revision: 1, base: null } },
+			[`srv:mark:${key}`]: { revision: 1, base: null },
 		});
 		expect([...(await knownLosses())]).toEqual([['unsent', [key]]]);
 	});
@@ -804,12 +804,9 @@ describe('signing out', () => {
 		const pending = await readPending();
 		const [merge, change] = Object.keys(pending);
 		await browser.storage.local.set({
-			'srv:pending': {
-				...pending,
-				[merge]: {
-					...Object.values(pending)[0],
-					theirs: { record: null, revision: 2 },
-				},
+			[`srv:mark:${merge}`]: {
+				...Object.values(pending)[0],
+				theirs: { record: null, revision: 2 },
 			},
 		});
 		server.isDown = true;

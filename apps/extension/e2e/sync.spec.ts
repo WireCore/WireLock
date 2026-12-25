@@ -94,8 +94,13 @@ const stored = (page: Page, key: string) =>
 				Record<string, unknown> | undefined,
 		key
 	);
-const pending = async (page: Page) =>
-	Object.keys((await stored(page, 'srv:pending')) ?? {}).length;
+const pending = (page: Page) =>
+	page.evaluate(
+		async () =>
+			Object.entries(await chrome.storage.local.get(null)).filter(
+				([key, mark]) => key.startsWith('srv:mark:') && mark !== null
+			).length
+	);
 const sent = (page: Page) =>
 	expect.poll(() => pending(page), { timeout: 15_000 }).toBe(0);
 

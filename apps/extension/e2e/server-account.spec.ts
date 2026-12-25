@@ -64,8 +64,13 @@ const stored = <T = Record<string, unknown>>(key: string, root = page) =>
 		key
 	) as Promise<T | undefined>;
 const token = async () => (await stored('srv:session'))?.token as string | null;
-const pending = async () =>
-	Object.keys((await stored('srv:pending')) ?? {}).length;
+const pending = () =>
+	page.evaluate(
+		async () =>
+			Object.entries(await chrome.storage.local.get(null)).filter(
+				([key, mark]) => key.startsWith('srv:mark:') && mark !== null
+			).length
+	);
 const askForSync = () =>
 	page.evaluate(() =>
 		chrome.runtime

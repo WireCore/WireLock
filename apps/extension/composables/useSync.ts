@@ -1,8 +1,8 @@
-import { computed, shallowRef, watch } from 'vue';
+import { computed, shallowRef, triggerRef, watch } from 'vue';
 import { finishSync } from '../utils/afterSync';
 import { report } from '../utils/report';
 import {
-	PENDING,
+	changedMarks,
 	conflictKey,
 	mergingVaults,
 	readPending,
@@ -68,16 +68,28 @@ function finish(): Promise<void> {
 		.finally(() => (finishing = undefined)));
 }
 
+// Writes them into what is known: with thousands of them, a sync changes only a
+// few at a time
+function follow(marks: ReturnType<typeof changedMarks>) {
+	for (const [key, mark] of marks)
+		if (mark) Reflect.set(_pending.value, key, mark);
+		else Reflect.deleteProperty(_pending.value, key);
+	triggerRef(_pending);
+}
+
 async function load() {
+	// What comes while the queue is read for the first time
+	let early: ReturnType<typeof changedMarks> | undefined = [];
 	browser.storage.onChanged.addListener((changes, area) => {
 		if (area !== 'local') return;
-		if (PENDING in changes) {
-			// eslint-disable-next-line security/detect-object-injection -- a constant key
-			_pending.value = (changes[PENDING].newValue ?? {}) as Pending;
+		const marks = changedMarks(changes);
+		if (marks.length > 0) {
+			early?.push(...marks);
+			follow(marks);
 			void finish();
 		}
 		if (
-			PENDING in changes ||
+			marks.length > 0 ||
 			Object.keys(changes).some((key) => key.startsWith('srv:conflict:'))
 		)
 			void readConflicts().catch(report);
@@ -85,6 +97,8 @@ async function load() {
 	watch([status, userKey], () => void finish());
 	await startServer();
 	_pending.value = await readPending();
+	follow(early);
+	early = undefined;
 	await readConflicts();
 	void finish();
 }
