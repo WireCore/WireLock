@@ -13,13 +13,14 @@
 	const props = defineProps<{
 		busy: boolean;
 		errors: { email?: string; password?: string; code?: string };
-		// Whether the server can send a code
-		mail: boolean;
-		// It was asked for one
+		// The server was asked to send a code
 		sent: boolean;
+		// The user has one already, or gets it from the admin
+		hasCode: boolean;
 	}>();
 	const emit = defineEmits<{
 		request: [];
+		enter: [];
 		save: [code: string, password: string];
 		leave: [];
 	}>();
@@ -31,28 +32,25 @@
 	const isDifferent = computed(
 		() => !!repeat.value && repeat.value !== password.value
 	);
-	const valid = computed(() =>
-		props.sent
-			? !!code.value.trim() &&
-				password.value.length >= 8 &&
-				password.value === repeat.value
-			: email.value.includes('@')
+	const takesCode = computed(() => props.sent || props.hasCode);
+	const valid = computed(
+		() =>
+			(props.sent || email.value.includes('@')) &&
+			(!takesCode.value ||
+				(!!code.value.trim() &&
+					password.value.length >= 8 &&
+					password.value === repeat.value))
 	);
 
 	function submit() {
 		if (!valid.value) return;
-		if (props.sent) emit('save', code.value.trim(), password.value);
+		if (takesCode.value) emit('save', code.value.trim(), password.value);
 		else emit('request');
 	}
 </script>
 
 <template>
-	<form
-		v-if="mail"
-		class="flex flex-col gap-4"
-		novalidate
-		@submit.prevent="submit"
-	>
+	<form class="flex flex-col gap-4" novalidate @submit.prevent="submit">
 		<Field
 			v-if="!sent"
 			key="email"
@@ -66,11 +64,14 @@
 				autocomplete="username"
 			/>
 		</Field>
-		<template v-else>
-			<Field :label="t('server.mailCode')" :error="errors.code">
+		<template v-if="takesCode">
+			<Field
+				:label="t(sent ? 'server.mailCode' : 'server.code')"
+				:error="errors.code"
+			>
 				<Input
 					v-model="code"
-					v-focus
+					v-focus="sent"
 					class="font-mono"
 					inputmode="numeric"
 					autocomplete="one-time-code"
@@ -91,16 +92,21 @@
 			</Field>
 		</template>
 		<Button type="submit" :loading="busy" :disabled="!valid">
-			{{ t(sent ? 'server.saveAndSignIn' : 'server.requestCode') }}
+			{{ t(takesCode ? 'server.saveAndSignIn' : 'server.requestCode') }}
 		</Button>
 		<Button v-if="sent" variant="secondary" @click="emit('request')">
 			{{ t('server.resend') }}
+		</Button>
+		<Button
+			v-if="!takesCode"
+			variant="text"
+			:disabled="busy"
+			@click="emit('enter')"
+		>
+			{{ t('server.haveCode') }}
 		</Button>
 		<Button variant="text" :disabled="busy" @click="emit('leave')">
 			{{ t('setup.back') }}
 		</Button>
 	</form>
-	<Button v-else v-focus class="self-start" @click="emit('leave')">
-		{{ t('setup.back') }}
-	</Button>
 </template>

@@ -18,6 +18,7 @@ import {
 	Line,
 	MAIL_PORT,
 	ServerAccount,
+	codeOfAdmin,
 	createInvite,
 	enableTwoFactor,
 	endToken,
@@ -465,14 +466,79 @@ test('says how long to wait after too many attempts', async () => {
 	);
 });
 
-test('offers no mail if the server sends none', async () => {
+const NEW_LOGIN = 'a new login password';
+async function fillReset(code: string) {
+	await field('6-stelliger Code').fill(code);
+	await field('Neues Login-Passwort').fill(NEW_LOGIN);
+	await field('Wiederholen').fill(NEW_LOGIN);
+}
+const expectNoRequest = () =>
+	expect(line.paths.join()).not.toMatch(/request-password-reset|send-/);
+
+test('resets the login password with the code of the admin, by keyboard', async () => {
+	const account = await ServerAccount.create();
+	account.line.close();
 	await connect();
 	await button('Login-Passwort vergessen').click();
 	await expect(text('Dein Server verschickt keine E-Mails.')).toBeVisible();
-	await expect(page.getByRole('textbox')).toHaveCount(0);
-	await expect(button('Zurück')).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(field('Login-Passwort')).toBeVisible();
+	await expect(button('Code anfordern')).toHaveCount(0);
+	await expect(button('Neuen Code anfordern')).toHaveCount(0);
+	await expect(button('Ich habe schon einen Code')).toHaveCount(0);
+
+	const code = await codeOfAdmin(account.email);
+	const { keyboard } = page;
+	await expect(field('E-Mail')).toBeFocused();
+	await keyboard.type(account.email);
+	await keyboard.press('Tab');
+	await keyboard.type(code);
+	await keyboard.press('Tab');
+	await keyboard.type(NEW_LOGIN);
+	await field('Wiederholen').focus();
+	await keyboard.type(NEW_LOGIN);
+	await keyboard.press('Enter');
+	await expect(heading('Willkommen zurück')).toBeVisible();
+	await unlock();
+	await expect(button('Sperren')).toBeVisible();
+	expectNoRequest();
+
+	// The new password is the one that counts
+	for (const [password, status] of [
+		[NEW_LOGIN, 200],
+		[LOGIN_PASSWORD, 401],
+	] as const) {
+		const answer = await fetch(`${line.origin}/api/auth/sign-in/email`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ email: account.email, password }),
+		});
+		expect(answer.status).toBe(status);
+	}
+});
+
+test('sends to the admin for another code if one does not work', async () => {
+	const account = await ServerAccount.create();
+	account.line.close();
+	await connect();
+	await button('Login-Passwort vergessen').click();
+	const code = await codeOfAdmin(account.email);
+	await field('E-Mail').fill(account.email);
+	await fillReset(code === '000000' ? '111111' : '000000');
+	await button('Speichern und anmelden').click();
+	await expect(
+		text('Nach drei falschen Eingaben brauchst du einen neuen vom Admin.')
+	).toBeVisible();
+	await expect(field('6-stelliger Code')).toBeFocused();
+	await expect(button('Neuen Code anfordern')).toHaveCount(0);
+
+	// The password counts, but the answer is lost
+	await field('6-stelliger Code').fill(code);
+	line.losesAnswer = /reset-password/;
+	await button('Speichern und anmelden').click();
+	await expect(text('bitte den Admin um einen neuen Code')).toBeVisible();
+	line.losesAnswer = undefined;
+	await button('Anmelden').click();
+	await expect(heading('Willkommen zurück')).toBeVisible();
+	expectNoRequest();
 });
 
 test('signs out first if the copy here is of another account', async () => {
@@ -780,6 +846,24 @@ test.describe('with mails', () => {
 		await typeCode(await mailbox.codeOf(email, 2));
 		await page.keyboard.press('Enter');
 		await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	});
+
+	test('takes a code which is there already, without a new one', async () => {
+		const account = await ServerAccount.create();
+		account.line.close();
+		const code = await codeOfAdmin(account.email);
+		await connect();
+		await button('Login-Passwort vergessen').click();
+		await field('E-Mail').fill(account.email);
+		await button('Ich habe schon einen Code').click();
+		await expect(field('E-Mail')).toHaveValue(account.email);
+		await expect(field('E-Mail')).toBeFocused();
+		await expect(text('per E-Mail')).toHaveCount(0);
+		await expect(button('Neuen Code anfordern')).toHaveCount(0);
+		await fillReset(code);
+		await button('Speichern und anmelden').click();
+		await expect(heading('Willkommen zurück')).toBeVisible();
+		expectNoRequest();
 	});
 
 	test('resets the login password', async () => {

@@ -82,6 +82,8 @@
 	const email = ref('');
 	const password = ref('');
 	const resetSent = ref(false);
+	// For a new login password, without asking the server for it
+	const hasCode = ref(false);
 	// Instead of a code of the app
 	const isBackup = ref(false);
 	const notice = ref(props.notice);
@@ -92,6 +94,8 @@
 		() => instance.value?.registration ?? 'invite'
 	);
 	const host = computed(() => hostOf(origin.value ?? ''));
+	// Without mails, codes come from the admin
+	const sendsMail = computed(() => instance.value?.mail ?? false);
 
 	const FIELDS: Record<View, LoginField[]> = {
 		address: ['address'],
@@ -103,9 +107,10 @@
 	};
 	const errors = computed<Partial<Record<LoginField, string>>>(() => {
 		const { field, text } = failure.value ?? {};
-		return field && view.value && FIELDS[view.value].includes(field)
-			? { [field]: t(text!) }
-			: {};
+		if (!field || !view.value || !FIELDS[view.value].includes(field))
+			return {};
+		const isAdminCode = text === 'server.wrongMailCode' && !sendsMail.value;
+		return { [field]: t(isAdminCode ? 'server.wrongAdminCode' : text!) };
 	});
 	const isAtField = computed(() => Object.keys(errors.value).length > 0);
 
@@ -135,7 +140,7 @@
 					text: t('server.mailText', named),
 				};
 			case 'reset':
-				if (!instance.value?.mail)
+				if (!sendsMail.value)
 					return {
 						title: t('server.resetTitle'),
 						text: t('server.noMail'),
@@ -147,7 +152,11 @@
 						}
 					: {
 							title: t('server.resetTitle'),
-							text: t('server.resetText'),
+							text: t(
+								hasCode.value
+									? 'server.haveCodeText'
+									: 'server.resetText'
+							),
 						};
 			default:
 				return { title: t('server.title') };
@@ -163,7 +172,7 @@
 	// The user goes there: a password belongs to the form it was typed in
 	function go(next: View) {
 		password.value = '';
-		resetSent.value = false;
+		resetSent.value = hasCode.value = false;
 		show(next);
 	}
 
@@ -207,7 +216,7 @@
 	async function resume(now: string | undefined) {
 		origin.value = now;
 		password.value = '';
-		resetSent.value = false;
+		resetSent.value = hasCode.value = false;
 		address.value = now ?? address.value;
 		email.value ||= login.value?.email ?? '';
 		view.value = undefined;
@@ -368,6 +377,10 @@
 			if (resetSent.value) notice.value = 'server.resent';
 			resetSent.value = true;
 		});
+	function enterCode() {
+		hasCode.value = true;
+		show('reset');
+	}
 	const savePassword = (code: string, next: string) => {
 		password.value = next;
 		return runWithPassword(async (sent) => {
@@ -376,7 +389,12 @@
 			} catch (error) {
 				// It may count already, and the code is used up then
 				if (error instanceof Unreachable)
-					return show('signIn', 'server.resetUnknown');
+					return show(
+						'signIn',
+						sendsMail.value
+							? 'server.resetUnknown'
+							: 'server.resetUnknownAdmin'
+					);
 				throw error;
 			}
 			await enterAfter('server.resetDone', sent);
@@ -493,12 +511,14 @@
 		/>
 		<ResetLoginForm
 			v-else
+			:key="String(hasCode)"
 			v-model:email="email"
 			:busy="busy"
 			:errors="errors"
-			:mail="instance?.mail ?? false"
 			:sent="resetSent"
+			:has-code="hasCode || !sendsMail"
 			@request="askForReset"
+			@enter="enterCode"
 			@save="savePassword"
 			@leave="go('signIn')"
 		/>

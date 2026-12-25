@@ -557,8 +557,10 @@
 		"toSignIn": "Go to sign-in",
 		"resetTitle": "Reset login password",
 		"resetText": "We send you a code by e-mail. Your entries and your master password stay unchanged.",
-		"noMail": "Your server does not send e-mails. The admin can reset your login password. Your entries and your master password stay unchanged.",
+		"noMail": "Your server does not send e-mails. Ask the admin for a code and enter it here. Your entries and your master password stay unchanged.",
 		"requestCode": "Request code",
+		"haveCode": "I already have a code",
+		"haveCodeText": "Enter the code you were given. It is valid for 10 minutes. Your entries and your master password stay unchanged.",
 		"resetSent": "If there is an account for {email}, a code will arrive by e-mail shortly. It is valid for 10 minutes.",
 		"mailCode": "Code from the e-mail",
 		"newPassword": "New login password",
@@ -573,6 +575,7 @@
 		"wrongCode": "The code is not correct. Enter the one your app shows right now.",
 		"wrongBackup": "This backup code is not correct or was used before.",
 		"wrongMailCode": "The code is not correct or no longer valid. After three wrong entries you need a new one.",
+		"wrongAdminCode": "The code is not correct or no longer valid. After three wrong entries you need a new one from the admin.",
 		"inviteNeeded": "There is already an account on this server. If it is yours, sign in. Otherwise you need an invitation code from the admin.",
 		"inviteInvalid": "The code is wrong, expired, already used or meant for another e-mail. If you have created an account with it, sign in. Otherwise ask the admin for a new one.",
 		"taken": "There is already an account for this e-mail. If it is yours, sign in.",
@@ -588,7 +591,8 @@
 		"otherLogin": "Sign in with another account",
 		"backupText": "Enter one of your backup codes. Each one works only once.",
 		"changed": "A server was chosen in another window.",
-		"resetUnknown": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, request a new code."
+		"resetUnknown": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, request a new code.",
+		"resetUnknownAdmin": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, ask the admin for a new code."
 	},
 	"account": {
 		"title": "Account"

@@ -188,17 +188,27 @@ A mail which could not be sent is in the log as `mail not sent`.
 
 ## Locked out
 
-A forgotten **login password**: with e-mail, the user asks for a code. Without
-e-mail, or if the mail does not arrive, print one and hand it to the user:
+A forgotten **login password**. The user connects to the server in the extension
+(when setting up WireLock choose **WireLock server** and enter the address; on a
+device which was signed out, **Sign in**) and chooses **Forgot login password**.
 
-```bash
-docker compose exec wirelock node dist/scripts/reset-password.js friend@example.com
-```
+- **With e-mail**, the user enters the address and chooses **Request code**. The
+  code comes by mail and is entered with the new password.
+- **Without e-mail**, or if the mail does not arrive, print a code and give it to
+  the user:
 
-The user enters it in the extension under **Forgot login password**, with a new
-password. A code is valid for 10 minutes and three tries, and there is one per account.
-Anyone can use up the tries, and with e-mail on, a request for a new code
-replaces yours. If a code does not work, just make a new one.
+    ```bash
+    docker compose exec wirelock node dist/scripts/reset-password.js friend@example.com
+    ```
+
+    It prints, for example, `123456 (valid for 10 minutes)`. The user enters the
+    e-mail address, these six digits and the new password twice, and chooses **Save
+    and sign in**. If the server sends e-mail, the fields for that are behind **I
+    already have a code**.
+
+A code is good for three tries, and there is one per account. Anyone can use up
+the tries, and with e-mail on, a request for a new code replaces yours. If a code
+does not work, just make a new one.
 
 A stranger can do this again and again, and use up the limits for an address (5
 tries per minute, 5 mails per hour). As long as that goes on, the owner can
