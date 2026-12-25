@@ -642,7 +642,7 @@
 		"text": "New accounts on {host} need a code. The configuration of the server decides whether registration is open.",
 		"create": "Create code",
 		"created": "Invitation code created",
-		"email": "Email (optional)",
+		"email": "E-mail (optional)",
 		"emailHint": "The code then only works for this address.",
 		"code": "Code",
 		"for": "For",
