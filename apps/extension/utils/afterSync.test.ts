@@ -682,6 +682,30 @@ describe('an id which belongs to somebody else', () => {
 		expect(page.store.vaults.value.map((vault) => vault.id)).toContain(id);
 	});
 
+	it('is not replaced for a sent vault which another device has deleted', async () => {
+		const page = await openVault('server');
+		await runSync();
+		const { id } = await page.store.createVault('Work');
+		await page.store.save({ ...bookmark(randomId()), vaultId: id });
+		server.after = ({ path }) => {
+			if (path.endsWith('/changes')) throw new TypeError('lost');
+		};
+		await runSync().catch(() => {});
+		server.after = () => {};
+		await elsewhere((other) => other.store.deleteVault(id));
+		const next = await openPage();
+		await runSync();
+		expect(await readPending()).toMatchObject({
+			[`wl1:vault:${id}`]: { base: null, sent: {} },
+		});
+		await finishSync(opened(next));
+		await runSync();
+		await next.store.load();
+		expect(next.store.vaults.value.map((vault) => vault.id)).toContain(id);
+		expect(server.data.data.vaults.has(copyId(id, 1))).toBe(false);
+		expect((await statusItem.getValue()).lostVaults).toEqual([id]);
+	});
+
 	it('is replaced for a vault which a backup has brought back', async () => {
 		const page = await openVault('server');
 		const { id } = await page.store.createVault('Work');

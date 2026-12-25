@@ -764,6 +764,24 @@ describe('signing out', () => {
 		expect((await statusItem.getValue()).stopped).toBe(true);
 	});
 
+	it('stays stopped if the server knows of no reset when signing in', async () => {
+		const page = await openVault('server');
+		await page.add(bookmark(randomId()));
+		const { data } = server.data;
+		data.resets.add(data.keys!.accountId);
+		data.keys = null;
+		data.vaults.clear();
+		await runSync();
+		data.resets.clear();
+		const { signIn: enter } = await useServer();
+		await enter(ORIGIN, LOGIN.email, LOGIN.password);
+		expect((await statusItem.getValue()).stopped).toBe(true);
+		await runSync();
+		const { finish } = (await import('./useSync')).useSync();
+		await finish();
+		expect(data.keys).toBeNull();
+	});
+
 	it('does not call keys lost which only wait for a merge', async () => {
 		const page = await openVault('server');
 		const { knownLosses } = await import('./useServer');
