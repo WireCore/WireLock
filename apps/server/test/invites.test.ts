@@ -28,6 +28,7 @@ interface Invite {
 	code: string;
 	email: string | null;
 	expiresAt: string;
+	usedAt: string | null;
 }
 
 describe('invites', () => {
@@ -42,6 +43,7 @@ describe('invites', () => {
 			) as string,
 			email: null,
 			expiresAt: expect.any(String) as string,
+			usedAt: null,
 		});
 		const left = Date.parse(invite.expiresAt) - Date.now();
 		expect(Math.round(left / DAY)).toBe(14);
@@ -52,18 +54,30 @@ describe('invites', () => {
 		expect((await call('GET')).json()).toEqual([invite, bound]);
 	});
 
-	it('lists only codes that still work', async () => {
-		const data = { expiresAt: new Date(Date.now() + DAY) };
+	it('also lists what was used or has expired, for 30 days', async () => {
+		const at = (days: number) => new Date(Date.now() + days * DAY);
 		await prisma.instanceInvite.createMany({
 			data: [
-				{ ...data, code: 'USED', usedAt: new Date() },
-				{ code: 'EXPIRED', expiresAt: new Date(Date.now() - 1000) },
-				{ ...data, code: 'GOOD' },
+				{ code: 'USED', expiresAt: at(1), usedAt: new Date() },
+				{ code: 'EXPIRED', expiresAt: at(-29) },
+				{ code: 'OLD', expiresAt: at(-31) },
+				{ code: 'GOOD', expiresAt: at(2) },
 			],
 		});
-		expect((await call('GET')).json<Invite[]>().map((i) => i.code)).toEqual(
-			['GOOD']
-		);
+		expect(
+			(await call('GET')).json<Invite[]>().map((i) => [i.code, i.usedAt])
+		).toEqual([
+			['EXPIRED', null],
+			['USED', expect.any(String)],
+			['GOOD', null],
+		]);
+	});
+
+	it('does not withdraw a code which was used', async () => {
+		const { id } = await prisma.instanceInvite.create({
+			data: { code: 'USED', expiresAt: new Date(), usedAt: new Date() },
+		});
+		expect((await call('DELETE', id)).statusCode).toBe(404);
 	});
 
 	it('withdraws a code', async () => {

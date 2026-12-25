@@ -157,13 +157,15 @@ These routes also have codes of better-auth:
 
 Only for the admin, else `A-NATR`.
 
-| Route                         | Answer                                                 |
-| ----------------------------- | ------------------------------------------------------ |
-| `GET /api/v1/invites`         | 200 `{ id, code, email, expiresAt }[]`, only open ones |
-| `POST /api/v1/invites`        | body `{ email? }`; 201 with the new one                |
-| `DELETE /api/v1/invites/<id>` | 204, or 404 `NF`                                       |
+| Route                         | Answer                                         |
+| ----------------------------- | ---------------------------------------------- |
+| `GET /api/v1/invites`         | 200 `{ id, code, email, expiresAt, usedAt }[]` |
+| `POST /api/v1/invites`        | body `{ email? }`; 201 with the new one        |
+| `DELETE /api/v1/invites/<id>` | 204, or 404 `NF`, also if it was used          |
 
-An invitation works once, for 14 days, and with `email` only for that address.
+An invitation works once, for 14 days, and with `email` only for that address. The
+list also has the used ones (`usedAt` is not `null`) and the expired ones, until 30
+days after `expiresAt`.
 
 ## Keys
 

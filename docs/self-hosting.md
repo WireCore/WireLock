@@ -169,7 +169,11 @@ Options in the address, such as `?ssl=true`, are refused.
 
 With `REGISTRATION=invite`, a new account needs an invitation code. A code works
 once and for 14 days, and only for one address if you name it. Only the admin can
-create codes. Sign in and keep the token of the session:
+create codes: in the extension under **Settings**, **Invitation codes**, where they
+can also be withdrawn. Invited people choose **Create an account with an invitation
+code** when they set up WireLock.
+
+Without the extension, sign in and keep the token of the session:
 
 ```bash
 token=$(curl -sS -o /dev/null -D - http://127.0.0.1:8100/api/auth/sign-in/email \
@@ -183,15 +187,12 @@ curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token" \
   -H 'content-type: application/json' -d '{"email":"friend@example.com"}'
 ```
 
-List the open codes, and withdraw one by its `id`:
+List the codes, and withdraw one by its `id`:
 
 ```bash
 curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token"
 curl -X DELETE http://127.0.0.1:8100/api/v1/invites/<id> -H "authorization: Bearer $token"
 ```
-
-Until the extension can do it, invited people sign up like the first account, with
-the code as `"inviteCode": "XXXX-XXXX-XXXX"` in the JSON.
 
 With `REGISTRATION=open`, anyone can create an account. **Do not use it without
 e-mail:** signing up then reveals which addresses have an account, and nobody

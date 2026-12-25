@@ -3,18 +3,27 @@ import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
 const TTL_MS = 14 * 86_400_000;
+/// How long the list still shows a code which has expired.
+const SHOWN_MS = 30 * 86_400_000;
 /// Crockford's Base32: no I, L, O and U.
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const PUBLIC = { id: true, code: true, email: true, expiresAt: true } as const;
+const PUBLIC = {
+	id: true,
+	code: true,
+	email: true,
+	expiresAt: true,
+	usedAt: true,
+} as const;
 
 const group = (code: string) => code.replace(/(.{4})(?=.)/g, '$1-');
 
 /// What can still be used, for everyone or for one address.
 const open = () => ({ usedAt: null, expiresAt: { gt: new Date() } });
 
+/// Also what was used or has expired, so that the admin sees what became of it.
 export function list() {
 	return prisma.instanceInvite.findMany({
-		where: open(),
+		where: { expiresAt: { gt: new Date(Date.now() - SHOWN_MS) } },
 		select: PUBLIC,
 		orderBy: { expiresAt: 'asc' },
 	});
