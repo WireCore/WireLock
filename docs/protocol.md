@@ -185,7 +185,7 @@ interface KeysDto {
 | `POST /api/v1/keys/me`        | `accountId, record, vaults, again?` | 201, `K-EX`, `K-RS`, `V-IP`                        |
 | `PUT /api/v1/keys/me`         | `revision, change`                  | 200 `{ revision }`, `A-RA`, `K-NF`, `K-PR`, `S-CF` |
 | `PUT /api/v1/keys/me/pending` | `revision, pending: null`           | 200 `{ revision }`, `K-NF`, `S-CF`                 |
-| `DELETE /api/v1/keys/me`      |                                     | 204, `A-RA`, `K-NF`                                |
+| `DELETE /api/v1/keys/me`      | `revision, vaults`, or none         | 204, `A-RA`, `K-NF`, `S-CF`                        |
 
 - `POST` creates the keys together with 1 to 200 `vaults` of `{ id, key, name }`,
   or nothing at all. A vault ID which is taken is `V-IP`.
@@ -196,7 +196,11 @@ interface KeysDto {
   younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
 - `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
-  answer means that it was done.
+  answer means that it was done. With a body, it removes only what the client
+  has seen: the `revision` of the keys and, in `vaults`, `{ seq, epoch }` of every
+  vault by its ID, as the last [sync](#sync) left them. If anything has changed
+  since, it is `S-CF` and nothing is removed. A move away from the server uses
+  that, so that no change of another device is lost.
 - **The first `revision`** is the number of seconds since 2026-01-01 00:00 UTC.
   Every change sets it to that number, or adds 1 if that is more. So keys which
   are created again, or changed after a restored backup, are above those the

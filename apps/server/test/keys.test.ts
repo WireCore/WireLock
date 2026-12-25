@@ -704,6 +704,34 @@ describe('DELETE keys/me', () => {
 		await expectCode(call('DELETE'), 404, 'K-NF');
 	});
 
+	it('removes nothing if anything has changed since the client looked', async () => {
+		const { userId, seq, epoch } = await prisma.vault.findUniqueOrThrow({
+			where: { id: VAULT.id },
+		});
+		const { revision } = await get();
+		const vaults = { [VAULT.id]: { seq, epoch } };
+		const remove = (body: object) => call('DELETE', '', body);
+		await expectCode(remove({ revision }), 400, 'V-IP');
+		for (const seen of [
+			{ revision: revision - 1, vaults },
+			{ revision, vaults: {} },
+			{ revision, vaults: { [VAULT.id]: { seq: seq - 1, epoch } } },
+			{ revision, vaults: { [VAULT.id]: { seq, epoch: id('x') } } },
+			{ revision, vaults: { ...vaults, [id('b')]: { seq, epoch } } },
+		])
+			await expectCode(remove(seen), 409, 'S-CF');
+		expect(await count()).toMatchObject({ keys: 1, vaults: 1 });
+		expect(await prisma.resetAccount.count()).toBe(0);
+
+		// One which is deleted is none
+		await prisma.vault.create({
+			data: { id: id('c'), userId, epoch: id('c') },
+		});
+		expect((await remove({ revision, vaults })).statusCode).toBe(204);
+		expect(await count()).toMatchObject({ keys: 0, vaults: 0 });
+		await expectCode(remove({ revision, vaults }), 404, 'K-NF');
+	});
+
 	it('allows new keys afterwards', async () => {
 		await call('DELETE');
 		expect((await post({ ...KEYS, accountId: id('b') })).statusCode).toBe(

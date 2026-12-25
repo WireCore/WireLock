@@ -237,9 +237,31 @@ async function write(
 }
 
 /// Keys, vaults with their entries and open proofs. Remembers the account, so
-/// that other devices may drop their copy.
-export function remove(userId: string): Promise<void> {
-	return withKeys(userId, async (tx, { accountId }) => {
+/// that other devices may drop their copy. `seen`: what the client has of all
+/// that; 409 `S-CF` if anything has changed since.
+export function remove(
+	userId: string,
+	seen?: {
+		revision: number;
+		vaults: Record<string, { seq: number; epoch: string }>;
+	}
+): Promise<void> {
+	return withKeys(userId, async (tx, { accountId, revision }) => {
+		if (seen) {
+			const vaults = await tx.vault.findMany({
+				where: { userId, key: { not: null } },
+				select: { id: true, seq: true, epoch: true },
+			});
+			const known = new Map(Object.entries(seen.vaults));
+			const isSame =
+				seen.revision === revision &&
+				vaults.length === known.size &&
+				vaults.every(({ id, seq, epoch }) => {
+					const vault = known.get(id);
+					return vault?.seq === seq && vault.epoch === epoch;
+				});
+			if (!isSame) throw new ApiError(409, 'S-CF');
+		}
 		const ofUser = { where: { session: { userId } } };
 		await tx.keyChallenge.deleteMany(ofUser);
 		await tx.sessionKeyProof.deleteMany(ofUser);

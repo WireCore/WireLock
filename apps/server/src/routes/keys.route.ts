@@ -24,6 +24,16 @@ const keyChange = z.strictObject({
 });
 const noPending = z.strictObject({ revision, pending: z.null() });
 
+const seen = z
+	.strictObject({
+		revision,
+		vaults: z.record(
+			id,
+			z.strictObject({ seq: z.int().nonnegative(), epoch: id })
+		),
+	})
+	.optional();
+
 const proofAnswer = z.strictObject({ id: z.uuid(), tag: bytes(32) });
 
 export function registerKeyRoutes(app: FastifyInstance): void {
@@ -54,7 +64,7 @@ export function registerKeyRoutes(app: FastifyInstance): void {
 
 	app.delete('/api/v1/keys/me', async (request, reply) => {
 		const { user } = await requireFresh(request);
-		await keys.remove(user.id);
+		await keys.remove(user.id, seen.parse(request.body ?? undefined));
 		return reply.status(204).send();
 	});
 
