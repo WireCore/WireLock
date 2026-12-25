@@ -17,7 +17,7 @@ export interface Failure {
 	host?: string;
 }
 
-const UNREACHABLE: Failure = {
+export const UNREACHABLE: Failure = {
 	title: 'server.unreachable',
 	text: 'server.unreachableText',
 };

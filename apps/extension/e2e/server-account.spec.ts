@@ -770,6 +770,24 @@ test.describe('signing out', () => {
 		await expect(dialog()).toContainText('neueres Passwort gibt es nur');
 	});
 
+	test('is possible while locked, if the server is gone', async () => {
+		account.line.cut();
+		await addNote('Only here');
+		await button('Sperren').click();
+		await button('Recovery-Key verwenden').click();
+		await button('Vom Server abmelden').click();
+		await expect(dialog()).toContainText('1 Änderung ist noch nicht');
+		await inDialog('Abmelden').click();
+		await expect(dialog()).toContainText('WireLock kann nicht prüfen');
+		await expect(inDialog('Abbrechen')).toBeFocused();
+		expect(await isEmpty()).toBe(false);
+		await inDialog('Trotzdem abmelden').click();
+		await expect(
+			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+		).toBeVisible();
+		await expect.poll(isEmpty).toBe(true);
+	});
+
 	test('warns more while signed out', async () => {
 		await expire();
 		await openSettings();

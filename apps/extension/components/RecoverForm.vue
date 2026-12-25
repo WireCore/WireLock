@@ -10,6 +10,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import FreshFields from './FreshFields.vue';
 	import ResetDialog from './ResetDialog.vue';
+	import SignOutDialog from './page/server/SignOutDialog.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useFresh } from '@@/composables/useFresh';
@@ -26,6 +27,7 @@
 	const failed = ref(false);
 	const busy = ref(false);
 	const resetOpen = ref(false);
+	const signOutOpen = ref(false);
 
 	const mismatch = computed(
 		() => !!repeat.value && password.value !== repeat.value
@@ -108,5 +110,16 @@
 			{{ t('recover.lostKey') }}
 		</Button>
 		<ResetDialog v-model:open="resetOpen" />
+		<!-- The reset needs the server, this does not -->
+		<template v-if="savingMethod === 'server'">
+			<Button
+				variant="link"
+				class="self-center"
+				@click="signOutOpen = true"
+			>
+				{{ t('recover.signOut') }}
+			</Button>
+			<SignOutDialog v-if="signOutOpen" v-model:open="signOutOpen" />
+		</template>
 	</div>
 </template>

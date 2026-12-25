@@ -26,7 +26,7 @@
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
-	import type { Failure } from '@@/utils/serverErrors';
+	import { UNREACHABLE, type Failure } from '@@/utils/serverErrors';
 	import type { Source } from '@@/utils/serverMove';
 	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
@@ -149,6 +149,13 @@
 	// Why the move failed, if known
 	const reason = ref<Failure>();
 	const busy = ref(false);
+	// Maybe for good, and then there is another way
+	const isServerAway = computed(
+		() =>
+			isFromServer &&
+			(fresh.failure.value === UNREACHABLE ||
+				reason.value?.title === 'serverMove.offline')
+	);
 	const typed = ref('');
 	watch(target, () => {
 		source.value = undefined;
@@ -464,6 +471,9 @@
 							: ''
 					}}
 					{{ t('move.failed') }}
+				</Alert>
+				<Alert v-if="isServerAway" status="info">
+					{{ t('serverMove.goneForGood') }}
 				</Alert>
 				<Alert v-if="differing.length > 0" status="warn">
 					<div class="flex flex-col items-start gap-2 wrap-anywhere">

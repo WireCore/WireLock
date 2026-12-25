@@ -587,6 +587,15 @@ test.describe('away from the server', () => {
 			await expect(page.getByText('Seite 001').first()).toBeVisible();
 		});
 
+	test('says what to do if the server is gone for good', async () => {
+		account.line.cut();
+		await moveAway('Nur in diesem Browser');
+		await expect(dialog()).toContainText(
+			'Gibt es ihn nicht mehr, erstelle ein Backup, melde dich vom Server ab, richte einen neuen Tresor ein und spiel das Backup ein.'
+		);
+		expect(await place()).toBe('server');
+	});
+
 	test('changes nothing if the browser cloud is too small', async () => {
 		await account.add([
 			{

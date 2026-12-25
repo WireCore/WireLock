@@ -37,8 +37,9 @@ In the database, and so in every backup:
   WireLock can derive the new one from it in a way anybody can repeat
   (`copyId`, see [format.md](format.md#backup-file)). It does so when the server
   refuses a new entry or vault because its ID belongs to someone else, when both
-  versions of an entry are kept after a conflict, and when a backup is restored
-  and its ID is in use on the device for something else. So the server can tell
+  versions of an entry are kept after a conflict, when a backup is restored and
+  its ID is in use on the device for something else, and when a backup brings
+  back a vault which was deleted on the server. So the server can tell
   that two accounts have restored the same backup, but not what is in it.
   Restoring with "Keep both" gives random IDs instead, and a move to a server
   stops if an ID is taken there,
@@ -49,7 +50,10 @@ In the database, and so in every backup:
 
 While it runs, the server also sees the login password when someone signs in, and
 when which account writes how much. Therefore the login password must not be the
-master password.
+master password. WireLock checks that wherever it can, but not if someone changes
+the master password to the login password while a move to the server is
+interrupted: then the server knows both. Choose another master password after
+that.
 
 **In the log** is every request with method, path, time, status and the **IP
 address** of the client. Never there are bodies, tokens, codes, passwords and

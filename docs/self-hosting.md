@@ -286,6 +286,14 @@ A restored server is as old as the backup:
   changing either, they should lock WireLock and unlock it once with the current
   master password.
 
+## If the server is gone for good
+
+Every device still has its copy, and it opens without the server. In WireLock,
+[make an encrypted backup](../README.md#features) under _Import and export_, sign
+out of the server in the settings, set up a new vault and restore the backup.
+Do this on one device after the other: each may have changes which were never
+sent.
+
 ## Updates
 
 Make a [backup](#backup) first. Then get the new source, in a clone with

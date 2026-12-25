@@ -89,7 +89,8 @@
 		"submit": "Unlock and change",
 		"wrong": "The recovery key is not correct.",
 		"failed": "That did not work. Try again.",
-		"lostKey": "I no longer have the recovery key either"
+		"lostKey": "I no longer have the recovery key either",
+		"signOut": "Sign out of the server"
 	},
 	"recoveryKey": {
 		"title": "Keep your recovery key",
@@ -780,6 +781,7 @@
 		"stopped": "The move was interrupted",
 		"offline": "The server no longer answers",
 		"offlineText": "Check your connection and try again.",
+		"goneForGood": "If it no longer exists, create a backup, sign out of the server, set up a new vault and restore the backup.",
 		"arrived": "{done} of {total} entries have arrived.",
 		"inCloud": "Everything is still in the browser cloud, nothing was lost.",
 		"inBrowser": "Everything is still in this browser, nothing was lost.",

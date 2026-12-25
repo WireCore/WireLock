@@ -127,7 +127,10 @@ interface is available in English and German.
   would be lost. If another device deletes the vaults on the server, the copies
   go too; a device with changes which were never sent keeps its copy and asks.
   An account holds 50,000 entries and 200 vaults, and a single entry about
-  750 KB.
+  750 KB. If the server is gone for good, create a backup, sign out, set up a new
+  vault and restore the backup. After a move away from the server, this device
+  counts the 30 days of the trash from the time of deletion, so older entries can
+  be removed at once.
 - **Browser cloud** – the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
   for self-built installs: do not rely on it or treat it as a backup. To use
