@@ -920,6 +920,38 @@ describe('two versions of the open vault', () => {
 		]);
 	});
 
+	it('are asked for again if the target has changed since', async () => {
+		const { mine, view, move } = await copies({ title: 'There' });
+		await view.settle(view.merges.value![0], { title: 'mine' });
+		const key = 'wl1:item:b1';
+		const newer = { ...(await vaultData('sync')) };
+		newer[key] = { ...(newer[key] as object), t: 5 };
+		await sync.set({ [key]: newer[key] });
+		await expect(move()).rejects.toMatchObject({ code: 'conflicts' });
+		expect(await vaultData('sync')).toEqual(newer);
+		expect(await vaultData('local')).toEqual(mine);
+	});
+
+	it.each(['local', 'sync'] as const)(
+		'are asked for again if the id of the copy is taken since: %s',
+		async (area) => {
+			const id = randomId();
+			const { view, move } = await copies({ title: 'There' }, [
+				bookmark(id),
+			]);
+			await view.keepBoth(view.merges.value![0]);
+			const [key, copy] = [`wl1:item:${id}`, `wl1:item:${copyId(id, 1)}`];
+			await browser.storage[area].set({
+				[copy]: (await vaultData(area))[key],
+			});
+			const before = [await vaultData('local'), await vaultData('sync')];
+			await expect(move()).rejects.toMatchObject({ code: 'conflicts' });
+			expect([await vaultData('local'), await vaultData('sync')]).toEqual(
+				before
+			);
+		}
+	);
+
 	it('are both back if the move fails', async () => {
 		const { page, mine, theirs, view, move } = await copies(
 			{ title: 'There' },
