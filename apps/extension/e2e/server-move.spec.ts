@@ -453,13 +453,13 @@ test.describe('to the server', () => {
 		await page.evaluate(() => {
 			const { local } = chrome.storage;
 			const set = local.set.bind(local);
-			local.set = (async (values: object) => {
+			local.set = async (values: object) => {
 				if ('savingMethod' in values)
 					await new Promise((go) =>
 						Object.assign(window, { goOn: go })
 					);
 				return set(values);
-			}) as never;
+			};
 		});
 		await moveToServer();
 		await page.waitForFunction(() => 'goOn' in window);

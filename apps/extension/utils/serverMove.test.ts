@@ -1076,12 +1076,10 @@ describe('a removal at the source', () => {
 		const page = await filled('browsercloud');
 		const before = await titles(page);
 		const { sync } = browser.storage;
-		const real = sync.remove.bind(sync) as (
-			keys: string[]
-		) => Promise<void>;
+		const real = sync.remove.bind(sync) as never;
 		const remove = vi.spyOn(sync, 'remove');
 		remove
-			.mockImplementationOnce(async (keys) => real(keys as string[]))
+			.mockImplementationOnce(real)
 			.mockRejectedValueOnce(new Error('the browser has ended'));
 		await go(page);
 		expect(await titles(page)).toEqual(before);
