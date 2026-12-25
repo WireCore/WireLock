@@ -536,6 +536,24 @@ test('tells of a vault whose key on the server does not open here', async () => 
 	await expect(button(view(one), 'Import und Export')).toBeVisible();
 });
 
+test('does not say of everything that it does not open', async () => {
+	await account.add([bookmark('Plan')]);
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	await synced(one);
+	await setTheirs(one, 'wl1:vault:', account.vaultId, { key: 'other' });
+	// This one waits for its vault, which a sync could bring
+	await setTheirs(one, 'wl1:item:', 'none', { v: 'A'.repeat(22) });
+	await button(one.locator('[data-notice]'), 'Lösen').click();
+	const title = (name: string) => one.getByRole('heading', { name });
+	await expect(title('Noch nicht alles ist da')).toBeVisible();
+	await button(one, 'Jetzt abgleichen').click();
+	await expect(
+		title('Die Fassung vom Server lässt sich hier nicht öffnen')
+	).toBeVisible();
+});
+
 for (const isReadable of [true, false])
 	test(`deletes a vault which another device has deleted, not what lies elsewhere: ${isReadable ? 'open' : 'unreadable'}`, async () => {
 		await account.add([bookmark('Plan')]);
@@ -582,7 +600,7 @@ for (const isReadable of [true, false])
 			await expect(row(page, 'Plan')).toBeVisible();
 	});
 
-test('says that a vault can be deleted after the next sync', async () => {
+test('says that a vault can be deleted once everything is on the server', async () => {
 	const one = await connected();
 	await newVault(one, 'Arbeit');
 	await sent(one);
@@ -598,8 +616,28 @@ test('says that a vault can be deleted after the next sync', async () => {
 	await dialog.getByRole('textbox').fill('Arbeit');
 	await button(dialog, 'Endgültig löschen').click();
 	await expect(dialog).toContainText(
-		'Nach dem nächsten Abgleich kannst du den Tresor löschen.'
+		'Sobald sie dort sind, kannst du den Tresor löschen.'
 	);
+});
+
+test('asks to look again at a vault which has changed meanwhile', async () => {
+	await account.add([bookmark('Plan')]);
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	const two = await connected();
+	await openDelete(one, 'Arbeit');
+	await moveTo(two, 'Plan', 'Arbeit');
+	await sent(two);
+	const dialog = one.getByRole('alertdialog');
+	await dialog.getByRole('textbox').fill('Arbeit');
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(dialog).toContainText(
+		'Der Inhalt des Tresors hat sich inzwischen geändert.'
+	);
+	await expect(dialog).toContainText('mit einem Eintrag');
+	await deleteVault(one, 'Arbeit');
+	await expect(vaultOf(one, 'Arbeit')).toHaveCount(0);
 });
 
 test('is the same choice between this browser and its cloud', async () => {

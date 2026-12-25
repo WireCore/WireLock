@@ -30,10 +30,17 @@ const _count = computed(() => Object.keys(_pending.value).length);
 // Those which a merge still needs come later: the same question would come back
 const _here = shallowRef(new Set<string>());
 const _merging = computed(() => mergingVaults(_pending.value));
-const settledVaults = (ids: string[] = []) =>
-	ids.filter((id) => _here.value.has(id) && !_merging.value.has(id));
+const settledVaults = (ids: string[] = [], merging = _merging.value) =>
+	ids.filter((id) => _here.value.has(id) && !merging.has(id));
 const _toConfirm = computed(() => settledVaults(status.value.toConfirm));
-const _lostVaults = computed(() => settledVaults(status.value.lostVaults));
+const _lostVaults = computed(() => {
+	const { lostVaults = [] } = status.value;
+	// The version of a vault which the server has no more is no question
+	const others = Object.entries(_pending.value).filter(
+		([key]) => !lostVaults.some((id) => key === VAULT + id)
+	);
+	return settledVaults(lostVaults, mergingVaults(Object.fromEntries(others)));
+});
 
 // Those of the last sync which are still here: one may be deleted since
 async function readVaults() {

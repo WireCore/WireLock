@@ -200,8 +200,9 @@
 		"deleteOnlyTags": "Der Tresor wird mit einem Tag gelöscht. | Der Tresor wird mit {n} Tags gelöscht.",
 		"unreadable": "Unlesbarer Tresor",
 		"deleteLost": "Auf dem Server gibt es diesen Tresor nicht mehr. Was nur auf diesem Gerät liegt, ist danach weg. Einträge, die auf dem Server in einem anderen Tresor liegen, kommen in der Fassung von dort zurück. Was du hier an ihnen geändert hast, geht verloren.",
-		"unsent": "Es gibt noch Änderungen, die nicht auf dem Server sind. Nach dem nächsten Abgleich kannst du den Tresor löschen.",
-		"moveFirst": "Ein Eintrag darin liegt auf dem Server in einem Tresor, den es hier nicht mehr gibt. Verschiebe ihn zuerst in einen anderen Tresor."
+		"unsent": "Es gibt Änderungen, die noch nicht auf dem Server sind. Sobald sie dort sind, kannst du den Tresor löschen.",
+		"moveFirst": "Ein Eintrag darin liegt auf dem Server in einem Tresor, den es hier nicht mehr gibt. Verschiebe ihn zuerst in einen anderen Tresor.",
+		"changed": "Der Inhalt des Tresors hat sich inzwischen geändert. Sieh ihn dir noch einmal an, bevor du ihn löschst."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -490,7 +491,7 @@
 		"added": "{n} hinzugefügt",
 		"replaced": "{n} ersetzt",
 		"kept": "{n} behalten",
-		"skipped": "{n} beschädigter Eintrag wurde ausgelassen. | {n} beschädigte Einträge wurden ausgelassen.",
+		"skipped": "{n} Eintrag wurde ausgelassen, weil er beschädigt oder abgelaufen ist. | {n} Einträge wurden ausgelassen, weil sie beschädigt oder abgelaufen sind.",
 		"stopped": "Es wurde noch keine Datei gespeichert. Speichere noch einmal, wenn das Backup ohne die unlesbaren Einträge in Ordnung ist.",
 		"noMemory": "Der Arbeitsspeicher reicht gerade nicht, um das Passwort zu verarbeiten. Schließ andere Tabs und versuch es noch einmal."
 	},

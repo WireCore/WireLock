@@ -102,6 +102,7 @@
 		['unmerged', 'conflict.inVault'],
 		['unsent', 'vault.unsent'],
 		['moveFirst', 'vault.moveFirst'],
+		['changed', 'vault.changed'],
 	]);
 
 	async function submit() {

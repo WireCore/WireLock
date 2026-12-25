@@ -194,8 +194,9 @@ export function useConflicts(source = serverSource()) {
 
 	// Undefined until they are read
 	const merges = shallowRef<OpenMerge[]>();
-	// Keys of those which nobody can look at before the next sync
-	const waiting = shallowRef<string[]>([]);
+	// Those which nobody can look at before the next sync. `vaults`: the keys of
+	// the vault records which have to open for it.
+	const waiting = shallowRef<{ key: string; vaults: string[] }[]>([]);
 	// By id, of the folders, tags and vaults which the versions name
 	const names = shallowRef(new Map<string, string>());
 	let replica: Replica | undefined;
@@ -218,7 +219,17 @@ export function useConflicts(source = serverSource()) {
 		replica = now;
 		lost = (await statusItem.getValue()).lostVaults ?? [];
 		names.value = known;
-		waiting.value = open.filter((_, i) => !found.at(i));
+		waiting.value = open
+			.filter((_, i) => !found.at(i))
+			.map((key) => ({
+				key,
+				vaults: key.startsWith(VAULT)
+					? [key]
+					: [
+							now.records.get(key),
+							now.marks.get(key)?.theirs?.record,
+						].map((record) => VAULT + record?.v),
+			}));
 		merges.value = all;
 	}
 

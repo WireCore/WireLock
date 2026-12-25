@@ -374,7 +374,7 @@
 		<slot
 			v-else-if="!merge && merges && waiting.length > 0"
 			name="waiting"
-			:keys="waiting"
+			:waiting="waiting"
 			:refresh="refresh"
 		/>
 		<form

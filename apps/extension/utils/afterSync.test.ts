@@ -384,6 +384,38 @@ describe('deleting a vault which the server has no more', () => {
 		await expectAt(await remove(B), X, C, `Title of ${X}`);
 	});
 
+	it.each(['title', 'vault'] as const)(
+		'takes the version of the server if a conflict is still open: %s',
+		async (what) => {
+			const { X, A, B, C, page: first } = await start();
+			await elsewhere(async (other) => {
+				if (what === 'title') await edit(other, X, { title: 'There' });
+				else await move(other, X, C);
+				await other.store.deleteVault(B);
+			});
+			await move(first, X, B);
+			if (what === 'title') await edit(first, X, { title: 'Here' });
+			const page = await openPage();
+			await expect(runSync()).resolves.toMatchObject({
+				toMerge: [`wl1:item:${X}`],
+			});
+			await vi.waitFor(async () =>
+				expect(await conflicts()).toEqual([`srv:conflict:${X}`])
+			);
+			await page.store.load();
+			await page.store.deleteVault(B);
+			await runSync();
+			expect(await conflicts()).toEqual([]);
+			await expectAt(
+				page,
+				X,
+				what === 'title' ? A : C,
+				what === 'title' ? 'There' : `Title of ${X}`
+			);
+			expect(page.store.vaults.value.map((v) => v.id)).not.toContain(B);
+		}
+	);
+
 	it('takes along what was never sent', async () => {
 		const { X, A, B, page: first } = await start();
 		const id = randomId();
@@ -524,6 +556,10 @@ describe('a vault whose key on the server does not open here', () => {
 		const page = await openPage();
 		await setTheirs(page, id, { key: 'other' });
 		await expect(runSync()).resolves.toMatchObject({ lostVaults: [id] });
+		// Its own mark still has the other version, which is no question any more
+		expect((await readPending())[`wl1:vault:${id}`].theirs).toBeDefined();
+		const { lostVaults } = await sync();
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([id]));
 		await page.store.load();
 		await page.store.deleteVault(id);
 		await runSync();

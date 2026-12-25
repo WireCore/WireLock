@@ -1230,7 +1230,7 @@ test('asks what happens to duplicates, and says if nothing changes', async () =>
 	await button('Einspielen').click();
 	await expect(
 		toast(
-			'1 hinzugefügt, 1 behalten. 1 beschädigter Eintrag wurde ausgelassen.'
+			'1 hinzugefügt, 1 behalten. 1 Eintrag wurde ausgelassen, weil er beschädigt oder abgelaufen ist.'
 		)
 	).toBeVisible();
 	await expect(rows()).toHaveCount(2);

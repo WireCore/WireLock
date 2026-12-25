@@ -200,8 +200,9 @@
 		"deleteOnlyTags": "The vault is deleted with one tag. | The vault is deleted with {n} tags.",
 		"unreadable": "Unreadable vault",
 		"deleteLost": "The server no longer has this vault. What is only on this device is gone afterwards. Entries which the server has in another vault come back in the version from there. What you changed about them here is lost.",
-		"unsent": "There are changes which the server does not have yet. You can delete the vault after the next sync.",
-		"moveFirst": "The server has an entry of it in a vault which is no longer here. Move the entry to another vault first."
+		"unsent": "There are changes which are not on the server yet. You can delete the vault once they are.",
+		"moveFirst": "The server has an entry of it in a vault which is no longer here. Move the entry to another vault first.",
+		"changed": "The content of the vault has changed meanwhile. Look at it again before you delete it."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -490,7 +491,7 @@
 		"added": "{n} added",
 		"replaced": "{n} replaced",
 		"kept": "{n} kept",
-		"skipped": "{n} damaged entry was left out. | {n} damaged entries were left out.",
+		"skipped": "{n} entry was left out because it is damaged or expired. | {n} entries were left out because they are damaged or expired.",
 		"stopped": "No file has been saved yet. Save again if the backup is fine without the unreadable entries.",
 		"noMemory": "There is not enough memory right now to process the password. Close other tabs and try again."
 	},

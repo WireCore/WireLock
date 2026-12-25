@@ -6,7 +6,6 @@
 	import ConflictView from './ConflictView.vue';
 	import { useSync } from '@@/composables/useSync';
 	import { vFocus } from '@@/utils/focus';
-	import { VAULT } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 
@@ -24,9 +23,10 @@
 	});
 
 	const isSyncing = ref(false);
+	type Waiting = { key: string; vaults: string[] }[];
 	// Those which a finished sync has left as they were
 	const stuck = ref<string[]>([]);
-	async function sync(waiting: string[], refresh: () => Promise<void>) {
+	async function sync(waiting: Waiting, refresh: () => Promise<void>) {
 		if (isSyncing.value) return;
 		isSyncing.value = true;
 		try {
@@ -34,7 +34,7 @@
 			if (!(await syncNow())) return;
 			await finish();
 			await refresh();
-			stuck.value = waiting;
+			stuck.value = waiting.map(({ key }) => key);
 		} catch (error) {
 			report(error);
 		} finally {
@@ -42,11 +42,13 @@
 		}
 	}
 
-	// A vault waits with the sign of a conflict only if its key does not open
-	const isStuck = (keys: string[]) =>
-		keys.every((key) => stuck.value.includes(key)) ||
-		keys.some(
-			(key) => key.startsWith(VAULT) && conflicts.value.includes(key)
+	// Only if a sync helps none of them. A vault waits with the sign of a conflict
+	// only if its key does not open.
+	const isStuck = (waiting: Waiting) =>
+		waiting.every(
+			({ key, vaults }) =>
+				stuck.value.includes(key) ||
+				vaults.some((vault) => conflicts.value.includes(vault))
 		);
 
 	// One in a vault which is gone is not settled: the notice above says so
@@ -68,7 +70,7 @@
 			:theirs="t('conflict.theirs')"
 			@settled="leave"
 		>
-			<template #waiting="{ keys, refresh }">
+			<template #waiting="{ waiting, refresh }">
 				<div class="flex flex-col items-start gap-4">
 					<h1
 						v-focus
@@ -77,7 +79,7 @@
 					>
 						{{
 							t(
-								isStuck(keys)
+								isStuck(waiting)
 									? 'conflict.stuck'
 									: 'conflict.waiting'
 							)
@@ -89,7 +91,7 @@
 					>
 						{{
 							t(
-								isStuck(keys)
+								isStuck(waiting)
 									? 'conflict.stuckText'
 									: 'conflict.waitingText'
 							)
@@ -97,15 +99,15 @@
 					</p>
 					<div class="flex flex-wrap gap-2">
 						<Button
-							v-if="isStuck(keys)"
+							v-if="isStuck(waiting)"
 							@click="toPage?.('transfer')"
 						>
 							{{ t('transfer.title') }}
 						</Button>
 						<Button
-							:variant="isStuck(keys) ? 'text' : undefined"
+							:variant="isStuck(waiting) ? 'text' : undefined"
 							:loading="isSyncing"
-							@click="sync(keys, refresh)"
+							@click="sync(waiting, refresh)"
 						>
 							{{ t('conflict.sync') }}
 						</Button>
