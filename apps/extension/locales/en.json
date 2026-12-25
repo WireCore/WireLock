@@ -197,7 +197,11 @@
 		"noneHere": "There is no vault. Create one with “New vault”.",
 		"deleteTrash": "Its trash is deleted too; one of them is in it. | Its trash is deleted too; {n} of them are in it.",
 		"deleteTags": "Its tag is deleted too. | Its {n} tags are deleted too.",
-		"deleteOnlyTags": "The vault is deleted with one tag. | The vault is deleted with {n} tags."
+		"deleteOnlyTags": "The vault is deleted with one tag. | The vault is deleted with {n} tags.",
+		"unreadable": "Unreadable vault",
+		"deleteLost": "The server no longer has this vault. What is only on this device is gone afterwards. Entries which the server has in another vault come back in the version from there. What you changed about them here is lost.",
+		"unsent": "There are changes which the server does not have yet. You can delete the vault after the next sync.",
+		"moveFirst": "The server has an entry of it in a vault which is no longer here. Move the entry to another vault first."
 	},
 	"delete": {
 		"title": "Permanently delete “{title}”?",
@@ -699,7 +703,7 @@
 		"returnedText": "You deleted it here, but something about it was changed on another device.",
 		"keepVault": "Keep it",
 		"lostVault": "The server no longer has the vault “{name}”.",
-		"lostVaultText": "What is still in it stays on this device only. Move what you want to keep to another vault. Then delete this vault here."
+		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here."
 	},
 	"older": {
 		"title": "The server has older keys",
@@ -857,7 +861,7 @@
 		"here": "You see the version of this device. The server has another one.",
 		"inVault": "Something in it has two versions. First decide what should stay. Then you can delete the vault.",
 		"compare": "Compare versions",
-		"lostVault": "The server no longer has the vault “{name}”. In it, the entry stays on this device only. Move it to another vault afterwards, so that it syncs.",
+		"lostVault": "The server no longer has the vault “{name}”. In it, the entry no longer syncs. Move it to another vault afterwards.",
 		"stuck": "The version of the server does not open here",
 		"stuckText": "The last sync has not changed that. It may work on another device. A backup saves the content of this device. You find it under “Import and export”."
 	}

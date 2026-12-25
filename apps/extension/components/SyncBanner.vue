@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed } from 'vue';
+	import { computed, nextTick, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { LogOut, WifiOff } from '@lucide/vue';
 	import { Banner, Button } from '@wirecore/wirelayer-vue';
@@ -22,6 +22,8 @@
 		conflicts: [];
 		page: [];
 		deleteVault: [vault: Vault];
+		// The button with the focus is gone
+		left: [];
 	}>();
 
 	const { t } = useI18n();
@@ -36,13 +38,17 @@
 	} = useSyncNotice();
 	const { items, trash, tags, vaults } = useItems();
 
-	// Undefined also if it does not open
-	const shownVault = computed(() =>
-		vaults.value.find(({ id }) => id === vault.value)
+	// One which does not open has no name
+	const shownVault = computed(
+		(): Vault =>
+			vaults.value.find(({ id }) => id === vault.value) ?? {
+				id: vault.value ?? '',
+				name: t('vault.unreadable'),
+				size: 0,
+			}
 	);
-	const vaultName = computed(
-		() => shownVault.value?.name ?? t('unreadable.title')
-	);
+	const vaultName = computed(() => shownVault.value.name);
+	const isListed = computed(() => vaults.value.includes(shownVault.value));
 
 	const conflictTitle = computed(() => {
 		const [key, ...more] = conflicts.value;
@@ -135,6 +141,11 @@
 				};
 		}
 	});
+	watch(shown, async () => {
+		const hadFocus = !!document.activeElement?.closest('[data-notice]');
+		await nextTick();
+		if (hadFocus && document.activeElement === document.body) emit('left');
+	});
 	const isVault = computed(
 		() => notice.value === 'returned' || notice.value === 'lostVault'
 	);
@@ -206,7 +217,7 @@
 					{{ t('sync.keepVault') }}
 				</Button>
 				<Button
-					v-if="shownVault"
+					v-if="isListed || notice === 'lostVault'"
 					size="sm"
 					variant="text"
 					@click="emit('deleteVault', shownVault)"

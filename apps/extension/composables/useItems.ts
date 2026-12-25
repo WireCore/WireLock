@@ -21,7 +21,8 @@ import {
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
-import { checkRemovable, syncInUse } from '../utils/syncRunner';
+import { removeRecords } from '../utils/serverArea';
+import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
@@ -472,24 +473,33 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 
 // With every entry which names it, readable or not. With a server only while it
 // is there: what the others have changed is known then, and nothing unsent goes.
+// One which the server has no more goes also if it does not open here.
 async function deleteVault(id: string): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
 	if (isOnServer && !(await syncInUse())) throw new StorageError('unsent');
 	return changeVaults(async (state) => {
-		ownVault(state, id);
+		const { lostVaults = [] } = await statusItem.getValue();
+		const isLost = isOnServer && lostVaults.includes(id);
+		const owner = state.records.vaults.get(id)?.account;
+		if (!isLost || owner !== state.opened.accountId) ownVault(state, id);
+		let back = new Set<string>();
 		if (isOnServer) {
-			await checkRemovable(id);
+			back = await checkRemovable(id);
 			// The user has not seen that yet
 			for (const i of entriesOf(state.records, id))
 				if (shown.get(i) !== JSON.stringify(state.records.items.get(i)))
 					throw new StorageError('changed');
 		}
-		if (state.vaults.size === 1) throw new StorageError('inUse');
-		await writeRecords(state.method, {}, [
+		if (state.vaults.size === 1 && state.vaults.has(id))
+			throw new StorageError('inUse');
+		const gone = [
 			VAULT + id,
 			...entriesOf(state.records, id).map((i) => ITEM + i),
-		]);
+		];
+		await (isOnServer
+			? removeRecords(gone, back)
+			: writeRecords(state.method, {}, gone));
 	});
 }
 

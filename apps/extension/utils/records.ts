@@ -30,6 +30,9 @@ type StorageErrorCode =
 	| 'changed'
 	// Of a vault with something in it which the server lacks
 	| 'unsent'
+	// Of a vault which the server has no more: an entry in it could not go back
+	// to where the server has it, as that vault was deleted here
+	| 'moveFirst'
 	// The login does not belong to the copy on this device
 	| 'otherAccount'
 	// Of a vault which a merge still needs

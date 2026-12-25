@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { copyId, randomId } from '@wirelock/core';
+import type { Mark } from '@wirelock/client';
+import { copyId, createVault as newVault, randomId } from '@wirelock/core';
 import type { Bookmark, ReadableItem } from '../types/items';
 import {
 	PASSWORD,
@@ -206,7 +207,7 @@ describe('a vault', () => {
 			await expect(checkRemovable(id)).rejects.toMatchObject({
 				code: 'unmerged',
 			});
-		await expect(checkRemovable('c')).resolves.toBe(undefined);
+		await expect(checkRemovable('c')).resolves.toEqual(new Set());
 	});
 
 	it('is deleted only after a sync, without unsent entries', async () => {
@@ -288,6 +289,246 @@ describe('a vault', () => {
 		expect(await readPending()).toEqual({});
 		await page.store.load();
 		expect(page.store.vaults.value[0].name).toBe('Here');
+	});
+});
+
+describe('deleting a vault which the server has no more', () => {
+	const move = async (page: Page, id: string, vaultId: string) => {
+		await page.store.load();
+		await page.store.moveItem(id, { vaultId, parentId: null });
+	};
+	const onServer = (id: string) => server.data.data.items.get(id);
+
+	// X in the vault A, which both devices have, as B and C
+	async function start() {
+		const X = randomId();
+		const page = await openVault('server');
+		await page.add(bookmark(X));
+		const A = page.store.vaults.value[0].id;
+		const { id: B } = await page.store.createVault('B');
+		const { id: C } = await page.store.createVault('C');
+		await runSync();
+		return { X, A, B, C, page };
+	}
+	async function remove(B: string) {
+		const page = await openPage();
+		await expect(runSync()).resolves.toMatchObject({ lostVaults: [B] });
+		await page.store.load();
+		await page.store.deleteVault(B);
+		return page;
+	}
+	// Here at once, and everywhere after the next sync
+	async function expectAt(page: Page, X: string, v: string, title: string) {
+		const expected = { vaultId: v, title };
+		expect(await find(page, X)).toMatchObject(expected);
+		await runSync();
+		expect(await find(page, X)).toMatchObject(expected);
+		expect(await readPending()).toEqual({});
+		expect(onServer(X)).toMatchObject({
+			v,
+			k: expect.any(String) as string,
+		});
+		await elsewhere(async (other) =>
+			expect(await find(other, X)).toMatchObject(expected)
+		);
+	}
+	async function expectGone(page: Page, id: string, B: string) {
+		await runSync();
+		expect(await find(page, id)).toBeUndefined();
+		expect(page.store.vaults.value.map((v) => v.id)).not.toContain(B);
+		expect(await readPending()).toEqual({});
+		expect(onServer(id)?.k ?? null).toBeNull();
+		await elsewhere(async (other) =>
+			expect(await find(other, id)).toBeUndefined()
+		);
+	}
+	const drop = (when: 'before' | 'after') => {
+		const lose = ({ path }: { path: string }) => {
+			if (path.endsWith('/changes'))
+				throw new TypeError('Failed to fetch');
+		};
+		if (when === 'before') server.intercept = lose;
+		else server.after = lose;
+	};
+	const mend = () => {
+		server.intercept = () => {};
+		server.after = () => {};
+	};
+
+	it('brings back an entry which was only moved here', async () => {
+		const { X, A, B, page: first } = await start();
+		await move(first, X, B);
+		await edit(first, X, { title: 'Here' });
+		await elsewhere((other) => other.store.deleteVault(B));
+		await expectAt(await remove(B), X, A, `Title of ${X}`);
+	});
+
+	it('brings back an entry whose conflict was settled into it', async () => {
+		const { X, B, C } = await start();
+		await elsewhere(async (other) => {
+			await move(other, X, C);
+			await other.store.deleteVault(B);
+		});
+		const page = await openPage();
+		await move(page, X, B);
+		await runSync();
+		const store = createReplicaStore();
+		const merge = await openMerge(
+			await store.read(),
+			`wl1:item:${X}`,
+			opened(page)
+		);
+		await expect(
+			closeMerge(store, merge!, 'mine', opened(page))
+		).resolves.toBe(true);
+		await expectAt(await remove(B), X, C, `Title of ${X}`);
+	});
+
+	it('takes along what was never sent', async () => {
+		const { X, A, B, page: first } = await start();
+		const id = randomId();
+		await first.store.save({ ...bookmark(id), vaultId: B });
+		await elsewhere((other) => other.store.deleteVault(B));
+		const page = await remove(B);
+		await expectGone(page, id, B);
+		await expectAt(page, X, A, `Title of ${X}`);
+	});
+
+	it.each(['before', 'after'] as const)(
+		'knows what became of a change whose request was cut: %s it arrived',
+		async (when) => {
+			const { X, A, B, page: first } = await start();
+			await edit(first, X, { title: 'Sent' });
+			drop(when);
+			await expect(runSync()).rejects.toThrow();
+			mend();
+			await move(first, X, B);
+			await elsewhere((other) => other.store.deleteVault(B));
+			await expectAt(await remove(B), X, A, 'Sent');
+		}
+	);
+
+	it('knows that a move did not arrive', async () => {
+		const { X, A, B, page: first } = await start();
+		await move(first, X, B);
+		drop('before');
+		await expect(runSync()).rejects.toThrow();
+		mend();
+		await elsewhere((other) => other.store.deleteVault(B));
+		await expectAt(await remove(B), X, A, `Title of ${X}`);
+	});
+
+	it('takes along what went with it on the server', async () => {
+		const { X, B, page: first } = await start();
+		await move(first, X, B);
+		drop('after');
+		await expect(runSync()).rejects.toThrow();
+		mend();
+		await edit(first, X, { title: 'Here' });
+		await elsewhere((other) => other.store.deleteVault(B));
+		await expectGone(await remove(B), X, B);
+	});
+
+	it('refuses while it is not known what the server has', async () => {
+		const { X, A, B, page } = await start();
+		await move(page, X, B);
+		await statusItem.setValue({ lostVaults: [B] });
+		const name = `srv:mark:wl1:item:${X}`;
+		const mark = (await browser.storage.local.get(name))[name] as Mark;
+		const put = (values: object) =>
+			browser.storage.local.set({ ...values, 'srv:stamp': randomId() });
+		await expect(checkRemovable(B)).resolves.toEqual(
+			new Set([`wl1:item:${X}`])
+		);
+		await put({ [name]: { ...mark, sent: mark.base } });
+		await expect(checkRemovable(B)).rejects.toMatchObject({
+			code: 'unsent',
+		});
+		// The vault it would go back to was deleted here
+		await put({ [name]: mark, [`srv:wl1:vault:${A}`]: null });
+		await expect(checkRemovable(B)).rejects.toMatchObject({
+			code: 'moveFirst',
+		});
+	});
+
+	it('works also if it does not open here', async () => {
+		const { X, A, B, page: first } = await start();
+		await move(first, X, B);
+		await elsewhere((other) => other.store.deleteVault(B));
+		const name = `srv:wl1:vault:${B}`;
+		const record = (await browser.storage.local.get(name))[name] as object;
+		await browser.storage.local.set({
+			[name]: { ...record, key: 'broken' },
+			'srv:stamp': 'broken',
+		});
+		await expectAt(await remove(B), X, A, `Title of ${X}`);
+	});
+});
+
+describe('a vault whose key on the server does not open here', () => {
+	const setTheirs = async (page: Page, id: string, change: object) => {
+		const record = (await createReplicaStore().read()).records.get(
+			`wl1:vault:${id}`
+		)!;
+		await browser.storage.local.set({
+			[`srv:mark:wl1:vault:${id}`]: {
+				revision: 1,
+				base: record,
+				theirs: { record: { ...record, ...change }, revision: 1 },
+			},
+			'srv:stamp': randomId(),
+		});
+		await finishSync(opened(page));
+	};
+
+	it('is a conflict until it opens', async () => {
+		const page = await openVault('server');
+		await page.store.load();
+		const [{ id }] = page.store.vaults.value;
+		await runSync();
+		await setTheirs(page, id, { key: 'other' });
+		expect(await conflicts()).toEqual([`srv:conflict:${id}`]);
+		const { conflicts: shown } = await sync();
+		await vi.waitFor(() =>
+			expect(shown.value).toEqual([`wl1:vault:${id}`])
+		);
+		// Another key of the same account
+		const { record } = await newVault(
+			opened(page).accountId,
+			opened(page).userKey,
+			page.store.vaults.value[0].name,
+			id
+		);
+		await setTheirs(page, id, record);
+		expect(await conflicts()).toEqual([]);
+	});
+
+	it('is none once another device has deleted it', async () => {
+		const first = await openVault('server');
+		const { id } = await first.store.createVault('Work');
+		await runSync();
+		await elsewhere((other) => other.store.deleteVault(id));
+		const page = await openPage();
+		await setTheirs(page, id, { key: 'other' });
+		expect(await conflicts()).toEqual([`srv:conflict:${id}`]);
+		await runSync();
+		expect(await conflicts()).toEqual([]);
+	});
+
+	it('can be deleted if the server has it no more', async () => {
+		const first = await openVault('server');
+		const { id } = await first.store.createVault('Work');
+		await runSync();
+		await first.store.save({ ...bookmark(randomId()), vaultId: id });
+		await elsewhere((other) => other.store.deleteVault(id));
+		const page = await openPage();
+		await setTheirs(page, id, { key: 'other' });
+		await expect(runSync()).resolves.toMatchObject({ lostVaults: [id] });
+		await page.store.load();
+		await page.store.deleteVault(id);
+		await runSync();
+		expect(await conflicts()).toEqual([]);
+		expect(await readPending()).toEqual({});
 	});
 });
 

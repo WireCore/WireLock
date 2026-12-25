@@ -11,6 +11,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useItems } from '@@/composables/useItems';
+	import { useSync } from '@@/composables/useSync';
 	import { StorageError } from '@@/utils/records';
 	import type { Vault } from '@@/types/items';
 
@@ -20,6 +21,8 @@
 
 	const { t } = useI18n();
 	const { savingMethod } = useApp();
+	const { lostVaults } = useSync();
+	const isLost = computed(() => lostVaults.value.includes(props.vault.id));
 	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 	const { vaults, trash, tags, load, deleteVault, hasVaultRecord } =
 		useItems();
@@ -36,7 +39,7 @@
 
 	async function prepare() {
 		await load();
-		if (vaults.value.some((v) => v.id === props.vault.id))
+		if (isLost.value || vaults.value.some((v) => v.id === props.vault.id))
 			loaded.value = true;
 		else await finish();
 	}
@@ -61,6 +64,8 @@
 
 	const description = computed(() => {
 		if (!loaded.value) return undefined;
+		if (isLost.value)
+			return [t('vault.deleteLost'), t('delete.final')].join(' ');
 		const { size } = vault.value;
 		// Part of `size`
 		const trashed = trash.value.filter(
@@ -92,6 +97,12 @@
 
 	const isCode = (error: unknown, code: string) =>
 		error instanceof StorageError && error.code === code;
+	const FAILURES = new Map([
+		['inUse', 'vault.last'],
+		['unmerged', 'conflict.inVault'],
+		['unsent', 'vault.unsent'],
+		['moveFirst', 'vault.moveFirst'],
+	]);
 
 	async function submit() {
 		if (busy.value || !confirmed.value) return;
@@ -104,11 +115,8 @@
 			});
 			await finish();
 		} catch (error) {
-			failed.value = isCode(error, 'inUse')
-				? 'vault.last'
-				: isCode(error, 'unmerged')
-					? 'conflict.inVault'
-					: 'delete.failed';
+			const code = error instanceof StorageError ? error.code : '';
+			failed.value = FAILURES.get(code) ?? 'delete.failed';
 		} finally {
 			busy.value = false;
 		}

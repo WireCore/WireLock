@@ -197,7 +197,11 @@
 		"noneHere": "Es gibt keinen Tresor. Lege mit „Neuer Tresor“ einen an.",
 		"deleteTrash": "Auch sein Papierkorb wird gelöscht, darin liegt eines davon. | Auch sein Papierkorb wird gelöscht, darin liegen {n} davon.",
 		"deleteTags": "Auch sein Tag wird gelöscht. | Auch seine {n} Tags werden gelöscht.",
-		"deleteOnlyTags": "Der Tresor wird mit einem Tag gelöscht. | Der Tresor wird mit {n} Tags gelöscht."
+		"deleteOnlyTags": "Der Tresor wird mit einem Tag gelöscht. | Der Tresor wird mit {n} Tags gelöscht.",
+		"unreadable": "Unlesbarer Tresor",
+		"deleteLost": "Auf dem Server gibt es diesen Tresor nicht mehr. Was nur auf diesem Gerät liegt, ist danach weg. Einträge, die auf dem Server in einem anderen Tresor liegen, kommen in der Fassung von dort zurück. Was du hier an ihnen geändert hast, geht verloren.",
+		"unsent": "Es gibt noch Änderungen, die nicht auf dem Server sind. Nach dem nächsten Abgleich kannst du den Tresor löschen.",
+		"moveFirst": "Ein Eintrag darin liegt auf dem Server in einem Tresor, den es hier nicht mehr gibt. Verschiebe ihn zuerst in einen anderen Tresor."
 	},
 	"delete": {
 		"title": "„{title}“ endgültig löschen?",
@@ -699,7 +703,7 @@
 		"returnedText": "Du hast ihn hier gelöscht, aber auf einem anderen Gerät wurde etwas daran geändert.",
 		"keepVault": "Behalten",
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
-		"lostVaultText": "Was noch darin liegt, bleibt nur auf diesem Gerät. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier."
+		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier."
 	},
 	"older": {
 		"title": "Der Server hat ältere Schlüssel",
@@ -857,7 +861,7 @@
 		"here": "Hier siehst du die Fassung von diesem Gerät. Auf dem Server liegt eine andere.",
 		"inVault": "Darin gibt es etwas in zwei Fassungen. Entscheide zuerst, was bleiben soll. Danach kannst du den Tresor löschen.",
 		"compare": "Fassungen vergleichen",
-		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr. Dort bleibt der Eintrag nur auf diesem Gerät. Verschiebe ihn danach in einen anderen Tresor, damit er abgeglichen wird.",
+		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr. Dort wird der Eintrag nicht mehr abgeglichen. Verschiebe ihn danach in einen anderen Tresor.",
 		"stuck": "Die Fassung vom Server lässt sich hier nicht öffnen",
 		"stuckText": "Auch der letzte Abgleich hat daran nichts geändert. Vielleicht klappt es auf einem anderen Gerät. Mit einem Backup sicherst du den Inhalt von diesem Gerät. Du findest es unter „Import und Export“."
 	}

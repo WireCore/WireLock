@@ -7,11 +7,10 @@ import {
 	createApi,
 	syncOnce,
 	type RefusalCode,
-	type StoredRecord,
 	type SyncResult,
 } from '@wirelock/client';
 import { storage } from 'wxt/utils/storage';
-import { VAULT, StorageError } from './records';
+import { ITEM, VAULT, StorageError } from './records';
 import { report } from './report';
 import { currentLogin, expireToken, loginItem } from './server';
 import {
@@ -204,32 +203,42 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 }
 
 // Not while a merge or an answer of the user is open: `StorageError`. Call
-// inside the items lock.
-export async function checkRemovable(vaultId: string): Promise<void> {
+// inside the items lock. Returns the keys of the entries which the server has in
+// another vault, if it has this one no more: they go back there, as sending their
+// removal would delete them for every device.
+export async function checkRemovable(vaultId: string): Promise<Set<string>> {
 	const { lostVaults = [] } = await statusItem.getValue();
-	const pending = await readPending();
-	const records = new Map(
-		Object.entries(await serverArea.get(Object.keys(pending)))
-	);
-	for (const [key, { base, sent, theirs }] of Object.entries(pending)) {
+	const isLost = lostVaults.includes(vaultId);
+	const { records, marks, vaults } = await createReplicaStore().read();
+	const back = new Set<string>();
+	for (const [key, { base, sent, theirs }] of marks) {
+		const record = records.get(key);
 		const places = [theirs?.record, theirs?.server?.record];
 		// Its key would be gone, and that version could not be opened any more
 		if (
-			(theirs && key === VAULT + vaultId) ||
-			places.some((record) => record?.v === vaultId)
+			(theirs && key === VAULT + vaultId && !isLost) ||
+			places.some((other) => other?.v === vaultId)
 		)
 			throw new StorageError('unmerged');
-		// If the vault comes back, what was not sent from it does not. One which
-		// is lost cannot be sent any more.
-		if (lostVaults.includes(vaultId)) continue;
-		if (
-			key === VAULT + vaultId ||
-			[records.get(key) as StoredRecord | undefined, base, sent].some(
-				(record) => record?.v === vaultId
+		if (!isLost) {
+			// If the vault comes back, what was not sent from it does not
+			if (
+				key === VAULT + vaultId ||
+				[record, base, sent].some((other) => other?.v === vaultId)
 			)
-		)
-			throw new StorageError('unsent');
+				throw new StorageError('unsent');
+			continue;
+		}
+		// With `theirs`, the next sync takes that version
+		if (!key.startsWith(ITEM) || record?.v !== vaultId || theirs) continue;
+		// Nobody knows yet which one the server has
+		if (sent !== undefined) throw new StorageError('unsent');
+		if (!base || base.v === vaultId) continue;
+		if (!vaults.has(base.v!)) throw new StorageError('unsent');
+		if (!records.get(VAULT + base.v)) throw new StorageError('moveFirst');
+		back.add(key);
 	}
+	return back;
 }
 
 const START_SYNC = 'startSync';

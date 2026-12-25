@@ -6,13 +6,14 @@
 	import ConflictView from './ConflictView.vue';
 	import { useSync } from '@@/composables/useSync';
 	import { vFocus } from '@@/utils/focus';
+	import { VAULT } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 
 	const emit = defineEmits<{ leave: [] }>();
 
 	const { t } = useI18n();
-	const { start, syncNow, finish } = useSync();
+	const { start, syncNow, finish, conflicts } = useSync();
 	const toPage = inject<((view: 'transfer') => void) | null>('toPage', null);
 
 	// Merges first what needs no question
@@ -41,8 +42,12 @@
 		}
 	}
 
+	// A vault waits with the sign of a conflict only if its key does not open
 	const isStuck = (keys: string[]) =>
-		keys.every((key) => stuck.value.includes(key));
+		keys.every((key) => stuck.value.includes(key)) ||
+		keys.some(
+			(key) => key.startsWith(VAULT) && conflicts.value.includes(key)
+		);
 
 	// One in a vault which is gone is not settled: the notice above says so
 	function leave(some: boolean, lost: boolean) {

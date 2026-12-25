@@ -469,6 +469,7 @@
 			@settings="openSection('settings')"
 			@conflicts="openSection('conflicts')"
 			@delete-vault="dialogs.askDeleteVault"
+			@left="focus('h1')"
 		>
 			<template #search>
 				<SearchField

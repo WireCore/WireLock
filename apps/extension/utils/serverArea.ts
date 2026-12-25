@@ -53,8 +53,12 @@ export type Pending = Record<string, Mark>;
 const local = () => browser.storage.local;
 
 // Call inside the items lock, as every write of the queue. Records and marks go
-// in one write, so none is ever without the other. `null` removes.
-async function change(data: Map<string, unknown>): Promise<void> {
+// in one write, so none is ever without the other. `null` removes. Those of
+// `back` are as they were synced last instead.
+async function change(
+	data: Map<string, unknown>,
+	back = new Set<string>()
+): Promise<void> {
 	// They have no place in the queue: `storeAccount`
 	if ([...data.keys()].some((key) => key.startsWith(ACCOUNT)))
 		throw new Error('Accounts change on the server first');
@@ -74,8 +78,15 @@ async function change(data: Map<string, unknown>): Promise<void> {
 	for (const [key, value] of data) {
 		const before = stored.get(COPY + key) ?? null;
 		if (value === null && before === null) continue;
-		written.set(COPY + key, value);
 		const mark = stored.get(markKey(key)) as Mark | null | undefined;
+		if (back.has(key)) {
+			written.set(COPY + key, mark!.base);
+			written.set(revisionKey(key), mark!.revision);
+			written.set(markKey(key), null);
+			gone.push(markKey(key));
+			continue;
+		}
+		written.set(COPY + key, value);
 		if (!mark) {
 			const revision = (stored.get(revisionKey(key)) ?? 0) as number;
 			written.set(markKey(key), { revision, base: before });
@@ -115,6 +126,13 @@ export const serverArea: StorageArea = {
 	set: (data) => change(new Map(Object.entries(data))),
 	remove: (keys) => change(new Map(keys.map((key) => [key, null]))),
 };
+
+// With a vault which the server has no more. `back`: from `checkRemovable`. Call
+// inside the items lock.
+export const removeRecords = (
+	keys: string[],
+	back: Set<string>
+): Promise<void> => change(new Map(keys.map((key) => [key, null])), back);
 
 // Of a change of `storage.local`: the records which look different by it
 export const changedRecords = (

@@ -28,6 +28,7 @@
 		settings: [];
 		conflicts: [];
 		deleteVault: [vault: Vault];
+		left: [];
 	}>();
 
 	const { t } = useI18n();
@@ -142,6 +143,7 @@
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"
 				@delete-vault="emit('deleteVault', $event)"
+				@left="emit('left')"
 			/>
 			<div class="flex min-h-0 flex-1">
 				<main class="min-w-0 flex-1 overflow-y-auto">

@@ -447,6 +447,7 @@ test('tells that a deleted vault is back, to keep or to delete', async () => {
 		if (after === 'Neuer') break;
 		await button(notice, 'Behalten').click();
 		await expect(notice).toHaveCount(0);
+		await expect(one.locator('h1')).toBeFocused();
 		await expect(vaultOf(one, after)).toBeVisible();
 	}
 	await button(notice, 'Tresor löschen').click();
@@ -457,42 +458,53 @@ test('tells that a deleted vault is back, to keep or to delete', async () => {
 	await expect(vaultOf(two, 'Neuer')).toHaveCount(0);
 });
 
-test('goes on waiting for what does not open, and says so after a sync', async () => {
-	const { one } = await changedOnBoth(['Plan']);
-	await newVault(one, 'Arbeit');
-	await expect.poll(() => pending(one), { timeout: 15_000 }).toBe(1);
-	// The next one tells what the server has made of it
+// Changes the mark of the first record whose key fits
+const setTheirs = (page: Page, prefix: string, not: string, theirs: object) =>
+	page.evaluate(
+		async ([start, other, change]) => {
+			const all = new Map(
+				Object.entries(await chrome.storage.local.get(null))
+			);
+			const name = [...all.keys()].find(
+				(key) => key.startsWith(`srv:${start}`) && !key.endsWith(other)
+			)!;
+			const record = all.get(name) as object;
+			await chrome.storage.local.set({
+				[name.replace('srv:', 'srv:mark:')]: {
+					revision: 1,
+					base: start.includes('vault') ? record : null,
+					theirs: { record: { ...record, ...change }, revision: 1 },
+				},
+				'srv:stamp': 'test',
+			});
+		},
+		[prefix, not, theirs] as const
+	);
+// The next one tells what the server has made of the changes
+async function synced(page: Page) {
 	const syncedAt = () =>
-		one.evaluate(async () => {
+		page.evaluate(async () => {
 			const { 'srv:status': status } =
 				await chrome.storage.local.get('srv:status');
 			return (status as { syncedAt: number }).syncedAt;
 		});
 	const before = await syncedAt();
-	await askForSync(one);
+	await askForSync(page);
 	await expect.poll(syncedAt).toBeGreaterThan(before);
-	// The server has it with a key which does not open here
-	await one.evaluate(async () => {
-		const all = await chrome.storage.local.get(null);
-		const vaults = Object.keys(all).filter((key) =>
-			key.startsWith('srv:wl1:vault:')
-		);
-		const plan = Object.entries(all).find(([key]) =>
-			key.startsWith('srv:wl1:item:')
-		)![1] as { v: string };
-		const name = vaults.find((key) => !key.endsWith(plan.v))!;
-		const known = new Map(Object.entries(all)).get(name) as object;
-		const record = { ...known, key: 'other' };
-		await chrome.storage.local.set({
-			[name.replace('srv:', 'srv:mark:')]: {
-				revision: 1,
-				base: null,
-				theirs: { record, revision: 1 },
-			},
-			'srv:stamp': 'test',
-		});
-	});
+}
+
+test('goes on waiting for what cannot be shown, and says so after a sync', async () => {
+	const { one } = await changedOnBoth(['Plan', 'Rest']);
 	await button(one.locator('[data-notice]'), 'Lösen').click();
+	await expect(view(one).getByText('Noch 2 offen')).toBeVisible();
+	// Its other version lies in a vault which is not here
+	const plan = await one.evaluate(async () =>
+		Object.keys(await chrome.storage.local.get(null)).find((key) =>
+			key.startsWith('srv:wl1:item:')
+		)!
+	);
+	await setTheirs(one, 'wl1:item:', plan, { v: 'A'.repeat(22), d: 'other' });
+	await expect(view(one).getByText('Noch 2 offen')).toHaveCount(0);
 	await option(view(one), 'Titel', 'Server').check({ force: true });
 	await option(view(one), 'Notiz', 'Server').check({ force: true });
 	await button(one, 'Auswahl übernehmen').click();
@@ -505,6 +517,89 @@ test('goes on waiting for what does not open, and says so after a sync', async (
 	).toBeVisible();
 	await button(view(one), 'Import und Export').click();
 	await expect(button(one, 'Backup erstellen')).toBeVisible();
+});
+
+test('tells of a vault whose key on the server does not open here', async () => {
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	await synced(one);
+	await setTheirs(one, 'wl1:vault:', account.vaultId, { key: 'other' });
+	const notice = one.locator('[data-notice]');
+	await expect(notice).toContainText('„Arbeit“ gibt es in zwei Fassungen.');
+	await button(notice, 'Lösen').click();
+	await expect(
+		one.getByRole('heading', {
+			name: 'Die Fassung vom Server lässt sich hier nicht öffnen',
+		})
+	).toBeFocused();
+	await expect(button(view(one), 'Import und Export')).toBeVisible();
+});
+
+for (const isReadable of [true, false])
+	test(`deletes a vault which another device has deleted, not what lies elsewhere: ${isReadable ? 'open' : 'unreadable'}`, async () => {
+		await account.add([bookmark('Plan')]);
+		const one = await connected();
+		await newVault(one, 'Arbeit');
+		await sent(one);
+		const two = await connected();
+		await openDelete(two, 'Arbeit');
+		await deleteVault(two, 'Arbeit');
+		await sent(two);
+		account.line.cut();
+		await moveTo(one, 'Plan', 'Arbeit');
+		account.line.mend();
+		await askForSync(one);
+		const notice = one.locator('[data-notice]');
+		await expect(notice).toContainText('gibt es auf dem Server nicht mehr');
+		const name = isReadable ? 'Arbeit' : 'Unlesbarer Tresor';
+		if (!isReadable)
+			await one.evaluate(async (other) => {
+				const all = Object.entries(
+					await chrome.storage.local.get(null)
+				);
+				const [key, record] = all.find(
+					([name]) =>
+						name.startsWith('srv:wl1:vault:') &&
+						!name.endsWith(other)
+				)!;
+				await chrome.storage.local.set({
+					[key]: { ...(record as object), key: 'broken' },
+					'srv:stamp': 'test',
+				});
+			}, account.vaultId);
+		await expect(notice).toContainText(`„${name}“`);
+		await button(notice, 'Tresor löschen').click();
+		await expect(one.getByRole('alertdialog')).toContainText(
+			'kommen in der Fassung von dort zurück'
+		);
+		await deleteVault(one, name);
+		await expect(notice).toHaveCount(0);
+		await expect(vaultOf(one, 'Arbeit')).toHaveCount(0);
+		await expect(row(one, 'Plan')).toBeVisible();
+		for (const page of [one, two]) await synced(page);
+		for (const page of [one, two])
+			await expect(row(page, 'Plan')).toBeVisible();
+	});
+
+test('says that a vault can be deleted after the next sync', async () => {
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	await one.evaluate(async () => {
+		const name = 'srv:session';
+		const { [name]: login } = await chrome.storage.local.get(name);
+		await chrome.storage.local.set({
+			[name]: { ...(login as object), token: null },
+		});
+	});
+	await openDelete(one, 'Arbeit');
+	const dialog = one.getByRole('alertdialog');
+	await dialog.getByRole('textbox').fill('Arbeit');
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(dialog).toContainText(
+		'Nach dem nächsten Abgleich kannst du den Tresor löschen.'
+	);
 });
 
 test('is the same choice between this browser and its cloud', async () => {
