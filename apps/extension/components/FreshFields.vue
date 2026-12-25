@@ -1,0 +1,74 @@
+<script lang="ts" setup>
+	// What the server wants to know once more, at the end of a form: `useFresh`
+	import { computed, nextTick, useTemplateRef, watch } from 'vue';
+	import { useI18n } from 'vue-i18n';
+	import { Field, Input, PasswordInput } from '@wirecore/wirelayer-vue';
+	import ServerFailure from './page/server/ServerFailure.vue';
+	import type { Fresh } from '@@/composables/useFresh';
+	import { vFocus } from '@@/utils/focus';
+	import { hostOf } from '@@/utils/server';
+	import type { LoginField } from '@@/utils/serverErrors';
+
+	// `own`: the dialog has a field for the login password, and shows what is
+	// wrong with it
+	const props = defineProps<{ fresh: Fresh; own?: boolean }>();
+
+	const { t } = useI18n();
+	const { origin, asks, password, code, failure } = props.fresh;
+
+	const errorOf = (field: LoginField) =>
+		failure.value?.field === field ? t(failure.value.text) : undefined;
+	const passwordError = computed(() => errorOf('password'));
+	const codeError = computed(() => errorOf('code'));
+	const isAtField = computed(
+		() =>
+			failure.value?.field === 'password' ||
+			(failure.value?.field === 'code' && asks.value === 'code')
+	);
+
+	const root = useTemplateRef<HTMLElement>('root');
+	watch(failure, async () => {
+		if (!isAtField.value) return;
+		await nextTick();
+		root.value
+			?.closest('form')
+			?.querySelector<HTMLElement>('[aria-invalid="true"]')
+			?.focus();
+	});
+</script>
+
+<template>
+	<div ref="root" class="contents">
+		<Field
+			v-if="asks && !own"
+			:label="t('server.password')"
+			:helper-text="t('fresh.why', { host: hostOf(origin) })"
+			:error="passwordError"
+		>
+			<PasswordInput
+				v-model="password"
+				v-focus="asks === 'password'"
+				autocomplete="off"
+				:invalid="!!passwordError"
+			/>
+		</Field>
+		<Field
+			v-if="asks === 'code'"
+			:label="t('fresh.code')"
+			:helper-text="t('fresh.codeHint')"
+			:error="codeError"
+		>
+			<Input
+				v-model="code"
+				v-focus
+				class="font-mono"
+				autocomplete="one-time-code"
+				spellcheck="false"
+			/>
+		</Field>
+		<ServerFailure
+			v-if="failure && !isAtField"
+			:failure="{ ...failure, host: hostOf(origin) }"
+		/>
+	</div>
+</template>

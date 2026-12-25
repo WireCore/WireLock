@@ -1,5 +1,6 @@
 // The server of `playwright.config.ts`, as the browsers of a test reach it
 import { expect, type Page } from '@playwright/test';
+import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import {
 	createServer,
@@ -8,6 +9,8 @@ import {
 	type Server,
 } from 'node:http';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
+import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { createApi } from '@wirelock/client';
 import {
 	createAccount,
@@ -118,9 +121,10 @@ export class ServerAccount {
 		private readonly token: string
 	) {}
 
-	static async create(): Promise<ServerAccount> {
+	static async create(
+		email = `${crypto.randomUUID()}@example.com`
+	): Promise<ServerAccount> {
 		const line = await Line.open();
-		const email = `${crypto.randomUUID()}@example.com`;
 		const token = await signIn(line.origin, 'sign-up', email);
 		const { id, record, userKey } = await createAccount(PASSWORD);
 		// Its recovery key has been written down
@@ -255,6 +259,30 @@ const post = async (
 	expect(answer.ok).toBe(true);
 	return answer;
 };
+
+// In the database of the tests, for what no test can wait for
+export async function sql(statement: string): Promise<void> {
+	const script = `Promise.all([import('./src/database.ts'), import('./test/helpers/testDb.ts')]).then(async ([db, { testDatabase }]) => {
+		testDatabase(process.env.DATABASE_URL);
+		await db.default.$executeRawUnsafe(process.env.STATEMENT);
+		process.exit();
+	})`;
+	await promisify(execFile)('npx', ['tsx', '-e', script], {
+		cwd: resolve(import.meta.dirname, '../../server'),
+		env: {
+			...process.env,
+			PUBLIC_URL: 'http://localhost:8100',
+			BETTER_AUTH_SECRET: 'e2e-only-secret-0123456789abcdef0123456789',
+			STATEMENT: statement,
+		},
+	});
+}
+
+// The server then wants the login password before a change of the account
+export const ageSessions = (email: string) =>
+	sql(
+		`UPDATE Session SET createdAt = createdAt - INTERVAL 1 HOUR WHERE userId = (SELECT id FROM User WHERE email = '${email}')`
+	);
 
 // Of either server. On the one with mails the admin has no confirmed address.
 export async function createInvite(): Promise<string> {

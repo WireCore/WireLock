@@ -63,6 +63,10 @@ test('works on the copy of a server and queues what changes', async () => {
 			}, LINK);
 		const synced = (await stored()).record;
 		const row = page.locator('[data-row="link"]');
+		// Nobody is signed in
+		await popup
+			.getByRole('button', { name: 'Ohne Abgleich weiter' })
+			.click();
 		await expect(popup.getByText('Synced', { exact: true })).toBeVisible();
 
 		// To the trash, in both windows

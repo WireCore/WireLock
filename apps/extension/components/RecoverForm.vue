@@ -8,13 +8,16 @@
 		PasswordInput,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
+	import FreshFields from './FreshFields.vue';
 	import ResetDialog from './ResetDialog.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useFresh } from '@@/composables/useFresh';
 
 	const { t } = useI18n();
 	const { recover } = useAuth();
-	const { isCutOff } = useApp();
+	const { isCutOff, savingMethod } = useApp();
+	const fresh = useFresh();
 
 	const recoveryKey = ref('');
 	const password = ref('');
@@ -27,12 +30,18 @@
 	const mismatch = computed(
 		() => !!repeat.value && password.value !== repeat.value
 	);
+	// The server knows that one
+	const isLoginPassword = computed(
+		() => !!fresh.password.value && password.value === fresh.password.value
+	);
 	const valid = computed(
 		() =>
 			!isCutOff.value &&
 			!!recoveryKey.value.trim() &&
 			password.value.length >= 8 &&
-			password.value === repeat.value
+			password.value === repeat.value &&
+			!isLoginPassword.value &&
+			fresh.isFilled()
 	);
 
 	async function submit() {
@@ -40,10 +49,10 @@
 		wrongKey.value = failed.value = false;
 		busy.value = true;
 		try {
-			wrongKey.value = !(await recover(
-				recoveryKey.value,
-				password.value
-			));
+			const [key, next] = [recoveryKey.value, password.value];
+			await fresh.run(async () => {
+				wrongKey.value = !(await recover(key, next));
+			});
 		} catch {
 			failed.value = true;
 		} finally {
@@ -69,7 +78,12 @@
 			</Field>
 			<Field
 				:label="t('password.new')"
-				:helper-text="t('password.minLength')"
+				:helper-text="
+					savingMethod === 'server'
+						? `${t('password.minLength')} ${t('setup.notLogin')}`
+						: t('password.minLength')
+				"
+				:error="isLoginPassword ? t('setup.sameAsLogin') : undefined"
 			>
 				<PasswordInput v-model="password" autocomplete="off" />
 			</Field>
@@ -79,6 +93,7 @@
 			>
 				<PasswordInput v-model="repeat" autocomplete="off" />
 			</Field>
+			<FreshFields :fresh="fresh" />
 			<Alert v-if="isCutOff" status="warn">
 				{{ t('server.needed') }}
 			</Alert>

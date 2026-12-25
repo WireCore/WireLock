@@ -46,11 +46,11 @@ const FAILURES = new Map<string, Failure>([
 	['PASSWORD_TOO_LONG', { text: 'server.tooLong', field: 'password' }],
 	// The forms send nothing else that could be malformed
 	['V-IP', { text: 'server.badEmail', field: 'email' }],
+	['INVALID_PASSWORD', { text: 'fresh.wrong', field: 'password' }],
+	['changed', { text: 'fresh.changed' }],
+	['A-UA', { text: 'server.expired' }],
 	// Of `StorageError`
 	['otherAccount', { text: 'server.otherAccount' }],
-	['keysMissing', { text: 'server.notSent' }],
-	['unsent', { text: 'server.notSent' }],
-	['keysOlder', { text: 'server.notSent' }],
 	['deviceFull', { text: 'storage.deviceFull' }],
 ]);
 

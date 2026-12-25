@@ -9,8 +9,10 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import FreshFields from '@@/components/FreshFields.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useFresh } from '@@/composables/useFresh';
 	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
 
@@ -21,6 +23,7 @@
 	const { t } = useI18n();
 	const { changePassword } = useAuth();
 	const { isCutOff } = useApp();
+	const fresh = useFresh();
 
 	const old = ref('');
 	const password = ref('');
@@ -32,12 +35,18 @@
 	const mismatch = computed(
 		() => !!repeat.value && password.value !== repeat.value
 	);
+	// The server knows that one
+	const isLoginPassword = computed(
+		() => !!fresh.password.value && password.value === fresh.password.value
+	);
 	const valid = computed(
 		() =>
 			!isCutOff.value &&
 			!!old.value &&
 			password.value.length >= 8 &&
-			password.value === repeat.value
+			password.value === repeat.value &&
+			!isLoginPassword.value &&
+			fresh.isFilled()
 	);
 	// Only a vault in this browser has no other devices
 	const text = computed(() =>
@@ -54,13 +63,13 @@
 		wrong.value = failed.value = false;
 		busy.value = true;
 		try {
-			if (await changePassword(old.value, password.value)) {
-				open.value = false;
-				notify({
-					title: t('changePassword.changed'),
-					type: 'success',
-				});
-			} else wrong.value = true;
+			const [before, next] = [old.value, password.value];
+			const isDone = await fresh.run(async () => {
+				wrong.value = !(await changePassword(before, next));
+			});
+			if (!isDone || wrong.value) return;
+			open.value = false;
+			notify({ title: t('changePassword.changed'), type: 'success' });
 		} catch {
 			failed.value = true;
 		} finally {
@@ -95,7 +104,14 @@
 				</Field>
 				<Field
 					:label="t('password.new')"
-					:helper-text="t('password.minLength')"
+					:helper-text="
+						savingMethod === 'server'
+							? `${t('password.minLength')} ${t('setup.notLogin')}`
+							: t('password.minLength')
+					"
+					:error="
+						isLoginPassword ? t('setup.sameAsLogin') : undefined
+					"
 				>
 					<PasswordInput v-model="password" autocomplete="off" />
 				</Field>
@@ -106,6 +122,7 @@
 					<PasswordInput v-model="repeat" autocomplete="off" />
 				</Field>
 				<p class="text-muted text-pretty">{{ text }}</p>
+				<FreshFields :fresh="fresh" />
 				<Alert v-if="isCutOff" status="warn">
 					{{ t('server.needed') }}
 				</Alert>

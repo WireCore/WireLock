@@ -4,7 +4,13 @@
 	import { vFocus } from '@@/utils/focus';
 
 	const address = defineModel<string>('address', { required: true });
-	defineProps<{ busy: boolean; error?: string; retry: boolean }>();
+	// `again`: the vault is there, and its place not to choose
+	defineProps<{
+		busy: boolean;
+		error?: string;
+		retry: boolean;
+		again?: boolean;
+	}>();
 	// `submit` is emitted in the click itself: the browser asks only then
 	const emit = defineEmits<{ submit: []; leave: [] }>();
 
@@ -34,7 +40,12 @@
 		<Button type="submit" :loading="busy" :disabled="!address.trim()">
 			{{ t(retry ? 'server.retry' : 'setup.next') }}
 		</Button>
-		<Button variant="text" :disabled="busy" @click="emit('leave')">
+		<Button
+			v-if="!again"
+			variant="text"
+			:disabled="busy"
+			@click="emit('leave')"
+		>
 			{{ t('server.otherPlace') }}
 		</Button>
 	</form>

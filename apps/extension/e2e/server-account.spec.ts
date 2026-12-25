@@ -1,0 +1,748 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	alertOf,
+	launchExtension,
+	openApp,
+	openPopup,
+} from './helpers';
+import {
+	LOGIN_PASSWORD,
+	ServerAccount,
+	ageSessions,
+	enableTwoFactor,
+	endToken,
+	signIn,
+	sql,
+	totp,
+} from './server';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+const NEW_LOGIN = 'another login password';
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+let page: Page;
+let account: ServerAccount;
+
+test.beforeEach(async () => {
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	({ context, extensionId } = await launchExtension(
+		userDataDir,
+		'de-DE',
+		true
+	));
+	page = await openApp(context, extensionId);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	account = await ServerAccount.create();
+	await account.connect(page);
+});
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+	account.line.close();
+});
+
+const button = (name: string, root: Page = page) =>
+	root.getByRole('button', { name, exact: true });
+const dialog = () => page.getByRole('dialog').or(page.getByRole('alertdialog'));
+const inDialog = (name: string) =>
+	dialog().getByRole('button', { name, exact: true });
+const field = (label: string) => dialog().getByLabel(label, { exact: true });
+const notice = (root: Page = page) => root.locator('[data-notice]');
+
+const stored = <T = Record<string, unknown>>(key: string, root = page) =>
+	root.evaluate(
+		async (name) =>
+			Object.values(await chrome.storage.local.get(name)).at(0),
+		key
+	) as Promise<T | undefined>;
+const token = async () => (await stored('srv:session'))?.token as string | null;
+const pending = async () =>
+	Object.keys((await stored('srv:pending')) ?? {}).length;
+const askForSync = () =>
+	page.evaluate(() =>
+		chrome.runtime
+			.sendMessage({ type: 'startSync', force: true })
+			.catch(() => {})
+	);
+
+async function openSettings() {
+	await page.goto(page.url().replace(/#.*|$/, '#settings'));
+	await expect(
+		page.getByRole('heading', { name: 'Konto', exact: true })
+	).toBeVisible();
+}
+
+async function addNote(title: string) {
+	await button('Neu').click();
+	await field('Titel').fill(title);
+	await field('Adresse').fill('https://example.com/');
+	await inDialog('Speichern').click();
+	await expect(dialog()).toBeHidden();
+	// The list shows when that is done, whatever was opened meanwhile
+	await expect(
+		page.locator('button[data-row]').filter({ hasText: title })
+	).toBeFocused();
+}
+
+// The session is over at the server, and WireLock knows
+async function expire() {
+	await endToken(account.line.origin, (await token())!);
+	await askForSync();
+	await expect.poll(token).toBeNull();
+}
+
+// What the last sync has found. No other one ends from here on.
+async function pretend(found: object) {
+	await expect
+		.poll(async () => (await stored('srv:status'))?.syncedAt)
+		.toEqual(expect.any(Number));
+	account.line.hold(/\/api\/v1\//);
+	// One whose answer was there already still stores what it found
+	await page.waitForTimeout(500);
+	const now = await stored('srv:status');
+	await page.evaluate(
+		(status) => chrome.storage.local.set({ 'srv:status': status }),
+		{ ...now, ...found }
+	);
+}
+
+async function typeCode(code: string) {
+	await dialog().locator('[data-pin] input').first().focus();
+	await page.keyboard.type(code);
+}
+
+const signInWith = (password: string) =>
+	fetch(`${account.line.origin}/api/auth/sign-in/email`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ email: account.email, password }),
+	});
+
+test.describe('settings', () => {
+	test('show the server, the account and what belongs to it', async () => {
+		await openSettings();
+		const host = new URL(account.line.origin).host;
+		await expect(page.getByText(host, { exact: true })).toBeVisible();
+		await expect(page.getByText('verbunden')).toBeVisible();
+		await expect(page.getByText(account.email)).toBeVisible();
+		await expect(button('Zwei-Faktor-Anmeldung einrichten')).toBeEnabled();
+		// Not an admin
+		await expect(button('Einladungscodes verwalten')).toBeHidden();
+		await expect(button('Umziehen')).toBeHidden();
+	});
+
+	test('ask for the login password if the session is old, and go on', async () => {
+		await ageSessions(account.email);
+		await openSettings();
+		await button('Master-Passwort ändern').click();
+		await field('Bisheriges Master-Passwort').fill(PASSWORD);
+		await field('Neues Master-Passwort').fill('battery staple 2');
+		await field('Wiederholen').fill('battery staple 2');
+		await inDialog('Ändern').click();
+
+		await expect(field('Login-Passwort')).toBeFocused();
+		await field('Login-Passwort').fill('wrong password');
+		await page.keyboard.press('Enter');
+		await expect(
+			dialog().getByText('Das Login-Passwort stimmt nicht.')
+		).toBeVisible();
+		await expect(field('Login-Passwort')).toBeFocused();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		await expect(button('Master-Passwort ändern')).toBeFocused();
+
+		await button('Sperren').click();
+		await page
+			.getByLabel('Master-Passwort', { exact: true })
+			.fill('battery staple 2');
+		await button('Entsperren').click();
+		await expect(button('Sperren')).toBeVisible();
+	});
+
+	test('ask for the code too, before a new recovery key', async () => {
+		const other = await account.signIn();
+		const { uri } = await enableTwoFactor(account.line.origin, other);
+		await ageSessions(account.email);
+		await openSettings();
+		await button('Neu erzeugen').click();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Neu erzeugen').click();
+		await expect(field('Code der Zwei-Faktor-Anmeldung')).toBeFocused();
+		await page.keyboard.type('000000');
+		await page.keyboard.press('Enter');
+		await expect(
+			dialog().getByText('Der Code stimmt nicht.')
+		).toBeVisible();
+		await field('Code der Zwei-Faktor-Anmeldung').fill(totp(uri));
+		await page.keyboard.press('Enter');
+		await expect(
+			page.getByRole('heading', { name: 'Dein neuer Recovery-Key' })
+		).toBeVisible();
+	});
+
+	test('sign in again on the way, while signed out', async () => {
+		await expire();
+		await openSettings();
+		await button('Master-Passwort ändern').click();
+		await field('Bisheriges Master-Passwort').fill(PASSWORD);
+		await field('Neues Master-Passwort').fill('battery staple 2');
+		await field('Wiederholen').fill('battery staple 2');
+		await inDialog('Ändern').click();
+		// The server must never get the new one
+		await field('Login-Passwort').fill('battery staple 2');
+		await expect(inDialog('Ändern')).toBeDisabled();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Ändern').click();
+		await expect(dialog()).toBeHidden();
+		await expect(notice()).toBeHidden();
+		expect(await token()).toEqual(expect.any(String));
+	});
+
+	test('recover with an old session', async () => {
+		await openSettings();
+		await button('Neu erzeugen').click();
+		const groups = page
+			.getByRole('group', { name: 'Recovery-Key' })
+			.locator('span');
+		await expect(groups).toHaveCount(8);
+		const key = (await groups.allInnerTexts()).join('-');
+		await button('Ich habe ihn abgelegt').click();
+		await button('Sperren').click();
+		await ageSessions(account.email);
+		await button('Recovery-Key verwenden').click();
+		const input = (label: string) =>
+			page.getByLabel(label, { exact: true });
+		await input('Recovery-Key').fill(key);
+		await input('Neues Master-Passwort').fill('battery staple 2');
+		await input('Wiederholen').fill('battery staple 2');
+		await page.keyboard.press('Enter');
+		await expect(input('Login-Passwort')).toBeFocused();
+		await page.keyboard.type(LOGIN_PASSWORD);
+		await page.keyboard.press('Enter');
+		// With a new one again
+		await expect(
+			page.getByRole('heading', { name: 'Dein neuer Recovery-Key' })
+		).toBeVisible();
+	});
+
+	test('reset the vault with the login password', async () => {
+		await openSettings();
+		await button('Zurücksetzen').click();
+		await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+		await expect(inDialog('Endgültig zurücksetzen')).toBeDisabled();
+		await field('Login-Passwort').fill('wrong password');
+		await inDialog('Endgültig zurücksetzen').click();
+		await expect(
+			dialog().getByText('Das Login-Passwort stimmt nicht.')
+		).toBeVisible();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Endgültig zurücksetzen').click();
+		await expect(dialog()).toBeHidden();
+		// The login stays, the vault does not
+		expect((await signInWith(LOGIN_PASSWORD)).status).toBe(200);
+	});
+
+	test('say what to do if the server has older keys', async () => {
+		await openSettings();
+		await pretend({ keys: 'older' });
+		await expect(
+			alertOf(page).filter({ hasText: 'Der Server hat ältere Schlüssel' })
+		).toContainText('Sperre WireLock und entsperre es einmal');
+	});
+});
+
+test.describe('login password', () => {
+	async function fill(old: string, next: string) {
+		await openSettings();
+		await button('Login-Passwort ändern').click();
+		await expect(field('Bisheriges Login-Passwort')).toBeFocused();
+		await field('Bisheriges Login-Passwort').fill(old);
+		await field('Neues Login-Passwort').fill(next);
+		await field('Wiederholen').fill(next);
+	}
+
+	test('changes, with a new token, and ends other sessions', async () => {
+		const before = await token();
+		const other = await account.signIn();
+		await fill('wrong password', NEW_LOGIN);
+		await inDialog('Ändern').click();
+		await expect(
+			dialog().getByText('Das Login-Passwort stimmt nicht.')
+		).toBeVisible();
+		await expect(field('Bisheriges Login-Passwort')).toBeFocused();
+		await field('Bisheriges Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Ändern').click();
+		await expect(dialog()).toBeHidden();
+		await expect(button('Login-Passwort ändern')).toBeFocused();
+
+		expect(await token()).not.toBe(before);
+		expect((await signInWith(LOGIN_PASSWORD)).status).toBe(401);
+		const ended = await fetch(`${account.line.origin}/api/v1/keys/me`, {
+			headers: { authorization: `Bearer ${other}` },
+		});
+		expect(ended.status).toBe(401);
+		// The new token works, also for a change which needs the key proof
+		await button('Neu erzeugen').click();
+		await expect(
+			page.getByRole('heading', { name: 'Dein neuer Recovery-Key' })
+		).toBeVisible();
+	});
+
+	test('never gets the master password', async () => {
+		await fill(LOGIN_PASSWORD, PASSWORD);
+		account.line.paths.length = 0;
+		await inDialog('Ändern').click();
+		await expect(
+			dialog().getByText('Das ist dein Master-Passwort.')
+		).toBeVisible();
+		await expect(field('Neues Login-Passwort')).toBeFocused();
+		expect(account.line.paths.filter((p) => p.includes('/auth/'))).toEqual(
+			[]
+		);
+	});
+
+	test('finds out which one counts after a lost answer', async () => {
+		account.line.losesAnswer = /change-password/;
+		await fill(LOGIN_PASSWORD, NEW_LOGIN);
+		await inDialog('Ändern').click();
+		await expect(dialog().getByText('Vielleicht gilt dein')).toBeVisible();
+		expect((await signInWith(NEW_LOGIN)).status).toBe(200);
+		account.line.losesAnswer = undefined;
+		await inDialog('Ändern').click();
+		await expect(dialog()).toBeHidden();
+		await askForSync();
+		await expect(page.getByText('verbunden')).toBeVisible();
+	});
+
+	test('sends what was typed at the click', async () => {
+		await fill(LOGIN_PASSWORD, NEW_LOGIN);
+		const release = account.line.hold(/change-password/);
+		await inDialog('Ändern').click();
+		await expect
+			.poll(() => account.line.paths.some((p) => /change-pass/.test(p)))
+			.toBe(true);
+		await field('Neues Login-Passwort').fill('typed too late');
+		release();
+		await expect(dialog()).toBeHidden();
+		expect((await signInWith(NEW_LOGIN)).status).toBe(200);
+	});
+});
+
+test.describe('two factors', () => {
+	const uriOf = async () => {
+		const groups = dialog().locator('code span');
+		await expect(groups.first()).toBeVisible();
+		const secret = (await groups.allInnerTexts()).join('');
+		return `otpauth://totp/WireLock?secret=${secret}`;
+	};
+	async function begin() {
+		await openSettings();
+		await button('Zwei-Faktor-Anmeldung einrichten').click();
+		await expect(field('Login-Passwort')).toBeFocused();
+		await page.keyboard.type(LOGIN_PASSWORD);
+		await page.keyboard.press('Enter');
+		return uriOf();
+	}
+	const codes = () =>
+		dialog()
+			.getByRole('list', { name: 'Ersatzcodes' })
+			.getByRole('listitem');
+	const isOn = async () => {
+		const answer = await signInWith(LOGIN_PASSWORD);
+		return answer.headers.has('set-two-factor-token');
+	};
+
+	test('turn on with a valid code, show the backup codes once, turn off', async () => {
+		const uri = await begin();
+		await expect(
+			dialog().getByRole('img', { name: /QR-Code/ })
+		).toBeVisible();
+		await expect(dialog().getByRole('img')).not.toHaveAccessibleName(
+			/secret/
+		);
+		await typeCode('000000');
+		await page.keyboard.press('Enter');
+		await expect(
+			dialog().getByText('Der Code stimmt nicht.')
+		).toBeVisible();
+		expect(await isOn()).toBe(false);
+		await typeCode(totp(uri));
+		await page.keyboard.press('Enter');
+
+		await expect(codes()).toHaveCount(10);
+		const backup = await codes().allInnerTexts();
+		await page.keyboard.press('Escape');
+		await expect(codes()).toHaveCount(10);
+		await page.emulateMedia({ media: 'print' });
+		await expect(page.locator('[data-print] li').first()).toBeVisible();
+		await expect(inDialog('Drucken')).toBeHidden();
+		await page.emulateMedia({ media: 'screen' });
+		await inDialog('Ich habe sie abgelegt').click();
+		await expect(dialog()).toBeHidden();
+		await expect(page.getByText('eingerichtet')).toBeVisible();
+		expect(await isOn()).toBe(true);
+		const everything = await page.evaluate(async () =>
+			JSON.stringify([
+				await chrome.storage.local.get(null),
+				await chrome.storage.session.get(null),
+			])
+		);
+		for (const secret of [
+			...backup,
+			new URL(uri).searchParams.get('secret')!,
+		])
+			expect(everything).not.toContain(secret);
+
+		// The session is new enough: only the password
+		await button('Zwei-Faktor-Anmeldung ausschalten').click();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Ausschalten').click();
+		await expect(dialog()).toBeHidden();
+		await expect(button('Zwei-Faktor-Anmeldung einrichten')).toBeEnabled();
+		expect(await isOn()).toBe(false);
+	});
+
+	test('stay off if the dialog closes before', async () => {
+		await begin();
+		await page.keyboard.press('Escape');
+		await expect(dialog()).toBeHidden();
+		await expect(button('Zwei-Faktor-Anmeldung einrichten')).toBeFocused();
+		expect(await isOn()).toBe(false);
+	});
+
+	test('show the backup codes also if the answer is lost', async () => {
+		const uri = await begin();
+		account.line.losesAnswer = /verify-totp|sign-in/;
+		await typeCode(totp(uri));
+		await page.keyboard.press('Enter');
+		await expect(codes()).toHaveCount(10);
+		await expect(alertOf(page)).toContainText('Vielleicht ist die');
+		account.line.losesAnswer = undefined;
+		await inDialog('Noch einmal prüfen').click();
+		await expect(dialog().getByText('Vielleicht ist die')).toBeHidden();
+		await expect(codes()).toHaveCount(10);
+		expect(await isOn()).toBe(true);
+		const [code] = await codes().allInnerTexts();
+		await inDialog('Ich habe sie abgelegt').click();
+
+		// They count
+		await ageSessions(account.email);
+		await button('Zwei-Faktor-Anmeldung ausschalten').click();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Ausschalten').click();
+		await field('Code der Zwei-Faktor-Anmeldung').fill(code);
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		expect(await isOn()).toBe(false);
+	});
+
+	test('go on with the next code if nothing had arrived', async () => {
+		const uri = await begin();
+		await page.route('**/verify-totp', (route) => route.abort(), {
+			times: 1,
+		});
+		await typeCode(totp(uri));
+		await page.keyboard.press('Enter');
+		await expect(
+			dialog().getByText('ist noch nicht eingeschaltet')
+		).toBeVisible();
+		await typeCode(totp(uri));
+		await page.keyboard.press('Enter');
+		await expect(codes()).toHaveCount(10);
+	});
+});
+
+test.describe('signing out', () => {
+	const leave = () => page.getByRole('button', { name: 'Abmelden' });
+	const isEmpty = async () => {
+		const data = await page.evaluate(() => chrome.storage.local.get(null));
+		return !Object.keys(data).some((key) => key.startsWith('srv:'));
+	};
+
+	test('removes the copy after a last sync', async () => {
+		await addNote('Unsent');
+		const old = (await token())!;
+		await openSettings();
+		await leave().click();
+		await expect(dialog()).toContainText(
+			'Die Kopie auf diesem Gerät wird dabei entfernt.'
+		);
+		await expect(inDialog('Abbrechen')).toBeFocused();
+		await inDialog('Abmelden').click();
+		await expect(
+			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+		).toBeVisible();
+		await expect.poll(isEmpty).toBe(true);
+		const ended = await fetch(`${account.line.origin}/api/v1/keys/me`, {
+			headers: { authorization: `Bearer ${old}` },
+		});
+		expect(ended.status).toBe(401);
+		await account.connect(page);
+		await expect(page.getByText('Unsent').first()).toBeVisible();
+	});
+
+	test('counts what is not sent, and discards it only on purpose', async () => {
+		account.line.cut();
+		await addNote('One');
+		await addNote('Two');
+		await openSettings();
+		await leave().click();
+		await expect(dialog()).toContainText(
+			'2 Änderungen sind noch nicht auf dem Server'
+		);
+		await expect(inDialog('Trotzdem abmelden')).toBeHidden();
+		await inDialog('Abmelden').click();
+		await expect(inDialog('Trotzdem abmelden')).toBeVisible();
+		await expect(inDialog('Abbrechen')).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		expect(await pending()).toBe(2);
+
+		await leave().click();
+		await inDialog('Abmelden').click();
+		await inDialog('Trotzdem abmelden').click();
+		await expect.poll(isEmpty).toBe(true);
+	});
+
+	test('can be cancelled while a sync hangs', async () => {
+		await addNote('Kept');
+		const release = account.line.hold(/\/api\/v1\//);
+		await openSettings();
+		await leave().click();
+		await inDialog('Abmelden').click();
+		await expect(dialog()).toContainText('Du kannst jederzeit abbrechen.');
+		await inDialog('Abbrechen').click();
+		await expect(dialog()).toBeHidden();
+		await expect(leave()).toBeFocused();
+		release();
+		await askForSync();
+		await expect.poll(pending, { timeout: 15_000 }).toBe(0);
+		expect(await token()).toEqual(expect.any(String));
+		expect(await isEmpty()).toBe(false);
+	});
+
+	test('warns also where another login is chosen', async () => {
+		account.line.cut();
+		await addNote('Only here');
+		// As if the window had closed before the place was stored
+		await page.evaluate(() =>
+			chrome.storage.local.remove(['savingMethod', 'srv:session'])
+		);
+		await page.goto(page.url().replace(/#.*$/, ''));
+		await page.reload();
+		account.line.mend();
+		const other = await ServerAccount.create();
+		other.line.close();
+		await page
+			.getByRole('radio', { name: 'WireLock-Server' })
+			.check({ force: true });
+		await button('Weiter').click();
+		await page.getByLabel('Server-Adresse').fill(account.line.origin);
+		await button('Weiter').click();
+		await page.getByLabel('E-Mail').fill(other.email);
+		await page
+			.getByLabel('Login-Passwort', { exact: true })
+			.fill(LOGIN_PASSWORD);
+		await button('Anmelden').click();
+		await button('Auf diesem Gerät abmelden').click();
+		await expect(dialog()).toContainText('1 Änderung ist noch nicht');
+		await inDialog('Abbrechen').click();
+		expect(await pending()).toBe(1);
+		await button('Auf diesem Gerät abmelden').click();
+		await inDialog('Trotzdem abmelden').click();
+		await expect(
+			page.getByText('Du bist auf diesem Gerät abgemeldet.')
+		).toBeVisible();
+		expect(await pending()).toBe(0);
+	});
+
+	test('warns more while signed out', async () => {
+		await expire();
+		await openSettings();
+		await leave().click();
+		await expect(dialog()).toContainText('kann deshalb nicht prüfen');
+	});
+});
+
+test.describe('invitation codes', () => {
+	test.beforeEach(async () => {
+		await sql(
+			`UPDATE User SET role = 'admin' WHERE email = '${account.email}'`
+		);
+	});
+
+	const row = (text: string) =>
+		page.getByRole('row').filter({ hasText: text });
+
+	test('are made, copied, recognised and taken back', async () => {
+		await openSettings();
+		await button('Einladungscodes verwalten').click();
+		await expect(
+			page.getByRole('heading', { name: 'Einladungscodes', level: 1 })
+		).toBeFocused();
+		const email = `${crypto.randomUUID()}@example.com`;
+		await page.getByLabel('E-Mail (optional)').fill('no address');
+		await button('Code erzeugen').click();
+		await expect(page.getByText('Prüfe die E-Mail-Adresse.')).toBeVisible();
+		await page.getByLabel('E-Mail (optional)').fill(email);
+		await button('Code erzeugen').click();
+		await expect(row(email)).toBeVisible();
+		const code = await row(email).locator('code').innerText();
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await button(`Kopieren: ${code}`).click();
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+			code
+		);
+
+		await sql(
+			`UPDATE InstanceInvite SET expiresAt = NOW() - INTERVAL 1 DAY WHERE code = '${code}'`
+		);
+		await page.reload();
+		await expect(row(email)).toContainText('abgelaufen');
+		await sql(
+			`UPDATE InstanceInvite SET usedAt = NOW() WHERE code = '${code}'`
+		);
+		await page.reload();
+		await expect(row(email)).toContainText('benutzt');
+		await expect(button(`Zurückziehen: ${code}`)).toBeHidden();
+		await sql(
+			`UPDATE InstanceInvite SET usedAt = NULL WHERE code = '${code}'`
+		);
+		await page.reload();
+		await button(`Zurückziehen: ${code}`).click();
+		await expect(row(email)).toBeHidden();
+	});
+
+	test('disappear without an error for who is no admin any more', async () => {
+		await openSettings();
+		await expect(button('Einladungscodes verwalten')).toBeVisible();
+		await sql(
+			`UPDATE User SET role = NULL WHERE email = '${account.email}'`
+		);
+		await button('Einladungscodes verwalten').click();
+		await expect(
+			page.getByRole('heading', { name: 'Einstellungen', level: 1 })
+		).toBeVisible();
+		await expect(alertOf(page)).toBeHidden();
+		await expect(button('Einladungscodes verwalten')).toBeHidden();
+	});
+});
+
+test.describe('notices', () => {
+	test('say nothing about a short disturbance, then count the changes', async () => {
+		account.line.cut();
+		await addNote('Later');
+		await askForSync();
+		await expect
+			.poll(async () => (await stored('srv:status'))?.offlineSince)
+			.toEqual(expect.any(Number));
+		await expect(notice()).toBeHidden();
+		await expect(notice()).toContainText('Du arbeitest offline', {
+			timeout: 15_000,
+		});
+		await expect(notice()).toContainText('Deine Änderung geht');
+		await expect(
+			page.getByText('Offline, 1 Änderung wartet')
+		).toBeVisible();
+		const spoken = page
+			.locator('p[role="status"]')
+			.filter({ hasText: 'Du arbeitest offline' });
+		await expect(spoken).toHaveText('Du arbeitest offline');
+		await addNote('Another');
+		await expect(notice()).toContainText('Deine 2 Änderungen');
+		await expect(spoken).toHaveText('Du arbeitest offline');
+
+		const popup = await openPopup(context, extensionId);
+		await expect(notice(popup)).toContainText(
+			'Offline. 2 Änderungen gehen später an den Server.'
+		);
+		await popup.close();
+		account.line.mend();
+		await askForSync();
+		await expect(notice()).toBeHidden({ timeout: 15_000 });
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+	});
+
+	test('lead back to the sign-in, over what is shown', async () => {
+		await expire();
+		await expect(notice()).toContainText('Bitte neu anmelden');
+		await notice().getByRole('button', { name: 'Anmelden' }).click();
+		await expect(field('E-Mail')).toHaveValue(account.email);
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		await expect(notice()).toBeHidden();
+		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+		await expect.poll(token).toEqual(expect.any(String));
+	});
+
+	test('go on without the sync until the next sign-in', async () => {
+		await expire();
+		const popup = await openPopup(context, extensionId);
+		await expect(
+			popup.getByText('Bitte neu anmelden', { exact: true }).last()
+		).toBeVisible();
+		await button('Ohne Abgleich weiter', popup).click();
+		await expect(button('Neue Notiz', popup)).toBeVisible();
+		await expect(button('Ohne Abgleich weiter', popup)).toBeHidden();
+		await expect(notice()).toBeHidden();
+		await expect(page.getByText('abgemeldet')).toBeVisible();
+		await popup.reload();
+		await expect(button('Vollseite öffnen', popup)).toBeVisible();
+		await expect(button('Ohne Abgleich weiter', popup)).toBeHidden();
+
+		await account.useToken(page, await account.signIn());
+		await askForSync();
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+	});
+
+	test('open the sign-in from the popup, also in a new tab', async () => {
+		await expire();
+		const other = await openApp(context, extensionId, 'signin');
+		await expect(
+			other
+				.getByRole('dialog')
+				.getByLabel('Login-Passwort', { exact: true })
+		).toBeVisible();
+		await other.close();
+		const popup = await openPopup(context, extensionId);
+		await button('Anmelden', popup).click();
+		await expect(field('Login-Passwort')).toBeVisible();
+		expect(new URL(page.url()).hash).toBe('');
+	});
+
+	test('say that the account is full, without blocking', async () => {
+		await pretend({ refused: { 'wl1:item:x': 'S-FL' } });
+		await expect(notice()).toContainText(
+			'Dein Konto auf dem Server ist voll'
+		);
+		await notice().getByRole('button', { name: 'Einstellungen' }).click();
+		await expect(
+			page.getByRole('heading', { name: 'Einstellungen', level: 1 })
+		).toBeFocused();
+	});
+});
+
+test('says that the vault was deleted on another device', async () => {
+	const answer = await fetch(`${account.line.origin}/api/v1/keys/me`, {
+		method: 'DELETE',
+		headers: {
+			authorization: `Bearer ${await signIn(account.line.origin, 'sign-in', account.email)}`,
+		},
+	});
+	expect(answer.ok).toBe(true);
+	await askForSync();
+	await expect(page.getByText('Dein Tresor wurde gelöscht')).toBeVisible();
+	const popup = await openPopup(context, extensionId);
+	await expect(popup.getByText('Dein Tresor wurde gelöscht')).toBeVisible();
+	await expect(button('Ich habe schon ein Konto', popup)).toBeVisible();
+});

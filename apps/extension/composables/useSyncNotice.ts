@@ -1,0 +1,87 @@
+import { computed, effectScope, ref, watch } from 'vue';
+import { report } from '../utils/report';
+import { askForSync } from '../utils/syncRunner';
+import { useApp } from './useApp';
+import { useServer, withoutLogin } from './useServer';
+import { useSync } from './useSync';
+
+export type Notice =
+	| 'signedOut'
+	| 'offline'
+	| 'otherAccount'
+	| 'older'
+	| 'deviceFull'
+	| 'accountFull'
+	| 'refused'
+	| 'failing';
+
+// A shorter disturbance is none
+const QUIET_MS = 10_000;
+// The next try of the background comes too late to tell
+const ASK_MS = 8_000;
+
+function create() {
+	const { savingMethod } = useApp();
+	const { state, status } = useServer();
+	const { pendingCount } = useSync();
+
+	const isOffline = ref(false);
+	let began: number | undefined;
+	let timers: ReturnType<typeof setTimeout>[] = [];
+	watch(
+		() =>
+			savingMethod.value === 'server' && state.value === 'offline'
+				? (status.value.offlineSince ?? Infinity)
+				: undefined,
+		(since) => {
+			timers.forEach(clearTimeout);
+			timers = [];
+			if (since === undefined) {
+				began = undefined;
+				isOffline.value = false;
+				return;
+			}
+			began = Math.min(began ?? Date.now(), since);
+			const left = began + QUIET_MS - Date.now();
+			isOffline.value = left <= 0;
+			if (left <= 0) return;
+			timers.push(setTimeout(() => (isOffline.value = true), left));
+			const ask = began + ASK_MS - Date.now();
+			if (ask > 0 && navigator.onLine !== false)
+				timers.push(setTimeout(() => void askForSync(true), ask));
+		},
+		{ immediate: true, flush: 'sync' }
+	);
+
+	// The one which matters most
+	const notice = computed<Notice | undefined>(() => {
+		if (savingMethod.value !== 'server') return undefined;
+		if (state.value === 'signedOut') return 'signedOut';
+		if (isOffline.value) return 'offline';
+		const { keys, error, failures = 0, refused = {} } = status.value;
+		const codes = Object.values(refused);
+		if (keys === 'other') return 'otherAccount';
+		if (keys === 'older') return 'older';
+		if (error === 'deviceFull') return 'deviceFull';
+		if (codes.includes('S-FL')) return 'accountFull';
+		if (codes.includes('V-IP')) return 'refused';
+		// The first may be over with the next try, and `RL` always is
+		if (error && error !== 'RL' && error !== 'A-UA' && failures > 1)
+			return 'failing';
+		return undefined;
+	});
+
+	const isWithoutLogin = ref(false);
+	withoutLogin.watch((value) => (isWithoutLogin.value = value));
+	void withoutLogin
+		.getValue()
+		.then((value) => (isWithoutLogin.value = value))
+		.catch(report);
+	const goOn = () => withoutLogin.setValue(true);
+
+	return { notice, pendingCount, isWithoutLogin, goOn };
+}
+
+let shared: ReturnType<typeof create> | undefined;
+// Once per page: what the user has to know about the sync with the server
+export const useSyncNotice = () => (shared ??= effectScope(true).run(create)!);

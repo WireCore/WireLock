@@ -44,7 +44,9 @@ type ConnectCode =
 	// No answer, or one which leads elsewhere
 	| 'unreachable'
 	// Something else than a WireLock server
-	| 'foreign';
+	| 'foreign'
+	// Another window has signed out, or connected elsewhere
+	| 'changed';
 
 export class ConnectError extends Error {
 	readonly code: ConnectCode;
@@ -163,7 +165,7 @@ export async function updateLogin(
 	});
 }
 
-const signedOut = () => new ApiError('A-UA', 401);
+export const signedOut = () => new ApiError('A-UA', 401);
 
 export async function currentLogin(): Promise<Login & { token: string }> {
 	const login = await loginItem.getValue();
@@ -254,13 +256,16 @@ export async function verifyCode(
 }
 
 // Signs in once more, as the server wants it before it changes an account.
-// 'code': it also needs one of the second factor, nothing has changed.
+// 'code': it also needs one of the second factor, nothing has changed. Also signs
+// in again if the session is over. `origin`: the server which the user saw.
 export async function confirmFresh(
+	origin: string,
 	password: string,
 	code?: string
 ): Promise<'done' | 'code'> {
-	const { origin, email } = (await loginItem.getValue()) ?? {};
-	if (!origin || !email) throw signedOut();
+	const { origin: stored, email } = (await loginItem.getValue()) ?? {};
+	if (!stored || !email) throw signedOut();
+	if (stored !== origin) throw new ConnectError('changed');
 	const first = await authRequest(origin, 'sign-in/email', {
 		email,
 		password,
@@ -278,7 +283,10 @@ export async function confirmFresh(
 		old = now!.token;
 		return { ...now!, token };
 	});
-	if (!isSame) throw signedOut();
+	if (!isSame) {
+		await endToken(origin, token).catch(report);
+		throw new ConnectError('changed');
+	}
 	if (old) await endToken(origin, old).catch(report);
 	return 'done';
 }

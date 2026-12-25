@@ -34,8 +34,9 @@ export function useApp() {
 	const sync = useSync();
 	const server = useServer();
 	// The master password and the recovery key change on the server first
+	// (signed out, their dialogs ask for the login password)
 	const isCutOff = computed(
-		() => _method.value === 'server' && server.state.value !== 'connected'
+		() => _method.value === 'server' && server.state.value === 'offline'
 	);
 
 	const state = computed<AppState>(() => {

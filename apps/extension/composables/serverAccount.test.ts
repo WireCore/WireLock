@@ -538,6 +538,8 @@ describe('the recovery key', () => {
 });
 
 describe('a reset', () => {
+	const proof = { origin: ORIGIN, password: LOGIN.password };
+
 	it('takes the login password, and the server goes first', async () => {
 		const page = await openVault('server');
 		await page.add(bookmark(randomId()));
@@ -545,24 +547,24 @@ describe('a reset', () => {
 		await expect(page.auth.resetVault()).rejects.toMatchObject({
 			code: 'A-RA',
 		});
-		await expect(page.auth.resetVault('wrong')).rejects.toMatchObject({
+		await expect(
+			page.auth.resetVault({ ...proof, password: 'wrong' })
+		).rejects.toMatchObject({
 			code: 'INVALID_EMAIL_OR_PASSWORD',
 		});
 		server.isDown = true;
-		await expect(page.auth.resetVault(LOGIN.password)).rejects.toThrow(
+		await expect(page.auth.resetVault(proof)).rejects.toThrow(
 			'unreachable'
 		);
 		server.isDown = false;
 		server.needsCode = true;
-		await expect(page.auth.resetVault(LOGIN.password)).resolves.toBe(
-			'code'
-		);
+		await expect(page.auth.resetVault(proof)).resolves.toBe('code');
 		expect(await copy()).toEqual(before);
 		expect(keys()).not.toBeNull();
 
-		await expect(page.auth.resetVault(LOGIN.password, CODE)).resolves.toBe(
-			'done'
-		);
+		await expect(
+			page.auth.resetVault({ ...proof, code: CODE })
+		).resolves.toBe('done');
 		expect(server.data.data.keys).toBeNull();
 		expect(Object.keys(await all()).sort()).not.toContain('srv:pending');
 		expect(await copy()).toEqual([]);
@@ -578,9 +580,9 @@ describe('a reset', () => {
 		const page = await openVault('server');
 		const before = await copy();
 		server.data.data.keys = { ...keys(), accountId: randomId() };
-		await expect(
-			page.auth.resetVault(LOGIN.password)
-		).rejects.toMatchObject({ code: 'otherAccount' });
+		await expect(page.auth.resetVault(proof)).rejects.toMatchObject({
+			code: 'otherAccount',
+		});
 		expect(keys()).not.toBeNull();
 		expect(await copy()).toEqual(before);
 	});
@@ -590,12 +592,10 @@ describe('a reset', () => {
 		server.after = ({ method }) => {
 			if (method === 'DELETE') throw new TypeError('lost');
 		};
-		await expect(page.auth.resetVault(LOGIN.password)).rejects.toThrow();
+		await expect(page.auth.resetVault(proof)).rejects.toThrow();
 		expect(await copy()).not.toEqual([]);
 		server.after = () => {};
-		await expect(page.auth.resetVault(LOGIN.password)).resolves.toBe(
-			'done'
-		);
+		await expect(page.auth.resetVault(proof)).resolves.toBe('done');
 		expect(await copy()).toEqual([]);
 	});
 });
@@ -664,7 +664,11 @@ describe('signing out', () => {
 		await runSync();
 		await expect(signOut()).rejects.toMatchObject({ code: 'keysMissing' });
 		expect(await copy()).not.toEqual([]);
-		await signOut(true);
+		// More is lost than what the user has agreed to
+		await expect(signOut('unsent')).rejects.toMatchObject({
+			code: 'keysMissing',
+		});
+		await signOut('keysMissing');
 		expect(await all()).not.toHaveProperty('srv:status');
 		expect(await copy()).toEqual([]);
 	});
@@ -688,6 +692,27 @@ describe('signing out', () => {
 		release();
 		await Promise.all([held, done]);
 		expect(await copy()).toEqual([]);
+	});
+
+	it('removes nothing once the user has given up waiting', async () => {
+		await openVault('server');
+		const { signOut } = await useServer();
+		for (const lock of ['wirelock-sync', 'wirelock-vault']) {
+			const before = await copy();
+			const { promise, resolve } = Promise.withResolvers<void>();
+			const held = navigator.locks.request(lock, () => promise);
+			const giveUp = new AbortController();
+			const done = signOut(undefined, giveUp.signal);
+			await new Promise((done) => setTimeout(done, 50));
+			giveUp.abort();
+			resolve();
+			await expect(done).rejects.toMatchObject({ name: 'AbortError' });
+			await held;
+			expect(await copy()).toEqual(before);
+			expect((await loginItem.getValue())?.token).toEqual(
+				expect.any(String)
+			);
+		}
 	});
 
 	it('removes the copy, the login and the permission', async () => {
@@ -718,7 +743,7 @@ describe('signing out', () => {
 		await page.add(bookmark(randomId()));
 		server.isDown = true;
 		const { signOut } = await useServer();
-		await signOut(true);
+		await signOut('unsent');
 		expect(await copy()).toEqual([]);
 	});
 });
@@ -733,9 +758,11 @@ it('tells the dialogs whether the server can be reached', async () => {
 	server.isDown = false;
 	await runSync();
 	await vi.waitFor(() => expect(isCutOff.value).toBe(false));
+	// Signed out: the dialogs ask for the login password
 	server.expire();
 	await runSync().catch(() => {});
-	await vi.waitFor(() => expect(isCutOff.value).toBe(true));
+	expect((await loginItem.getValue())?.token).toBeNull();
+	expect(isCutOff.value).toBe(false);
 	await page.auth.lock();
 	await expect(page.auth.unlock(PASSWORD)).resolves.toBe(true);
 });

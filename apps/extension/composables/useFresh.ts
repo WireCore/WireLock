@@ -1,0 +1,95 @@
+import { ref, shallowRef } from 'vue';
+import { ApiError } from '@wirelock/client';
+import { failureOf, type Failure } from '../utils/serverErrors';
+import { useServer } from './useServer';
+
+// The session is too old, or over
+export const needsLogin = (error: unknown): boolean =>
+	error instanceof ApiError && ['A-RA', 'A-UA'].includes(error.code);
+
+// For a dialog whose request may want the login password once more: it asks in
+// the same dialog (`FreshFields.vue`) and then goes on with `task`. One per
+// opened dialog.
+export function useFresh() {
+	const { login, confirmFresh } = useServer();
+
+	// As shown, and the only one which gets what is typed here
+	const origin = ref(login.value?.origin ?? '');
+	const asks = ref<'password' | 'code'>();
+	const password = ref('');
+	const code = ref('');
+	const failure = shallowRef<Failure>();
+	// `own` as in `run`
+	const isFilled = (own = password.value) =>
+		(!asks.value || !!own) &&
+		(asks.value !== 'code' || !!code.value.trim());
+
+	function ask() {
+		origin.value = login.value?.origin ?? '';
+		password.value = code.value = '';
+		failure.value = undefined;
+		asks.value = 'password';
+	}
+
+	// Reads the fields at once. False: it needs a code, or `failure` says what
+	// is wrong.
+	async function confirm(
+		sent = password.value,
+		check = confirmFresh
+	): Promise<boolean> {
+		const typed = asks.value === 'code' ? code.value.trim() : '';
+		failure.value = undefined;
+		try {
+			const result = await check(origin.value, sent, typed || undefined);
+			code.value = '';
+			asks.value = result === 'code' ? 'code' : undefined;
+			return result === 'done';
+		} catch (error) {
+			const isWrong =
+				error instanceof ApiError &&
+				error.code === 'INVALID_EMAIL_OR_PASSWORD';
+			// The address was not typed here
+			failure.value = isWrong
+				? { text: 'fresh.wrong', field: 'password' }
+				: failureOf(error);
+			return false;
+		}
+	}
+
+	// False as `confirm`; what else goes wrong with `task` it throws. `own`: the
+	// dialog has asked for the login password itself.
+	async function run(
+		task: () => Promise<unknown>,
+		own?: string
+	): Promise<boolean> {
+		if (asks.value && !(await confirm(own))) return false;
+		failure.value = undefined;
+		try {
+			await task();
+			return true;
+		} catch (error) {
+			if (!needsLogin(error)) throw error;
+		}
+		if (own === undefined) {
+			ask();
+			return false;
+		}
+		if (!(await confirm(own))) return false;
+		await task();
+		return true;
+	}
+
+	return {
+		origin,
+		asks,
+		password,
+		code,
+		failure,
+		isFilled,
+		ask,
+		confirm,
+		run,
+	};
+}
+
+export type Fresh = ReturnType<typeof useFresh>;

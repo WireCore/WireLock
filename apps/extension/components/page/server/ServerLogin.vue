@@ -16,10 +16,11 @@
 	import EmailCodeForm from './EmailCodeForm.vue';
 	import ResetLoginForm from './ResetLoginForm.vue';
 	import ServerFailure from './ServerFailure.vue';
+	import SignOutDialog from './SignOutDialog.vue';
 	import SignInForm from './SignInForm.vue';
 	import SignUpForm from './SignUpForm.vue';
 	import TotpForm from './TotpForm.vue';
-	import { useServer } from '@@/composables/useServer';
+	import { lossIn, useServer, type Loss } from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import {
 		hostOf,
@@ -38,7 +39,8 @@
 		'address' | 'signIn' | 'signUp' | 'totp' | 'emailCode' | 'reset';
 
 	// `useServer().start()` has to be done. `notice`: why it is shown.
-	const props = defineProps<{ notice?: string }>();
+	// `again`: in a dialog, for the vault which is here.
+	const props = defineProps<{ notice?: string; again?: boolean }>();
 	const emit = defineEmits<{
 		// With the login password, for the comparison with the master password
 		signedIn: [password: string];
@@ -359,22 +361,42 @@
 		});
 	};
 
-	const endLogin = () =>
-		run(async () => {
-			await signOut();
-			origin.value = undefined;
-			password.value = '';
-			show('address', 'server.signedOut');
+	const loss = ref<Loss>();
+	const signOutOpen = ref(false);
+	function ended() {
+		origin.value = undefined;
+		password.value = '';
+		show('address', 'server.signedOut');
+	}
+	const endLogin = () => {
+		const before = failure.value;
+		return run(async () => {
+			try {
+				await signOut();
+			} catch (error) {
+				loss.value = lossIn(error);
+				if (!loss.value) throw error;
+				// The dialog returns the focus there
+				failure.value = before;
+				await nextTick();
+				signOutOpen.value = true;
+				return;
+			}
+			ended();
 		});
+	};
 </script>
 
 <template>
 	<p v-if="!view" class="text-muted" role="status">{{ t('loading') }}</p>
 	<div v-else ref="root" class="flex flex-col gap-6">
 		<div class="flex flex-col gap-1.5">
-			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
+			<component
+				:is="again ? 'h2' : 'h1'"
+				class="text-[26px] font-semibold tracking-tight text-balance"
+			>
 				{{ heading.title }}
-			</h1>
+			</component>
 			<p
 				v-if="heading.text"
 				class="text-muted text-[15px] text-pretty wrap-anywhere"
@@ -397,6 +419,7 @@
 		<ServerFailure v-if="failure && !isAtField" :failure="failure">
 			<Button
 				v-if="failure.text === 'server.otherAccount'"
+				:disabled="busy"
 				size="sm"
 				variant="secondary"
 				@click="endLogin"
@@ -411,6 +434,7 @@
 			:busy="busy"
 			:error="errors.address"
 			:retry="!!failure"
+			:again="again"
 			@submit="submitAddress"
 			@leave="emit('leave')"
 		/>
@@ -462,6 +486,13 @@
 			@request="askForReset"
 			@save="savePassword"
 			@leave="go('signIn')"
+		/>
+
+		<SignOutDialog
+			v-if="signOutOpen"
+			v-model:open="signOutOpen"
+			:loss="loss"
+			@signed-out="ended"
 		/>
 	</div>
 </template>

@@ -1,10 +1,11 @@
 import { computed, ref, shallowRef } from 'vue';
+import { storage } from 'wxt/utils/storage';
 import { StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import {
 	ConnectError,
 	authRequest,
-	confirmFresh,
+	confirmFresh as confirmLogin,
 	endToken,
 	loginItem,
 	normalizeAddress,
@@ -29,15 +30,25 @@ import { storedMethod, withItemsLock, withVaultLock } from '../utils/vault';
 
 export type ServerState = 'connected' | 'offline' | 'signedOut';
 
+// The user goes on without the login: until the next one, or until the browser
+// is closed
+export const withoutLogin = storage.defineItem<boolean>(
+	'session:srv:withoutLogin',
+	{ fallback: false }
+);
+
 // Singletons per page
 const _login = shallowRef<Login | null>(null);
 const _status = shallowRef<SyncStatus>({});
 const _online = ref(true);
+const _loaded = ref(false);
 // Between the two steps of a sign-in. A closed window starts again.
 let step: { origin: string; email: string; challenge: string } | undefined;
 let started: Promise<void> | undefined;
 
 const _state = computed<ServerState>(() => {
+	// Nothing to say yet
+	if (!_loaded.value) return 'connected';
 	if (!_login.value?.token) return 'signedOut';
 	return !_online.value || _status.value.offlineSince !== undefined
 		? 'offline'
@@ -56,6 +67,7 @@ async function load() {
 	});
 	_login.value = await loginItem.getValue();
 	_status.value = await statusItem.getValue();
+	_loaded.value = true;
 }
 
 // Once per page
@@ -84,12 +96,25 @@ async function connect(address: string): Promise<Instance> {
 		}
 	);
 	if (before?.origin === origin) return instance;
-	await updateLogin(() => ({ origin, token: null }));
-	if (before && !isUsed(before))
-		await browser.permissions
-			.remove(permissionOf(before.origin))
-			.catch(report);
+	let old: Login | null = null;
+	await updateLogin((now) => {
+		old = now;
+		return { origin, token: null };
+	});
+	// Not awaited: that server may be gone
+	if (old) void leave(old).catch(report);
 	return instance;
+}
+
+// Ends the session at a server which is not used any more, then takes the
+// permission back, without which nothing would arrive there
+async function leave({ origin, token }: Login): Promise<void> {
+	if (token) await endToken(origin, token).catch(report);
+	const permission = permissionOf(origin);
+	const now = await loginItem.getValue();
+	if (now && permissionOf(now.origin).origins[0] === permission.origins[0])
+		return;
+	await browser.permissions.remove(permission);
 }
 
 // The functions below take the `origin` which the user saw: another window may
@@ -121,6 +146,7 @@ async function enter(origin: string, email: string, token: string) {
 		}
 	});
 	step = undefined;
+	await withoutLogin.removeValue();
 	// Nobody waits for it, and the server forgets the session after 30 days
 	if (old) void endToken(origin, old).catch(report);
 	// What failed before counts no more
@@ -206,10 +232,26 @@ const resetPassword = (
 	password: string
 ) => post(origin, 'reset-password', { email, otp, password });
 
+// As in `utils/server.ts`, and what waited for a login goes on
+async function confirmFresh(
+	...proof: Parameters<typeof confirmLogin>
+): Promise<'done' | 'code'> {
+	const result = await confirmLogin(...proof);
+	if (result === 'done') {
+		await withoutLogin.removeValue();
+		void askForSync(true);
+	}
+	return result;
+}
+
 // What signing out would lose, the worst first
-async function lossOf(): Promise<
-	'keysMissing' | 'unsent' | 'keysOlder' | undefined
-> {
+export type Loss = 'keysMissing' | 'unsent' | 'keysOlder';
+const LOSSES: Loss[] = ['keysMissing', 'unsent', 'keysOlder'];
+export const lossIn = (error: unknown): Loss | undefined =>
+	error instanceof StorageError
+		? LOSSES.find((loss) => loss === error.code)
+		: undefined;
+async function lossOf(): Promise<Loss | undefined> {
 	if (!(await copyAccountId())) return undefined;
 	const { keys } = await statusItem.getValue();
 	if (keys === 'missing') return 'keysMissing';
@@ -218,15 +260,17 @@ async function lossOf(): Promise<
 }
 
 // Removes the copy, the login and the permission. If something would be lost,
-// only on `discard`, after the user was asked: the code of the `StorageError`
-// says what, as `lossOf`.
-async function signOut(discard = false): Promise<void> {
+// the code of the `StorageError` says what. `accepted`: the user was asked about
+// that, but not about something worse. `signal`: the user does not wait any
+// longer, and nothing is removed.
+async function signOut(accepted?: Loss, signal?: AbortSignal): Promise<void> {
 	const login = await withSyncLock(async () => {
 		const login = await loginItem.getValue();
 		await withVaultLock(() =>
 			withItemsLock(async () => {
 				const loss = await lossOf();
-				if (loss && !discard) throw new StorageError(loss);
+				if (loss && loss !== accepted) throw new StorageError(loss);
+				signal?.throwIfAborted();
 				// The session may belong to a vault which lies elsewhere
 				if ((await storedMethod()) === 'server') await endSession();
 				await removeCopy();
@@ -235,7 +279,7 @@ async function signOut(discard = false): Promise<void> {
 		);
 		await updateLogin(() => null);
 		return login;
-	});
+	}, signal);
 	if (!login) return;
 	// The rest is done, and the server forgets the session after 30 days
 	if (login.token) await endToken(login.origin, login.token).catch(report);

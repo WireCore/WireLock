@@ -12,8 +12,9 @@
 	} from '@wirecore/wirelayer-vue';
 	import ServerFailure from './server/ServerFailure.vue';
 	import ServerLogin from './server/ServerLogin.vue';
+	import SignOutDialog from './server/SignOutDialog.vue';
 	import { useApp } from '@@/composables/useApp';
-	import { useServer } from '@@/composables/useServer';
+	import { lossIn, useServer, type Loss } from '@@/composables/useServer';
 	import { vFocus } from '@@/utils/focus';
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
@@ -62,7 +63,7 @@
 	});
 
 	const { openServer } = useApp();
-	const { start, login, signOut } = useServer();
+	const { start, login, status, signOut } = useServer();
 	const ready = ref(!!props.beside);
 	const serverFailure = shallowRef<Failure>();
 	const notice = ref<string>();
@@ -110,16 +111,24 @@
 		step.value = 'place';
 	}
 
+	const loss = ref<Loss>();
+	const signOutOpen = ref(false);
+	function loggedOut() {
+		loginPassword.value = '';
+		notice.value = undefined;
+		opening.value = false;
+		step.value = 'server';
+	}
 	async function changeLogin() {
 		try {
 			await signOut();
-			loginPassword.value = '';
-			notice.value = undefined;
-			opening.value = false;
-			step.value = 'server';
 		} catch (error) {
-			serverFailure.value = failureOf(error);
+			loss.value = lossIn(error);
+			if (loss.value) signOutOpen.value = true;
+			else serverFailure.value = failureOf(error);
+			return;
 		}
+		loggedOut();
 	}
 
 	watch(isSignedIn, (now) => {
@@ -153,6 +162,20 @@
 </script>
 
 <template>
+	<Alert
+		v-if="ready && status.reset"
+		status="info"
+		:title="t('setup.deleted')"
+	>
+		{{ t('setup.deletedText') }}
+	</Alert>
+	<SignOutDialog
+		v-if="signOutOpen"
+		v-model:open="signOutOpen"
+		:loss="loss"
+		@signed-out="loggedOut"
+	/>
+
 	<form
 		v-if="ready && step === 'place'"
 		v-focus="returned"

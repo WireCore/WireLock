@@ -63,8 +63,12 @@ const MIN_PAUSE_MS = 30_000;
 const MAX_PAUSE_MS = 15 * 60_000;
 
 // Taken before all others. Only one sync at a time, in whatever window.
-export function withSyncLock<T>(task: () => Promise<T>): Promise<T> {
-	return navigator.locks.request('wirelock-sync', task);
+// `signal` ends the wait for it, not the task.
+export function withSyncLock<T>(
+	task: () => Promise<T>,
+	signal?: AbortSignal
+): Promise<T> {
+	return navigator.locks.request('wirelock-sync', { signal }, task);
 }
 
 export const updateStatus = (

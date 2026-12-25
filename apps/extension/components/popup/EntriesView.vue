@@ -47,10 +47,13 @@
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
 	import TagFilterView from '@@/components/popup/TagFilterView.vue';
+	import SignedOutView from '@@/components/popup/SignedOutView.vue';
+	import SyncBanner from '@@/components/SyncBanner.vue';
 	import TagFormView from '@@/components/popup/TagFormView.vue';
 	import TrashView from '@@/components/popup/TrashView.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useDragMove } from '@@/composables/useDragMove';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { useRowLimit } from '@@/composables/useRowLimit';
 	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { copyText } from '@@/utils/clipboard';
@@ -229,6 +232,15 @@
 		folder.value || vault.value
 			? newPlace.value
 			: defaultPlace(vaults.value, items.value, storedPlace.value)
+	);
+
+	// Instead of the list, until the user signs in or goes on without
+	const { notice, isWithoutLogin } = useSyncNotice();
+	const isSignedOut = computed(
+		() =>
+			notice.value === 'signedOut' &&
+			!isWithoutLogin.value &&
+			!folder.value
 	);
 
 	const loaded = ref(false);
@@ -659,274 +671,296 @@
 				/>
 			</header>
 
-			<div
-				v-if="!folder && !searching && current && stored.length > 0"
-				class="border-line bg-bg-2 flex shrink-0 items-center gap-2.5 border-b py-3 pr-2.5 pl-3.5"
-			>
-				<div class="flex min-w-0 flex-1 flex-col">
-					<span class="truncate font-semibold">
-						{{ current.title }}
-					</span>
-					<span class="text-muted truncate text-xs">
-						{{ shortUrl(current.url) }}
-					</span>
-				</div>
-				<Button
-					size="sm"
-					:leading-icon="BookmarkIcon"
-					@click="askSave(current)"
-				>
-					{{ t('popup.savePage') }}
-				</Button>
-			</div>
-
-			<SearchField
-				v-if="!folder && stored.length > 0"
-				v-model="query"
-				as="div"
-				:label="t('search.label')"
-				:placeholder="t('search.placeholder')"
-				:clear-label="t('search.empty')"
-				class="shrink-0 px-2.5 pt-2.5 pb-1"
-			/>
-			<div
-				v-if="
-					!folder &&
-					(vaults.length > 1 || choices.length > 0 || searching)
-				"
-				class="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5"
-			>
-				<ChipGroup
-					v-if="!searching && vaults.length > 1"
-					:model-value="[vault?.id ?? 'all']"
-					:multiple="false"
-					:label="t('vault.vault')"
-					class="max-h-[88px] min-w-0 flex-1 overflow-y-auto"
-					@update:model-value="vaultId = $event[0] ?? vaultId"
-				>
-					<Chip value="all">{{ t('vault.all') }}</Chip>
-					<Chip
-						v-for="{ id, name } in vaults"
-						:key="id"
-						:value="id"
-						:class="{ 'bg-line': drag.isOver(null, id) }"
-						v-bind="drag.target(null, id)"
-					>
-						<span class="max-w-40 truncate">{{ name }}</span>
-					</Chip>
-				</ChipGroup>
-				<span v-if="searching" class="text-muted px-1 text-xs">
-					{{ t('search.count', { n: rows.length }, rows.length) }}
-				</span>
-				<IconButton
-					v-if="choices.length > 0"
-					:icon="SlidersHorizontal"
-					:label="t('search.filterTitle')"
-					variant="outline"
-					size="sm"
-					class="ml-auto shrink-0"
-					data-row="filter"
-					@click="showFilter"
-				/>
-			</div>
-			<ActiveTags
-				v-if="!folder"
-				v-model="tagKeys"
-				:choices="choices"
-				class="shrink-0 px-3.5 pb-1.5"
-				@cleared="focusSearch"
-				@emptied="focusHeading"
-			/>
-			<main
-				class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1"
-			>
-				<Alert v-if="failed" status="danger" class="m-2">
-					{{ t('start.error') }}
-					<Button variant="link" @click="start">
-						{{ t('start.retry') }}
-					</Button>
-				</Alert>
-
+			<SyncBanner popup @settings="openPage('settings')" />
+			<SignedOutView v-if="isSignedOut" />
+			<template v-else>
 				<div
-					v-else-if="loaded && !folder && stored.length === 0"
-					class="flex flex-1 flex-col justify-center gap-5 px-6 text-center"
+					v-if="!folder && !searching && current && stored.length > 0"
+					class="border-line bg-bg-2 flex shrink-0 items-center gap-2.5 border-b py-3 pr-2.5 pl-3.5"
 				>
-					<div class="flex flex-col gap-1.5">
-						<h2 class="text-lg font-semibold tracking-tight">
-							{{ t('popup.emptyTitle') }}
-						</h2>
-						<p v-if="current" class="text-muted text-pretty">
-							{{ t('popup.emptyText') }}
-						</p>
+					<div class="flex min-w-0 flex-1 flex-col">
+						<span class="truncate font-semibold">
+							{{ current.title }}
+						</span>
+						<span class="text-muted truncate text-xs">
+							{{ shortUrl(current.url) }}
+						</span>
 					</div>
-					<div class="flex flex-col gap-2">
-						<Button
-							v-if="current"
-							:leading-icon="BookmarkIcon"
-							@click="askSave(current)"
+					<Button
+						size="sm"
+						:leading-icon="BookmarkIcon"
+						@click="askSave(current)"
+					>
+						{{ t('popup.savePage') }}
+					</Button>
+				</div>
+
+				<SearchField
+					v-if="!folder && stored.length > 0"
+					v-model="query"
+					as="div"
+					:label="t('search.label')"
+					:placeholder="t('search.placeholder')"
+					:clear-label="t('search.empty')"
+					class="shrink-0 px-2.5 pt-2.5 pb-1"
+				/>
+				<div
+					v-if="
+						!folder &&
+						(vaults.length > 1 || choices.length > 0 || searching)
+					"
+					class="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5"
+				>
+					<ChipGroup
+						v-if="!searching && vaults.length > 1"
+						:model-value="[vault?.id ?? 'all']"
+						:multiple="false"
+						:label="t('vault.vault')"
+						class="max-h-[88px] min-w-0 flex-1 overflow-y-auto"
+						@update:model-value="vaultId = $event[0] ?? vaultId"
+					>
+						<Chip value="all">{{ t('vault.all') }}</Chip>
+						<Chip
+							v-for="{ id, name } in vaults"
+							:key="id"
+							:value="id"
+							:class="{ 'bg-line': drag.isOver(null, id) }"
+							v-bind="drag.target(null, id)"
 						>
-							{{ t('popup.saveThisPage') }}
+							<span class="max-w-40 truncate">{{ name }}</span>
+						</Chip>
+					</ChipGroup>
+					<span v-if="searching" class="text-muted px-1 text-xs">
+						{{ t('search.count', { n: rows.length }, rows.length) }}
+					</span>
+					<IconButton
+						v-if="choices.length > 0"
+						:icon="SlidersHorizontal"
+						:label="t('search.filterTitle')"
+						variant="outline"
+						size="sm"
+						class="ml-auto shrink-0"
+						data-row="filter"
+						@click="showFilter"
+					/>
+				</div>
+				<ActiveTags
+					v-if="!folder"
+					v-model="tagKeys"
+					:choices="choices"
+					class="shrink-0 px-3.5 pb-1.5"
+					@cleared="focusSearch"
+					@emptied="focusHeading"
+				/>
+				<main
+					class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-1"
+				>
+					<Alert v-if="failed" status="danger" class="m-2">
+						{{ t('start.error') }}
+						<Button variant="link" @click="start">
+							{{ t('start.retry') }}
+						</Button>
+					</Alert>
+
+					<div
+						v-else-if="loaded && !folder && stored.length === 0"
+						class="flex flex-1 flex-col justify-center gap-5 px-6 text-center"
+					>
+						<div class="flex flex-col gap-1.5">
+							<h2 class="text-lg font-semibold tracking-tight">
+								{{ t('popup.emptyTitle') }}
+							</h2>
+							<p v-if="current" class="text-muted text-pretty">
+								{{ t('popup.emptyText') }}
+							</p>
+						</div>
+						<div class="flex flex-col gap-2">
+							<Button
+								v-if="current"
+								:leading-icon="BookmarkIcon"
+								@click="askSave(current)"
+							>
+								{{ t('popup.saveThisPage') }}
+							</Button>
+							<Button
+								variant="outline"
+								:leading-icon="Import"
+								@click="openPage('transfer')"
+							>
+								{{ t('page.fromBrowser') }}
+							</Button>
+							<Button
+								variant="outline"
+								:leading-icon="FolderPlus"
+								@click="editFolder()"
+							>
+								{{ t('folder.new') }}
+							</Button>
+						</div>
+					</div>
+
+					<NothingFound
+						v-else-if="loaded && searching && rows.length === 0"
+						@clear="clearSearch"
+					/>
+
+					<template v-else-if="loaded">
+						<p
+							v-if="rows.length === 0"
+							class="text-muted px-4 py-12 text-center"
+						>
+							{{
+								t(
+									folder
+										? 'popup.emptyFolder'
+										: 'page.emptyList'
+								)
+							}}
+						</p>
+						<ul>
+							<EntryRow
+								v-for="item in rows.slice(0, limit)"
+								:key="item.id"
+								:item="item"
+								:items="items"
+								:drag="drag"
+								:sub="subOf(item)"
+								@pick="pick(item)"
+							>
+								<template
+									v-if="
+										item.type === 'folder' ||
+										(!searching && rowVault(item))
+									"
+									#end
+								>
+									<span
+										v-if="!searching && rowVault(item)"
+										class="text-muted max-w-[40%] truncate text-xs"
+									>
+										{{ rowVault(item) }}
+									</span>
+									<template v-if="item.type === 'folder'">
+										<span
+											class="text-muted font-mono text-[11px]"
+										>
+											{{
+												childrenOf(items, item.id)
+													.length
+											}}
+										</span>
+										<ChevronRight
+											class="text-muted mr-2 size-3.5"
+											aria-hidden="true"
+										/>
+									</template>
+								</template>
+								<template
+									v-if="item.type === 'bookmark'"
+									#actions
+								>
+									<IconButton
+										:icon="Copy"
+										:label="
+											t('entry.copyLinkOf', {
+												title: item.title,
+											})
+										"
+										variant="text"
+										size="sm"
+										@click="copyLink(item.url)"
+									/>
+									<IconButton
+										:icon="Info"
+										:label="
+											t('entry.details', {
+												title: item.title,
+											})
+										"
+										variant="text"
+										size="sm"
+										@click="showItem(item)"
+									/>
+								</template>
+							</EntryRow>
+						</ul>
+						<Button
+							v-if="rows.length > limit"
+							variant="soft"
+							size="sm"
+							class="mt-1 shrink-0 self-start"
+							@click="showMore"
+						>
+							{{ t('search.more', { n: rows.length - limit }) }}
 						</Button>
 						<Button
-							variant="outline"
-							:leading-icon="Import"
-							@click="openPage('transfer')"
-						>
-							{{ t('page.fromBrowser') }}
-						</Button>
-						<Button
-							variant="outline"
+							v-if="!folder && !searching"
+							variant="text"
+							size="sm"
+							class="mt-1 self-start"
 							:leading-icon="FolderPlus"
 							@click="editFolder()"
 						>
 							{{ t('folder.new') }}
 						</Button>
-					</div>
-				</div>
+					</template>
 
-				<NothingFound
-					v-else-if="loaded && searching && rows.length === 0"
-					@clear="clearSearch"
-				/>
-
-				<template v-else-if="loaded">
-					<p
-						v-if="rows.length === 0"
-						class="text-muted px-4 py-12 text-center"
+					<button
+						v-if="
+							loaded &&
+							!folder &&
+							!searching &&
+							(stored.length > 0 || trash.length > 0)
+						"
+						type="button"
+						data-row="trash"
+						class="border-line focus-visible:outline-fg mt-auto flex h-11 shrink-0 cursor-pointer items-center gap-2.5 border-t px-1.5 text-left font-medium focus-visible:outline-2"
+						@click="showTrash"
 					>
-						{{ t(folder ? 'popup.emptyFolder' : 'page.emptyList') }}
-					</p>
-					<ul>
-						<EntryRow
-							v-for="item in rows.slice(0, limit)"
-							:key="item.id"
-							:item="item"
-							:items="items"
-							:drag="drag"
-							:sub="subOf(item)"
-							@pick="pick(item)"
-						>
-							<template
-								v-if="
-									item.type === 'folder' ||
-									(!searching && rowVault(item))
-								"
-								#end
-							>
-								<span
-									v-if="!searching && rowVault(item)"
-									class="text-muted max-w-[40%] truncate text-xs"
-								>
-									{{ rowVault(item) }}
-								</span>
-								<template v-if="item.type === 'folder'">
-									<span
-										class="text-muted font-mono text-[11px]"
-									>
-										{{ childrenOf(items, item.id).length }}
-									</span>
-									<ChevronRight
-										class="text-muted mr-2 size-3.5"
-										aria-hidden="true"
-									/>
-								</template>
-							</template>
-							<template v-if="item.type === 'bookmark'" #actions>
-								<IconButton
-									:icon="Copy"
-									:label="
-										t('entry.copyLinkOf', {
-											title: item.title,
-										})
-									"
-									variant="text"
-									size="sm"
-									@click="copyLink(item.url)"
-								/>
-								<IconButton
-									:icon="Info"
-									:label="
-										t('entry.details', {
-											title: item.title,
-										})
-									"
-									variant="text"
-									size="sm"
-									@click="showItem(item)"
-								/>
-							</template>
-						</EntryRow>
-					</ul>
+						<Trash2 class="size-4" aria-hidden="true" />
+						<span class="flex-1">{{ t('trash.title') }}</span>
+						<span class="text-muted font-mono text-[11px]">
+							{{ trashed }}
+						</span>
+						<ChevronRight
+							class="text-muted size-3.5"
+							aria-hidden="true"
+						/>
+					</button>
+				</main>
+
+				<footer class="border-line flex shrink-0 border-t p-2.5">
 					<Button
-						v-if="rows.length > limit"
+						v-if="links.length > 0"
 						variant="soft"
-						size="sm"
-						class="mt-1 shrink-0 self-start"
-						@click="showMore"
+						class="flex-1"
+						:leading-icon="ExternalLink"
+						@click="
+							links.length < ASK_FROM
+								? open(links)
+								: (confirmOpen = true)
+						"
 					>
-						{{ t('search.more', { n: rows.length - limit }) }}
+						{{
+							t(
+								'popup.openAll',
+								{ n: links.length },
+								links.length
+							)
+						}}
 					</Button>
 					<Button
-						v-if="!folder && !searching"
+						v-else
 						variant="text"
 						size="sm"
-						class="mt-1 self-start"
-						:leading-icon="FolderPlus"
-						@click="editFolder()"
+						class="flex-1"
+						:leading-icon="ExternalLink"
+						@click="openPage()"
 					>
-						{{ t('folder.new') }}
+						{{ t('page.open') }}
 					</Button>
-				</template>
-
-				<button
-					v-if="
-						loaded &&
-						!folder &&
-						!searching &&
-						(stored.length > 0 || trash.length > 0)
-					"
-					type="button"
-					data-row="trash"
-					class="border-line focus-visible:outline-fg mt-auto flex h-11 shrink-0 cursor-pointer items-center gap-2.5 border-t px-1.5 text-left font-medium focus-visible:outline-2"
-					@click="showTrash"
-				>
-					<Trash2 class="size-4" aria-hidden="true" />
-					<span class="flex-1">{{ t('trash.title') }}</span>
-					<span class="text-muted font-mono text-[11px]">
-						{{ trashed }}
-					</span>
-					<ChevronRight
-						class="text-muted size-3.5"
-						aria-hidden="true"
-					/>
-				</button>
-			</main>
-
-			<footer class="border-line flex shrink-0 border-t p-2.5">
-				<Button
-					v-if="links.length > 0"
-					variant="soft"
-					class="flex-1"
-					:leading-icon="ExternalLink"
-					@click="
-						links.length < ASK_FROM
-							? open(links)
-							: (confirmOpen = true)
-					"
-				>
-					{{ t('popup.openAll', { n: links.length }, links.length) }}
-				</Button>
-				<Button
-					v-else
-					variant="text"
-					size="sm"
-					class="flex-1"
-					:leading-icon="ExternalLink"
-					@click="openPage()"
-				>
-					{{ t('page.open') }}
-				</Button>
-			</footer>
+				</footer>
+			</template>
 		</template>
 
 		<FolderDialog

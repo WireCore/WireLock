@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { watch } from 'vue';
+	import { computed, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Lock, Menu, Plus } from '@lucide/vue';
 	import {
@@ -8,15 +8,47 @@
 		DrawerContent,
 		IconButton,
 	} from '@wirecore/wirelayer-vue';
+	import SyncBanner from '@@/components/SyncBanner.vue';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { useMedia } from '@@/utils/media';
 	import type { SavingMethod } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
-	defineProps<{ savingMethod: SavingMethod }>();
+	// `settings`: these show
+	const props = defineProps<{
+		savingMethod: SavingMethod;
+		settings?: boolean;
+	}>();
 	const drawer = defineModel<boolean>('drawer', { required: true });
-	const emit = defineEmits<{ lock: []; new: [] }>();
+	const emit = defineEmits<{
+		lock: [];
+		new: [];
+		signIn: [];
+		settings: [];
+	}>();
 
 	const { t } = useI18n();
+	const { notice, pendingCount } = useSyncNotice();
+	const place = computed(() => {
+		const n = pendingCount.value;
+		if (props.savingMethod === 'local')
+			return { color: 'bg-muted', text: t('setup.local') };
+		if (props.savingMethod === 'browsercloud')
+			return { color: 'bg-success', text: t('setup.browsercloud') };
+		switch (notice.value) {
+			case undefined:
+				return { color: 'bg-success', text: t('sync.upToDate') };
+			case 'signedOut':
+				return { color: 'bg-warn', text: t('sync.signedOut') };
+			case 'offline':
+				return {
+					color: 'bg-info',
+					text: t('sync.waiting', { n }, n),
+				};
+			default:
+				return { color: 'bg-warn', text: t('sync.problem') };
+		}
+	});
 	const small = useMedia('(max-width: 760px)');
 	// Else it opens by itself when the window shrinks again
 	watch(small, () => (drawer.value = false));
@@ -63,18 +95,10 @@
 				>
 					<span
 						class="size-2 shrink-0 rounded-full"
-						:class="
-							savingMethod === 'local' ? 'bg-muted' : 'bg-success'
-						"
+						:class="place.color"
 						aria-hidden="true"
 					/>
-					{{
-						t(
-							savingMethod === 'local'
-								? 'setup.local'
-								: 'setup.browsercloud'
-						)
-					}}
+					{{ place.text }}
 				</span>
 				<Button
 					variant="text"
@@ -103,6 +127,11 @@
 			>
 				<slot name="search" />
 			</div>
+			<SyncBanner
+				:settings="settings"
+				@sign-in="emit('signIn')"
+				@settings="emit('settings')"
+			/>
 			<div class="flex min-h-0 flex-1">
 				<main class="min-w-0 flex-1 overflow-y-auto">
 					<slot />

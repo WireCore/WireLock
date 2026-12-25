@@ -9,7 +9,8 @@ import { hashSection, type Section, type usePageView } from './usePageView';
 export function usePageNavigation(
 	items: Ref<ReadableItem[]>,
 	view: ReturnType<typeof usePageView>,
-	leave: (next: () => void) => void
+	leave: (next: () => void) => void,
+	signIn: () => void
 ) {
 	const { section, kind, vaultId, trail, clear, setView } = view;
 
@@ -50,6 +51,15 @@ export function usePageNavigation(
 		}, 'transfer');
 	// Back, forward, or the popup opening a section in this page
 	function followHash() {
+		// Over the section which shows
+		const asksToSignIn = location.hash === '#signin';
+		if (asksToSignIn)
+			history.replaceState(
+				null,
+				'',
+				section.value ? `#${section.value}` : location.pathname
+			);
+		if (asksToSignIn) return signIn();
 		const wanted = hashSection();
 		if (wanted === section.value) return;
 		// Until the change is allowed, the address says what shows. Keeping the
@@ -62,6 +72,7 @@ export function usePageNavigation(
 		show(() => {}, wanted, false);
 	}
 	window.addEventListener('hashchange', followHash);
+	if (location.hash === '#signin') followHash();
 	onUnmounted(() => window.removeEventListener('hashchange', followHash));
 
 	return { show, showKind, showVault, showFolder, asked, showTransfer };

@@ -8,6 +8,7 @@ export const CODE = '123456';
 
 interface Call {
 	method: string;
+	origin: string;
 	path: string;
 	body: unknown;
 	headers: Headers;
@@ -47,6 +48,7 @@ export class TestServer {
 		const { method = 'GET', body } = init;
 		const call = {
 			method,
+			origin: new URL(url).origin,
 			path: new URL(url).pathname,
 			body: body ? (JSON.parse(body as string) as unknown) : undefined,
 			headers: new Headers(init.headers),

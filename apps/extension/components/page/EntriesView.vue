@@ -27,6 +27,8 @@
 	import TagsView from '@@/components/page/TagsView.vue';
 	import TransferView from '@@/components/page/TransferView.vue';
 	import TrashView from '@@/components/page/TrashView.vue';
+	import InvitesView from '@@/components/page/InvitesView.vue';
+	import SignInDialog from '@@/components/page/server/SignInDialog.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import { useChosenEntry } from '@@/composables/useChosenEntry';
 	import { useDragMove } from '@@/composables/useDragMove';
@@ -39,9 +41,11 @@
 		type Section,
 	} from '@@/composables/usePageView';
 	import { useAnnounced } from '@@/composables/useSearch';
+	import { useServer } from '@@/composables/useServer';
 	import { useUnsaved } from '@@/composables/useUnsaved';
 	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
+	import { report } from '@@/utils/report';
 	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
 	import { trashRoots } from '@@/utils/trash';
 	import { duplicateGroups } from '@@/utils/url';
@@ -189,6 +193,37 @@
 		focus
 	);
 
+	const { state: serverState, start: startServer } = useServer();
+	const signInOpen = ref(false);
+	// From the notice, whose button is gone afterwards, or from the popup
+	async function askToSignIn() {
+		await startServer();
+		if (
+			props.savingMethod === 'server' &&
+			serverState.value === 'signedOut'
+		)
+			signInOpen.value = true;
+	}
+	watch(signInOpen, async (open) => {
+		if (open) return;
+		await nextTick();
+		if (
+			!document.activeElement?.isConnected ||
+			document.activeElement === document.body
+		)
+			await focus('h1');
+	});
+
+	// Only a server has them
+	watch(
+		[section, () => props.savingMethod],
+		([now, method]) => {
+			if (now === 'invites' && method !== 'server')
+				setView('settings', false);
+		},
+		{ immediate: true }
+	);
+
 	function leave(next: () => void) {
 		if (busy.value) return;
 		void guard(
@@ -203,7 +238,12 @@
 		);
 	}
 	const { show, showKind, showVault, showFolder, asked, showTransfer } =
-		usePageNavigation(items, view, leave);
+		usePageNavigation(
+			items,
+			view,
+			leave,
+			() => void askToSignIn().catch(report)
+		);
 
 	async function finished(title: string, description?: string) {
 		showKind('all');
@@ -419,8 +459,11 @@
 		<PageShell
 			v-model:drawer="drawer"
 			:saving-method="savingMethod"
+			:settings="section === 'settings'"
 			@lock="emit('lock')"
 			@new="startNew"
+			@sign-in="askToSignIn"
+			@settings="openSection('settings')"
 		>
 			<template #search>
 				<SearchField
@@ -466,6 +509,12 @@
 					items.filter((i) => i.type !== 'folder').length +
 					unreadable.length
 				"
+				@sign-in="askToSignIn"
+				@invites="openSection('invites')"
+			/>
+			<InvitesView
+				v-else-if="section === 'invites'"
+				@leave="openSection('settings')"
 			/>
 			<TrashView v-else-if="section === 'trash' && loaded" />
 			<TagsView v-else-if="section === 'tags' && loaded" />
@@ -571,6 +620,7 @@
 			:count="links.length"
 			@confirm="open(links)"
 		/>
+		<SignInDialog v-if="signInOpen" v-model:open="signInOpen" />
 		<DiscardDialog v-model:open="asking" @discard="discard" />
 		<Toaster :toaster="toaster" :close-label="t('common.close')" />
 	</div>

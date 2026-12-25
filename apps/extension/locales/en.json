@@ -57,7 +57,9 @@
 		"server": "WireLock server",
 		"serverText": "For several devices, with your own server.",
 		"sameAsLogin": "This is your login password. Pick another one here: the server must never know the master password.",
-		"notLogin": "Pick another one than your login password."
+		"notLogin": "Pick another one than your login password.",
+		"deleted": "Your vault was deleted",
+		"deletedText": "This happened on another device or on the server, so the copy on this device was removed too."
 	},
 	"password": {
 		"label": "Master password",
@@ -117,7 +119,8 @@
 		"allDevices": "This applies on all devices.",
 		"elsewhere": "What is in the other storage location is not deleted by this.",
 		"everything": "All vaults stored here are deleted immediately, with their entries and keys. Nobody can undo this.",
-		"everyDevice": "This includes the vaults of other devices, on all devices."
+		"everyDevice": "This includes the vaults of other devices, on all devices.",
+		"login": "Your account on the server stays."
 	},
 	"common": {
 		"lock": "Lock",
@@ -573,7 +576,6 @@
 		"waitMinutes": "Too many attempts. You can go on in {n} minute. | Too many attempts. You can go on in {n} minutes.",
 		"otherAccount": "The entries on this device do not match the vault that is on the server now. The account may have been deleted and set up again. Sign out on this device, then sign in again.",
 		"signOutHere": "Sign out on this device",
-		"notSent": "There is something on this device that the server does not have. To keep it from being lost, it stays here, and you are not signed out.",
 		"failed": "That did not work. Try again.",
 		"opening": "WireLock is checking whether your account already has a vault…",
 		"signedInAs": "Signed in as {email} on {host}.",
@@ -581,5 +583,123 @@
 		"backupText": "Enter one of your backup codes. Each one works only once.",
 		"changed": "A server was chosen in another window.",
 		"resetUnknown": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, request a new code."
+	},
+	"account": {
+		"title": "Account"
+	},
+	"twoFactor": {
+		"name": "Two-factor sign-in",
+		"about": "Also asks for a code when you sign in to the server.",
+		"isOn": "set up",
+		"setUp": "Set up",
+		"title": "Set up two-factor sign-in",
+		"turnOn": "Turn on",
+		"turnOff": "Turn off",
+		"turnOffLabel": "Turn off two-factor sign-in",
+		"protects": "Two-factor sign-in protects your account on the server. To unlock, you still only need your master password.",
+		"scan": "Scan the code with your authenticator app, then enter the six digits.",
+		"qr": "QR code for your authenticator app. The key is below it as text.",
+		"byHand": "Or enter this key in the app:",
+		"copyKey": "Copy: key for the app",
+		"already": "Two-factor sign-in is already on. Turn it off first if you want to set it up again.",
+		"notYet": "The connection was lost, and two-factor sign-in is not on yet. Enter the code your app shows now.",
+		"maybeOn": "The server does not answer. Two-factor sign-in may already be on, so keep the backup codes in any case.",
+		"check": "Check again",
+		"signInAgain": "Two-factor sign-in is on, but the connection was lost. Keep the backup codes, then sign in with a new code.",
+		"codesTitle": "Keep your backup codes",
+		"codes": "Backup codes",
+		"codesText": "From now on, signing in needs your authenticator app. Each of these codes gets you into your account without it. Each one works once, and they are only shown now.",
+		"codesLost": "To get new codes, turn two-factor sign-in off and on again.",
+		"stored": "I have stored them",
+		"file": "WireLock – backup codes for {host}\n\n{codes}\n\nEach code works once, together with your login password. They do not open the vault.\n",
+		"offTitle": "Turn off two-factor sign-in?",
+		"offText": "Your login password is then enough to sign in to the server. The backup codes no longer work.",
+		"off": "Two-factor sign-in turned off"
+	},
+	"loginPassword": {
+		"about": "Only for signing in to the server. It never opens the vault.",
+		"title": "Change login password",
+		"old": "Current login password",
+		"notMaster": "Do not use your master password.",
+		"isMaster": "This is your master password. Use a different one here: the server must never know it.",
+		"devices": "You then have to sign in again on your other devices.",
+		"unknown": "The connection was lost. Your new login password may already apply. Try again: WireLock checks that first.",
+		"changed": "Login password changed"
+	},
+	"invites": {
+		"title": "Invitation codes",
+		"about": "You are an admin of this server and can allow new accounts.",
+		"manage": "Manage",
+		"manageLabel": "Manage invitation codes",
+		"back": "Back to settings",
+		"text": "New accounts on {host} need a code. The configuration of the server decides whether registration is open.",
+		"create": "Create code",
+		"created": "Invitation code created",
+		"email": "Email (optional)",
+		"emailHint": "The code then only works for this address.",
+		"code": "Code",
+		"for": "For",
+		"until": "Valid until",
+		"actions": "Actions",
+		"anyone": "anyone",
+		"used": "used",
+		"expired": "expired",
+		"remove": "Withdraw",
+		"removeOf": "Withdraw: {code}",
+		"copyOf": "Copy: {code}",
+		"none": "There are no invitation codes yet."
+	},
+	"signOut": {
+		"name": "Sign out",
+		"title": "Sign out of the server?",
+		"copy": "This removes the copy on this device.",
+		"after": "After that you need your login password to sign in and your master password to unlock.",
+		"unsent": "{n} change is not on the server yet | {n} changes are not on the server yet",
+		"unsentText": "It is lost if you sign out now. Connect to the server and wait for the sync. | They are lost if you sign out now. Connect to the server and wait for the sync.",
+		"missing": "The server does not have your data",
+		"missingText": "What is on this device does not exist there. If you sign out now, it is lost unless another device has it.",
+		"older": "Your newer password exists only here",
+		"olderText": "The server has older keys. If you sign out now, only your earlier master password and your earlier recovery key work. First change the master password or create a new recovery key.",
+		"cannotTell": "You are not signed in, so WireLock cannot check what is on the server. It is best to sign in again first: anything that is only on this device is lost for good otherwise.",
+		"busy": "WireLock is still syncing. You can cancel at any time.",
+		"anyway": "Sign out anyway"
+	},
+	"sync": {
+		"upToDate": "In sync",
+		"connected": "connected",
+		"offline": "offline",
+		"signedOut": "signed out",
+		"problem": "Sync problem",
+		"waiting": "Offline | Offline, {n} change waiting | Offline, {n} changes waiting",
+		"signedIn": "You are signed in again",
+		"signInAgain": "Please sign in again",
+		"stillHere": "You can still use your entries on this device, but they no longer sync.",
+		"goOn": "Continue without sync",
+		"offlineTitle": "You are working offline",
+		"offlineText": "Everything still works. WireLock syncs as soon as the server can be reached again. | Everything still works. Your change goes to the server as soon as it can be reached again. | Everything still works. Your {n} changes go to the server as soon as it can be reached again.",
+		"offlineShort": "Offline. Everything still works. | Offline. {n} change goes to the server later. | Offline. {n} changes go to the server later.",
+		"stopped": "Sync has stopped",
+		"accountFull": "Your account on the server is full",
+		"accountFullText": "New entries stay on this device only. Delete something and empty the trash.",
+		"refused": "The server does not accept an entry",
+		"refusedText": "It stays on this device only. It may be too long: shorten it or split it up.",
+		"failing": "Sync is not working right now",
+		"failingText": "You can still use your entries on this device. WireLock keeps trying."
+	},
+	"older": {
+		"title": "The server has older keys",
+		"short": "An earlier master password still works there. The settings say how to change that.",
+		"text": "It was probably restored from a backup. An earlier master password or an earlier recovery key works there again.",
+		"way": "Lock WireLock and unlock it once with your current master password. Then change the master password or create a new recovery key. One of the two is enough."
+	},
+	"newKey": {
+		"title": "New recovery key"
+	},
+	"fresh": {
+		"why": "{host} asks for it again before this change. It is not your master password.",
+		"code": "Two-factor code",
+		"codeHint": "Six digits from your app, or a backup code.",
+		"wrong": "The login password is wrong.",
+		"changed": "Another server was chosen in another window, or you were signed out. Close this dialog and start again."
 	}
 }

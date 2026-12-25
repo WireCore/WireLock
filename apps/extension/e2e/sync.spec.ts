@@ -208,13 +208,7 @@ test('keeps everything when the login has ended', async () => {
 	await expect(row(page, 'First')).toBeVisible();
 	await expect(row(page, 'Second')).toBeVisible();
 	expect(await pending(page)).toBe(1);
-	// The dialog says beforehand that this needs the server
-	await page.goto(page.url().replace(/#.*|$/, '#settings'));
-	await button(page, 'Master-Passwort ändern').click();
-	await expect(dialog(page).getByRole('alert')).toHaveText(
-		'Das geht nur mit Verbindung zu deinem Server.'
-	);
-	await button(dialog(page), 'Abbrechen').click();
+	await expect(page.getByText('Bitte neu anmelden').last()).toBeVisible();
 
 	await account.useToken(page, await account.signIn());
 	await askForSync(page);

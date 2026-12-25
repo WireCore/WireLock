@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { closePages, openVault } from '../test/pages';
+import { LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
+import { keepNull } from '../test/storage';
+import { loginItem } from '../utils/server';
+import { statusItem, type SyncStatus } from '../utils/syncRunner';
+
+let server: TestServer;
+let asked: unknown[];
+beforeEach(async () => {
+	fakeBrowser.reset();
+	keepNull();
+	server = new TestServer();
+	await signIn(server);
+	asked = [];
+	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation(
+		async (message: unknown) => void asked.push(message)
+	);
+});
+afterEach(() => {
+	closePages();
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+async function open(method: 'server' | 'local' = 'server') {
+	await openVault(method);
+	const { useSyncNotice } = await import('./useSyncNotice');
+	vi.useFakeTimers();
+	asked = [];
+	return useSyncNotice();
+}
+const setStatus = async (status: SyncStatus) => {
+	await statusItem.setValue(status);
+	await vi.advanceTimersByTimeAsync(0);
+};
+
+describe('offline', () => {
+	it('is told after 10 seconds, and the server asked before', async () => {
+		const { notice } = await open();
+		await setStatus({ offlineSince: Date.now() });
+		await vi.advanceTimersByTimeAsync(7_900);
+		expect(asked).toEqual([]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(asked).toEqual([{ type: 'startSync', force: true }]);
+		await vi.advanceTimersByTimeAsync(1_800);
+		expect(notice.value).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(notice.value).toBe('offline');
+		// The next failed try keeps the time of the first
+		await setStatus({ ...(await statusItem.getValue()), failures: 2 });
+		expect(notice.value).toBe('offline');
+		await setStatus({});
+		expect(notice.value).toBeUndefined();
+	});
+
+	it('is not told if the server is back before', async () => {
+		const { notice } = await open();
+		await setStatus({ offlineSince: Date.now() });
+		await vi.advanceTimersByTimeAsync(9_000);
+		await setStatus({});
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(notice.value).toBeUndefined();
+	});
+
+	it('is told at once in a window opened later', async () => {
+		const { notice } = await open();
+		await setStatus({ offlineSince: Date.now() - 60_000 });
+		expect(notice.value).toBe('offline');
+		expect(asked).toEqual([]);
+	});
+});
+
+it.each([
+	['otherAccount', { keys: 'other' }],
+	['older', { keys: 'older', refused: { a: 'S-FL' } }],
+	['deviceFull', { error: 'deviceFull', failures: 1 }],
+	['accountFull', { refused: { a: 'V-IP', b: 'S-FL' } }],
+	['refused', { refused: { a: 'V-IP' } }],
+	['failing', { error: 'other', failures: 2 }],
+	[undefined, { error: 'other', failures: 1 }],
+	[undefined, { error: 'RL', failures: 5 }],
+	[undefined, { refused: { a: 'S-CF' } }],
+] as [string | undefined, SyncStatus][])(
+	'tells %s',
+	async (expected, status) => {
+		const { notice } = await open();
+		await setStatus(status);
+		expect(notice.value).toBe(expected);
+	}
+);
+
+it('tells that the login is over, until the user goes on without', async () => {
+	const { notice, goOn, isWithoutLogin } = await open();
+	const signedOut = { origin: ORIGIN, email: LOGIN.email, token: null };
+	await loginItem.setValue(signedOut);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(notice.value).toBe('signedOut');
+	expect(isWithoutLogin.value).toBe(false);
+	await goOn();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(isWithoutLogin.value).toBe(true);
+	// Until the next login
+	const { useServer } = await import('./useServer');
+	await useServer().confirmFresh(ORIGIN, LOGIN.password);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(isWithoutLogin.value).toBe(false);
+	expect(notice.value).toBeUndefined();
+});
+
+it('tells nothing about a server if the vault is elsewhere', async () => {
+	const { notice } = await open('local');
+	await setStatus({ offlineSince: 1, keys: 'older' });
+	expect(notice.value).toBeUndefined();
+});

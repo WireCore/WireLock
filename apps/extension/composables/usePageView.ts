@@ -30,6 +30,7 @@ const SECTIONS = [
 	'tags',
 	'transfer',
 	'duplicates',
+	'invites',
 ] as const;
 export type Section = (typeof SECTIONS)[number] | null;
 export const hashSection = (): Section =>
@@ -118,6 +119,7 @@ export function usePageView(
 			(section.value === 'duplicates'
 				? t('duplicates.heading')
 				: undefined) ??
+			(section.value === 'invites' ? t('invites.title') : undefined) ??
 			(query.value.trim() ? t('search.heading') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
@@ -155,7 +157,8 @@ export function usePageView(
 	}));
 
 	const current = computed(() => {
-		if (section.value === 'settings') return null;
+		if (section.value === 'settings' || section.value === 'invites')
+			return null;
 		// It is reached from there
 		if (section.value === 'duplicates') return 'transfer';
 		if (section.value) return section.value;

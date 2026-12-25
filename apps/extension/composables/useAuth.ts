@@ -65,6 +65,13 @@ export interface Opened {
 	userKey: UserKey;
 }
 
+// For `origin`, the server which the user saw
+export interface LoginProof {
+	origin: string;
+	password: string;
+	code?: string;
+}
+
 // Singletons: stay in memory for the lifetime of the page
 const _userKey = shallowRef<UserKey | null>(null);
 const _accountId = ref<string | null>(null);
@@ -519,11 +526,13 @@ export function useAuth() {
 	}
 
 	// On the server first. `reset` then tells the other devices to drop theirs.
-	async function resetOnServer(
-		password: string,
-		code?: string
-	): Promise<'done' | 'code'> {
-		if ((await confirmFresh(password, code)) === 'code') return 'code';
+	async function resetOnServer({
+		origin,
+		password,
+		code,
+	}: LoginProof): Promise<'done' | 'code'> {
+		if ((await confirmFresh(origin, password, code)) === 'code')
+			return 'code';
 		await withSyncLock(async () => {
 			const there = await readKeys();
 			if (there && there.accountId !== (await copyAccountId()))
@@ -543,15 +552,12 @@ export function useAuth() {
 	// Last resort: irrevocably delete the open account with its vaults, or
 	// everything if no account can be opened anymore. With a server it takes the
 	// login password; 'code': and one of the second factor, nothing is deleted.
-	async function resetVault(
-		loginPassword?: string,
-		code?: string
-	): Promise<'done' | 'code'> {
+	async function resetVault(proof?: LoginProof): Promise<'done' | 'code'> {
 		// As the user saw it: locking while this waits must not widen it
 		const accountId = _accountId.value;
 		if ((await storedMethod()) === 'server') {
-			if (!loginPassword) throw new ApiError('A-RA', 403);
-			return resetOnServer(loginPassword, code);
+			if (!proof) throw new ApiError('A-RA', 403);
+			return resetOnServer(proof);
 		}
 		await withVaultLock(() =>
 			withItemsLock(async () => {

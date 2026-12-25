@@ -1,9 +1,11 @@
 <script lang="ts" setup>
 	import { useI18n } from 'vue-i18n';
-	import { Button } from '@wirecore/wirelayer-vue';
+	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { useServer } from '@@/composables/useServer';
 	import { openPage } from '@@/utils/pages';
 
 	const { t } = useI18n();
+	const { status } = useServer();
 </script>
 
 <template>
@@ -15,6 +17,19 @@
 			</h1>
 			<p class="text-muted text-pretty">{{ t('welcome.text') }}</p>
 		</div>
-		<Button block @click="openPage()">{{ t('welcome.setUp') }}</Button>
+		<Alert
+			v-if="status.reset"
+			status="info"
+			class="text-left"
+			:title="t('setup.deleted')"
+		>
+			{{ t('setup.deletedText') }}
+		</Alert>
+		<div class="flex flex-col gap-2">
+			<Button block @click="openPage()">{{ t('welcome.setUp') }}</Button>
+			<Button block variant="text" @click="openPage()">
+				{{ t('server.haveAccount') }}
+			</Button>
+		</div>
 	</main>
 </template>

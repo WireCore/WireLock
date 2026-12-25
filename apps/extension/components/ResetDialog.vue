@@ -9,8 +9,10 @@
 		Field,
 		Input,
 	} from '@wirecore/wirelayer-vue';
+	import FreshFields from './FreshFields.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
+	import { useFresh } from '@@/composables/useFresh';
 	import { report } from '@@/utils/report';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 
@@ -20,6 +22,8 @@
 	const { resetVault, accountId } = useAuth();
 	const { savingMethod } = useApp();
 	const { vaultElsewhere } = useStorageMove();
+	const fresh = useFresh();
+	const isServer = computed(() => savingMethod.value === 'server');
 
 	const typed = ref('');
 	const failed = ref(false);
@@ -29,6 +33,8 @@
 	watch(open, (value) => {
 		typed.value = '';
 		failed.value = false;
+		// Always, however fresh the session is. Else no password stays behind.
+		fresh.ask();
 		if (!value) return;
 		elsewhere.value = false;
 		vaultElsewhere()
@@ -38,6 +44,12 @@
 
 	// With nothing open the reset cannot tell whose records it deletes
 	const description = computed(() => {
+		if (isServer.value)
+			return [
+				t('reset.text'),
+				t('reset.allDevices'),
+				t('reset.login'),
+			].join(' ');
 		const cloud = savingMethod.value === 'browsercloud';
 		const text = accountId.value
 			? [t('reset.text'), cloud && t('reset.allDevices')]
@@ -45,12 +57,21 @@
 		return text.filter(Boolean).join(' ');
 	});
 
+	const valid = computed(
+		() =>
+			typed.value === t('reset.word') &&
+			(!isServer.value || fresh.isFilled())
+	);
 	async function reset() {
-		if (typed.value !== t('reset.word') || busy.value) return;
+		if (!valid.value || busy.value) return;
 		failed.value = false;
 		busy.value = true;
 		try {
-			await resetVault();
+			if (isServer.value)
+				await fresh.confirm(undefined, (origin, password, code) =>
+					resetVault({ origin, password, code })
+				);
+			else await resetVault();
 		} catch {
 			failed.value = true;
 		} finally {
@@ -80,6 +101,7 @@
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">
 					<Input v-model="typed" autocomplete="off" />
 				</Field>
+				<FreshFields v-if="isServer" :fresh="fresh" />
 				<Alert v-if="failed" status="danger">
 					{{ t('reset.failed') }}
 				</Alert>
@@ -95,7 +117,7 @@
 						type="submit"
 						variant="danger"
 						:loading="busy"
-						:disabled="typed !== t('reset.word')"
+						:disabled="!valid"
 					>
 						{{ t('reset.submit') }}
 					</Button>
