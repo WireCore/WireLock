@@ -65,8 +65,11 @@ const MAX_WAITING = 30;
 const turns = new Map<string, { count: number; last: Promise<unknown> }>();
 
 /// Runs `work` after what came before it for this user. 429 `RL` if too much
-/// waits already.
-async function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
+/// waits already. `work` must not call this again, it would wait for itself.
+export async function inTurn<T>(
+	userId: string,
+	work: () => Promise<T>
+): Promise<T> {
 	const turn = turns.get(userId) ?? { count: 0, last: Promise.resolve() };
 	if (turn.count > MAX_WAITING) throw new ApiError(429, 'RL');
 	turns.set(userId, turn);

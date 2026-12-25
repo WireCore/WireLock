@@ -36,13 +36,17 @@ export interface SyncAnswer {
 /// What the server has that the client does not know yet.
 export async function sync(userId: string, known: Known): Promise<SyncAnswer> {
 	const vaults = new Map(Object.entries(known.vaults));
+	// Outside of the turn below: it takes one of its own.
 	await renewEpochs(userId, vaults);
-	// One transaction with one view of the database: what others write
-	// meanwhile is missing as a whole and comes with the next request.
-	return prisma.$transaction((tx) => read(tx, userId, known, vaults), {
-		isolationLevel: 'RepeatableRead',
-		timeout: 60_000,
-	});
+	// One answer of an account at a time in memory, each can have 5 MB and more.
+	return keyService.inTurn(userId, () =>
+		// One transaction with one view of the database: what others write
+		// meanwhile is missing as a whole and comes with the next request.
+		prisma.$transaction((tx) => read(tx, userId, known, vaults), {
+			isolationLevel: 'RepeatableRead',
+			timeout: 60_000,
+		})
+	);
 }
 
 /// A client that has seen more than the server ever counted: the server has an

@@ -771,6 +771,40 @@ describe('at the same time', () => {
 		expect(await send(me, item('later', 'a'))).toEqual([ok('later', 1)]);
 	});
 
+	it('answers one sync of an account at a time, after 30 waiting `RL`', async () => {
+		const other = await newUser('b@example.com', 'c');
+		const sync = (user: User) =>
+			post('sync', { keys: 0, vaults: {} }, user.headers);
+		const all = await whileLocked('UserKeys', me, async () => {
+			// It has the turn until the lock is gone.
+			const writing = send(me, item('x', 'a'));
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			const waiting = Array.from({ length: 33 }, () => sync(me));
+			expect((await sync(other)).statusCode).toBe(200);
+			await writing;
+			return Promise.all(waiting);
+		});
+		const refused = all.filter((res) => res.statusCode !== 200);
+		expect(refused.map((r) => [r.statusCode, r.json()])).toEqual(
+			Array.from({ length: 3 }, () => [429, { code: 'RL' }])
+		);
+		expect(Number(refused[0]!.headers['retry-after'])).toBeGreaterThan(0);
+		expect((await sync(me)).statusCode).toBe(200);
+	});
+
+	it('renews an epoch while other syncs of the account wait', async () => {
+		const known = { [id('a')]: { seq: 9, epoch: me.epochs[id('a')] } };
+		const all = await Promise.all(
+			Array.from({ length: 10 }, () =>
+				post('sync', { keys: 0, vaults: known }, me.headers)
+			)
+		);
+		expect(all.map((res) => res.statusCode)).toEqual(all.map(() => 200));
+		expect((await epochsOf(me.userId))[id('a')]).not.toBe(
+			me.epochs[id('a')]
+		);
+	});
+
 	it('leaves connections for others while 20 accounts wait', async () => {
 		const users: User[] = [];
 		for (let i = 0; i < 20; i++) {
