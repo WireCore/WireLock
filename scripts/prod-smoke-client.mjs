@@ -41,7 +41,7 @@ async function read({ accountId, vault, item }, token) {
 	assert.equal(body.keys.accountId, accountId);
 	assert.deepEqual(
 		body.vaults.map(({ id, items }) => [id, items]),
-		[[vault, [{ ...item, revision: 1 }]]]
+		[[vault, [item]]]
 	);
 	return body;
 }
@@ -86,10 +86,17 @@ if (process.env.STATE) {
 		},
 		token
 	);
-	assert.deepEqual(sent.body.results, [
-		{ id: item.id, ok: true, revision: 1 },
-	]);
-	const state = { login, token, accountId, vault, item };
+	// It follows the clock of the server
+	const { revision } = sent.body.results[0];
+	assert.ok(revision > 0);
+	assert.deepEqual(sent.body.results, [{ id: item.id, ok: true, revision }]);
+	const state = {
+		login,
+		token,
+		accountId,
+		vault,
+		item: { ...item, revision },
+	};
 	await read(state, token);
 	console.log(JSON.stringify(state));
 }
