@@ -58,14 +58,20 @@ describe('scripts', { timeout: 30_000 }, () => {
 		expect(await userOf(other.headers)).toBeDefined();
 	});
 
-	it('after-restore gives every vault a new epoch', async () => {
+	it('after-restore gives every vault a new epoch and ends all sessions', async () => {
 		const me = await newUser('a@example.com', 'a', 'b');
 		const other = await newUser('b@example.com', 'c');
 		await send(me, item('x', 'a'));
 		const device = new Device(me);
 		await device.sync();
 		const { code, out } = await run('after-restore');
-		expect([code, out]).toEqual([0, '3 vaults will sync as a whole\n']);
+		expect([code, out]).toEqual([
+			0,
+			'3 vaults will sync as a whole, everyone has to sign in again\n',
+		]);
+		// A session that was ended after the backup would work again.
+		expect(await userOf(me.headers)).toBeUndefined();
+		me.headers = bearerOf(await signIn());
 		const before = { ...me.epochs, ...other.epochs };
 		const after = {
 			...(await epochsOf(me.userId)),

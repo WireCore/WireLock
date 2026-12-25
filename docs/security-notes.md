@@ -28,7 +28,11 @@ In the database, and so in every backup:
 - **when** an entry went to the trash and when it was deleted for good, and how
   often each one was changed. The time in the trash comes from the clock of the
   device and is the same for a folder and what was in it, so it shows **which
-  entries were deleted together** and how wrong that clock is. IDs of deleted entries and vaults stay,
+  entries were deleted together** and how wrong that clock is. IDs of deleted
+  entries and vaults stay, and so do those of deleted accounts, with the login they
+  belonged to,
+- **when each entry and vault was last changed**, to the second: the number of its
+  version (`revision`) follows the clock of the server,
 - **which entries are copies of each other**, in a few cases. If an ID is taken,
   WireLock can derive the new one from it in a way anybody can repeat
   (`copyId`, see [format.md](format.md#backup-file)). It does so when the server
@@ -116,6 +120,8 @@ It **can**:
 - delete entries and vaults, move them to the trash or out of it, or claim that
   the account was deleted, whereupon devices remove their copies,
 - try master passwords offline against the wrapped key,
+- send answers so large that the extension runs out of memory and stops: it reads
+  them without a limit. What is stored on the device stays,
 - see everything listed above.
 
 So a server is no backup. Make an encrypted backup file in the extension from time

@@ -173,6 +173,13 @@ describe('errors', () => {
 		const large = await post(`${max} `);
 		expect(large.statusCode).toBe(413);
 		expect(large.json()).toEqual({ code: 'V-IP' });
+		// The routes for signing in take less.
+		const auth = await app.inject({
+			method: 'POST',
+			url: '/api/auth/sign-in/email',
+			payload: { email: 'a@example.com', password: 'x'.repeat(17_000) },
+		});
+		expect([auth.statusCode, auth.json()]).toEqual([413, { code: 'V-IP' }]);
 		const broken = await post('{');
 		expect(broken.statusCode).toBe(400);
 		expect(broken.json()).toEqual({ code: 'V-IP' });

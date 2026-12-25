@@ -62,6 +62,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		const body = (await response.json()) as { code?: string } | null;
 		if (!response.ok) {
 			const code = body?.code ?? 'V-IP';
+			// The 6th code of one sign-in, which is used up now
+			if (code === 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE')
+				throw new ApiError(401, 'INVALID_TWO_FACTOR_COOKIE');
 			// Only an address with an account has a code that can expire or
 			// be tried too often.
 			return WRONG_CODE.has(code)

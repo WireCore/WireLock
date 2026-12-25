@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import prisma from '../src/database.js';
+import { clearSessions } from '../src/lib/auth.js';
 import {
 	ageSessions,
 	auth,
@@ -18,6 +19,18 @@ import { inject } from './helpers/http.js';
 beforeEach(resetDb);
 
 describe('sign-in', () => {
+	it('leaves no expired sessions behind', async () => {
+		const old = bearerOf(await signUp());
+		await prisma.session.updateMany({
+			data: { expiresAt: new Date(Date.now() - 1_000) },
+		});
+		const live = bearerOf(await signIn());
+		await clearSessions();
+		expect(await prisma.session.count()).toBe(1);
+		expect(await userOf(old)).toBeUndefined();
+		expect(await userOf(live)).toBeDefined();
+	});
+
 	it('answers with a signed token, no cookie and no caching', async () => {
 		await signUp();
 		const res = await signIn('A@example.com');
@@ -271,6 +284,24 @@ describe('two-factor', () => {
 			expect(res.json()).toEqual({ code: 'INVALID_TWO_FACTOR_COOKIE' });
 		}
 		expect(await failures()).toBe(0);
+	});
+
+	it('wants a new sign-in after 5 wrong codes with one token', async () => {
+		const { totpURI } = await enableTwoFactor(bearerOf(await signUp()));
+		const challenge = challengeOf(await signIn());
+		await prisma.verification.updateMany({
+			where: { identifier: { startsWith: '2fa-attempts-' } },
+			data: { value: '5' },
+		});
+		const res = await auth(
+			'two-factor/verify-totp',
+			{ code: totp(totpURI) },
+			challenge
+		);
+		expect([res.statusCode, res.json()]).toEqual([
+			401,
+			{ code: 'INVALID_TWO_FACTOR_COOKIE' },
+		]);
 	});
 
 	it('locks the account for 15 minutes after 10 wrong codes', async () => {

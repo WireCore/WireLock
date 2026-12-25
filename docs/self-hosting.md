@@ -267,13 +267,16 @@ the server has at that moment.
 **Never leave out `after-restore`, and run it before the server starts.**
 Otherwise a device can take the older data for what it knows already, and
 devices keep different versions without anyone noticing. The script makes every
-device compare everything with the server once. If it is interrupted, run it
+device compare everything with the server once, and ends all sessions, because
+some of them may have been ended on purpose since. If it is interrupted, run it
 again.
 
 A restored server is as old as the backup:
 
-- Accounts, login passwords, invitations and sessions are those of that day. Ask
-  users who changed their login password since then to change it again.
+- **Everyone has to sign in once more.** The devices ask for it and keep their
+  vaults and what they have not sent yet.
+- Accounts, login passwords and invitations are those of that day. Ask users who
+  changed their login password since then to change it again.
 - **What was deleted since then is back:** accounts, vaults and entries. Users
   have to delete it again.
 - If someone has changed their **master password** or created a new **recovery
@@ -328,6 +331,11 @@ They run in the container of the server:
 | `docker compose run --rm wirelock node dist/scripts/after-restore.js`       | Mandatory after every [restore](#restore), before the server starts.  |
 
 There is no command yet which lists or deletes accounts.
+
+Deleted entries and vaults leave a small row without content, for the devices which
+do not know of it yet. These rows stay and count towards no limit, so somebody
+who creates and deletes a lot makes the database grow beyond the 50,000 entries
+of an account.
 
 ## Is it running?
 

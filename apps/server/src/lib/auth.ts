@@ -95,3 +95,7 @@ export const auth = betterAuth({
 		}),
 	],
 });
+
+/// Expired ones only: better-auth deletes one just when it is used again.
+export const clearSessions = () =>
+	prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });

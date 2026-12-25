@@ -73,7 +73,7 @@ What belongs to someone else is answered like something that does not exist.
 | Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
-| Writing requests of one account at once    | 1 runs, 30 wait, then `RL`                |
+| `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
 | Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
@@ -129,7 +129,8 @@ these fields; every other one is 404. All are `POST` except `get-session`.
 `{ "twoFactorRedirect": true, … }` without a token, but with the header
 `set-two-factor-token`. Send its value as `x-two-factor-token` with
 `verify-totp` or `verify-backup-code` within 10 minutes; the answer has the
-token. Do not send `Authorization` with it, which would take precedence. After 10
+token. Do not send `Authorization` with it, which would take precedence. It is
+good for 5 wrong codes; the next one is `INVALID_TWO_FACTOR_COOKIE`. After 10
 wrong codes in a row the second step is locked for 15 minutes: `RL`, with the rest
 of that time in `retry-after`.
 
@@ -143,15 +144,15 @@ German or English, follows `Accept-Language`.
 
 These routes also have codes of better-auth:
 
-| Code                                                          | Meaning                                                |
-| ------------------------------------------------------------- | ------------------------------------------------------ |
-| `INVALID_EMAIL_OR_PASSWORD`                                   | sign-in refused                                        |
-| `EMAIL_NOT_VERIFIED`                                          | confirm the address first                              |
-| `INVALID_OTP`                                                 | mailed code wrong, expired or tried too often          |
-| `INVALID_CODE`, `INVALID_BACKUP_CODE`                         | two-factor code wrong                                  |
-| `INVALID_TWO_FACTOR_COOKIE`                                   | `x-two-factor-token` missing or expired: sign in again |
-| `INVALID_PASSWORD`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG` | login password wrong, below 8 or above 128 characters  |
-| `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                       | address taken; only if the server sends no mail        |
+| Code                                                          | Meaning                                                         |
+| ------------------------------------------------------------- | --------------------------------------------------------------- |
+| `INVALID_EMAIL_OR_PASSWORD`                                   | sign-in refused                                                 |
+| `EMAIL_NOT_VERIFIED`                                          | confirm the address first                                       |
+| `INVALID_OTP`                                                 | mailed code wrong, expired or tried too often                   |
+| `INVALID_CODE`, `INVALID_BACKUP_CODE`                         | two-factor code wrong                                           |
+| `INVALID_TWO_FACTOR_COOKIE`                                   | `x-two-factor-token` missing, expired or used up: sign in again |
+| `INVALID_PASSWORD`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG` | login password wrong, below 8 or above 128 characters           |
+| `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                       | address taken; only if the server sends no mail                 |
 
 ## Invitations
 
