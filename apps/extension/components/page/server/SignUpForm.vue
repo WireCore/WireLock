@@ -17,6 +17,8 @@
 		errors: { email?: string; password?: string; invite?: string };
 		// `setup`: it is the first account, of the admin
 		registration: Instance['registration'];
+		// The vault is here already, with its master password
+		again?: boolean;
 	}>();
 	const emit = defineEmits<{ submit: [inviteCode?: string]; signIn: [] }>();
 
@@ -70,7 +72,7 @@
 		</Field>
 		<Field
 			:label="t('server.password')"
-			:helper-text="`${t('password.minLength')} ${t('server.newPasswordHint')}`"
+			:helper-text="`${t('password.minLength')} ${t(again ? 'server.passwordHint' : 'server.newPasswordHint')}`"
 			:error="errors.password"
 		>
 			<PasswordInput v-model="password" autocomplete="new-password" />

@@ -53,6 +53,14 @@
 					title: t('sync.refused'),
 					text: t('sync.refusedText'),
 				};
+			// The settings show it themselves
+			case 'move':
+				return props.settings
+					? undefined
+					: {
+							title: t('serverMove.open'),
+							text: t('serverMove.inSettings'),
+						};
 			default:
 				return {
 					title: t('sync.failing'),

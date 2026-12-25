@@ -3,6 +3,7 @@ import { report } from '../utils/report';
 import { askForSync } from '../utils/syncRunner';
 import { useApp } from './useApp';
 import { useServer, withoutLogin } from './useServer';
+import { useStorageMove } from './useStorageMove';
 import { useSync } from './useSync';
 
 export type Notice =
@@ -13,7 +14,9 @@ export type Notice =
 	| 'accountFull'
 	| 'failing'
 	| 'older'
-	| 'refused';
+	| 'refused'
+	// To or from the server, not finished
+	| 'move';
 
 // A shorter disturbance is none
 const QUIET_MS = 10_000;
@@ -24,6 +27,7 @@ function create() {
 	const { savingMethod } = useApp();
 	const { state, status } = useServer();
 	const { pendingCount } = useSync();
+	const { openMove, isMoving } = useStorageMove();
 
 	const isOffline = ref(false);
 	let began: number | undefined;
@@ -55,7 +59,8 @@ function create() {
 
 	// The one which matters most
 	const notice = computed<Notice | undefined>(() => {
-		if (savingMethod.value !== 'server') return undefined;
+		if (savingMethod.value !== 'server')
+			return openMove.value && !isMoving.value ? 'move' : undefined;
 		if (state.value === 'signedOut') return 'signedOut';
 		if (isOffline.value) return 'offline';
 		const { keys, error, failures = 0, refused = {} } = status.value;

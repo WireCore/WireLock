@@ -5,6 +5,7 @@ import {
 	createCall,
 	isKeys,
 	type KeysDto,
+	type VaultState,
 } from '@wirelock/client';
 import {
 	proofTag,
@@ -310,18 +311,20 @@ export async function readKeys(
 	);
 }
 
-// A new account, or one which the server has lost, with its vaults. Never with
-// `again`: only a move which the user has started undoes a deletion.
+// A new account, or one which the server has lost, with its vaults. `again` only
+// for a move which the user has started: it undoes a deletion.
 export async function createKeys(
 	accountId: string,
 	record: AccountRecord,
 	vaults: Map<string, VaultRecord>,
-	login?: Login & { token: string }
+	login?: Login & { token: string },
+	again = false
 ): Promise<void> {
 	const body = {
 		accountId,
 		record,
 		vaults: [...vaults].map(([id, { key, name }]) => ({ id, key, name })),
+		...(again && { again }),
 	};
 	await request('POST', KEYS, body, undefined, login);
 }
@@ -364,9 +367,16 @@ export async function clearPending(revision: number): Promise<number> {
 	return (await request('PUT', `${KEYS}/pending`, body, isRevision)).revision;
 }
 
-// `K-NF`: an earlier request has arrived
-export async function deleteKeys(): Promise<void> {
-	await request('DELETE', KEYS).catch((error: unknown) => {
+// What a device has of the account, as the last sync has left it
+export interface SeenAccount {
+	revision: number;
+	vaults: Record<string, VaultState>;
+}
+
+// `K-NF`: an earlier request has arrived. With `seen`, the server refuses if it
+// has something else by now: `S-CF`.
+export async function deleteKeys(seen?: SeenAccount): Promise<void> {
+	await request('DELETE', KEYS, seen).catch((error: unknown) => {
 		if (!(error instanceof ApiError && error.code === 'K-NF')) throw error;
 	});
 }

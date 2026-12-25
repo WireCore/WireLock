@@ -1,4 +1,7 @@
+import { ref, shallowRef } from 'vue';
+import { ApiError } from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
+import { closeMerge, type OpenMerge } from '../utils/afterSync';
 import {
 	ACCOUNT,
 	ITEM,
@@ -11,6 +14,31 @@ import {
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
+import { loginItem } from '../utils/server';
+import {
+	copyAccountId,
+	createReplicaStore,
+	readBefore,
+	removeCopy,
+} from '../utils/serverArea';
+import {
+	cancelMove,
+	eraseLater,
+	eraseServer,
+	forgetMove,
+	moveItem,
+	moveToServer,
+	openConflicts,
+	type MoveProgress,
+	type ServerMove,
+	type Source,
+} from '../utils/serverMove';
+import {
+	askForSync,
+	statusItem,
+	syncLocked,
+	withSyncLock,
+} from '../utils/syncRunner';
 import {
 	areaOf,
 	isVaultData,
@@ -21,6 +49,7 @@ import {
 } from '../utils/vault';
 import { useApp } from './useApp';
 import { useAuth } from './useAuth';
+import { LossError, knownLosses, useServer } from './useServer';
 
 type Data = Record<string, unknown>;
 
@@ -50,12 +79,30 @@ async function asWritten(method: SavingMethod, data: Data): Promise<string[]> {
 		.map(([key]) => key);
 }
 
+// Once per page: a move to or from the server which is not finished
+const _open = shallowRef<ServerMove | null>(null);
+// This page is at it
+const _isMoving = ref(false);
+let isWatching = false;
+function watchMove() {
+	if (isWatching) return;
+	isWatching = true;
+	moveItem.watch((move) => (_open.value = move));
+	moveItem
+		.getValue()
+		.then((move) => (_open.value = move))
+		.catch(report);
+}
+
 export function useStorageMove() {
 	const auth = useAuth();
 	const { follow } = useApp();
+	const { signOut } = useServer();
+	watchMove();
 
-	// False if there is nothing to move and nothing to switch to
-	async function move(method: SavingMethod): Promise<boolean> {
+	// False if there is nothing to move and nothing to switch to. `also` is
+	// stored with the new place, in one write.
+	async function move(method: Source, also: Data = {}): Promise<boolean> {
 		const current = await storedMethod();
 		if (method === current) return false;
 		const source = await vaultData(current);
@@ -104,7 +151,7 @@ export function useStorageMove() {
 			const written = await asWritten(method, Object.fromEntries(moving));
 			if (written.length !== keys.size) throw new StorageError('differs');
 			// Other pages switch over before the source disappears
-			await savingMethodItem.setValue(method);
+			await browser.storage.local.set({ savingMethod: method, ...also });
 		} catch (error) {
 			// Only what is still as written: anything else may come from another
 			// device
@@ -115,6 +162,13 @@ export function useStorageMove() {
 		}
 		// The move is done; what stays behind shows in the settings. So does what
 		// another device has changed since it was read.
+		if (current === 'server') {
+			// Not `remove`: that would only mark it all as deleted
+			await removeCopy()
+				.then(() => statusItem.removeValue())
+				.catch(report);
+			return true;
+		}
 		const copied = current === 'browsercloud' ? new Set(own) : keys;
 		await asWritten(
 			current,
@@ -125,12 +179,102 @@ export function useStorageMove() {
 		return true;
 	}
 
-	// No save may happen between reading the source and removing it
-	async function changeMethod(method: SavingMethod): Promise<void> {
+	// Between this browser and its cloud. No save may happen between reading the
+	// source and removing it.
+	async function changeMethod(method: Source): Promise<void> {
 		const moved = await withVaultLock(() =>
-			withItemsLock(() => move(method))
+			withItemsLock(async () => {
+				const open = await moveItem.getValue();
+				const isMoving = open && open.step !== 'erase';
+				if (isMoving || (await storedMethod()) === 'server')
+					throw new StorageError('moving');
+				return move(method);
+			})
 		);
 		if (moved) await follow(method);
+	}
+
+	const opened = () => {
+		const { userKey, accountId } = auth;
+		if (!userKey.value || !accountId.value)
+			throw new StorageError('locked');
+		return { userKey: userKey.value, accountId: accountId.value };
+	};
+
+	// Begins the move to the server of the login, or goes on with it: see there
+	async function toServer(
+		signal: AbortSignal,
+		onProgress?: (progress: MoveProgress) => void
+	): Promise<{ otherSecret: boolean }> {
+		_isMoving.value = true;
+		try {
+			const result = await moveToServer(opened(), signal, onProgress);
+			await follow('server');
+			void askForSync(true);
+			return result;
+		} finally {
+			_isMoving.value = false;
+		}
+	}
+
+	// The login was only for the server which is not used now. Without a copy
+	// nothing can be lost.
+	async function endLogin(): Promise<void> {
+		const isUsed = (await storedMethod()) === 'server';
+		if (!isUsed && !(await copyAccountId())) await signOut().catch(report);
+	}
+
+	async function cancel(): Promise<'removed' | 'kept'> {
+		const result = await cancelMove();
+		await endLogin();
+		return result;
+	}
+
+	// The user does not want to wait for the server: what is there stays
+	async function leaveThere(): Promise<void> {
+		await withSyncLock(forgetMove);
+		await endLogin();
+	}
+
+	// After a move away: deletes what is still on the server
+	async function erase(): Promise<void> {
+		await eraseServer();
+		await endLogin();
+	}
+
+	// Away from the server, which has to be there and to have just confirmed the
+	// login password (`confirmFresh`): right after a sync, with
+	// nothing that only this device or only the server knows. Everything is at
+	// the new place and in use there before the server deletes anything, and it
+	// deletes only what was synced. 'kept': the vaults have moved, but the data is
+	// still on the server; `erase` later.
+	async function fromServer(method: Source): Promise<'done' | 'kept'> {
+		const { accountId } = opened();
+		await withSyncLock(async () => {
+			const result = await syncLocked(true);
+			if (!result) throw new ApiError('A-UA', 401);
+			if (result.reset) throw new StorageError('locked');
+			await withVaultLock(() =>
+				withItemsLock(async () => {
+					if ((await storedMethod()) !== 'server')
+						throw new StorageError('changed');
+					const losses = await knownLosses();
+					if (losses.size > 0) throw new LossError(losses);
+					// Nobody could open it there
+					if (await readBefore(accountId))
+						throw new StorageError('notOpened');
+					await move(method, await eraseLater(accountId));
+				})
+			);
+		});
+		await follow(method);
+		try {
+			await erase();
+			return 'done';
+		} catch (error) {
+			report(error);
+			return 'kept';
+		}
 	}
 
 	// The keys of the open account in `data`, of an area not in use: also of
@@ -158,17 +302,14 @@ export function useStorageMove() {
 		return [...new Set([...keysOf(there, id, known), ...damaged])];
 	}
 
-	async function hasCopyAt(method: SavingMethod): Promise<boolean> {
+	async function hasCopyAt(method: Source): Promise<boolean> {
 		return (await copyIn(await vaultData(method))).length > 0;
 	}
 
 	// An old copy left by an interrupted move, or another vault: only on the
 	// user's request, and never the one in use. `copy`: the user was asked
 	// about the copy of the open account, else about everything there.
-	async function deleteVaultAt(
-		method: SavingMethod,
-		copy: boolean
-	): Promise<void> {
+	async function deleteVaultAt(method: Source, copy: boolean): Promise<void> {
 		await withVaultLock(async () => {
 			if (method === (await storedMethod()))
 				throw new StorageError('inUse');
@@ -182,21 +323,29 @@ export function useStorageMove() {
 		});
 	}
 
-	// The area not in use, if it holds a vault. `copy`: there are records of the
-	// open account, maybe only entries which arrived after a move. Waits for a
-	// running move.
+	// An area not in use, if it holds a vault, one at a time. `copy`: there are
+	// records of the open account, maybe only entries which arrived after a move.
+	// Of the server also a login without a copy. Waits for a running move.
 	function vaultElsewhere(): Promise<{
 		method: SavingMethod;
 		copy: boolean;
 	} | null> {
 		return withVaultLock(async () => {
-			const method =
-				(await storedMethod()) === 'local' ? 'browsercloud' : 'local';
-			const data = await vaultData(method);
-			const copy =
-				!!auth.accountId.value && (await copyIn(data)).length > 0;
-			return copy || parseRecords(data).accounts.size > 0
-				? { method, copy }
+			const current = await storedMethod();
+			for (const method of ['local', 'browsercloud'] as const) {
+				if (method === current) continue;
+				const data = await vaultData(method);
+				const copy =
+					!!auth.accountId.value && (await copyIn(data)).length > 0;
+				if (copy || parseRecords(data).accounts.size > 0)
+					return { method, copy };
+			}
+			// A move which is not finished needs both
+			if (current === 'server' || (await moveItem.getValue()))
+				return null;
+			const copy = !!(await copyAccountId());
+			return copy || (await loginItem.getValue())
+				? { method: 'server', copy }
 				: null;
 		});
 	}
@@ -213,7 +362,18 @@ export function useStorageMove() {
 	}
 
 	return {
+		openMove: _open as Readonly<typeof _open>,
+		isMoving: _isMoving as Readonly<typeof _isMoving>,
 		changeMethod,
+		toServer,
+		cancel,
+		leaveThere,
+		fromServer,
+		erase,
+		conflicts: () => openConflicts(opened()),
+		// False: it has changed meanwhile
+		settle: (merge: OpenMerge, choice: 'mine' | 'theirs') =>
+			closeMerge(createReplicaStore(), merge, choice, opened()),
 		deleteVaultAt,
 		hasCopyAt,
 		vaultElsewhere,

@@ -21,7 +21,7 @@
 	const { t } = useI18n();
 	const { resetVault, accountId } = useAuth();
 	const { savingMethod } = useApp();
-	const { vaultElsewhere } = useStorageMove();
+	const { vaultElsewhere, openMove } = useStorageMove();
 	const fresh = useFresh();
 	const isServer = computed(() => savingMethod.value === 'server');
 
@@ -95,7 +95,8 @@
 			:closable="!busy"
 		>
 			<form class="flex flex-col gap-5" @submit.prevent="reset">
-				<p v-if="elsewhere" class="text-pretty">
+				<!-- Also what an unfinished move has on the server -->
+				<p v-if="elsewhere || openMove" class="text-pretty">
 					{{ t('reset.elsewhere') }}
 				</p>
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">

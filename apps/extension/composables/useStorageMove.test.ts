@@ -19,11 +19,13 @@ import { SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 const { local, sync } = browser.storage;
 const savedMethod = async () => (await local.get('savingMethod')).savingMethod;
 
-async function failSwitch() {
-	const { savingMethodItem } = await import('../utils/vault');
-	vi.spyOn(savingMethodItem, 'setValue').mockRejectedValue(
-		new Error('BROKEN')
-	);
+function failSwitch() {
+	const area = settable('local');
+	const set = area.set.bind(area);
+	vi.spyOn(area, 'set').mockImplementation(async (values) => {
+		if ('savingMethod' in values) throw new Error('BROKEN');
+		return set(values);
+	});
 }
 // Another order of the fields, as a browser may return them
 const reverse = (value: unknown): unknown =>
@@ -411,7 +413,7 @@ describe('useStorageMove', () => {
 			const there = { 'wl1:item:x': NEWER, 'wl1:item:y': ORPHAN };
 			await browser.storage[source].set(here);
 			await browser.storage[target].set(there);
-			await failSwitch();
+			failSwitch();
 
 			await expect(
 				page.move.changeMethod(
@@ -441,7 +443,7 @@ describe('useStorageMove', () => {
 	it('removes the copy again when the method cannot be stored', async () => {
 		const page = await openVault();
 		const source = await local.get(null);
-		await failSwitch();
+		failSwitch();
 
 		await expect(page.move.changeMethod('browsercloud')).rejects.toThrow(
 			'BROKEN'
@@ -460,7 +462,7 @@ describe('useStorageMove', () => {
 			'wl1:item:other': { v: 'late', k: 'k', d: 'd' },
 		};
 		await sync.set(target);
-		await failSwitch();
+		failSwitch();
 
 		await expect(page.move.changeMethod('browsercloud')).rejects.toThrow(
 			'BROKEN'
@@ -559,7 +561,7 @@ describe('useStorageMove', () => {
 		await page.add();
 		const source = await local.get(null);
 		await sync.set(foreign);
-		await failSwitch();
+		failSwitch();
 
 		await expect(page.move.changeMethod('browsercloud')).rejects.toThrow(
 			'BROKEN'

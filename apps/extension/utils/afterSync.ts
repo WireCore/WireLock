@@ -441,6 +441,15 @@ export async function finishSync(opened: Opened): Promise<void> {
 			report
 		);
 
+	await mergeAll(store, opened);
+}
+
+// Merges what fits together, and reseals what lies in a vault with another key.
+// The rest is for the user.
+export async function mergeAll(
+	store: ReplicaStore,
+	opened: Opened
+): Promise<void> {
 	const { marks } = await store.read();
 	const open = [...marks].flatMap(([key, { theirs }]) =>
 		theirs ? [key] : []

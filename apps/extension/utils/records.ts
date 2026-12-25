@@ -33,7 +33,11 @@ type StorageErrorCode =
 	// Of a vault which a merge still needs
 	| 'unmerged'
 	// More than the server takes for one entry
-	| 'tooLarge';
+	| 'tooLarge'
+	// A move to or from the server has to end first
+	| 'moving'
+	// The password was changed on another device, and has not opened here yet
+	| 'notOpened';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;

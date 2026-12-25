@@ -141,7 +141,7 @@ test.describe('settings', () => {
 		await expect(button('Zwei-Faktor-Anmeldung einrichten')).toBeEnabled();
 		// Not an admin
 		await expect(button('Einladungscodes verwalten')).toBeHidden();
-		await expect(button('Umziehen')).toBeHidden();
+		await expect(button('Umziehen')).toBeVisible();
 	});
 
 	test('ask for the login password if the session is old, and go on', async () => {

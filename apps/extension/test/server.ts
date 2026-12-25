@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { AccountRecord } from '@wirelock/core';
+import type { SeenAccount } from '../utils/server';
 import { FakeServer } from '../../../packages/client/test/fakeServer.ts';
 
 export const ORIGIN = 'https://lock.example.com';
@@ -23,8 +24,8 @@ export class TestServer {
 	needsCode = false;
 	// Called before each answer; what it returns is the answer instead
 	intercept: (call: Call) => Response | undefined | void = () => {};
-	// Called after a request was handled: throws to lose the answer
-	after: (call: Call) => void = () => {};
+	// Called after a request was handled: throws to lose the answer, or holds it
+	after: (call: Call) => unknown = () => {};
 	private tokens = new Map<string, { fresh: boolean; proven: boolean }>();
 	private count = 0;
 
@@ -56,7 +57,7 @@ export class TestServer {
 		if (this.isDown) throw new TypeError('Failed to fetch');
 		this.calls.push(call);
 		const response = this.intercept(call) ?? this.handle(call);
-		this.after(call);
+		await this.after(call);
 		return response;
 	};
 
@@ -107,6 +108,20 @@ export class TestServer {
 		return this.keys(method, path, body, session, answer);
 	}
 
+	private isAsSeen({ revision, vaults }: SeenAccount): boolean {
+		const { data } = this.data;
+		const live = [...data.vaults.values()].filter((v) => v.key !== null);
+		const seen = new Map(Object.entries(vaults));
+		return (
+			data.keys!.revision === revision &&
+			live.length === seen.size &&
+			live.every(
+				({ id, seq, epoch }) =>
+					seen.get(id)?.seq === seq && seen.get(id)?.epoch === epoch
+			)
+		);
+	}
+
 	private keys(
 		method: string,
 		path: string,
@@ -128,14 +143,16 @@ export class TestServer {
 			return answer(204);
 		}
 		if (method === 'POST') {
-			const { accountId, record, vaults } = body as {
+			const { accountId, record, vaults, again } = body as {
 				accountId: string;
 				record: AccountRecord;
+				again?: true;
 				vaults: { id: string; key: string; name: string }[];
 			};
 			if (data.keys) return answer(409, { code: 'K-EX' });
-			if (data.resets.has(accountId))
+			if (data.resets.has(accountId) && !again)
 				return answer(409, { code: 'K-RS' });
+			data.resets.delete(accountId);
 			const revision = Math.max(1, this.data.seconds);
 			data.keys = { accountId, record, revision };
 			for (const { id, key, name } of vaults)
@@ -149,6 +166,8 @@ export class TestServer {
 		if (method === 'GET') return answer(200, data.keys);
 		if (method === 'DELETE') {
 			if (!session.fresh) return answer(403, { code: 'A-RA' });
+			if (body && !this.isAsSeen(body as SeenAccount))
+				return answer(409, { code: 'S-CF' });
 			data.resets.add(data.keys.accountId);
 			data.keys = null;
 			data.vaults.clear();

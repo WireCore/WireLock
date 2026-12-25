@@ -451,6 +451,7 @@
 			:busy="busy"
 			:errors="errors"
 			:registration="registration"
+			:again="again"
 			@submit="submitSignUp"
 			@sign-in="go('signIn')"
 		/>

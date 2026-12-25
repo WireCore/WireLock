@@ -40,6 +40,8 @@ export class Line {
 	private isCut = false;
 	// The server does what is asked, but its answer does not arrive
 	losesAnswer?: RegExp;
+	// The connection ends with this request, which does not arrive
+	cutsAt?: { path: RegExp; count: number };
 	private held?: { path: RegExp; released: Promise<void> };
 	// What was asked for
 	readonly paths: string[] = [];
@@ -52,11 +54,13 @@ export class Line {
 	static async open(to = PORT): Promise<Line> {
 		const address = `10.${byte()}.${byte()}.${byte()}`;
 		const server = createServer((incoming, answer) => {
+			const { method, url: path, headers } = incoming;
+			if (line.cutsAt?.path.test(path!) && --line.cutsAt.count === 0)
+				line.cut();
 			if (line.isCut) {
 				incoming.socket.destroy();
 				return;
 			}
-			const { method, url: path, headers } = incoming;
 			line.paths.push(path!);
 			const outgoing = request(
 				{

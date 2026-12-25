@@ -57,6 +57,7 @@ import {
 	removeCopy,
 	storeAccount,
 } from '../utils/serverArea';
+import { moveItem } from '../utils/serverMove';
 import { statusItem, updateStatus, withSyncLock } from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
@@ -567,6 +568,13 @@ export function useAuth() {
 					? keysOf(parseRecords(all), accountId)
 					: Object.keys(all).filter(isVaultData);
 				if (keys.length > 0) await area.remove(keys);
+				// With what an unfinished move has here. What has arrived on the
+				// server stays there.
+				const move = await moveItem.getValue();
+				if (move && move.step !== 'erase') {
+					await removeCopy();
+					await moveItem.removeValue();
+				}
 				await endSessionAndForget();
 			})
 		);

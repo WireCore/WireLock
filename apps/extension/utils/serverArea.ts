@@ -10,6 +10,8 @@
 //   srv:conflict:<id>  only the user can merge this entry or vault
 //   srv:status         how the last sync ended (`syncRunner.ts`)
 //   srv:session        the login (`server.ts`); stays when the copy goes
+//   srv:move           a move which is not finished (`serverMove.ts`); stays too
+//   srv:moved          what it has taken from the other place
 import {
 	MAX_CONTENT,
 	type Mark,
@@ -31,11 +33,12 @@ const VAULTS = 'srv:vaults';
 const STAMP = 'srv:stamp';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
+export const MOVE = 'srv:move';
 const CONFLICT = 'srv:conflict:';
 const MARK = 'srv:mark:';
 export const markKey = (key: string) => MARK + key;
 export const revisionKey = (key: string) => REVISION + key;
-const beforeKey = (accountId: string) => `srv:before:${accountId}`;
+export const beforeKey = (accountId: string) => `srv:before:${accountId}`;
 export const conflictKey = (key: string) =>
 	CONFLICT + key.slice(key.lastIndexOf(':') + 1);
 
@@ -174,7 +177,15 @@ function update<T>(
 
 // The copy as the sync needs it. Reads it as a whole once, and again only after
 // somebody else has written, which the stamp tells: one of these per sync.
-export function createReplicaStore(): ReplicaStore {
+// `update`: as `apply`, for a change which reads more under the locks. `extra`
+// goes in the same write.
+export function createReplicaStore(): ReplicaStore & {
+	update(
+		change: (
+			now: Replica
+		) => Promise<{ patch: ReplicaPatch; extra?: Record<string, unknown> }>
+	): Promise<void>;
+} {
 	let stamp: unknown;
 	let copy: ReturnType<typeof parse> | undefined;
 
@@ -192,10 +203,11 @@ export function createReplicaStore(): ReplicaStore {
 
 	async function write(
 		{ now, leftover }: ReturnType<typeof parse>,
-		patch: ReplicaPatch
+		patch: ReplicaPatch,
+		extra: Record<string, unknown> = {}
 	) {
 		const { records, revisions, marks, vaults } = patch;
-		const set = new Map<string, unknown>();
+		const set = new Map<string, unknown>(Object.entries(extra));
 		const gone = [...leftover];
 		for (const [key, value] of records ?? []) {
 			if (value !== undefined) {
@@ -248,15 +260,20 @@ export function createReplicaStore(): ReplicaStore {
 		if (gone.length > 0) await local().remove(gone).catch(report);
 	}
 
+	const writeWith: ReturnType<typeof createReplicaStore>['update'] = (
+		change
+	) =>
+		withVaultLock(() =>
+			withItemsLock(async () => {
+				const before = await current();
+				const { patch, extra } = await change(before.now);
+				await write(before, patch, extra);
+			})
+		);
 	return {
 		read: async () => (await current()).now,
-		apply: (change) =>
-			withVaultLock(() =>
-				withItemsLock(async () => {
-					const before = await current();
-					await write(before, change(before.now));
-				})
-			),
+		apply: (change) => writeWith(async (now) => ({ patch: change(now) })),
+		update: writeWith,
 	};
 }
 
@@ -343,13 +360,13 @@ export const copyAccountId = async (): Promise<string | undefined> =>
 		.find((key) => key.startsWith(ACCOUNT))
 		?.slice(ACCOUNT.length);
 
-// Call inside the items lock. Everything but the login and the status, with what
-// was not sent
+// Call inside the items lock. Everything but the login, the status and a move
+// which is not finished, with what was not sent
 export async function removeCopy(): Promise<void> {
 	const all = await local().get(null);
 	await local().remove(
 		Object.keys(all).filter(
-			(k) => k.startsWith(COPY) && k !== LOGIN && k !== STATUS
+			(k) => k.startsWith(COPY) && ![LOGIN, STATUS, MOVE].includes(k)
 		)
 	);
 }

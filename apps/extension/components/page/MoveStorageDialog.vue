@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { ChevronRight, Cloud, Monitor } from '@lucide/vue';
+	import { ChevronRight, Cloud, Monitor, Server } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -9,75 +9,174 @@
 		DialogContent,
 		Field,
 		Input,
+		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import FreshFields from '@@/components/FreshFields.vue';
+	import MoveToServer from './server/MoveToServer.vue';
+	import { useFresh } from '@@/composables/useFresh';
+	import { useServer } from '@@/composables/useServer';
 	import { useStorageMove } from '@@/composables/useStorageMove';
-	import { StorageError } from '@@/utils/records';
 	import { vFocus } from '@@/utils/focus';
+	import { moveFailureOf, type MovePhase } from '@@/utils/moveFailures';
+	import { StorageError } from '@@/utils/records';
+	import { report } from '@@/utils/report';
+	import { hostOf } from '@@/utils/server';
+	import type { Failure } from '@@/utils/serverErrors';
+	import type { Source } from '@@/utils/serverMove';
+	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
 
-	// `deleteOnly`: opened to delete the vault in the other area, not to move
+	// `deleteOnly`: opened to delete the vault in that area, not to move.
+	// `resume`: a move to the server which was interrupted.
 	const props = defineProps<{
 		savingMethod: SavingMethod;
 		entries: number;
-		deleteOnly?: boolean;
+		deleteOnly?: Source;
+		resume?: boolean;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 
-	const { t } = useI18n();
-	const { changeMethod, deleteVaultAt, hasCopyAt } = useStorageMove();
+	const emit = defineEmits<{ undo: [] }>();
 
-	const target = computed<SavingMethod>(() =>
-		props.savingMethod === 'local' ? 'browsercloud' : 'local'
+	const { t } = useI18n();
+	const {
+		changeMethod,
+		fromServer,
+		deleteVaultAt,
+		hasCopyAt,
+		accountsBeside,
+		openMove,
+	} = useStorageMove();
+	const { login } = useServer();
+
+	const PLACES = {
+		server: { icon: Server, label: 'setup.server' },
+		local: { icon: Monitor, label: 'setup.local' },
+		browsercloud: { icon: Cloud, label: 'setup.browsercloud' },
+	};
+	const isFromServer = props.savingMethod === 'server';
+	const target = ref<SavingMethod>(
+		props.deleteOnly ??
+			(props.savingMethod === 'browsercloud' ? 'local' : 'browsercloud')
+	);
+	const targets = computed(() =>
+		(['server', 'local', 'browsercloud'] as const)
+			.filter((method) => method !== props.savingMethod)
+			// eslint-disable-next-line security/detect-object-injection -- a name of the list above
+			.map((value) => ({ value, label: t(PLACES[value].label) }))
 	);
 	const places = computed(() =>
-		[props.savingMethod, target.value].map((method) =>
-			method === 'local'
-				? { icon: Monitor, label: t('setup.local') }
-				: { icon: Cloud, label: t('setup.browsercloud') }
-		)
+		[props.savingMethod, target.value].map((method) => ({
+			// eslint-disable-next-line security/detect-object-injection -- one of three names
+			icon: PLACES[method].icon,
+			// eslint-disable-next-line security/detect-object-injection -- one of three names
+			label: t(PLACES[method].label),
+		}))
 	);
+	const host = computed(() => hostOf(login.value?.origin ?? ''));
+
+	// The move to the server has views of its own
+	const phase = ref<MovePhase | undefined>(
+		props.resume ? 'stopped' : undefined
+	);
+	// Not with the login which is there
+	const isOther = ref(false);
+	function toServer(other = false) {
+		isOther.value = other;
+		phase.value = 'login';
+	}
+	const isBusy = computed(
+		() =>
+			busy.value ||
+			phase.value === 'running' ||
+			phase.value === 'cancelling'
+	);
+	const title = computed(() => {
+		switch (phase.value) {
+			case undefined:
+				if (!deleting.value) return t('move.title');
+				return t(
+					copy.value ? 'move.deleteCopyTitle' : 'move.deleteTitle'
+				);
+			case 'running':
+			case 'cancelling':
+				return t('serverMove.title');
+			case 'stopped':
+				return t(openMove.value ? 'serverMove.stopped' : 'move.title');
+			case 'conflicts':
+				return t('serverMove.conflicts');
+			default:
+				return t('move.title');
+		}
+	});
+	const beside = ref(false);
+	accountsBeside()
+		.then((value) => (beside.value = value))
+		.catch(report);
+
+	// The server deletes the account at the end, so it asks for the password
+	const fresh = useFresh();
+	if (isFromServer) fresh.ask();
 
 	// `deleting`: the separate step which removes the vault at the target
-	const deleting = ref(props.deleteOnly);
+	const deleting = ref(!!props.deleteOnly);
 	// Back from that step: its buttons are gone, so this one takes the focus
 	const returned = ref(false);
 	const occupied = ref(false);
 	const deleted = ref(false);
 	const failed = ref(false);
 	// Why the move failed, if known
-	const reason = ref('');
+	const reason = ref<Failure>();
 	const busy = ref(false);
 	const typed = ref('');
+	watch(target, () => {
+		occupied.value = deleted.value = failed.value = false;
+		reason.value = undefined;
+	});
 
 	// What the deletion removes, and what it says: a move only ever deletes the
 	// copy of the open account. Opened from the settings, everything goes if
 	// there is none.
-	const copy = ref(props.deleteOnly ? undefined : true);
+	const copy = ref<boolean | undefined>(props.deleteOnly ? undefined : true);
 	function check() {
 		copy.value = undefined;
-		hasCopyAt(target.value).then(
+		hasCopyAt(target.value as Source).then(
 			(value) => (copy.value = value),
 			() => (failed.value = true)
 		);
 	}
 	if (props.deleteOnly) check();
 
+	// False: `fresh` says what is missing
+	async function moveTo(method: Source): Promise<boolean> {
+		if (!isFromServer) {
+			await changeMethod(method);
+			return true;
+		}
+		let result: 'done' | 'kept' = 'done';
+		const isDone = await fresh.run(
+			async () => (result = await fromServer(method))
+		);
+		// What is still on the server shows in the settings
+		if (isDone && (result as string) === 'done')
+			notify({ title: t('serverMove.done'), type: 'success' });
+		return isDone;
+	}
 	async function move() {
 		if (busy.value) return;
+		if (target.value === 'server') return toServer();
 		occupied.value = deleted.value = failed.value = false;
-		reason.value = '';
+		reason.value = undefined;
 		busy.value = true;
 		try {
-			await changeMethod(target.value);
-			open.value = false;
+			if (await moveTo(target.value)) open.value = false;
 		} catch (error) {
 			const code = error instanceof StorageError ? error.code : '';
 			if (code === 'occupied' || code === 'differs')
 				occupied.value = true;
 			else {
-				if (code === 'full') reason.value = 'move.full';
-				if (code === 'itemTooLarge')
-					reason.value = 'settings.itemLimit';
+				if (isFromServer || code === 'full' || code === 'itemTooLarge')
+					reason.value = moveFailureOf(error);
 				failed.value = true;
 			}
 		} finally {
@@ -103,7 +202,7 @@
 		failed.value = false;
 		busy.value = true;
 		try {
-			await deleteVaultAt(target.value, copy.value);
+			await deleteVaultAt(target.value as Source, copy.value);
 			occupied.value = false;
 			deleted.value = true;
 			back();
@@ -123,25 +222,27 @@
 <template>
 	<Dialog
 		v-model:open="open"
-		:close-on-escape="!busy"
-		:close-on-interact-outside="!busy && !deleting"
+		:close-on-escape="!isBusy"
+		:close-on-interact-outside="!isBusy && !deleting && !phase"
 	>
 		<DialogContent
-			:title="
-				t(
-					!deleting
-						? 'move.title'
-						: copy
-							? 'move.deleteCopyTitle'
-							: 'move.deleteTitle'
-				)
-			"
+			:title="title"
 			:close-label="t('common.close')"
-			:closable="!busy"
+			:closable="!isBusy"
+			:hide-title="phase === 'login'"
 			size="md"
 		>
+			<MoveToServer
+				v-if="phase"
+				v-model:phase="phase"
+				:from="savingMethod as Source"
+				:resume="resume"
+				:other="isOther"
+				@close="open = false"
+				@undo="emit('undo')"
+			/>
 			<form
-				v-if="deleting"
+				v-else-if="deleting"
 				class="flex flex-col gap-4"
 				@submit.prevent="remove"
 			>
@@ -217,15 +318,63 @@
 						</span>
 					</template>
 				</div>
+				<Field :label="t('move.target')">
+					<NativeSelect
+						v-model="target"
+						:items="targets"
+						:disabled="busy"
+					/>
+				</Field>
 				<p class="text-muted text-pretty">
 					{{ t('move.text', { n: entries }, entries) }}
-					<template v-if="target === 'local'">
+					<template v-if="target === 'browsercloud'">
+						{{ t('settings.itemLimit') }}
+					</template>
+					<template v-else-if="target === 'local' && !isFromServer">
 						{{ t('move.leaves') }}
 					</template>
-					<template v-else>{{ t('settings.itemLimit') }}</template>
 				</p>
-				<Alert v-if="failed" status="danger">
-					{{ reason ? t(reason) : '' }}
+				<template v-if="target === 'server'">
+					<Alert v-if="savingMethod === 'browsercloud'" status="info">
+						{{ t('serverMove.devices') }}
+					</Alert>
+					<Alert v-if="beside" status="info">
+						{{ t('serverMove.onlyOpen') }}
+					</Alert>
+					<p
+						v-if="login?.token"
+						class="flex flex-wrap items-center gap-x-3 wrap-anywhere"
+					>
+						{{
+							t('server.signedInAs', {
+								email: login.email,
+								host,
+							})
+						}}
+						<Button variant="link" @click="toServer(true)">
+							{{ t('server.otherLogin') }}
+						</Button>
+					</p>
+				</template>
+				<template v-if="isFromServer">
+					<Alert status="warn">
+						{{ t('serverMove.erased', { host }) }}
+						<template v-if="target === 'local'">
+							{{ t('serverMove.onlyHere') }}
+						</template>
+					</Alert>
+					<FreshFields :fresh="fresh" />
+				</template>
+				<Alert
+					v-if="failed"
+					status="danger"
+					:title="reason?.title && t(reason.title)"
+				>
+					{{
+						reason
+							? t(reason.text, { n: reason.n }, reason.n ?? 1)
+							: ''
+					}}
 					{{ t('move.failed') }}
 				</Alert>
 				<Alert v-if="occupied" status="danger">
@@ -245,7 +394,12 @@
 					>
 						{{ t('common.cancel') }}
 					</Button>
-					<Button v-focus="returned" type="submit" :loading="busy">
+					<Button
+						v-focus="returned"
+						type="submit"
+						:loading="busy"
+						:disabled="isFromServer && !fresh.isFilled()"
+					>
 						{{ t('settings.move') }}
 					</Button>
 				</div>

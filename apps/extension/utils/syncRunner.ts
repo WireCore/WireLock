@@ -97,7 +97,7 @@ const isOffline = (error: unknown) =>
 	(error instanceof ApiError &&
 		(error.code === INVALID || error.status >= 500));
 
-function codeOf(error: unknown): string {
+export function codeOf(error: unknown): string {
 	if (error instanceof ApiError) return error.code;
 	return /quota/i.test(String(error)) ? 'deviceFull' : 'other';
 }
@@ -152,7 +152,8 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 export const runSync = (force = true): Promise<SyncResult | null> =>
 	withSyncLock(() => syncLocked(force));
 
-async function syncLocked(force: boolean): Promise<SyncResult | null> {
+// Call inside the sync lock
+export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 	const start = await loginItem.getValue();
 	if (!start?.token) return null;
 	const status = await statusItem.getValue();

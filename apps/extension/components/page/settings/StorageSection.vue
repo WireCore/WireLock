@@ -7,11 +7,16 @@
 	import SettingsSection from './SettingsSection.vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
 	import MoveStorageDialog from '@@/components/page/MoveStorageDialog.vue';
+	import SignOutDialog from '@@/components/page/server/SignOutDialog.vue';
+	import TidyServerDialog from '@@/components/page/server/TidyServerDialog.vue';
+	import { useAuth } from '@@/composables/useAuth';
 	import { useServer } from '@@/composables/useServer';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
+	import { MOVE, readBefore } from '@@/utils/serverArea';
+	import type { Source } from '@@/utils/serverMove';
 	import { isVaultData } from '@@/utils/vault';
 	import type { SavingMethod } from '@@/types/items';
 
@@ -26,7 +31,9 @@
 	}>();
 
 	const { t } = useI18n();
-	const { vaultElsewhere, accountsBeside } = useStorageMove();
+	const { vaultElsewhere, accountsBeside, openMove, isMoving } =
+		useStorageMove();
+	const { accountId } = useAuth();
 	const { login } = useServer();
 	const { notice } = useSyncNotice();
 
@@ -68,12 +75,17 @@
 		// The notice left, and its button with the focus
 		if (before && !leftover.value) emit('left');
 	}
+	// Keys of the server which have opened nothing here yet
+	const isBehind = ref(false);
 	// Vaults set up separately, in the area in use
 	const beside = ref(false);
 	function checkOthers() {
 		findLeftover().catch(report);
 		accountsBeside()
 			.then((value) => (beside.value = value))
+			.catch(report);
+		readBefore(accountId.value ?? '')
+			.then((before) => (isBehind.value = !!before))
 			.catch(report);
 	}
 	checkOthers();
@@ -82,7 +94,13 @@
 		if (changedArea === 'sync') void readUsage();
 		if (
 			['local', 'sync'].includes(changedArea) &&
-			Object.keys(changes).some(isVaultData)
+			Object.keys(changes).some(
+				(key) =>
+					isVaultData(key) ||
+					key === MOVE ||
+					key === 'srv:session' ||
+					key.startsWith('srv:before:')
+			)
 		)
 			checkOthers();
 	}
@@ -91,6 +109,17 @@
 	void readUsage();
 
 	const moveOpen = ref(false);
+	const resumeOpen = ref(false);
+	const tidyOpen = ref(false);
+	const signOutOpen = ref(false);
+	function tidy() {
+		moveOpen.value = resumeOpen.value = false;
+		tidyOpen.value = true;
+	}
+	function goOn() {
+		if (openMove.value?.step === 'send') resumeOpen.value = true;
+		else tidyOpen.value = true;
+	}
 </script>
 
 <template>
@@ -118,7 +147,12 @@
 					{{ t('server.signIn') }}
 				</Button>
 			</template>
-			<Button v-else variant="outline" size="sm" @click="moveOpen = true">
+			<Button
+				v-if="!openMove || openMove.step === 'erase'"
+				variant="outline"
+				size="sm"
+				@click="moveOpen = true"
+			>
 				{{ t('settings.move') }}
 			</Button>
 		</SettingsRow>
@@ -133,7 +167,61 @@
 				<span>{{ t('beside.samePassword') }}</span>
 			</div>
 		</Alert>
-		<Alert v-if="leftover" status="warn">
+		<Alert v-if="openMove && !isMoving && !moveOpen" status="warn">
+			<div class="flex flex-col items-start gap-2">
+				<span class="font-semibold">{{ t('serverMove.open') }}</span>
+				<span class="wrap-anywhere">
+					{{
+						t(
+							openMove.step === 'send'
+								? 'serverMove.sendOpen'
+								: openMove.step === 'undo'
+									? 'serverMove.undoOpen'
+									: 'serverMove.eraseOpen',
+							{ host: hostOf(openMove.origin) }
+						)
+					}}
+				</span>
+				<Button variant="link" @click="goOn">
+					{{
+						t(
+							openMove.step === 'send'
+								? 'serverMove.goOnOrCancel'
+								: 'serverMove.tidy'
+						)
+					}}
+				</Button>
+			</div>
+		</Alert>
+		<Alert v-if="isBehind" status="warn" :title="t('serverMove.before')">
+			{{ t('serverMove.beforeText') }}
+		</Alert>
+		<Alert v-if="leftover?.method === 'server'" status="warn">
+			<div class="flex flex-col items-start gap-2">
+				<span class="font-semibold">
+					{{
+						t(
+							leftover.copy
+								? 'serverMove.leftCopy'
+								: 'serverMove.leftLogin'
+						)
+					}}
+				</span>
+				<span>
+					{{
+						t(
+							leftover.copy
+								? 'serverMove.leftCopyText'
+								: 'serverMove.leftLoginText'
+						)
+					}}
+				</span>
+				<Button variant="link" @click="signOutOpen = true">
+					{{ t('signOut.name') }}
+				</Button>
+			</div>
+		</Alert>
+		<Alert v-else-if="leftover" status="warn">
 			<div class="flex flex-col items-start gap-2">
 				<span class="font-semibold">
 					{{ t(leftover.copy ? 'move.leftCopy' : 'move.left') }}
@@ -166,13 +254,24 @@
 			v-model:open="moveOpen"
 			:saving-method="savingMethod"
 			:entries="entries"
+			@undo="tidy"
 		/>
 		<MoveStorageDialog
-			v-if="deleteOpen"
+			v-if="resumeOpen"
+			v-model:open="resumeOpen"
+			:saving-method="savingMethod"
+			:entries="entries"
+			resume
+			@undo="tidy"
+		/>
+		<MoveStorageDialog
+			v-if="deleteOpen && leftover"
 			v-model:open="deleteOpen"
 			:saving-method="savingMethod"
 			:entries="entries"
-			delete-only
+			:delete-only="leftover.method as Source"
 		/>
+		<TidyServerDialog v-if="tidyOpen" v-model:open="tidyOpen" />
+		<SignOutDialog v-if="signOutOpen" v-model:open="signOutOpen" />
 	</SettingsSection>
 </template>
