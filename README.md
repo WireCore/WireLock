@@ -218,12 +218,13 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run dev -w @wireloc
 | 8102 | maildev UI (SMTP on 1027) |
 | 8103 | WXT dev server            |
 
-| Folder           | Content                                        |
-| ---------------- | ---------------------------------------------- |
-| `apps/extension` | The browser extension (WXT, Vue 3, Tailwind)   |
-| `apps/server`    | The sync server (Fastify, Prisma, MariaDB)     |
-| `packages/core`  | The cryptography and the storage format        |
-| `scripts`        | Version number, smoke test of the server image |
+| Folder            | Content                                        |
+| ----------------- | ---------------------------------------------- |
+| `apps/extension`  | The browser extension (WXT, Vue 3, Tailwind)   |
+| `apps/server`     | The sync server (Fastify, Prisma, MariaDB)     |
+| `packages/client` | Sync with the server and merging of changes    |
+| `packages/core`   | The cryptography and the storage format        |
+| `scripts`         | Version number, smoke test of the server image |
 
 ## Tests
 

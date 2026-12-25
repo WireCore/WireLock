@@ -1,0 +1,234 @@
+import type { BookmarkContent, ItemContent } from '@wirelock/core';
+import { describe, expect, it } from 'vitest';
+import { mergeContent, mergeEntry, type Entry } from '../src/index.ts';
+
+const base: BookmarkContent = {
+	type: 'bookmark',
+	title: 'title',
+	url: 'https://example.com',
+	note: 'note',
+	parentId: null,
+	tags: ['a', 'b'],
+	createdAt: 1,
+};
+const changed = (by: Record<string, unknown>) =>
+	({ ...base, ...by }) as unknown as ItemContent;
+
+describe('mergeContent', () => {
+	it('takes what only one side has changed', () => {
+		const mine = changed({ title: 'mine' });
+		const theirs = changed({ note: 'theirs' });
+		expect(mergeContent(base, mine, theirs)).toEqual({
+			merged: changed({ title: 'mine', note: 'theirs' }),
+			conflicts: [],
+		});
+	});
+
+	it('has no conflict if both have made the same change', () => {
+		const same = changed({ title: 'same' });
+		expect(mergeContent(base, same, { ...same })).toEqual({
+			merged: same,
+			conflicts: [],
+		});
+	});
+
+	it('reports each field both have changed, and shows the own one', () => {
+		const mine = changed({ title: 'mine', url: 'https://a.example' });
+		const theirs = changed({ title: 'theirs', url: 'https://b.example' });
+		expect(mergeContent(base, mine, theirs)).toEqual({
+			merged: mine,
+			conflicts: ['title', 'url'],
+		});
+	});
+
+	it('merges the content of a note and the name and colour of a tag', () => {
+		const note = (content: string) =>
+			({ ...base, type: 'note', content }) as unknown as ItemContent;
+		expect(
+			mergeContent(note('old'), note('mine'), note('theirs')).conflicts
+		).toEqual(['content']);
+		const tag = (name: string, color: string) =>
+			({ type: 'tag', name, color }) as unknown as ItemContent;
+		expect(
+			mergeContent(tag('a', 'red'), tag('b', 'red'), tag('a', 'blue'))
+		).toEqual({ merged: tag('b', 'blue'), conflicts: [] });
+		expect(
+			mergeContent(tag('a', 'red'), tag('b', 'pink'), tag('c', 'blue'))
+				.conflicts
+		).toEqual(['name', 'color']);
+	});
+
+	it('takes a field away which one side has removed', () => {
+		const mine = changed({ note: undefined });
+		const { merged } = mergeContent(base, mine, base);
+		expect(merged).not.toHaveProperty('note');
+		const other = mergeContent(base, base, mine);
+		expect(other.merged).not.toHaveProperty('note');
+	});
+
+	it.each([
+		['added on both sides', ['a', 'b', 'c'], ['a', 'b', 'd'], 'abcd'],
+		['removed on both sides', ['b'], ['a'], ''],
+		['removed here, added there', ['a'], ['a', 'b', 'c'], 'ac'],
+		['added here, removed there', ['a', 'b', 'c'], ['b'], 'bc'],
+	])('merges tags %s', (_, mine, theirs, expected) => {
+		const { merged, conflicts } = mergeContent(
+			base,
+			changed({ tags: mine }),
+			changed({ tags: theirs })
+		);
+		const { tags = [] } = merged as BookmarkContent;
+		expect([...tags].sort().join('')).toBe(expected);
+		expect(conflicts).toEqual([]);
+	});
+
+	it('keeps the tags of both sides without a common state', () => {
+		const { merged } = mergeContent(
+			null,
+			changed({ tags: ['a'] }),
+			changed({ tags: ['b'] })
+		);
+		expect((merged as BookmarkContent).tags).toEqual(['a', 'b']);
+	});
+
+	it('keeps fields of a newer version', () => {
+		const old = changed({ stars: 1, plan: { a: 1, b: 2 } });
+		const mine = changed({ stars: 1, plan: { b: 2, a: 1 }, mine: true });
+		const theirs = changed({ stars: 5, plan: { a: 1, b: 3 }, theirs: 1 });
+		expect(mergeContent(old, mine, theirs)).toEqual({
+			merged: changed({
+				stars: 5,
+				plan: { a: 1, b: 3 },
+				mine: true,
+				theirs: 1,
+			}),
+			conflicts: [],
+		});
+	});
+
+	it('has a conflict about the folder only if both have moved it', () => {
+		const mine = changed({ parentId: 'x' });
+		expect(mergeContent(base, mine, base)).toEqual({
+			merged: mine,
+			conflicts: [],
+		});
+		expect(mergeContent(base, base, mine).merged).toEqual(mine);
+		expect(mergeContent(base, mine, { ...mine }).conflicts).toEqual([]);
+		const theirs = changed({ parentId: 'y' });
+		expect(mergeContent(base, mine, theirs).conflicts).toEqual([
+			'parentId',
+		]);
+	});
+
+	it('reports every difference without a common state', () => {
+		const mine = changed({ title: 'mine', note: undefined });
+		expect(mergeContent(null, mine, base).conflicts.sort()).toEqual([
+			'note',
+			'title',
+		]);
+		// Two devices with the same backup
+		expect(mergeContent(null, base, { ...base }).conflicts).toEqual([]);
+	});
+});
+
+describe('mergeEntry', () => {
+	const entry = (
+		by: Record<string, unknown> = {},
+		v = 'one',
+		t?: number
+	): Entry => ({ v, content: changed(by), ...(t !== undefined && { t }) });
+
+	it('names the side which is the result already', () => {
+		const mine = entry({ title: 'mine' });
+		expect(mergeEntry(entry(), undefined, mine, entry()).from).toBe('mine');
+		expect(mergeEntry(entry(), undefined, entry(), mine).from).toBe(
+			'theirs'
+		);
+		const other = entry({ note: 'theirs' });
+		expect(mergeEntry(entry(), undefined, mine, other)).not.toHaveProperty(
+			'from'
+		);
+	});
+
+	it('is no conflict if two devices have restored the same backup', () => {
+		expect(mergeEntry(null, undefined, entry(), entry())).toEqual({
+			merged: entry(),
+			conflicts: [],
+			from: 'theirs',
+		});
+	});
+
+	// Sent "one", changed again since: the other device can have seen "one"
+	it('counts what was changed since it was sent', () => {
+		const sent = entry({ title: 'one' });
+		const back = entry({ title: 'title' });
+		// Without `sent`, the way back to the old title would be lost
+		const overOne = entry({ title: 'one', note: 'theirs' });
+		expect(mergeEntry(entry(), sent, back, overOne)).toMatchObject({
+			merged: entry({ note: 'theirs' }),
+			conflicts: [],
+		});
+		// It never arrived: the change here is not lost either
+		const overBase = entry({ note: 'theirs' });
+		expect(mergeEntry(entry(), sent, sent, overBase)).toMatchObject({
+			merged: entry({ title: 'one', note: 'theirs' }),
+			conflicts: [],
+		});
+		const both = entry({ title: 'theirs' });
+		expect(mergeEntry(entry(), sent, sent, both).conflicts).toEqual([
+			'title',
+		]);
+	});
+
+	it('puts tags back which were taken away after they were sent', () => {
+		const sent = entry({ tags: ['a', 'b', 'c'] });
+		const mine = entry({ tags: ['a', 'b'] });
+		const { merged } = mergeEntry(entry(), sent, mine, sent);
+		expect((merged.content as BookmarkContent).tags).toEqual(['a', 'b']);
+	});
+
+	it('takes vault, folder and tags from the side that has moved it', () => {
+		const moved = entry({ parentId: 'folder', tags: ['x'] }, 'two');
+		const edited = entry({ title: 'new', tags: ['a', 'b', 'c'] });
+		const expected = {
+			merged: entry(
+				{ title: 'new', parentId: 'folder', tags: ['x'] },
+				'two'
+			),
+			conflicts: [],
+		};
+		expect(mergeEntry(entry(), undefined, edited, moved)).toEqual(expected);
+		expect(mergeEntry(entry(), undefined, moved, edited)).toEqual(expected);
+		// Without tags there, those of the old vault do not come along
+		const bare = entry({ parentId: null, tags: undefined }, 'two');
+		expect(
+			mergeEntry(entry(), undefined, edited, bare).merged.content
+		).not.toHaveProperty('tags');
+	});
+
+	it('reports a move into different places', () => {
+		const two = entry({ parentId: 'x' }, 'two');
+		const three = entry({ parentId: 'y' }, 'three');
+		expect(mergeEntry(entry(), undefined, two, three)).toMatchObject({
+			merged: { v: 'two', content: { parentId: 'x' } },
+			conflicts: ['vault'],
+		});
+		// One of them stayed in the vault, but in another folder
+		const folder = entry({ parentId: 'z' });
+		expect(mergeEntry(entry(), undefined, folder, two).conflicts).toEqual([
+			'vault',
+		]);
+		expect(mergeEntry(null, undefined, entry(), two).conflicts).toEqual([
+			'vault',
+		]);
+	});
+
+	it('has it in the trash only if both sides do', () => {
+		const at = (t?: number) => entry({}, 'one', t);
+		const merged = (mine?: number, theirs?: number) =>
+			mergeEntry(at(1), undefined, at(mine), at(theirs)).merged;
+		expect(merged(5, 7).t).toBe(7);
+		expect(merged(5)).not.toHaveProperty('t');
+		expect(merged(undefined, 7)).not.toHaveProperty('t');
+	});
+});

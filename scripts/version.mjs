@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const VERSION_FILES = [
 	'apps/extension/package.json',
 	'apps/server/package.json',
+	'packages/client/package.json',
 	'packages/core/package.json',
 ];
 

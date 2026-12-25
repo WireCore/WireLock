@@ -8,6 +8,7 @@ WORKDIR /app
 
 # Dependencies first, so the layer is reused while the manifests are unchanged.
 COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/client/package.json ./packages/client/
 COPY packages/core/package.json ./packages/core/
 COPY apps/server/package.json apps/server/prisma.config.ts ./apps/server/
 # `postinstall` of the server runs `prisma generate`, which needs the schema.
