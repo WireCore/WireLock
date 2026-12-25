@@ -39,9 +39,13 @@
 	const isLoginPassword = computed(
 		() => !!fresh.password.value && password.value === fresh.password.value
 	);
-	// Typed into the wrong field: the server must never get the master password
+	// Typed into the wrong field: the server must never get the master password.
+	// Once the login is confirmed, that field is gone.
 	const isMaster = computed(
-		() => !!fresh.password.value && old.value === fresh.password.value
+		() =>
+			!!fresh.asks.value &&
+			!!fresh.password.value &&
+			old.value === fresh.password.value
 	);
 	const valid = computed(
 		() =>

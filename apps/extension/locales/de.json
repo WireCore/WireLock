@@ -664,6 +664,7 @@
 		"olderText": "Der Server hat andere Schlüssel. Meldest du dich jetzt ab, gelten nur noch die von dort, also zum Beispiel dein früheres Master-Passwort und dein früherer Recovery-Key. Ändere vorher das Master-Passwort oder erzeuge einen neuen Recovery-Key.",
 		"cannotTell": "Du bist nicht angemeldet. WireLock kann deshalb nicht prüfen, was auf dem Server liegt. Melde dich am besten erst wieder an: Was nur auf diesem Gerät ist, geht sonst endgültig verloren.",
 		"busy": "WireLock gleicht noch ab. Du kannst jederzeit abbrechen.",
+		"ending": "Die Kopie ist entfernt. WireLock meldet dich noch am Server ab.",
 		"anyway": "Trotzdem abmelden",
 		"unmerged": "{n} Änderung ist noch nicht zusammengeführt | {n} Änderungen sind noch nicht zusammengeführt",
 		"unmergedText": "Auf dem Server liegt dazu eine andere Fassung. Meldest du dich jetzt ab, bleibt nur die vom Server. | Auf dem Server liegen dazu andere Fassungen. Meldest du dich jetzt ab, bleiben nur die vom Server.",
@@ -709,6 +710,6 @@
 		"codeHint": "Sechs Ziffern aus deiner App oder ein Ersatzcode.",
 		"wrong": "Das Login-Passwort stimmt nicht.",
 		"changed": "In einem anderen Fenster wurde ein anderer Server gewählt oder du wurdest abgemeldet. Schließe diesen Dialog und fang neu an.",
-		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen. Gib hier dein Login-Passwort ein."
+		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen. Gib hier dein Login-Passwort ein. Sind beide gleich, ändere zuerst dein Login-Passwort."
 	}
 }

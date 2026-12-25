@@ -212,6 +212,16 @@ test.describe('settings', () => {
 		await field('Login-Passwort').fill('battery staple 2');
 		await expect(inDialog('Ändern')).toBeDisabled();
 		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		account.line.losesAnswer = /proof/;
+		await inDialog('Ändern').click();
+		await expect(
+			dialog().getByText('Das Master-Passwort wurde nicht geändert.')
+		).toBeVisible();
+		account.line.losesAnswer = undefined;
+		// Confirmed, and no longer to be seen: it must not stand in the way
+		await field('Bisheriges Master-Passwort').fill(LOGIN_PASSWORD);
+		await expect(inDialog('Ändern')).toBeEnabled();
+		await field('Bisheriges Master-Passwort').fill(PASSWORD);
 		await inDialog('Ändern').click();
 		await expect(dialog()).toBeHidden();
 		await expect(notice()).toBeHidden();
@@ -609,6 +619,26 @@ test.describe('signing out', () => {
 			page.getByText('Du bist auf diesem Gerät abgemeldet.')
 		).toBeVisible();
 		expect(await pending()).toBe(0);
+	});
+
+	test('offers no way back once the copy is gone', async () => {
+		account.line.cut();
+		// As if the window had closed before the place was stored
+		await page.evaluate(() => chrome.storage.local.remove('savingMethod'));
+		await page.goto(page.url().replace(/#.*$/, ''));
+		await page.reload();
+		await button('Mit anderem Konto anmelden').click();
+		await inDialog('Abmelden').click();
+		await expect(inDialog('Trotzdem abmelden')).toBeVisible();
+		account.line.mend();
+		const release = account.line.hold(/sign-out/);
+		await inDialog('Trotzdem abmelden').click();
+		await expect(dialog()).toContainText('Die Kopie ist entfernt.');
+		await expect(dialog()).not.toContainText('jederzeit abbrechen');
+		await expect(inDialog('Abbrechen')).toBeHidden();
+		release();
+		await expect(dialog()).toBeHidden();
+		await expect(page.getByLabel('Server-Adresse')).toBeVisible();
 	});
 
 	test('asks once more if the server cannot be asked', async () => {

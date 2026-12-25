@@ -713,6 +713,27 @@ describe('signing out', () => {
 		expect(await copy()).toEqual([]);
 	});
 
+	it('says that the vault was deleted if its last sync learns it', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		server.data.data.resets.add(page.auth.accountId.value!);
+		await signOut();
+		expect(await copy()).toEqual([]);
+		expect(await loginItem.getValue()).toBeNull();
+		expect(await statusItem.getValue()).toEqual({ reset: true });
+	});
+
+	it('does not call keys lost which only wait for a merge', async () => {
+		const page = await openVault('server');
+		const { knownLosses } = await import('./useServer');
+		const key = `wl1:account:${page.auth.accountId.value}`;
+		await browser.storage.local.set({
+			'srv:status': { keys: 'waiting' },
+			'srv:pending': { [key]: { revision: 1, base: null } },
+		});
+		expect([...(await knownLosses())]).toEqual([['unsent', [key]]]);
+	});
+
 	it('warns if the server has the vault of another account', async () => {
 		await openVault('server');
 		const { signOut } = await useServer();

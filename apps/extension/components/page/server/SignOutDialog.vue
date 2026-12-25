@@ -30,7 +30,7 @@
 	const emit = defineEmits<{ signedOut: [] }>();
 
 	const { t } = useI18n();
-	const { signOut, state, status } = useServer();
+	const { signOut, state, status, login } = useServer();
 	const { pendingCount } = useSync();
 
 	// Shown in the second step, and exactly that is given up with it
@@ -160,14 +160,25 @@
 					class="text-muted"
 					:class="{ hidden: !running }"
 				>
-					{{ running ? t('signOut.busy') : '' }}
+					<!-- Without a login the copy is gone, and the server is told -->
+					{{
+						running
+							? t(login ? 'signOut.busy' : 'signOut.ending')
+							: ''
+					}}
 				</p>
 				<Alert v-if="failed" status="danger">
 					{{ t('settings.failed') }}
 				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button variant="text" data-autofocus @click="cancel">
-						{{ t('common.cancel') }}
+						{{
+							t(
+								running && !login
+									? 'common.close'
+									: 'common.cancel'
+							)
+						}}
 					</Button>
 					<Button
 						:variant="losses ? 'danger' : 'primary'"

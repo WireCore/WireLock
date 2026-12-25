@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue';
 import { storage } from 'wxt/utils/storage';
+import type { SyncResult } from '@wirelock/client';
 import { StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import {
@@ -275,7 +276,7 @@ export async function knownLosses(): Promise<Map<Loss, string[]>> {
 		const loss = theirs ? 'unmerged' : 'unsent';
 		losses.set(loss, [...(losses.get(loss) ?? []), key]);
 	}
-	if (keys === 'older' || keys === 'waiting') losses.set('keysOlder', []);
+	if (keys === 'older') losses.set('keysOlder', []);
 	return losses;
 }
 
@@ -286,19 +287,19 @@ const covers = (accepted: Losses, found: Losses): boolean =>
 			keys.every((key) => accepted.get(loss)!.includes(key))
 	);
 
-// A last sync. False: the server cannot tell what it has. Rejects once the user
+// A last sync. `null`: the server cannot tell what it has. Rejects once the user
 // does not wait any longer.
-async function syncBefore(signal?: AbortSignal): Promise<boolean> {
+async function syncBefore(signal?: AbortSignal): Promise<SyncResult | null> {
 	signal?.throwIfAborted();
 	const stopped = new Promise<never>((_, reject) =>
 		signal?.addEventListener('abort', () => reject(new Error('stopped')))
 	);
 	try {
-		return (await Promise.race([runSync(), stopped])) !== null;
+		return await Promise.race([runSync(), stopped]);
 	} catch (error) {
 		signal?.throwIfAborted();
 		report(error);
-		return false;
+		return null;
 	}
 }
 
@@ -314,8 +315,13 @@ async function signOut(
 	const before = (['unchecked', 'otherAccount'] as const).filter((loss) =>
 		accepted.has(loss)
 	);
-	if (before.length === 0 && (await copyAccountId()))
-		if (!(await syncBefore(signal))) before.push('unchecked');
+	let wasDeleted = false;
+	if (before.length === 0 && (await copyAccountId())) {
+		const result = await syncBefore(signal);
+		if (!result) before.push('unchecked');
+		// The user has to learn that the server has nothing any more
+		wasDeleted = !!result?.reset;
+	}
 	const login = await withSyncLock(async () => {
 		const login = await loginItem.getValue();
 		await withVaultLock(() =>
@@ -329,7 +335,7 @@ async function signOut(
 				// The session may belong to a vault which lies elsewhere
 				if ((await storedMethod()) === 'server') await endSession();
 				await removeCopy();
-				await statusItem.removeValue();
+				if (!wasDeleted) await statusItem.removeValue();
 			})
 		);
 		await updateLogin(() => null);
