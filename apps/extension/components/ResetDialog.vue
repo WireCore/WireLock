@@ -22,7 +22,8 @@
 	const { resetVault, accountId } = useAuth();
 	const { savingMethod } = useApp();
 	const { vaultElsewhere, openMove } = useStorageMove();
-	const fresh = useFresh();
+	// On the lock screen there is no open vault to compare with
+	const fresh = useFresh(accountId.value ? 'fresh.isMaster' : undefined);
 	const isServer = computed(() => savingMethod.value === 'server');
 
 	const typed = ref('');

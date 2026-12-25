@@ -10,6 +10,7 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import MasterWarning from './MasterWarning.vue';
 	import FreshFields from '@@/components/FreshFields.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useFresh } from '@@/composables/useFresh';
@@ -29,6 +30,8 @@
 	const password = ref('');
 	const repeat = ref('');
 	const isMaster = ref(false);
+	// The old one is, and nothing was sent
+	const warns = ref(false);
 	const form = useTemplateRef<HTMLElement>('form');
 	const busy = ref(false);
 	// Sent without an answer: it may count already
@@ -83,10 +86,10 @@
 		}, current);
 	}
 
-	async function submit() {
+	async function submit(anyway = false) {
 		if (!valid.value || busy.value) return;
 		const [before, next] = [old.value, password.value];
-		isMaster.value = false;
+		isMaster.value = warns.value = false;
 		busy.value = true;
 		try {
 			// It must never get to the server
@@ -96,6 +99,10 @@
 				form.value
 					?.querySelector<HTMLElement>('[aria-invalid="true"]')
 					?.focus();
+				return;
+			}
+			if (!anyway && (await checkPassword(before))) {
+				warns.value = true;
 				return;
 			}
 			if (!(await change(before, next))) return;
@@ -124,7 +131,7 @@
 			<form
 				ref="form"
 				class="flex flex-col gap-4"
-				@submit.prevent="submit"
+				@submit.prevent="submit()"
 			>
 				<Field
 					:label="t('loginPassword.old')"
@@ -139,8 +146,10 @@
 						autocomplete="off"
 						:invalid="failure?.field === 'password'"
 						data-autofocus
+						@update:model-value="warns = false"
 					/>
 				</Field>
+				<MasterWarning v-if="warns" :busy="busy" @send="submit(true)" />
 				<Field
 					:label="t('server.newPassword')"
 					:helper-text="`${t('password.minLength')} ${t('loginPassword.notMaster')}`"

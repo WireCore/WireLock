@@ -637,6 +637,11 @@
 		"unknown": "The connection was lost. Your new login password may already apply. Try again: WireLock checks that first.",
 		"changed": "Login password changed"
 	},
+	"masterWarning": {
+		"title": "This is your master password",
+		"text": "The server must never know it, so nothing has been sent yet. Send it only if it really is your login password too. Then change one of the two.",
+		"send": "Send anyway"
+	},
 	"invites": {
 		"title": "Invitation codes",
 		"about": "You are an admin of this server and can allow new accounts.",

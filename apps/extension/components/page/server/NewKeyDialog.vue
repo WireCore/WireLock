@@ -17,7 +17,7 @@
 
 	const { t } = useI18n();
 	const { createRecoveryKey } = useAuth();
-	const fresh = useFresh();
+	const fresh = useFresh('fresh.isMaster');
 	fresh.ask();
 
 	const busy = ref(false);

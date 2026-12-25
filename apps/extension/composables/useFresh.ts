@@ -34,19 +34,36 @@ export function useFresh(isMaster?: string) {
 		asks.value = 'password';
 	}
 
+	// Before anything is sent. `failure` says why not.
+	async function maySend(sent: string): Promise<boolean> {
+		failure.value = undefined;
+		try {
+			if (isMaster && (await checkPassword(sent)))
+				failure.value = { text: isMaster, field: 'password' };
+		} catch (error) {
+			failure.value = failureOf(error);
+		}
+		return !failure.value;
+	}
+
 	// Reads the fields at once. False: it needs a code, or `failure` says what
 	// is wrong.
 	async function confirm(
 		sent = password.value,
 		check = confirmFresh
 	): Promise<boolean> {
-		const typed = asks.value === 'code' ? code.value.trim() : '';
+		const typed = typedCode();
+		return (await maySend(sent)) && send(sent, typed, check);
+	}
+	const typedCode = () => (asks.value === 'code' ? code.value.trim() : '');
+
+	async function send(
+		sent: string,
+		typed: string,
+		check = confirmFresh
+	): Promise<boolean> {
 		failure.value = undefined;
 		try {
-			if (isMaster && (await checkPassword(sent))) {
-				failure.value = { text: isMaster, field: 'password' };
-				return false;
-			}
 			const result = await check(origin.value, sent, typed || undefined);
 			code.value = '';
 			asks.value = result === 'code' ? 'code' : undefined;
@@ -64,12 +81,15 @@ export function useFresh(isMaster?: string) {
 	}
 
 	// False as `confirm`; what else goes wrong with `task` it throws. `own`: the
-	// dialog has asked for the login password itself.
+	// dialog has asked for the login password itself, and `task` sends it.
 	async function run(
 		task: () => Promise<unknown>,
 		own?: string
 	): Promise<boolean> {
-		if (asks.value && !(await confirm(own))) return false;
+		const [sent, typed] = [own ?? password.value, typedCode()];
+		if ((asks.value || own !== undefined) && !(await maySend(sent)))
+			return false;
+		if (asks.value && !(await send(sent, typed))) return false;
 		failure.value = undefined;
 		try {
 			await task();
@@ -81,7 +101,7 @@ export function useFresh(isMaster?: string) {
 			ask();
 			return false;
 		}
-		if (!(await confirm(own))) return false;
+		if (!(await send(own, ''))) return false;
 		await task();
 		return true;
 	}

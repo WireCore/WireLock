@@ -379,6 +379,107 @@ test.describe('login password', () => {
 	});
 });
 
+// Typed where the login password belongs, it must not leave the device
+test.describe('the master password as the login password', () => {
+	const sent = () => account.line.paths.filter((p) => p.includes('/auth/'));
+	async function isRefused(submit: string) {
+		await field('Login-Passwort').fill(PASSWORD);
+		account.line.paths.length = 0;
+		await inDialog(submit).click();
+		await expect(field('Login-Passwort')).toBeFocused();
+		await expect(
+			dialog().getByText('Das ist dein Master-Passwort.')
+		).toBeVisible();
+		expect(sent()).toEqual([]);
+	}
+
+	test('is not sent by the reset', async () => {
+		await openSettings();
+		await button('Zurücksetzen').click();
+		await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+		await isRefused('Endgültig zurücksetzen');
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Endgültig zurücksetzen').click();
+		await expect(dialog()).toBeHidden();
+	});
+
+	test('cannot be told while locked, and the reset still works', async () => {
+		await button('Sperren').click();
+		await button('Recovery-Key verwenden').click();
+		await button('Ich habe auch den Recovery-Key nicht mehr').click();
+		await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Endgültig zurücksetzen').click();
+		await expect(
+			page.getByRole('heading', { name: 'Master-Passwort festlegen' })
+		).toBeVisible();
+	});
+
+	test('is not sent when two-factor is switched on', async () => {
+		await openSettings();
+		await button('Zwei-Faktor-Anmeldung einrichten').click();
+		await isRefused('Weiter');
+	});
+
+	test('is not sent when two-factor is switched off', async () => {
+		await enableTwoFactor(account.line.origin, await account.signIn());
+		await openSettings();
+		await button('Zwei-Faktor-Anmeldung ausschalten').click();
+		await isRefused('Ausschalten');
+	});
+
+	test('is not sent before a new recovery key', async () => {
+		await ageSessions(account.email);
+		await openSettings();
+		await button('Neu erzeugen').click();
+		await isRefused('Neu erzeugen');
+	});
+
+	test('is sent as the old one only on purpose', async () => {
+		await openSettings();
+		await button('Login-Passwort ändern').click();
+		await field('Bisheriges Login-Passwort').fill(PASSWORD);
+		await field('Neues Login-Passwort').fill(NEW_LOGIN);
+		await field('Wiederholen').fill(NEW_LOGIN);
+		account.line.paths.length = 0;
+		const warning = alertOf(page).filter({
+			hasText: 'Das ist dein Master-Passwort',
+		});
+		// The usual button only says it once more
+		for (let i = 0; i < 2; i++) {
+			await inDialog('Ändern').click();
+			await expect(warning).toBeFocused();
+		}
+		expect(sent()).toEqual([]);
+		await inDialog('Trotzdem senden').click();
+		await expect(
+			dialog().getByText('Das Login-Passwort stimmt nicht.')
+		).toBeVisible();
+		await expect(warning).toBeHidden();
+	});
+
+	test('is sent to sign in again only on purpose', async () => {
+		await expire();
+		await button('Anmelden').click();
+		await field('Login-Passwort').fill(PASSWORD);
+		account.line.paths.length = 0;
+		await inDialog('Anmelden').click();
+		const warning = alertOf(page).filter({
+			hasText: 'Das ist dein Master-Passwort',
+		});
+		await expect(warning).toBeFocused();
+		expect(sent()).toEqual([]);
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await expect(warning).toBeHidden();
+		await field('Login-Passwort').fill(PASSWORD);
+		await inDialog('Anmelden').click();
+		await inDialog('Trotzdem senden').click();
+		await expect(
+			dialog().getByText('E-Mail oder Login-Passwort stimmt nicht.')
+		).toBeVisible();
+	});
+});
+
 test.describe('two factors', () => {
 	const uriOf = async () => {
 		const groups = dialog().locator('code span');

@@ -30,7 +30,7 @@
 
 	const { t } = useI18n();
 	const { confirmFresh } = useServer();
-	const fresh = useFresh();
+	const fresh = useFresh('fresh.isMaster');
 
 	const step = ref<'password' | 'scan' | 'codes'>('password');
 	const password = ref('');

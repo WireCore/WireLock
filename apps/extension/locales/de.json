@@ -637,6 +637,11 @@
 		"unknown": "Die Verbindung brach ab. Vielleicht gilt dein neues Login-Passwort schon. Versuch es noch einmal: WireLock prüft das zuerst.",
 		"changed": "Login-Passwort geändert"
 	},
+	"masterWarning": {
+		"title": "Das ist dein Master-Passwort",
+		"text": "Der Server darf es nie kennen, darum wurde noch nichts gesendet. Sende es nur, wenn es wirklich auch dein Login-Passwort ist. Ändere danach eins von beiden.",
+		"send": "Trotzdem senden"
+	},
 	"invites": {
 		"title": "Einladungscodes",
 		"about": "Du bist Admin dieses Servers und kannst neue Konten erlauben.",

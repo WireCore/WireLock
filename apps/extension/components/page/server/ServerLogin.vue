@@ -14,6 +14,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AddressForm from './AddressForm.vue';
 	import EmailCodeForm from './EmailCodeForm.vue';
+	import MasterWarning from './MasterWarning.vue';
 	import ResetLoginForm from './ResetLoginForm.vue';
 	import ServerFailure from './ServerFailure.vue';
 	import SignOutDialog from './SignOutDialog.vue';
@@ -88,6 +89,9 @@
 	const isBackup = ref(false);
 	const notice = ref(props.notice);
 	const failure = shallowRef<Failure>();
+	// The master password was typed to sign in, and nothing was sent
+	const warns = ref(false);
+	watch(password, () => (warns.value = false));
 	const busy = ref(false);
 
 	const registration = computed(
@@ -165,6 +169,7 @@
 
 	function show(next: View, why?: string) {
 		failure.value = undefined;
+		warns.value = false;
 		notice.value = why;
 		view.value = next;
 	}
@@ -188,6 +193,7 @@
 		if (busy.value) return;
 		busy.value = true;
 		failure.value = undefined;
+		warns.value = false;
 		try {
 			await task();
 		} catch (error) {
@@ -277,16 +283,30 @@
 		});
 	};
 
-	// The same for a login password which was typed just now
+	// The same for a login password which was typed just now. The vault which is
+	// open may have the same one: then a new one is refused, and one which exists
+	// is sent only if the user says so.
+	const isMaster = async (typed: string) =>
+		props.again && (await checkPassword(typed));
 	const runWithPassword = (task: (sent: Sent) => Promise<void>) =>
 		runWith(async (sent) => {
-			if (props.notMaster && (await checkPassword(sent.password)))
+			if (await isMaster(sent.password))
 				failure.value = {
-					text: 'serverMove.isMaster',
+					text: props.notMaster
+						? 'serverMove.isMaster'
+						: 'loginPassword.isMaster',
 					field: 'password',
 				};
 			else await task(sent);
 		});
+	const submitSignIn = (anyway = false) =>
+		props.notMaster
+			? runWithPassword(enter)
+			: runWith(async (sent) => {
+					if (!anyway && (await isMaster(sent.password)))
+						warns.value = true;
+					else await enter(sent);
+				});
 
 	async function enter(sent: Sent) {
 		try {
@@ -459,6 +479,7 @@
 				{{ t('server.signOutHere') }}
 			</Button>
 		</ServerFailure>
+		<MasterWarning v-if="warns" :busy="busy" @send="submitSignIn(true)" />
 
 		<AddressForm
 			v-if="view === 'address'"
@@ -477,7 +498,7 @@
 			:busy="busy"
 			:errors="errors"
 			:invited="registration === 'invite'"
-			@submit="runWithPassword(enter)"
+			@submit="submitSignIn()"
 			@sign-up="go('signUp')"
 			@forgot="go('reset')"
 		/>

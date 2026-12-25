@@ -19,7 +19,7 @@
 	const emit = defineEmits<{ changed: [] }>();
 
 	const { t } = useI18n();
-	const fresh = useFresh();
+	const fresh = useFresh('fresh.isMaster');
 	const { failure } = fresh;
 
 	const password = ref('');
