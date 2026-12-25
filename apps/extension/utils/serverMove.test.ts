@@ -1025,7 +1025,7 @@ describe('a removal at the source', () => {
 		server.after = () => {};
 		// The answer had arrived in another run
 		await moveItem.setValue({
-			...(await moveItem.getValue())!,
+			...(await moveItem.getValue()),
 			revision: server.data.data.keys!.revision,
 		} as never);
 		await browser.storage.sync.clear();
@@ -1076,10 +1076,12 @@ describe('a removal at the source', () => {
 		const page = await filled('browsercloud');
 		const before = await titles(page);
 		const { sync } = browser.storage;
-		const real = sync.remove.bind(sync);
+		const real = sync.remove.bind(sync) as (
+			keys: string[]
+		) => Promise<void>;
 		const remove = vi.spyOn(sync, 'remove');
 		remove
-			.mockImplementationOnce(real)
+			.mockImplementationOnce(async (keys) => real(keys as string[]))
 			.mockRejectedValueOnce(new Error('the browser has ended'));
 		await go(page);
 		expect(await titles(page)).toEqual(before);

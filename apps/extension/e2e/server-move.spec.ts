@@ -452,7 +452,7 @@ test.describe('to the server', () => {
 		// The write which changes the place waits
 		await page.evaluate(() => {
 			const { local } = chrome.storage;
-			const set = local.set.bind(local) as (v: object) => Promise<void>;
+			const set = local.set.bind(local);
 			local.set = (async (values: object) => {
 				if ('savingMethod' in values)
 					await new Promise((go) =>
