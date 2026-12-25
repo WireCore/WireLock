@@ -38,6 +38,7 @@ function create() {
 	const {
 		pendingCount,
 		conflicts: merges,
+		notOpening,
 		toConfirm,
 		lostVaults,
 		dismissReturned,
@@ -89,8 +90,17 @@ function create() {
 
 	// By `wl1:` key. During a move there the server is not in use yet.
 	const conflicts = computed(
-		() => new Set(savingMethod.value === 'server' ? merges.value : [])
+		() =>
+			new Set(
+				savingMethod.value === 'server'
+					? merges.value.filter(
+							(key) => !notOpening.value.includes(key)
+						)
+					: []
+			)
 	);
+	// `keepHere` leaves these versions behind
+	const notKept = computed(() => notOpening.value.length > 0);
 
 	// The one which matters most: first what keeps everything from getting
 	// through, then a whole vault, then single entries. A conflict comes before a refused
@@ -150,6 +160,7 @@ function create() {
 		dismissReturned,
 		uploadVaults,
 		conflicts,
+		notKept,
 		pendingCount,
 		isInSync,
 		isWithoutLogin,

@@ -39,6 +39,7 @@
 		dismissReturned,
 		uploadVaults,
 		conflicts,
+		notKept,
 		pendingCount,
 		isWithoutLogin,
 		goOn,
@@ -109,11 +110,12 @@
 			case 'stopped':
 				return {
 					title: t('stopped.title'),
-					text: t(
+					text:
 						conflicts.value.size > 0
-							? 'stopped.decide'
-							: 'stopped.text'
-					),
+							? t('stopped.decide')
+							: notKept.value
+								? `${t('stopped.text')} ${t('stopped.notKept')}`
+								: t('stopped.text'),
 				};
 			case 'signedOut':
 				return isWithoutLogin.value || props.popup

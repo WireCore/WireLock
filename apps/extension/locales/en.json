@@ -735,6 +735,7 @@
 		"keep": "Keep in this browser",
 		"keepTitle": "Keep in this browser?",
 		"keepText": "All entries of this device stay, including what was never sent. WireLock then stores them only in this browser and signs you out of the server.",
+		"notKept": "What another device has changed and does not open here is not kept.",
 		"delete": "Delete on this device",
 		"deleteTitle": "Delete the vaults on this device?",
 		"deleteText": "They no longer exist on the server. Along with the changes, everything else of them on this device goes too.",

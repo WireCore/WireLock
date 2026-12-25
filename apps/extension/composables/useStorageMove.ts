@@ -6,7 +6,13 @@ import {
 	type StoredRecord,
 } from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
-import { decided, mergeAll, openMerge, resolve } from '../utils/afterSync';
+import {
+	decided,
+	mergeAll,
+	openMerge,
+	resolve,
+	sortMerges,
+} from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
 import {
 	ACCOUNT,
@@ -499,10 +505,7 @@ export function useStorageMove() {
 					),
 				};
 			});
-			const now = await store.read();
-			const open: string[] = [];
-			for (const [key, { theirs }] of now.marks)
-				if (theirs && (await openMerge(now, key, own))) open.push(key);
+			const { open } = await sortMerges(await store.read(), own);
 			if (open.length > 0)
 				throw new LossError(new Map([['unmerged', open]]));
 			await withVaultLock(() =>

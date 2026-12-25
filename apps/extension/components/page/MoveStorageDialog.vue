@@ -17,6 +17,7 @@
 	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
 	import { LossError, useServer } from '@@/composables/useServer';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import {
 		useStorageMove,
 		type CopySource,
@@ -61,6 +62,7 @@
 		local: { icon: Monitor, label: 'setup.local' },
 		browsercloud: { icon: Cloud, label: 'setup.browsercloud' },
 	};
+	const { notKept } = useSyncNotice();
 	const isFromServer = props.savingMethod === 'server';
 	// Deleted on the server: what is here can only stay in this browser
 	const isStopped = computed(() => isFromServer && !!status.value.stopped);
@@ -419,6 +421,9 @@
 				</Field>
 				<p v-if="isStopped" class="text-pretty">
 					{{ t('stopped.keepText') }}
+					<template v-if="notKept">
+						{{ t('stopped.notKept') }}
+					</template>
 				</p>
 				<p v-else class="text-muted text-pretty">
 					{{ t('move.text', { n: entries }, entries) }}

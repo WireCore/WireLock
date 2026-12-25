@@ -1834,6 +1834,94 @@ describe('what was never sent when the server was emptied', () => {
 		);
 	});
 
+	// Changed on both devices, and the vaults deleted on the server then.
+	// `between`: before that, on this one.
+	async function withConflict(between: (page: Page, id: string) => unknown) {
+		const id = randomId();
+		const page = await filled();
+		await page.add(named('Both', id));
+		await go(page);
+		await onOtherDevice(async () => {
+			const other = await unlockOnOther();
+			await rename(other, 'Both', 'Theirs');
+			await runSync();
+		});
+		const next = await reopen();
+		await rename(next, 'Both', 'Mine');
+		await runSync();
+		const { useSync } = await import('../composables/useSync');
+		const { conflicts } = useSync();
+		await vi.waitFor(() => expect(conflicts.value).toHaveLength(1));
+		await between(next, id);
+		emptied();
+		await runSync();
+		return next;
+	}
+
+	it('comes back if it was deleted here and changed elsewhere', async () => {
+		const page = await withConflict((next, id) => next.store.remove(id));
+		expect(await titles(page)).not.toContain('Theirs');
+		await page.move.keepHere();
+		expect(await titles(page)).toContain('Theirs');
+	});
+
+	it('stays without the version of another device which does not open here', async () => {
+		const page = await withConflict(() => {});
+		const { useSyncNotice } = await import('../composables/useSyncNotice');
+		const { conflicts, notKept } = useSyncNotice();
+		expect(notKept.value).toBe(false);
+		// The vault of another entry, whose key is a new one there
+		const store = createReplicaStore();
+		const { records, vaults } = await store.read();
+		const id = [...vaults.keys()].find(
+			(vault) => vault !== page.store.vaults.value[0].id
+		)!;
+		const record = records.get(`wl1:vault:${id}`)!;
+		await browser.storage.local.set({
+			[`srv:mark:wl1:vault:${id}`]: {
+				revision: 1,
+				base: record,
+				theirs: { record: { ...record, key: 'other' }, revision: 2 },
+			},
+			[`srv:conflict:${id}`]: { key: `wl1:vault:${id}`, at: 1 },
+			'srv:stamp': randomId(),
+		});
+		// First the one which the user can decide
+		await vi.waitFor(() => expect(notKept.value).toBe(true));
+		expect([...conflicts.value]).toHaveLength(1);
+		await expect(page.move.keepHere()).rejects.toThrow();
+		const view = await openConflicts();
+		await view.keepBoth(view.merges.value![0]);
+		await vi.waitFor(() => expect(conflicts.value.size).toBe(0));
+		expect(notKept.value).toBe(true);
+		const before = await titles(page);
+		await page.move.keepHere();
+		expect(await place()).toBe('local');
+		expect(await titles(page)).toEqual(before);
+	});
+
+	it('is kept only if the server was emptied, with the keys of now', async () => {
+		const page = await filled();
+		await go(page);
+		await expect(page.move.keepHere()).rejects.toMatchObject({
+			code: 'changed',
+		});
+		expect(await place()).toBe('server');
+		await page.add(named('Unsent'));
+		emptied();
+		await runSync();
+		const id = page.auth.accountId.value!;
+		const key = `srv:before:${id}`;
+		await browser.storage.local.set({ [key]: { account: id } });
+		await expect(page.move.keepHere()).rejects.toMatchObject({
+			code: 'notOpened',
+		});
+		expect(await place()).toBe('server');
+		await browser.storage.local.remove(key);
+		await page.move.keepHere();
+		expect(await place()).toBe('local');
+	});
+
 	it('is kept from a move which another device has cancelled', async () => {
 		const swap = async (data: object) => {
 			closePages();

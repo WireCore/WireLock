@@ -209,6 +209,31 @@ test('comes first if the vaults were deleted on the server', async () => {
 	await expect(row(one, 'Plan dort')).toBeVisible();
 });
 
+test('says what is not kept if a version from elsewhere does not open', async () => {
+	const { one } = await changedOnBoth(['Plan']);
+	const notice = one.locator('[data-notice]');
+	const notKept = 'sich hier nicht öffnen lässt, bleibt nicht erhalten.';
+	await newVault(one, 'Arbeit');
+	await expect.poll(() => pending(one), { timeout: 15_000 }).toBe(1);
+	await account.erase();
+	await askForSync(one);
+	await setTheirs(one, 'wl1:vault:', account.vaultId, { key: 'other' });
+	await expect(notice).toContainText('Wähle zuerst');
+	await expect(notice).not.toContainText(notKept);
+	await button(notice, 'Lösen').click();
+	await button(one, 'Beide als eigene Einträge behalten').click();
+	await expect(notice).toContainText(notKept);
+	await expect(button(notice, 'Lösen')).toHaveCount(0);
+	await button(notice, 'In diesem Browser behalten').click();
+	const dialog = one.getByRole('dialog');
+	await expect(dialog).toContainText(notKept);
+	await button(dialog, 'In diesem Browser behalten').click();
+	await expect(notice).toHaveCount(0);
+	await expect(vaultOf(one, 'Arbeit')).toBeVisible();
+	await expect(row(one, 'Plan hier')).toBeVisible();
+	await expect(row(one, 'Plan dort')).toBeVisible();
+});
+
 test('keeps both, and makes no third one if the answer is lost', async () => {
 	const { one, two } = await changedOnBoth(['Plan']);
 	await button(one.locator('[data-notice]'), 'Lösen').click();

@@ -735,6 +735,7 @@
 		"keep": "In diesem Browser behalten",
 		"keepTitle": "In diesem Browser behalten?",
 		"keepText": "Alle Einträge von diesem Gerät bleiben, auch was nie gesendet wurde. WireLock speichert sie dann nur in diesem Browser und meldet dich vom Server ab.",
+		"notKept": "Was ein anderes Gerät geändert hat und sich hier nicht öffnen lässt, bleibt nicht erhalten.",
 		"delete": "Auf diesem Gerät löschen",
 		"deleteTitle": "Tresore auf diesem Gerät löschen?",
 		"deleteText": "Auf dem Server gibt es sie nicht mehr. Mit den Änderungen verschwindet auch alles andere, was auf diesem Gerät davon liegt.",

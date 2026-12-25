@@ -3,6 +3,7 @@ import {
 	finishSync,
 	restoredVaults,
 	sendMissingKeys,
+	sortMerges,
 } from '../utils/afterSync';
 import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
@@ -68,6 +69,21 @@ async function readConflicts() {
 	// One which was deleted here since is no question: the next sync decides
 	const stored = await serverArea.get(open);
 	_conflicts.value = open.filter((key) => key in stored);
+}
+
+// By `wl1:` key. Only once the server was emptied: before that, a sync may
+// still bring what they need.
+const _notOpening = shallowRef<string[]>([]);
+let lastRead = 0;
+async function readNotOpening() {
+	const turn = ++lastRead;
+	let found: string[] = [];
+	if (status.value.stopped && userKey.value && accountId.value)
+		({ closed: found } = await sortMerges(
+			await createReplicaStore().read(),
+			{ userKey: userKey.value, accountId: accountId.value }
+		));
+	if (turn === lastRead) _notOpening.value = found;
 }
 
 const hasWork = () =>
@@ -142,6 +158,10 @@ async function load() {
 	});
 	watch([status, userKey], () => void finish());
 	watch(status, () => void readVaults().catch(report));
+	watch(
+		[_pending, status, userKey],
+		() => void readNotOpening().catch(report)
+	);
 	await startServer();
 	_pending.value = await readPending();
 	follow(early);
@@ -171,6 +191,8 @@ export function useSync() {
 		pendingCount: _count,
 		// `wl1:` keys of entries and vaults which only the user can merge
 		conflicts: _conflicts as Readonly<typeof _conflicts>,
+		// Those with a version of another device which will never open here
+		notOpening: _notOpening as Readonly<typeof _notOpening>,
 		// Ids of vaults deleted here which are back
 		toConfirm: _toConfirm,
 		dismissReturned,

@@ -134,6 +134,17 @@ export async function openMerge(
 	return { ...both, ...merged };
 }
 
+// Of those with a version of another device: what the user can decide, and what
+// does not open here, so that only the version of this device is of use
+export async function sortMerges(now: Replica, opened: Opened) {
+	const [open, closed]: string[][] = [[], []];
+	for (const [key, { theirs }] of now.marks) {
+		if (!theirs?.record || !now.records.get(key)) continue;
+		((await openMerge(now, key, opened)) ? open : closed).push(key);
+	}
+	return { open, closed };
+}
+
 // What needs no user. Undefined: they have to choose.
 export function decided(merge: OpenMerge): Decision | undefined {
 	if (merge.kind === 'vault')
