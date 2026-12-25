@@ -11,7 +11,7 @@ import {
 	watchArea,
 	withVaultLock,
 } from '../utils/vault';
-import { useAuth } from './useAuth';
+import { useAuth, type Opened } from './useAuth';
 import { useServer } from './useServer';
 import { useSync } from './useSync';
 
@@ -147,7 +147,12 @@ export function useApp() {
 
 	// After signing in on a device without a vault: fetches what the server has.
 	// 'empty': `completeSetup` follows. Else there is a vault to unlock.
-	async function openServer(): Promise<'found' | 'empty'> {
+	const openServer = () => fetchFromServer();
+
+	// `opened`: this page has just made the vault, and unlocks it at once
+	async function fetchFromServer(
+		opened?: Opened | null
+	): Promise<'found' | 'empty'> {
 		await checkNoneHere();
 		const result = await runSync();
 		// Signed out meanwhile
@@ -157,6 +162,7 @@ export function useApp() {
 			await checkNoneHere();
 			if (!(await auth.hasVault(areaOf('server')))) return 'empty';
 			await savingMethodItem.setValue('server');
+			if (opened) await auth.enter(opened);
 			_method.value = 'server';
 			await checkVaultLocked();
 			return 'found';
@@ -173,11 +179,9 @@ export function useApp() {
 		settingUp = true;
 		try {
 			const opened = await auth.createOnServer(password, vaultName);
-			if ((await openServer()) === 'empty')
+			if ((await fetchFromServer(opened)) === 'empty')
 				throw new Error('No keys on the server');
-			if (!opened) return 'exists';
-			await withVaultLock(() => auth.enter(opened));
-			return 'created';
+			return opened ? 'created' : 'exists';
 		} finally {
 			settingUp = false;
 		}

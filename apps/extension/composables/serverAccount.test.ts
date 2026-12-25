@@ -1,5 +1,6 @@
 // The account of a vault whose place is the server
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { randomId, type AccountRecord } from '@wirelock/core';
 import {
@@ -59,6 +60,14 @@ describe('setting up', () => {
 		await page.auth.acknowledgeRecoveryKey();
 		expect(keys().record).not.toHaveProperty('pending');
 		expect(page.app.state.value).toBe('open');
+	});
+
+	it('goes to the recovery key without showing the unlock screen', async () => {
+		const page = await openPage();
+		const states: string[] = [];
+		watch(page.app.state, (state) => states.push(state), { flush: 'sync' });
+		await page.app.completeSetup('server', PASSWORD, 'Private');
+		expect(states).toEqual(['recoveryKey']);
 	});
 
 	it('unlocks what another device has made meanwhile', async () => {
