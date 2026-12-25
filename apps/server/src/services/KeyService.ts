@@ -126,11 +126,15 @@ export async function find(db: Prisma.TransactionClient, userId: string) {
 	};
 }
 
-/// The seconds since 2026. New keys start here and every change goes at least
-/// this far: above what the account had in an earlier life or before a restored
-/// backup, so that no device takes its old ones for the current ones.
-const clockRevision = () =>
+/// The seconds since 2026. Every `revision` starts here and goes at least this
+/// far with a change: above what there was in an earlier life or before a
+/// restored backup, so that nobody takes the old for the current.
+export const clockRevision = () =>
 	Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
+
+/// The one after `revision`, 0 for something new.
+export const nextRevision = (revision: number) =>
+	Math.max(revision + 1, clockRevision());
 
 /// The keys and their vaults, or nothing at all. An account that was deleted on
 /// purpose comes back only with `again`.
@@ -158,7 +162,12 @@ export async function create(
 		// same as for an id that is twice in the request.
 		await tx.vault
 			.createMany({
-				data: vaults.map((v) => ({ ...v, userId, epoch: newEpoch() })),
+				data: vaults.map((v) => ({
+					...v,
+					userId,
+					revision,
+					epoch: newEpoch(),
+				})),
 			})
 			.catch(ifTaken(400, 'V-IP'));
 	};
@@ -219,7 +228,7 @@ async function write(
 	data: Prisma.UserKeysUpdateInput
 ): Promise<number> {
 	if (stored !== known) throw new ApiError(409, 'S-CF');
-	const revision = Math.max(stored + 1, clockRevision());
+	const revision = nextRevision(stored);
 	await tx.userKeys.update({
 		where: { userId },
 		data: { ...data, revision },

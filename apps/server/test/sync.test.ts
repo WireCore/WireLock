@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
 import type { SyncAnswer } from '../src/services/SyncService.js';
 import { ageSessions } from './helpers/auth.js';
@@ -18,6 +18,7 @@ import {
 	removeVault,
 	sealed,
 	send,
+	setClock,
 	vault,
 	whileLocked,
 	type User,
@@ -26,8 +27,10 @@ import {
 let me: User;
 beforeEach(async () => {
 	await resetDb();
+	setClock(1);
 	me = await newUser('a@example.com', 'a', 'b');
 });
+afterEach(() => vi.useRealTimers());
 
 const NOTHING = {
 	vaults: [],

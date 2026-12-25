@@ -2,7 +2,7 @@ import prisma from '../database.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch, type Change } from '../lib/format.js';
-import { withKeys } from './KeyService.js';
+import { clockRevision, nextRevision, withKeys } from './KeyService.js';
 
 const MAX_VAULTS = 200;
 const MAX_ITEMS = 50_000;
@@ -85,18 +85,25 @@ function withVaults<T>(
 
 /// Leaves a tombstone: id, vault, revision and times. A change like any other,
 /// so that all devices learn of it.
-async function bury(tx: Tx, id: string, vault: VaultRow, now: Date) {
+async function bury(
+	tx: Tx,
+	item: { id: string; revision: number },
+	vault: VaultRow,
+	now: Date
+): Promise<number> {
+	const revision = nextRevision(item.revision);
 	await tx.item.updateMany({
-		where: { id },
+		where: { id: item.id },
 		data: {
 			k: null,
 			d: null,
 			purgedAt: now,
-			revision: { increment: 1 },
+			revision,
 			seq: vault.seq + 1,
 		},
 	});
 	vault.seq++;
+	return revision;
 }
 
 /// Leaves tombstones of the entries of `vault` that were ever moved in `heir`,
@@ -110,7 +117,8 @@ async function handOver(tx: Tx, vault: VaultRow, heir: VaultRow) {
 		) AS moving ON moving.id = Item.id
 		SET k = NULL, d = NULL,
 			purgedAt = COALESCE(purgedAt, UTC_TIMESTAMP(3)),
-			vaultId = ${heir.id}, revision = revision + 1,
+			vaultId = ${heir.id},
+			revision = GREATEST(revision + 1, ${clockRevision()}),
 			seq = ${heir.seq} + number`;
 }
 
@@ -130,7 +138,8 @@ const inserted = (insert: Promise<unknown>): Promise<boolean> =>
 	);
 
 /// Applies each change by itself, in their order. A change the client repeats
-/// because it did not get the answer is answered like the first time.
+/// because it did not get the answer has the content that is stored, and is
+/// answered like the first time.
 /// `epochs`: the epoch of each vault the client knows.
 export function apply(
 	userId: string,
@@ -192,7 +201,7 @@ export function apply(
 					id,
 					key,
 					name,
-					revision: 1,
+					revision: nextRevision(0),
 					seq: 1,
 					epoch: newEpoch(),
 				};
@@ -206,10 +215,7 @@ export function apply(
 			if (vault.key === null) {
 				return refused(id, revision === 0 ? 'EX' : 'NF');
 			}
-			const repeated =
-				vault.revision === revision + 1 &&
-				vault.key === key &&
-				vault.name === name;
+			const repeated = vault.key === key && vault.name === name;
 			// Created before, but the client did not get the epoch.
 			if (revision === 0 && repeated && !known.has(id)) {
 				return acceptVault(vault);
@@ -237,6 +243,13 @@ export function apply(
 				(other) => other !== vault && other.key !== null
 			);
 			if (heir) await handOver(tx, vault, heir);
+			// Its entries leave nothing behind, so it keeps their last revision
+			// for `firstRevision`.
+			const { _max } = await tx.item.aggregate({
+				where: { vaultId: id },
+				_max: { revision: true },
+			});
+			vault.revision = Math.max(vault.revision, _max.revision ?? 0);
 			await tx.item.deleteMany({ where: { vaultId: id } });
 			count = undefined;
 			const affected = [...items.values()]
@@ -261,15 +274,15 @@ export function apply(
 			if (!source && revision !== 0) return refused(id, 'NF');
 			if (item && !source) return refused(id, 'EX');
 			if (source && !inEpoch(source)) return refused(id, 'S-EP');
-			if (item && item.revision !== revision) {
+			if (item) {
 				const current = await read(id);
 				const repeated =
-					current.revision === revision + 1 &&
 					current.v === v &&
 					current.k === k &&
 					current.d === d &&
 					current.t === t;
-				return repeated ? accepted(item) : conflict(current);
+				if (repeated) return accepted(item);
+				if (item.revision !== revision) return conflict(current);
 			}
 			const isNew = !item || item.purgedAt !== null;
 			if (isNew) {
@@ -281,7 +294,7 @@ export function apply(
 			const next = {
 				id,
 				vaultId: v,
-				revision: revision + 1,
+				revision: item ? nextRevision(revision) : firstRevision(),
 				purgedAt: null,
 			};
 			const data = {
@@ -322,11 +335,17 @@ export function apply(
 				return conflict(await read(id));
 			}
 			const now = new Date();
-			await bury(tx, id, vault, now);
-			item.revision++;
+			item.revision = await bury(tx, item, vault, now);
 			item.purgedAt = now;
 			if (count !== undefined) count--;
 			return accepted(item);
+		}
+
+		/// Above what an entry of a deleted vault had, also within one second: it
+		/// may be this one, and a late request for it must not fit.
+		function firstRevision(): number {
+			const deleted = [...vaults.values()].filter((v) => v.key === null);
+			return nextRevision(Math.max(0, ...deleted.map((v) => v.revision)));
 		}
 
 		function conflict(current: ItemDto): ChangeResult {
@@ -350,7 +369,9 @@ export function apply(
 			vault: VaultRow,
 			parts: Pick<VaultRow, 'key' | 'name'>
 		): Promise<void> {
-			Object.assign(vault, parts, { revision: vault.revision + 1 });
+			Object.assign(vault, parts, {
+				revision: nextRevision(vault.revision),
+			});
 			vault.seq++;
 			const { id, revision } = vault;
 			await tx.vault.updateMany({
@@ -411,11 +432,11 @@ const purge = (userId: string, expired: Prisma.ItemWhereInput, now: Date) =>
 		// Read under the lock: what was changed meanwhile stays.
 		const items = await tx.item.findMany({
 			where: { ...expired, vault: { userId } },
-			select: { id: true, vaultId: true },
+			select: { id: true, vaultId: true, revision: true },
 			take: PURGE_BATCH,
 		});
-		for (const { id, vaultId } of items) {
-			await bury(tx, id, vaults.get(vaultId)!, now);
+		for (const item of items) {
+			await bury(tx, item, vaults.get(item.vaultId)!, now);
 		}
 		return items.length;
 	});

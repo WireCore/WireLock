@@ -11,6 +11,7 @@ import {
 	sealed,
 	send,
 	seqOf,
+	setClock,
 	whileLocked,
 	type User,
 } from './helpers/sync.js';
@@ -21,8 +22,10 @@ describe('purgeTrash', () => {
 	let me: User;
 	beforeEach(async () => {
 		await resetDb();
+		setClock(1);
 		me = await newUser('a@example.com', 'a', 'b');
 	});
+	afterEach(() => vi.useRealTimers());
 
 	const inDays = (days: number) => new Date(Date.now() + days * DAY);
 	const stored = (name: string) =>
@@ -75,6 +78,13 @@ describe('purgeTrash', () => {
 			where: { vaultId: id('a') },
 		});
 		expect(seqs.map(({ seq }) => seq).sort()).toEqual([4, 5]);
+	});
+
+	it('sets the revision to the clock', async () => {
+		await send(me, item('x', 'a', 0, 'x', 1));
+		setClock(100);
+		await purgeTrash(inDays(31));
+		expect(await stored('x')).toMatchObject({ k: null, revision: 100 });
 	});
 
 	it('leaves what was changed or restored just before', async () => {

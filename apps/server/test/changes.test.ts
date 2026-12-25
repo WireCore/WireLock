@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
 import { resetDb } from './helpers/db.js';
 import {
@@ -15,6 +15,7 @@ import {
 	sealed,
 	send,
 	seqOf,
+	setClock,
 	vault,
 	whileLocked,
 	type User,
@@ -23,8 +24,10 @@ import {
 let me: User;
 beforeEach(async () => {
 	await resetDb();
+	setClock(1);
 	me = await newUser('a@example.com', 'a', 'b');
 });
+afterEach(() => vi.useRealTimers());
 
 const ok = (name: string, revision: number) => ({
 	id: id(name),
@@ -362,7 +365,7 @@ describe('vaults', () => {
 				item('x', 'b', 1),
 				item('x', 'b')
 			)
-		).toEqual([ok('a', 2), no('x', 'NF'), ok('x', 1)]);
+		).toEqual([ok('a', 2), no('x', 'NF'), ok('x', 3)]);
 	});
 });
 
@@ -457,12 +460,14 @@ describe('deleting a vault', () => {
 		expect(await seqOf('c')).toBe(10);
 		expect((await stored('gone'))?.purgedAt).toEqual(purgedAt);
 		const now = (await stored('x'))!.purgedAt!.getTime();
-		expect(Math.abs(Date.now() - now)).toBeLessThan(10_000);
 		await other.sync();
 		expect(other.live()).toEqual([]);
 		// Without any vault left, they go
-		expect(await send(me, await change('c'))).toEqual([ok('c', 2)]);
+		expect(await send(me, await change('c'))).toEqual([ok('c', 6)]);
 		expect(await prisma.item.count()).toBe(0);
+		// The time of the database
+		vi.useRealTimers();
+		expect(Math.abs(Date.now() - now)).toBeLessThan(10_000);
 	});
 
 	it('knows the tombstone in the rest of the request', async () => {
@@ -474,6 +479,92 @@ describe('deleting a vault', () => {
 			d: sealed('back'),
 			purgedAt: null,
 		});
+	});
+});
+
+describe('revisions', () => {
+	const vaultOf = (name: string) =>
+		prisma.vault.findUniqueOrThrow({ where: { id: id(name) } });
+
+	it('start at the clock and follow it with every change', async () => {
+		expect((await vaultOf('a')).revision).toBe(1);
+		setClock(100);
+		const [created, x] = await send(me, vault('c'), item('x', 'a'));
+		expect([created, x]).toMatchObject([ok('c', 100), ok('x', 100)]);
+		// Twice in one second
+		expect(await send(me, item('x', 'a', 100, 'new'))).toEqual([
+			ok('x', 101),
+		]);
+		setClock(200);
+		expect(await send(me, item('x', 'b', 101, 'new'))).toEqual([
+			ok('x', 200),
+		]);
+		expect(await send(me, vault('b', 1, sealed('b')))).toMatchObject([
+			ok('b', 200),
+		]);
+		setClock(300);
+		expect(await send(me, item('y', 'a'), remove('y', 300))).toEqual([
+			ok('y', 300),
+			ok('y', 301),
+		]);
+		setClock(400);
+		// The entry was moved, so its tombstone goes to another vault
+		const seq = await seqOf('b');
+		expect(await send(me, removeVault('b', 200, seq))).toEqual([
+			ok('b', 400),
+		]);
+		expect(await stored('x')).toMatchObject({ k: null, revision: 400 });
+	});
+
+	// A move got stuck in the network. Meanwhile the vault was deleted with the
+	// entry, and the device has created it again.
+	it.each([
+		['later', 50],
+		['in the same second', 1],
+	])('refuse a late request for an earlier life, %s', async (_, second) => {
+		await send(me, item('x', 'a'));
+		const late = item('x', 'b', 1, 'old');
+		// Not moved yet, so nothing is left of it
+		expect(await send(me, removeVault('a', 1, 2))).toMatchObject([
+			{ ok: true },
+		]);
+		expect(await stored('x')).toBe(null);
+		setClock(second);
+		const again = item('x', 'b', 0, 'newer');
+		const [created] = await send(me, again);
+		expect(created).toMatchObject({ ok: true });
+		expect(await send(me, late)).toMatchObject([no('x', 'S-CF')]);
+		expect((await stored('x'))!.d).toBe(again.d);
+	});
+
+	it('do not matter if the content is the stored one', async () => {
+		await send(me, item('x', 'a'), item('x', 'a', 1, 'new', 5));
+		const before = [
+			await seqOf('a'),
+			await stored('x'),
+			await vaultOf('a'),
+		];
+		setClock(100);
+		for (const revision of [0, 1, 2, 7]) {
+			expect(
+				await send(
+					me,
+					item('x', 'a', revision, 'new', 5),
+					vault('a', revision)
+				)
+			).toEqual([
+				ok('x', 2),
+				{ ...ok('a', 1), epoch: me.epochs[id('a')] },
+			]);
+		}
+		const after = [await seqOf('a'), await stored('x'), await vaultOf('a')];
+		expect(after).toEqual(before);
+		// The epoch counts all the same
+		const old = { ...me, epochs: { [id('a')]: id('old') } };
+		expect(await send(old, item('x', 'a', 2, 'new', 5))).toEqual([
+			no('x', 'S-EP'),
+		]);
+		expect(await send(old, vault('a'))).toEqual([no('a', 'S-EP')]);
 	});
 });
 
@@ -674,14 +765,14 @@ describe('at the same time', () => {
 					send(user, item(`x${i}`, `u${i}`))
 				);
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
-				const start = Date.now();
+				const start = performance.now();
 				const res = await post(
 					'sync',
 					{ keys: 0, vaults: {} },
 					me.headers
 				);
 				expect(res.statusCode).toBe(200);
-				expect(Date.now() - start).toBeLessThan(1_000);
+				expect(performance.now() - start).toBeLessThan(1_000);
 			},
 			{ timeout: 30_000 }
 		);

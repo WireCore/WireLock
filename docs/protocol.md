@@ -231,11 +231,18 @@ the client's side; a test vector is `proof` in
 
 Every vault has
 
-- a `revision`, which counts the changes of its own `key` and `name`,
+- a `revision`, which rises with every change of its own `key` and `name`,
 - a `seq`, which counts every change of the vault and of its entries,
 - an `epoch`, a random ID. **A `seq` or `revision` means something only within one
   `epoch`.** The server gives a vault a new one when its history is no longer the
   one the devices know, which happens after a restored backup.
+
+The `revision` of vaults and entries follows the clock like that of the keys:
+something new starts at the seconds since 2026-01-01 00:00 UTC, and every change
+sets it to that number, or adds 1 if that is more. So whatever is created again,
+or changed after a restored backup, is above what was there before, and a request
+that comes late cannot fit it. A new entry also starts above those of all vaults
+that were deleted, even within the same second.
 
 Deleted entries and vaults stay as tombstones, without content, so that other
 devices learn of the deletion.
@@ -340,8 +347,10 @@ written.
 | `EX`   | the ID of something new is taken: by someone else or, for a vault, by one the user has deleted |
 | `V-IP` | malformed, or `d` too long                                                                     |
 
-- **A lost answer.** The same change sent again is `ok`, with the stored
-  revision, as long as nothing else has changed the entry since.
+- **A lost answer.** An `item` or `vault` with the content that is stored is `ok`,
+  with the stored revision, whatever `revision` it names. Nothing is written then.
+  So the same change can be sent again, as long as nothing else has changed the
+  entry since.
 - **Changing beats deleting.** An `item` with the revision of a tombstone brings
   the entry back. It counts for `S-FL` then.
 - `deleteItem` leaves a tombstone. Deleting what is deleted is `ok`.
@@ -362,10 +371,13 @@ written.
 ### The trash
 
 An `item` with a `t` is in the trash. The server counts 30 days by its own clock
-from the moment it learned of that, not from `t`, and every accepted change of
-the entry starts them again. After that it deletes the content and leaves a
+from the moment it learned of that, not from `t`, and every change of the entry
+that is written starts them again. After that it deletes the content and leaves a
 tombstone, once a day. A client which uses a server deletes nothing expired by
 itself.
+
+The clock of the server must not be set back: until it has caught up, a change
+after a restored backup can get a `revision` the devices have seen before.
 
 ## What a client has to do
 
@@ -384,9 +396,14 @@ Without these rules, entries can be lost or come back.
   vaults, not per vault. Entries whose vault is in `deletedVaults` are not missing:
   do not upload them because of the comparison. Store `seq` and `epoch` of a `full` vault only once the
   pass is complete; start an interrupted one again.
-- After a new `epoch`, an equal `revision` proves nothing: compare the content.
-  Newer content on the device is uploaded again, and an entry the device still has
-  is not dropped without a word because of a tombstone.
+- After a new `epoch`, compare the `revision` of the server with the last one the
+  device knew. Lower: the server is older, and what the device has is uploaded
+  again. Higher: another device wrote after the backup was restored, so both count.
+  Equal: compare the content, different is a conflict. An entry the device still
+  has is not dropped without a word because of a tombstone. And if the device had
+  only put the entry into the trash or deleted it, and others could know of that,
+  the older state counts: somebody may have restored the entry since, which looks
+  just like the backup.
 - If the keys of the server are older than those of the device, or missing, the
   device keeps its own. Missing ones it creates again, without `again`. Older ones
   it leaves and tells the user: change the master password once more, and if the

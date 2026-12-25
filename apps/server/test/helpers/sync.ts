@@ -1,4 +1,4 @@
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import vectors from '../../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 import prisma from '../../src/database.js';
 import type { Change } from '../../src/lib/format.js';
@@ -16,6 +16,13 @@ export const id = (name: string) => name.padEnd(22, '-');
 /// An envelope with `text` in the place of the ciphertext.
 export const sealed = (text = '') =>
 	`wl1.a256gcm.${'A'.repeat(16)}.${Buffer.from(text.padEnd(16)).toString('base64url')}`;
+
+/// Sets the clock of the server to this second since 2026, the lowest revision
+/// from then on. It stands still.
+export function setClock(second: number) {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	vi.setSystemTime(Date.UTC(2026, 0, 1, 0, 0, second));
+}
 
 export interface User {
 	headers: Record<string, string>;
