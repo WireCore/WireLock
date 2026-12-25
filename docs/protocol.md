@@ -1,0 +1,408 @@
+# The protocol of the server
+
+How a client talks to the WireLock server (`apps/server`). The server stores what
+[format.md](format.md) describes and cannot open any of it. What it sees is in
+[security-notes.md](security-notes.md).
+
+## Basics
+
+- JSON over HTTPS. A field the server does not know makes the request invalid.
+- IDs of accounts, vaults and entries are 22 characters, `^[A-Za-z0-9_-]{22}$`,
+  and differ in upper and lower case.
+- Binary values are base64url without padding.
+- An error is `{ "code": "…" }` with a status other than 2xx.
+- There are no cookies and no CORS headers: a web page cannot use the server, an
+  extension needs the permission for its address.
+- A client must not follow redirects, and must check everything the server sends.
+
+```ts
+type Id = string;
+
+// The account of format.md: keyId, publicKey, password, recovery, pending?
+interface AccountRecord { … }
+```
+
+### `GET /api/v1/instance`
+
+Without a session. Tells a client that this is a WireLock server:
+
+```ts
+{
+	wirelock: 'server';
+	version: string;
+	authMode: 'local';
+	registration: 'setup' | 'invite' | 'open'; // setup: the next account becomes the admin
+	mail: boolean; // the server sends codes by e-mail
+}
+```
+
+### `GET /health`
+
+200 `{ "status": "ok" }`, or 503 `{ "status": "error" }` without a database.
+
+## Codes
+
+| Code     | Status | Meaning                                                            |
+| -------- | ------ | ------------------------------------------------------------------ |
+| `A-UA`   | 401    | no valid session                                                   |
+| `A-RA`   | 403    | needs a session younger than 10 minutes: sign in again             |
+| `A-NATR` | 403    | only for the admin                                                 |
+| `I-RQ`   | 403    | signing up needs an invitation                                     |
+| `I-IV`   | 403    | the invitation is wrong, used, expired or for another address      |
+| `K-NF`   | 404    | the user has no keys on the server                                 |
+| `K-EX`   | 409    | the user has keys already                                          |
+| `K-RS`   | 409    | this account was deleted on purpose, see [`reset`](#reset)         |
+| `K-PR`   | 403    | needs a proof of possession first                                  |
+| `K-PF`   | 403    | the proof is wrong, used or expired                                |
+| `S-CF`   | 409    | the stored `revision` (or `seq`) is another one                    |
+| `V-IP`   | 400    | invalid request; also with 413 (too large) and 415 (not JSON)      |
+| `RL`     | 429    | too many requests; `retry-after` says for how many seconds to wait |
+| `NF`     | 404    | not found                                                          |
+| `IE`     | 500    | error of the server                                                |
+
+What belongs to someone else is answered like something that does not exist.
+`S-CF`, `NF` and `V-IP` also occur as the result of a single
+[change](#post-apiv1changes), together with `S-EP`, `S-FL` and `EX`.
+
+## Limits
+
+| What                                       | Limit                                     |
+| ------------------------------------------ | ----------------------------------------- |
+| Requests per client address                | 300 per minute                            |
+| Each `POST /api/auth/…` per client address | 20 per minute                             |
+| Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
+| Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
+| Mails per e-mail address                   | 5 per hour                                |
+| Writing requests of one account at once    | 1 runs, 30 wait, then `RL`                |
+| Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
+| Changes per request                        | 1 to 200                                  |
+| `d` of an entry                            | 1,048,576 characters                      |
+| Other envelopes (`k`, `key`, `name`, …)    | 4,096 characters                          |
+| Entries per account                        | 50,000, the trash included                |
+| Vaults per account                         | 200                                       |
+
+**Answers can be larger than requests.** An answer of `sync` has at most 1,000
+entries and takes no further one once their `d` have 4 MiB. The entry which
+passes that limit is still in it, so all `d` together stay below 5 MiB. `k`, keys
+and names come on top. That makes about 5 MB with the entries of the extension
+and up to about 12 MB in the worst case. `current` in an answer of `changes`
+follows the same rule. A client must not cut answers off at 4 MB.
+
+## Signing in
+
+The routes under `/api/auth/` are those of
+[better-auth](https://better-auth.com), but only the ones below and only with
+these fields; every other one is 404. All are `POST` except `get-session`.
+
+| Route                              | Body                                |
+| ---------------------------------- | ----------------------------------- |
+| `sign-up/email`                    | `email, password, inviteCode?`      |
+| `sign-in/email`                    | `email, password`                   |
+| `sign-out`                         | none                                |
+| `get-session` (`GET`)              |                                     |
+| `change-password` ¹                | `currentPassword, newPassword`      |
+| `two-factor/enable` ¹              | `password`                          |
+| `two-factor/disable` ¹             | `password`                          |
+| `two-factor/verify-totp`           | `code`                              |
+| `two-factor/verify-backup-code`    | `code`                              |
+| `email-otp/send-verification-otp`  | `email, type: 'email-verification'` |
+| `email-otp/verify-email`           | `email, otp`                        |
+| `email-otp/request-password-reset` | `email`                             |
+| `email-otp/reset-password`         | `email, otp, password`              |
+
+¹ Needs a session younger than 10 minutes, else `A-RA`.
+
+- **The token** of a session comes in the header `set-auth-token` and goes into
+  `Authorization: Bearer <token>`, as it is. The `token` in the body is not
+  signed and does not work. A session lasts 30 days and is extended when it is
+  used.
+- `change-password`, `two-factor/disable` and the first `verify-totp` after
+  `two-factor/enable` replace the session: take the new `set-auth-token`, the old
+  one is dead. `change-password` also ends all other sessions.
+- `get-session` answers 200 with `null` if nobody is signed in.
+- The login password has 8 to 128 characters. It must not be the master
+  password: the server sees it when the user signs in.
+- An invitation code is `XXXX-XXXX-XXXX` in Crockford's Base32. Lower case, other
+  separators, `O` for `0` and `I` or `L` for `1` are accepted.
+
+**Two-factor.** With a second factor, `sign-in/email` answers 200
+`{ "twoFactorRedirect": true, … }` without a token, but with the header
+`set-two-factor-token`. Send its value as `x-two-factor-token` with
+`verify-totp` or `verify-backup-code` within 10 minutes; the answer has the
+token. Do not send `Authorization` with it, which would take precedence. After 10
+wrong codes in a row the second step is locked for 15 minutes: `RL`, with the rest
+of that time in `retry-after`.
+
+**Codes by e-mail** have six digits and are valid for 10 minutes and three tries.
+A new one replaces the one before. If the server sends mail, an account has to
+confirm its address before it can sign in (`EMAIL_NOT_VERIFIED`, 403), and
+`verify-email` does not sign in by itself. `send-verification-otp` and
+`request-password-reset` always answer the same, whether there is such an
+account or not, and also if the server sends no mail. The language of a mail,
+German or English, follows `Accept-Language`.
+
+These routes also have codes of better-auth:
+
+| Code                                                          | Meaning                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------ |
+| `INVALID_EMAIL_OR_PASSWORD`                                   | sign-in refused                                        |
+| `EMAIL_NOT_VERIFIED`                                          | confirm the address first                              |
+| `INVALID_OTP`                                                 | mailed code wrong, expired or tried too often          |
+| `INVALID_CODE`, `INVALID_BACKUP_CODE`                         | two-factor code wrong                                  |
+| `INVALID_TWO_FACTOR_COOKIE`                                   | `x-two-factor-token` missing or expired: sign in again |
+| `INVALID_PASSWORD`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG` | login password wrong, below 8 or above 128 characters  |
+| `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                       | address taken; only if the server sends no mail        |
+
+## Invitations
+
+Only for the admin, else `A-NATR`.
+
+| Route                         | Answer                                                 |
+| ----------------------------- | ------------------------------------------------------ |
+| `GET /api/v1/invites`         | 200 `{ id, code, email, expiresAt }[]`, only open ones |
+| `POST /api/v1/invites`        | body `{ email? }`; 201 with the new one                |
+| `DELETE /api/v1/invites/<id>` | 204, or 404 `NF`                                       |
+
+An invitation works once, for 14 days, and with `email` only for that address.
+
+## Keys
+
+The account record with the wrapped user key. All routes need a session.
+
+```ts
+interface KeysDto {
+	accountId: Id;
+	record: AccountRecord;
+	revision: number;
+}
+```
+
+| Route                         | Body                                | Answer                                             |
+| ----------------------------- | ----------------------------------- | -------------------------------------------------- |
+| `GET /api/v1/keys/me`         |                                     | 200 `KeysDto`, `K-NF`                              |
+| `POST /api/v1/keys/me`        | `accountId, record, vaults, again?` | 201, `K-EX`, `K-RS`, `V-IP`                        |
+| `PUT /api/v1/keys/me`         | `revision, change`                  | 200 `{ revision }`, `A-RA`, `K-NF`, `K-PR`, `S-CF` |
+| `PUT /api/v1/keys/me/pending` | `revision, pending: null`           | 200 `{ revision }`, `K-NF`, `S-CF`                 |
+| `DELETE /api/v1/keys/me`      |                                     | 204, `A-RA`, `K-NF`                                |
+
+- `POST` creates the keys together with 1 to 200 `vaults` of `{ id, key, name }`,
+  or nothing at all. A vault ID which is taken is `V-IP`.
+- `change` is `{ password }`, `{ recovery, pending? }` or both together, in the
+  form of the account record. `recovery` without `pending` removes a stored
+  `pending`. It needs a session younger than 10 minutes and a proof.
+- `PUT …/pending` removes the recovery key which the user has confirmed.
+- `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
+  answer means that it was done.
+- **The first `revision`** is the number of seconds since 2026-01-01 00:00 UTC,
+  and every change adds 1. So keys which are created again are above those of an
+  earlier life of the same account, and no device takes old ones for current.
+
+### Proof of possession
+
+Before `PUT /api/v1/keys/me`, the client proves that it holds the private user
+key, so that a stolen session is not enough to replace a password wrap.
+
+1. `POST /api/v1/keys/me/proof/challenge`, no body: 201
+   `{ id, serverPublicKey, nonce }`. Both values are 32 bytes. The challenge is
+   valid for 2 minutes, for one answer and only for this session.
+2. The client computes
+
+    ```
+    shared = X25519(user_private, server_public)
+    info   = "wirelock/proof/v1" || server_public || user_public
+    tag    = HKDF-SHA256(ikm = shared, salt = nonce, info, length = 32)
+    ```
+
+    `info` is 81 bytes: 17 of ASCII text without a terminator, then the two public
+    keys of 32 raw bytes each. The salt is the 32 raw bytes of `nonce`. A shared
+    secret of zeros is refused.
+
+3. `POST /api/v1/keys/me/proof` with `{ id, tag }`: 204, or `K-PF`. A wrong answer
+   uses the challenge up.
+
+The proof counts for one successful `PUT` of the same session within 2 minutes. A
+`PUT` refused with `S-CF` leaves it valid. `packages/core/src/proof.ts` implements
+the client's side; a test vector is `proof` in
+`packages/core/test/vectors/vectors.json`.
+
+## Sync
+
+Every vault has
+
+- a `revision`, which counts the changes of its own `key` and `name`,
+- a `seq`, which counts every change of the vault and of its entries,
+- an `epoch`, a random ID. **A `seq` or `revision` means something only within one
+  `epoch`.** The server gives a vault a new one when its history is no longer the
+  one the devices know, which happens after a restored backup.
+
+Deleted entries and vaults stay as tombstones, without content, so that other
+devices learn of the deletion.
+
+### `POST /api/v1/sync`
+
+The client says what it knows, the server answers with what is newer.
+
+```ts
+interface SyncRequest {
+	accountId?: Id;
+	keys: number; // the known revision of the keys, 0 without any
+	vaults: Record<Id, { seq: number; epoch: Id }>; // every vault the device has
+}
+
+interface SyncAnswer {
+	reset?: true;
+	// missing: `keys` and `accountId` of the request are current; null: none stored
+	keys?: KeysDto | null;
+	vaults: {
+		id: Id;
+		key: string;
+		name: string;
+		revision: number;
+		seq: number; // reached with this answer
+		epoch: Id;
+		items: ItemDto[];
+		full: boolean;
+	}[]; // only those with something newer
+	deletedVaults: Id[]; // named by the client, deleted on purpose
+	unknownVaults: Id[]; // named by the client, unknown to the server
+	more: boolean; // ask again with the new seq and epoch
+}
+
+interface ItemDto {
+	id: Id;
+	v: Id; // vault
+	k: string | null; // null: a tombstone, deleted for good
+	d: string | null;
+	t: number | null; // in the trash since, by the clock of the device
+	revision: number;
+}
+```
+
+- `full`: the client named no `epoch` or another one, so the vault comes from the
+  beginning. Only its first page has `full: true`, the following ones do not.
+- If a client names a higher `seq` than the server has, with the `epoch` of the
+  server, the server has an older backup. It gives the vault a new `epoch`, and
+  every device gets it in full.
+
+### Reset
+
+`reset: true` says that the user deleted the account with this `accountId` on
+purpose (`DELETE /api/v1/keys/me`). It is the only sign that a device may remove
+its copy. Its vaults are then in `unknownVaults` too, and `keys` can be `null`:
+look at `reset` first.
+
+Creating keys for such an account is `K-RS`, unless the body has `again: true`.
+Send that only when the user has asked to move the account to the server, never
+when a device creates missing keys by itself. Otherwise a device which has not
+heard of the deletion would undo it.
+
+### `POST /api/v1/changes`
+
+```ts
+interface ChangesRequest {
+	epochs: Record<Id, Id>; // the known epoch of every vault concerned
+	changes: Change[]; // 1 to 200
+}
+
+type Change =
+	| { kind: 'vault'; id: Id; revision: number; key: string; name: string }
+	| {
+			kind: 'item';
+			id: Id;
+			revision: number;
+			v: Id;
+			k: string;
+			d: string;
+			t: number | null;
+	  }
+	| { kind: 'deleteItem'; id: Id; revision: number }
+	| { kind: 'deleteVault'; id: Id; revision: number; seq: number };
+
+// 200 { results: ChangeResult[] }, in the order of the changes
+type ChangeResult =
+	| { id: Id; ok: true; revision: number; epoch?: Id } // epoch: only for kind 'vault'
+	| { id: Id; ok: false; code: string; current?: ItemDto };
+```
+
+`revision` is the one the client has seen, 0 for something new. **Each change
+stands for itself:** a refused one does not stop the others. The request as a
+whole can fail with `V-IP`, `A-UA`, `K-NF` (no keys) or `RL`; then nothing was
+written.
+
+| Code   | Meaning                                                                                        |
+| ------ | ---------------------------------------------------------------------------------------------- |
+| `S-EP` | the `epoch` of the vault is missing in `epochs` or another one: sync first                     |
+| `S-CF` | the stored `revision` is another one; entries come with the stored state in `current`          |
+| `S-FL` | the account is full                                                                            |
+| `NF`   | the entry or its vault is unknown to the server or deleted                                     |
+| `EX`   | the ID of something new is taken: by someone else or, for a vault, by one the user has deleted |
+| `V-IP` | malformed, or `d` too long                                                                     |
+
+- **A lost answer.** The same change sent again is `ok`, with the stored
+  revision, as long as nothing else has changed the entry since.
+- **Changing beats deleting.** An `item` with the revision of a tombstone brings
+  the entry back. It counts for `S-FL` then.
+- `deleteItem` leaves a tombstone. Deleting what is deleted is `ok`.
+- Moving an entry is an `item` with another `v`. The `epoch` of both vaults is
+  checked.
+- `deleteVault` removes the vault with its entries. `seq` is the state the user
+  has seen; with another one it is `S-CF`, because something was added since.
+  Entries which were ever moved leave their tombstone in another vault of the
+  account, for devices which still have them in the old one.
+- A vault which is created in a request can be filled in the same request, without
+  its `epoch`. The result names it. Sent again after a lost answer, without an
+  `epoch`, the creation is `ok` too.
+- `EX` for a vault does not tell which of the two reasons it is. Sync and name the
+  ID: if it comes in `deletedVaults`, the user has deleted it on another device.
+- `current` is missing for vaults, and when the answer is large already. Sync
+  then.
+
+### The trash
+
+An `item` with a `t` is in the trash. The server counts 30 days by its own clock
+from the moment it learned of that, not from `t`, and every accepted change of
+the entry starts them again. After that it deletes the content and leaves a
+tombstone, once a day. A client which uses a server deletes nothing expired by
+itself.
+
+## What a client has to do
+
+Without these rules, entries can be lost or come back.
+
+**Reading**
+
+- One sync at a time per device. Name every vault the device has, also one whose
+  creation was never confirmed: `deletedVaults` has only what was named.
+- Look at `reset` before anything else.
+- Apply entries and tombstones by `id`, whatever vault the device has them in. An
+  entry is deleted if `k` is `null`.
+- Within one `epoch` the entry of the server counts, even with a lower
+  `revision` than the one the device has.
+- What the server lacks is known only after `more: false`, and by entry across all
+  vaults, not per vault. Store `seq` and `epoch` of a `full` vault only once the
+  pass is complete; start an interrupted one again.
+- After a new `epoch`, an equal `revision` proves nothing: compare the content.
+  Newer content on the device is uploaded again, and an entry the device still has
+  is not dropped without a word because of a tombstone.
+- If the keys of the server are older than those of the device, or missing, the
+  device keeps its own. Missing ones it creates again, without `again`.
+
+**Writing**
+
+- Sync before sending what has waited, and send nothing while a `full` comparison
+  is open.
+- Name each ID only once per request. If two versions of an entry were sent and
+  the answer got lost, `S-CF` with the client's own later version in `current` is
+  no conflict.
+- After creating a vault, sync it with `seq: 0` and the `epoch` from the result.
+  `changes` does not name the new `seq`; own changes come back with the next sync.
+- `NF` for `deleteItem` means done. `NF` for a changed entry: sync, and send it
+  with revision 0 only if it is not known as deleted. Entries of `unknownVaults`
+  go up with revision 0, after their vault.
+- Send `deleteVault` in a request of its own, after every move out of the vault
+  is confirmed, with a `seq` from a finished sync. Ask the user again if that sync
+  brought entries they have not seen.
+- Entries of a deleted vault which were never sent must not vanish.
+- Keep everything that was refused. After `RL`, wait for `retry-after` and send
+  again; after `S-FL`, tell the user that the account is full. Check the size of
+  `d` before it is queued.

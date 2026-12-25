@@ -15,7 +15,9 @@ on a fix and credit you in the release notes unless you prefer otherwise.
 ## Scope
 
 In scope is this repository: the browser extension and how it encrypts, stores
-and reveals data.
+and reveals data, and the server in `apps/server`. The extension cannot connect to
+the server yet. What a server sees, its known limits and what a malicious one
+could do are in [docs/security-notes.md](docs/security-notes.md).
 
 ## Supported versions
 

@@ -72,7 +72,11 @@ export default defineConfig(
 		// Command line tools: they run in Node and report on the console.
 		files: ['scripts/**/*.mjs'],
 		languageOptions: {
-			globals: { console: 'readonly', process: 'readonly' },
+			globals: {
+				console: 'readonly',
+				fetch: 'readonly',
+				process: 'readonly',
+			},
 		},
 		rules: {
 			'no-console': 0,

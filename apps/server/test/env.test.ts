@@ -67,6 +67,20 @@ describe('readEnv', () => {
 		).toMatchObject({ SMTP_HOST: 'mail.example.com' });
 	});
 
+	it('refuses the public secret of the development setup in production', () => {
+		const dev = {
+			...good,
+			BETTER_AUTH_SECRET: 'dev-only-secret-wirelock-0123456789abcdef',
+		};
+		expect(readEnv(dev)).toMatchObject(dev);
+		expect(() => readEnv({ ...dev, NODE_ENV: 'production' })).toThrow(
+			/^missing or invalid: BETTER_AUTH_SECRET$/
+		);
+		expect(readEnv({ ...good, NODE_ENV: 'production' })).toMatchObject(
+			good
+		);
+	});
+
 	it('names every wrong variable', () => {
 		expect(() =>
 			readEnv({ ...good, PORT: 'x', REGISTRATION: 'x' })

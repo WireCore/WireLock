@@ -16,6 +16,10 @@
 		"test": "npm test --workspaces --if-present && node --test \"scripts/*.test.mjs\"",
 		"typecheck": "npm run typecheck --workspaces --if-present"
 	},
+	"overrides": {
+		"effect": "^3.22.6",
+		"mysql2": "^3.27.0"
+	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"eslint": "^10.17.0",

@@ -26,7 +26,9 @@ Syncing between devices is untested for self-built installs and not to be
 relied on; it is no backup. In Chrome, keep the build folder where it is:
 loaded from another folder, the extension starts empty.
 
-There is no WireLock server and no account today. The extension is not publicly
+This repository also holds a server for syncing between devices, which you can
+[run yourself](docs/self-hosting.md). **The extension cannot connect to it yet**,
+so today it works without a server and without an account. It is not publicly
 listed in a browser store; to use it, build it yourself (see
 [Development](#development)). Its user interface is available in English and
 German.
@@ -52,6 +54,7 @@ German.
 - [Privacy](#privacy)
 - [Development](#development)
 - [Tests](#tests)
+- [Self-hosting](#self-hosting)
 - [Planned](#planned)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
@@ -194,21 +197,27 @@ vault there surviving that.
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
 `apps/extension/.output/chrome-mv3-dev` instead. `docker compose up` also
-starts MariaDB, phpMyAdmin and a mail catcher; the extension does not use them,
-they are there for the planned server.
+starts MariaDB, phpMyAdmin and a mail catcher for the server. Create its tables
+once, then start it with reloading:
+
+```bash
+docker compose exec wirelock_dev sh -c 'cd /workspace/apps/server && npx prisma migrate deploy'
+docker compose exec wirelock_dev sh -c 'cd /workspace && npm run dev -w @wirelock/server'
+```
 
 | Port | Service                   |
 | ---- | ------------------------- |
-| 8100 | server (planned)          |
+| 8100 | server                    |
 | 8101 | phpMyAdmin                |
 | 8102 | maildev UI (SMTP on 1027) |
 | 8103 | WXT dev server            |
 
-| Folder           | Content                                         |
-| ---------------- | ----------------------------------------------- |
-| `apps/extension` | The browser extension (WXT, Vue 3, Tailwind)    |
-| `packages/core`  | The cryptography and the storage format         |
-| `scripts`        | `version.mjs`: check and set the version number |
+| Folder           | Content                                        |
+| ---------------- | ---------------------------------------------- |
+| `apps/extension` | The browser extension (WXT, Vue 3, Tailwind)   |
+| `apps/server`    | The sync server (Fastify, Prisma, MariaDB)     |
+| `packages/core`  | The cryptography and the storage format        |
+| `scripts`        | Version number, smoke test of the server image |
 
 ## Tests
 
@@ -224,19 +233,31 @@ in a container of their own:
 docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
 ```
 
+`sh scripts/prod-smoke.sh` on the host builds the production image of the server
+and tries it out. It removes only what it has started itself.
+
+## Self-hosting
+
+The server keeps the encrypted vaults of several devices and accounts, and never
+gets a master password or readable entries. [docs/self-hosting.md](docs/self-hosting.md)
+leads from the first start to backups and updates.
+
 ## Planned
 
-Not available today: a server with synchronisation between devices, and sharing
-with teams.
+Not available today: connecting the extension to the server, so that devices
+sync, and sharing with teams.
 
 ## Documentation
 
-| Document                           | Content                                  |
-| ---------------------------------- | ---------------------------------------- |
-| [SECURITY.md](SECURITY.md)         | Reporting, encryption, known limitations |
-| [docs/format.md](docs/format.md)   | The encrypted storage format             |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute                        |
-| [CHANGELOG.md](CHANGELOG.md)       | What changed in each release             |
+| Document                                         | Content                                   |
+| ------------------------------------------------ | ----------------------------------------- |
+| [SECURITY.md](SECURITY.md)                       | Reporting, encryption, known limitations  |
+| [docs/format.md](docs/format.md)                 | The encrypted storage format              |
+| [docs/self-hosting.md](docs/self-hosting.md)     | Running the server                        |
+| [docs/security-notes.md](docs/security-notes.md) | What the server sees and what it does not |
+| [docs/protocol.md](docs/protocol.md)             | How a client talks to the server          |
+| [CONTRIBUTING.md](CONTRIBUTING.md)               | How to contribute                         |
+| [CHANGELOG.md](CHANGELOG.md)                     | What changed in each release              |
 
 ## Contributing
 

@@ -1,0 +1,334 @@
+# Running your own server
+
+The WireLock server keeps encrypted vaults for several devices and accounts. It
+never gets a master password, a recovery key or the content of an entry; what it
+does see is in [security-notes.md](security-notes.md).
+
+**The extension cannot connect to a server yet.** You can set the server up and
+create accounts and invitations with the commands below, but not sync with it.
+
+`docker-compose.prod.yml` starts two containers: `wirelock`, the server, and
+`mariadb`, its database. The server listens on `127.0.0.1:8100` only. A reverse
+proxy on the same machine adds TLS.
+
+## What you need
+
+- Linux with Docker Engine 25 or newer and the Compose plugin 2.20.2 or newer.
+  There is no ready-made image: Docker builds it from the source, which needs
+  internet access and about 3 GB of disk space.
+- A domain which points to the machine, and a reverse proxy with TLS. The
+  extension accepts only `https` addresses, except `http://localhost` and
+  `http://127.0.0.1`.
+- `openssl` and `curl` for the commands below.
+- The right time. The server counts the 30 days of the trash, invitations and
+  sessions by its own clock; one that is far ahead empties the trash too early.
+  Leave the time synchronisation of the system switched on.
+
+## First start
+
+Put the source of this repository on the machine (a clone, or an unpacked
+archive) and run every command on this page in its top folder.
+
+```bash
+cp .env.example .env && chmod 600 .env
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+Open `.env` and fill in:
+
+- `PUBLIC_URL`: the address of your server, for example
+  `https://lock.example.com`, without a path.
+- `BETTER_AUTH_SECRET`: the first of the two values.
+- `DB_PASSWORD`: the second one. It counts only when the database is started for
+  the first time, so do not change it later.
+
+There are no defaults for these: as long as one is missing, nothing starts. Then:
+
+```bash
+docker compose up -d --build --wait
+curl http://127.0.0.1:8100/api/v1/instance
+```
+
+The first command builds the image, starts the database, brings its tables up to
+date and starts the server. It returns once both are healthy. The second one
+answers with `"registration":"setup"`: there is no account yet.
+
+If it fails, look at the log:
+
+```bash
+docker compose ps
+docker compose logs --tail 50 wirelock
+```
+
+- `missing or invalid: PUBLIC_URL` names the setting in `.env` to correct.
+- `migration failed, the server does not start`: the lines above it say why.
+  Docker keeps trying, `docker compose ps` shows `Restarting`.
+
+## The first account
+
+**The first account becomes the admin of the server**, and until there is one,
+anyone who reaches the server can create it. So create it now, before you set up
+the proxy. The login password is for the server only. Never use your master
+password for it.
+
+Write a file `account.json` with your address and a login password of 8 to 128
+characters:
+
+```json
+{ "email": "you@example.com", "password": "a long login password" }
+```
+
+```bash
+chmod 600 account.json
+curl http://127.0.0.1:8100/api/auth/sign-up/email -H 'content-type: application/json' -d @account.json
+```
+
+The answer contains `"role":"admin"`. If e-mail is on already, the account has to
+be confirmed with the code from the mail:
+
+```bash
+curl http://127.0.0.1:8100/api/auth/email-otp/verify-email -H 'content-type: application/json' \
+  -d '{"email":"you@example.com","otp":"123456"}'
+```
+
+`account.json` is needed for invitations as well. Delete it when you are done.
+
+## Reverse proxy with TLS
+
+With [Caddy](https://caddyserver.com) on the same machine, this is the whole
+`Caddyfile`. Caddy gets the certificate by itself and tells the server the
+address of the client:
+
+```caddyfile
+lock.example.com {
+	reverse_proxy 127.0.0.1:8100
+}
+```
+
+Check it from another machine:
+
+```bash
+curl https://lock.example.com/api/v1/instance
+```
+
+With another proxy, make sure that it sets `X-Forwarded-For` and lets requests of
+4 MB through.
+
+### TRUST_PROXY
+
+The server limits how often one address may try to sign in: 20 requests per
+minute for each sign-in route. It has to know how many proxies are in front to
+see the address of the client.
+
+| `TRUST_PROXY` | Meaning                                                                    |
+| ------------- | -------------------------------------------------------------------------- |
+| `1` (default) | one proxy, as above                                                        |
+| `2`, `3`, …   | so many proxies in a row, if each one adds its client to `X-Forwarded-For` |
+| `0`           | no proxy                                                                   |
+
+Instead of a number, it can be the addresses of the proxies as the server sees
+them, separated by commas. For a proxy on the same machine that is the gateway of
+the Docker network, so the number is easier.
+
+- Too low, and all users behind the proxy count as one and share one limit.
+- Too high, and a client can choose the address it is counted by. That is why
+  `true` is refused.
+
+`docker compose logs wirelock` shows the address the server sees as
+`remoteAddress`. It should be yours, not that of the proxy.
+
+## Settings
+
+All settings are in `.env`. After a change, run `docker compose up -d --wait`.
+
+| Setting              | Meaning                                                                        |
+| -------------------- | ------------------------------------------------------------------------------ |
+| `PUBLIC_URL`         | Required. The address of the server.                                           |
+| `BETTER_AUTH_SECRET` | Required, at least 32 characters. Signs sessions, encrypts two-factor secrets. |
+| `DB_PASSWORD`        | Required, only hex. The password of the database.                              |
+| `REGISTRATION`       | `invite` (default) or `open`.                                                  |
+| `TRUST_PROXY`        | See above.                                                                     |
+| `WIRELOCK_PORT`      | The port on `127.0.0.1`, default `8100`.                                       |
+| `SMTP_…`             | See [E-mail](#e-mail).                                                         |
+
+Keep `BETTER_AUTH_SECRET`. With another one, everyone has to sign in again, and
+accounts with two-factor sign-in cannot, until you run
+[`reset-2fa`](#scripts) for them.
+
+### The database
+
+The server talks to the database without encryption, inside a Docker network which
+nothing else reaches. **TLS to the database is not supported.** If you run the
+server with a MariaDB elsewhere (`DATABASE_URL` in `docker-compose.prod.yml`,
+`mysql://user:password@host:3306/database`), keep it in a private network.
+Options in the address, such as `?ssl=true`, are refused.
+
+## Who can register
+
+With `REGISTRATION=invite`, a new account needs an invitation code. A code works
+once and for 14 days, and only for one address if you name it. Only the admin can
+create codes. Sign in and keep the token of the session:
+
+```bash
+token=$(curl -sS -o /dev/null -D - http://127.0.0.1:8100/api/auth/sign-in/email \
+  -H 'content-type: application/json' -d @account.json | tr -d '\r' | sed -n 's/^set-auth-token: //p')
+```
+
+Create a code for one address, or with `{}` for anyone:
+
+```bash
+curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token" \
+  -H 'content-type: application/json' -d '{"email":"friend@example.com"}'
+```
+
+List the open codes, and withdraw one by its `id`:
+
+```bash
+curl http://127.0.0.1:8100/api/v1/invites -H "authorization: Bearer $token"
+curl -X DELETE http://127.0.0.1:8100/api/v1/invites/<id> -H "authorization: Bearer $token"
+```
+
+Until the extension can do it, invited people sign up like the first account, with
+the code as `"inviteCode": "XXXX-XXXX-XXXX"` in the JSON.
+
+With `REGISTRATION=open`, anyone can create an account. **Do not use it without
+e-mail:** signing up then reveals which addresses have an account, and nobody
+checks that an address belongs to the one who uses it.
+
+## E-mail
+
+E-mail is optional. With it, users confirm their address and can reset a
+forgotten login password by themselves.
+
+| Setting                      | Meaning                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `SMTP_HOST`                  | The mail server. Empty: no e-mail.                                                         |
+| `SMTP_PORT`                  | `465` uses TLS from the start, others STARTTLS if offered. Default `587`.                  |
+| `SMTP_USER`, `SMTP_PASSWORD` | If the mail server asks for them. Put a password with special characters in single quotes. |
+| `SMTP_FROM`                  | Required with `SMTP_HOST`, for example `"WireLock <noreply@lock.example.com>"`.            |
+
+If you switch it on later, accounts which exist already have to confirm their
+address the next time they sign in. The code for that comes by mail.
+
+A mail which could not be sent is in the log as `mail not sent`.
+
+## Locked out
+
+A forgotten **login password**: with e-mail, the user asks for a code. Without
+e-mail, or if the mail does not arrive, print one and hand it to the user:
+
+```bash
+docker compose exec wirelock node dist/scripts/reset-password.js friend@example.com
+```
+
+Until the extension can do it, the new password is set like this:
+
+```bash
+curl http://127.0.0.1:8100/api/auth/email-otp/reset-password -H 'content-type: application/json' \
+  -d '{"email":"friend@example.com","otp":"123456","password":"a new login password"}'
+```
+
+A code is valid for 10 minutes and three tries, and there is one per account.
+Anyone can use up the tries, and with e-mail on, a request for a new code
+replaces yours. If a code does not work, just make a new one.
+
+A lost **authenticator app** without backup codes: switch two-factor sign-in off.
+This also ends all sessions of the account.
+
+```bash
+docker compose exec wirelock node dist/scripts/reset-2fa.js friend@example.com
+```
+
+Make sure that it is really the owner of the account who asks.
+
+Nobody, you included, can reset a **master password** or a recovery key.
+
+## Backup
+
+A backup is a dump of the database and a copy of `.env`. The dump can be made
+while the server runs:
+
+```bash
+mkdir -p ~/wirelock-backup && chmod 700 ~/wirelock-backup
+docker compose exec -T mariadb sh -c 'mariadb-dump --single-transaction -uwirelock -p"$MARIADB_PASSWORD" wirelock' > ~/wirelock-backup/wirelock-$(date +%F).sql
+cp .env ~/wirelock-backup/env
+tail -n 1 ~/wirelock-backup/wirelock-$(date +%F).sql
+```
+
+The last line has to be `-- Dump completed on …`, else the dump is not complete.
+Keep both on another machine, and private: the dump holds the e-mail addresses
+and everything in [security-notes.md](security-notes.md), `.env` the secrets.
+
+## Restore
+
+On a new machine, put the source there as for the first start and copy the saved
+`.env` into its top folder. Then, on a new or the same machine:
+
+```bash
+docker compose stop wirelock
+docker compose up -d --wait mariadb
+docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" -e "DROP DATABASE wirelock; CREATE DATABASE wirelock"'
+docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" wirelock' < ~/wirelock-backup/wirelock-2027-01-31.sql
+docker compose run --rm wirelock node dist/scripts/after-restore.js
+docker compose up -d --wait
+```
+
+The third command deletes everything the server has at that moment.
+
+**Never leave out `after-restore`, and run it before the server starts.**
+Otherwise a device can take the older data for what it knows already, and
+devices keep different versions without anyone noticing. The script makes every
+device compare everything with the server once. If it is interrupted, run it
+again.
+
+A restored server is as old as the backup:
+
+- Accounts, login passwords, invitations and sessions are those of that day. Ask
+  users who changed their login password since then to change it again.
+- If someone has changed their **master password or recovery key** since the
+  backup, the server has the old one again. They should change the master
+  password once more, on a device which knows the new one.
+
+## Updates
+
+Make a [backup](#backup) first. Then get the new source, in a clone with
+`git pull`, and build again:
+
+```bash
+git pull
+docker compose up -d --build --wait
+```
+
+The server brings the database up to date when it starts, and does not start if
+that fails. There is no way back to an older version except the backup: get the
+old source and [restore](#restore) it.
+
+## Scripts
+
+They run in the container of the server:
+
+| Command                                                                     | What it does                                                          |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `docker compose exec wirelock node dist/scripts/reset-password.js <e-mail>` | Prints a code which resets the login password.                        |
+| `docker compose exec wirelock node dist/scripts/reset-2fa.js <e-mail>`      | Switches two-factor sign-in off and ends all sessions of the account. |
+| `docker compose run --rm wirelock node dist/scripts/after-restore.js`       | Mandatory after every [restore](#restore), before the server starts.  |
+
+There is no command yet which lists or deletes accounts.
+
+## Is it running?
+
+`GET /health` answers 200 `{"status":"ok"}` while the server reaches its
+database, else 503. If the database accepts a connection but does not answer, so
+does `/health`: give your monitoring a timeout of 5 seconds. The container checks
+itself like this every 30 seconds, and `docker compose ps` shows the result.
+Docker does not restart a container because it is unhealthy.
+
+One server process is enough for a small server. Several on one database work:
+the database decides who writes first, and only one of them migrates at a time.
+But every process counts for itself:
+
+- the limits of requests per address and per account, so with two processes twice
+  as many get through,
+- how many writing requests wait (30 per account) and run at once (5),
+- its connections to the database, up to 10.

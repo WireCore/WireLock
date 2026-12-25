@@ -1,0 +1,50 @@
+# The WireLock server in production, with its database. Settings and secrets come
+# from `.env` (template: `.env.example`), see docs/self-hosting.md. Only
+# 127.0.0.1 is published: put a reverse proxy with TLS in front.
+name: wirelock-server
+
+services:
+    wirelock:
+        build:
+            context: .
+            dockerfile: .docker/prod/Dockerfile
+        restart: unless-stopped
+        depends_on:
+            mariadb:
+                condition: service_healthy
+        ports:
+            - '127.0.0.1:${WIRELOCK_PORT:-8100}:8100'
+        environment:
+            PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+            BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+            # DB_PASSWORD becomes part of the address: hex only.
+            DATABASE_URL: mysql://wirelock:${DB_PASSWORD:?set DB_PASSWORD in .env}@mariadb:3306/wirelock
+            REGISTRATION: ${REGISTRATION:-invite}
+            TRUST_PROXY: ${TRUST_PROXY:-1}
+            SMTP_HOST: ${SMTP_HOST:-}
+            SMTP_PORT: ${SMTP_PORT:-587}
+            SMTP_USER: ${SMTP_USER:-}
+            SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+            SMTP_FROM: ${SMTP_FROM:-}
+
+    mariadb:
+        image: mariadb:11.8
+        restart: unless-stopped
+        # No `ports`: only the server reaches the database.
+        environment:
+            MARIADB_DATABASE: wirelock
+            MARIADB_USER: wirelock
+            MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+            MARIADB_RANDOM_ROOT_PASSWORD: '1'
+        volumes:
+            - mariadb-data:/var/lib/mysql
+        healthcheck:
+            test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 60s
+            start_interval: 2s
+
+volumes:
+    mariadb-data:

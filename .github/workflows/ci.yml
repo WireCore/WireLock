@@ -14,6 +14,20 @@ jobs:
     node:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.8
+                env:
+                    MARIADB_RANDOM_ROOT_PASSWORD: '1'
+                    # The user gets all rights on this database.
+                    MARIADB_DATABASE: wirelock_test
+                    MARIADB_USER: wirelock
+                    MARIADB_PASSWORD: wirelock
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="healthcheck.sh --connect --innodb_initialized"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,11 +40,21 @@ jobs:
             - run: npm run format:check
             - run: npm run typecheck
             - run: npm test
+              env:
+                  DATABASE_URL_TEST: mysql://wirelock:wirelock@127.0.0.1:3306/wirelock_test
             - run: npm audit --omit=dev --audit-level=high
             - run: npm run build -w @wirelock/extension
             - run: npm run build:firefox -w @wirelock/extension
             - run: npm run zip -w @wirelock/extension
             - run: npm run zip:firefox -w @wirelock/extension
+
+    # Builds the production image and tries it out; nothing is pushed.
+    image:
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - run: sh scripts/prod-smoke.sh
 
     e2e:
         if: ${{ !github.event.repository.private }}

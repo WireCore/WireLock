@@ -26,6 +26,7 @@ function isDatabaseUrl(value: string): boolean {
 }
 
 const settings = z.object({
+	NODE_ENV: z.string().optional(),
 	PUBLIC_URL: z
 		.string()
 		.refine(isOrigin)
@@ -53,9 +54,15 @@ const settings = z.object({
 		.default(false),
 	PORT: port.default(8100),
 });
-const schema = settings.refine((env) => !env.SMTP_HOST || env.SMTP_FROM, {
-	path: ['SMTP_FROM'],
-});
+const schema = settings
+	.refine((env) => !env.SMTP_HOST || env.SMTP_FROM, { path: ['SMTP_FROM'] })
+	// The one of docker-compose.yml, which anyone can read.
+	.refine(
+		(env) =>
+			env.NODE_ENV !== 'production' ||
+			!env.BETTER_AUTH_SECRET.startsWith('dev-only-'),
+		{ path: ['BETTER_AUTH_SECRET'] }
+	);
 
 const SECRETS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'SMTP_PASSWORD'];
 

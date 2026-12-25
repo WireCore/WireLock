@@ -1,0 +1,111 @@
+# What the server sees
+
+For people who run a WireLock server, and for those who use one. The encryption
+itself is described in [format.md](format.md), the requests in
+[protocol.md](protocol.md), and what an attacker of the extension can do in
+[SECURITY.md](../SECURITY.md#known-limitations). None of this has been
+independently audited.
+
+## What it does not see
+
+Titles, addresses, notes, tags, the names of folders and vaults, whether an entry
+is a bookmark, a note, a folder or a tag, the master password and the recovery
+key. All of it is encrypted on the device before it is sent, and the server has
+no key.
+
+## What it sees
+
+In the database, and so in every backup:
+
+- the **e-mail address** of each account, when it was created, whether the address
+  is confirmed, and who is the admin,
+- the login password as a hash, the secret for two-factor sign-in and its backup
+  codes encrypted with `BETTER_AUTH_SECRET`,
+- when a session began and was last extended; no addresses or browsers,
+- open and used invitation codes in plain text, with the address they are for,
+- **how many** vaults and entries an account has, **how large** each one is, which
+  entry is in which vault and whether it was ever moved,
+- **when** an entry went to the trash and when it was deleted for good, and how
+  often each one was changed. IDs of deleted entries and vaults stay,
+- the encrypted account record: the public key, and the user key wrapped with the
+  master password and with the recovery key. Whoever has it can try master
+  passwords offline, slowed down by Argon2id. A long master password is the
+  protection against that.
+
+While it runs, the server also sees the login password when someone signs in, and
+when which account writes how much. Therefore the login password must not be the
+master password.
+
+**In the log** is every request with method, path, time, status and the **IP
+address** of the client. Never there are bodies, tokens, codes, passwords and
+e-mail addresses. The path of a withdrawn invitation has its internal ID. Docker
+keeps the log until the container is removed, unless you configure it otherwise.
+Your reverse proxy may keep a log of its own, and your mail server knows who gets
+a mail.
+
+## Limits against guessing
+
+- Requests are limited per client address, on the sign-in routes to 20 per
+  minute. This needs the right
+  [`TRUST_PROXY`](self-hosting.md#trust_proxy).
+- **Wrong login passwords are limited only per address**, not per account. A limit
+  per account would let strangers lock someone out. Someone with many addresses
+  can try more: use a login password that is long and used nowhere else, and
+  two-factor sign-in.
+- Two-factor codes: 5 tries per minute and account. **After 10 wrong ones in a
+  row, the second step is locked for 15 minutes**, for the owner as well. Only
+  someone who has the login password gets that far.
+- **A code of an authenticator app can be used twice** while it is valid, about
+  90 seconds: the server does not remember used ones. Someone who sees one being typed
+  and knows the login password can use it too.
+- Codes by e-mail: three tries each and 5 per minute and address. A stranger who
+  knows an address can use up these tries, and can request mails to it, at most 5
+  per hour. The owner asks for a new code.
+- The limits are counted in the memory of the server and start again with it.
+
+## What others can find out
+
+- Whether an address has an account: not from signing in or from the codes by
+  mail. **A server without e-mail reveals it when someone signs up**, because it
+  has to say that the address is taken. With `REGISTRATION=invite` only someone
+  with a valid invitation gets that far; with `open`, anyone.
+- With `open` and e-mail, someone can sign up with an address of another person.
+  They cannot use the account before the owner confirms the address. An owner who
+  confirms an account they did not create should reset its password.
+- Whether a vault or entry with a certain ID exists: a user who creates one with
+  the same ID learns that it is taken. IDs are 128 random bits, so this only
+  confirms one that is known already. Its content and owner stay hidden.
+
+## If the server is malicious
+
+Or if someone has taken it over. It **cannot**:
+
+- read entries, names, the master password or the recovery key,
+- change the content of an entry, or put vaults or entries of its own among
+  yours which open: they are bound to their ID, their vault and your key,
+- change the code of the extension, which does not come from the server.
+
+It **can**:
+
+- withhold changes, and show different devices different states,
+- roll back: give an old version of an entry, a vault name or the account record,
+- keep what was deleted, and the wrap of an old master password: a new master
+  password does not lock out someone who knows the old one and has the old data,
+- delete entries and vaults, move them to the trash or out of it, or claim that
+  the account was deleted, whereupon devices remove their copies,
+- try master passwords offline against the wrapped key,
+- see everything listed above.
+
+So a server is no backup. Make an encrypted backup file in the extension from time
+to time and keep it elsewhere.
+
+The connection is protected by TLS up to your reverse proxy. From there to the
+server and from the server to the database it is not encrypted: keep these on one
+machine or in a private network.
+
+## Dependencies
+
+The image contains the command line tool of Prisma, which changes the database at
+the start. It asks for patched versions of `effect` and `mysql2` through
+`overrides` in `package.json`, because the version in use names older ones with
+known vulnerabilities. Neither handles requests.
