@@ -190,7 +190,8 @@ interface KeysDto {
 - `change` is `{ password }`, `{ recovery, pending? }` or both together, in the
   form of the account record. `recovery` without `pending` removes a stored
   `pending`. Only the named parts change: a new master password does not send the
-  recovery key along. It needs a session younger than 10 minutes and a proof.
+  recovery key along, unless the server has [older keys](#sync). It needs a session
+  younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
 - `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
   answer means that it was done.
@@ -409,8 +410,12 @@ Without these rules, entries can be lost or come back.
   result of the merge is sent even if it equals that version.
 - If the keys of the server are older than those of the device, or missing, the
   device keeps its own. Missing ones it creates again, without `again`. Older ones
-  it leaves and tells the user: change the master password once more, and if the
-  recovery key was newer too, create a new one as well.
+  it leaves and tells the user to change the master password once more, or to
+  create a new recovery key. Only then does the `PUT` also carry the other part of
+  the device (`recovery` with `pending`, or `password`), so that one change brings
+  the server up to date, also if its answer is lost. The other part comes from a
+  record which has opened on the device, never from one the server sent and nobody
+  has opened yet. Until then the device confirms a recovery key only for itself.
 
 **Writing**
 

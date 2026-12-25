@@ -163,7 +163,7 @@ export class TestServer {
 		const record = { ...data.keys.record, ...change };
 		if (isPending || (change?.recovery && !change.pending))
 			delete record.pending;
-		const revision = data.keys.revision + 1;
+		const revision = Math.max(data.keys.revision + 1, this.data.seconds);
 		data.keys = { ...data.keys, record, revision };
 		return answer(200, { revision });
 	}

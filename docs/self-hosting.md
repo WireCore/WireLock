@@ -300,12 +300,10 @@ A restored server is as old as the backup:
   users who changed their login password since then to change it again.
 - **What was deleted since then is back:** accounts, vaults and entries. Users
   have to delete it again.
-- If someone has changed their **master password** since the backup, the server
-  has the old one again. They should change the master password once more, on a
-  device which knows the new one.
-- That does not bring back a newer **recovery key**. Whoever created one since the
-  backup should also create a new one again; the one they noted down does not
-  work with the server.
+- If someone has changed their **master password** or created a new **recovery
+  key** since the backup, the server has the old one again. They should change the
+  master password once more, on a device which knows the new one. That also brings
+  back the newer recovery key, so the one they noted down stays valid.
 
 ## Updates
 

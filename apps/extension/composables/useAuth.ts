@@ -159,7 +159,7 @@ async function updateOnServer(
 	const known = await accountRevision(accountId);
 	const isAcknowledged = 'pending' in change && !change.recovery;
 	let isOlder = false;
-	let isBehind = false;
+	let sent = change;
 	const send = async (): Promise<number> => {
 		const there = await readKeys();
 		if (!there) throw new ApiError('K-NF', 404);
@@ -170,22 +170,20 @@ async function updateOnServer(
 			throw new StorageError('otherAccount');
 		// After a restored backup. Newer ones are refused: `S-CF`.
 		isOlder = there.revision < known;
-		/* eslint-disable security/detect-object-injection -- one of two names */
-		const isMissing = (part: 'password' | 'recovery') =>
-			isOlder &&
-			!change[part] &&
-			there.record[part].data !== now[part].data;
-		/* eslint-enable security/detect-object-injection */
-		isBehind = isMissing('password') || isMissing('recovery');
-		// Another key waits there than the one shown here
-		if (isAcknowledged && isMissing('recovery')) return known;
-		const revision = Math.min(known, there.revision);
-		const next = isAcknowledged
-			? await clearPending(revision)
-			: await changeKeys(userKey, revision, change);
-		// Below what is stored here, the server stays `older` until it has the
-		// other part, too
-		return isBehind ? next + 1 : next;
+		if (isAcknowledged)
+			// The next change brings an older server up to date. Raising its
+			// revision before that would make its older parts count.
+			return isOlder ? known : clearPending(known);
+		if (isOlder) {
+			// With the other part, so that a lost answer leaves none behind.
+			// `now` may have come from the server and never have opened.
+			const own = (await readBefore(accountId)) ?? now;
+			const { password, recovery, pending } = own;
+			sent = change.recovery
+				? { password, ...change }
+				: { recovery, pending, ...change };
+		}
+		return changeKeys(userKey, Math.min(known, there.revision), sent);
 	};
 	const revision = await send().catch((error: unknown) => {
 		const isChanged = error instanceof ApiError && error.code === 'S-CF';
@@ -194,8 +192,8 @@ async function updateOnServer(
 		// once more.
 		return known;
 	});
-	await withItemsLock(() => storeAccount(accountId, now, change, revision));
-	if (isOlder && !isBehind)
+	await withItemsLock(() => storeAccount(accountId, now, sent, revision));
+	if (isOlder && !isAcknowledged)
 		await updateStatus(({ keys, ...rest }) =>
 			keys === 'older' ? rest : { ...rest, keys }
 		);
@@ -243,7 +241,9 @@ async function openWithSecret(
 		return null;
 	});
 	if (!userKey) return openAccount(accountId, before, kind, secret);
-	await dropBefore(accountId);
+	// The recovery key only opens to replace both parts: `storeAccount` drops it
+	// then, but the server may not answer
+	if (kind === 'password') await dropBefore(accountId);
 	return userKey;
 }
 
