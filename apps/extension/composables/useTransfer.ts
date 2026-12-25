@@ -1,8 +1,6 @@
 // Many entries at once: imports, backups and restoring them
 import {
-	MAX_TIME,
 	createVault as newVault,
-	isDate,
 	sealItem,
 	type BackupContent,
 	type BackupItem,
@@ -12,7 +10,7 @@ import { readable } from '../utils/items';
 import { openContent, openItems } from '../utils/open';
 import { ITEM, VAULT, StorageError, writeRecords } from '../utils/records';
 import { planRestore, type OnDuplicate } from '../utils/transfer';
-import { isTrashed } from '../utils/trash';
+import { backupTime, isTrashed } from '../utils/trash';
 import { withItemsLock } from '../utils/vault';
 import { changeVaults, current, sealTag, show } from './itemStore';
 
@@ -73,12 +71,10 @@ async function backupContent(): Promise<{
 					return;
 				const content = await openContent(id, record, vaults);
 				if (!content) return void unreadable++;
-				// Restoring leaves out what has no date: this one never expires
-				const t = isDate(record.t) ? record.t : MAX_TIME;
 				items.get(record.v)?.push({
 					id,
 					content,
-					...(isTrashed(record.t) && { t }),
+					...(isTrashed(record.t) && { t: backupTime(record.t) }),
 				});
 			})
 		);

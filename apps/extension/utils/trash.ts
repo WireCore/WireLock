@@ -1,5 +1,5 @@
 // Deleted entries: they keep their record, with the time `t` of docs/format.md
-import { isDate } from '@wirelock/core';
+import { MAX_TIME, isDate } from '@wirelock/core';
 import type { Trashed } from '../types/items';
 import { childrenOf, descendantIds, readable, unreadableOf } from './items';
 import { ITEM, bytesOf, readRecords, writeRecords } from './records';
@@ -15,6 +15,9 @@ export const isTrashed = (t: unknown): t is number => Number.isFinite(t);
 // Nothing is deleted for a time which cannot be one
 export const isExpired = (t: unknown, now = Date.now()): boolean =>
 	isDate(t) && t <= now - TRASH_DAYS * DAY_MS;
+
+// As a backup holds it, whose times are dates: what has none never expires
+export const backupTime = (t: number): number => (isDate(t) ? t : MAX_TIME);
 
 export const daysLeft = (t: number, now = Date.now()): number =>
 	isDate(t)

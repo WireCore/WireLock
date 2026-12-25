@@ -1868,6 +1868,33 @@ describe('useItems', () => {
 			expect(set).not.toHaveBeenCalled();
 		});
 
+		it.each(['keep', 'replace'] as const)(
+			'changes nothing the second time, whatever is in the trash: %s',
+			async (mode) => {
+				const { page } = await filled();
+				const key = `wl1:item:${GONE}`;
+				const record = (await itemRecord(GONE)) as ItemRecord;
+				await local().set({ [key]: { ...record, t: 1e300 } });
+				const { content } = await page.store.backupContent();
+				// Deleted since the backup was made
+				await page.store.moveToTrash(F);
+				await page.store.moveToTrash(N);
+				await page.store.restoreBackup(content, mode);
+				const before = await vaultData('local');
+				await expect(
+					page.store.restoreBackup(content, mode)
+				).resolves.toMatchObject({
+					added: 0,
+					replaced: 0,
+					changed: false,
+				});
+				expect(await vaultData('local')).toEqual(before);
+				await page.store.load();
+				const items = readable(page.store.items.value);
+				expect(items.filter((i) => i.type === 'note')).toHaveLength(1);
+			}
+		);
+
 		it('looks at what is stored now, not at what the page shows', async () => {
 			const { page } = await filled();
 			await page.store.load();

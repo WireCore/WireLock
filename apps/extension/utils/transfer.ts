@@ -1,9 +1,11 @@
 // What an import or a backup adds to the store
 import {
+	copyId,
 	isBackupItem,
 	isDate,
 	randomId,
 	type BackupContent,
+	type BackupItem,
 	type ItemContent,
 	type TagContent,
 } from '@wirelock/core';
@@ -19,7 +21,7 @@ import type {
 import type { ImportNode } from './bookmarksHtml';
 import { MAX_VAULT_NAME, groupByParent, normalizeUrl, shortUrl } from './items';
 import { MAX_TAG_NAME, countColors, tagFinder, tagKey } from './tags';
-import { isExpired } from './trash';
+import { backupTime, isExpired } from './trash';
 import { urlKey } from './url';
 
 // Deeper folders become neighbours of the one on this level
@@ -330,18 +332,57 @@ export function planRestore(
 		skipped: 0,
 	};
 	const taken = new Set(current.takenIds);
-	const freeId = (wanted: string) => {
-		const id = taken.has(wanted) ? randomId() : wanted;
-		taken.add(id);
-		return id;
-	};
+	const savedIds = new Set(
+		content.vaults.flatMap((vault) => [
+			vault.id,
+			// Not checked yet
+			...vault.items.map((item: BackupItem | null) => item?.id),
+		])
+	);
+	// What cannot have its own id gets that of the first copy which is free, so
+	// that restoring again finds it there. "Both" makes another copy every time.
+	function freeId(
+		wanted: string,
+		fits: (id: string) => boolean = () => true
+	) {
+		for (let n = 0; ; n++) {
+			const id =
+				n > 0 && mode === 'both' ? randomId() : copyId(wanted, n);
+			if (taken.has(id) || !fits(id)) continue;
+			// Another entry of the backup, which will want it
+			if (n > 0 && savedIds.has(id)) continue;
+			taken.add(id);
+			return id;
+		}
+	}
+	// What has the id `wanted` in the store, or the one it got from `freeId`
+	function findStored<T>(
+		wanted: string,
+		find: (id: string) => T | undefined
+	): T | undefined {
+		for (let n = 0; ; n++) {
+			const id = copyId(wanted, n);
+			if (n > 0 && savedIds.has(id)) continue;
+			const found = find(id);
+			if (found !== undefined) return found;
+			// Its own one may be free by now, or did not fit
+			if (n > 0 && !current.takenIds.has(id)) return undefined;
+		}
+	}
 
 	// By id, else by name one which no other vault of the backup has by id
-	const vaultIds = new Set(content.vaults.map((vault) => vault.id));
 	const known = new Set(current.vaults.map((vault) => vault.id));
-	const others = current.vaults.filter((vault) => !vaultIds.has(vault.id));
+	const vaultIds = new Map(
+		content.vaults.map((vault) => [
+			vault.id,
+			findStored(vault.id, (id) => (known.has(id) ? id : undefined)),
+		])
+	);
+	const byId = new Set(vaultIds.values());
+	const others = current.vaults.filter((vault) => !byId.has(vault.id));
 	function vaultFor(vault: BackupContent['vaults'][number]): string {
-		if (known.has(vault.id)) return vault.id;
+		const stored = vaultIds.get(vault.id);
+		if (stored) return stored;
 		const name = cut(vault.name, MAX_VAULT_NAME);
 		const at = others.findIndex((other) => other.name.trim() === name);
 		if (at >= 0) return others.splice(at, 1)[0].id;
@@ -411,13 +452,29 @@ export function planRestore(
 	const deleted = new Map(current.trash.map((i) => [i.id, i]));
 	// The entry of the store which has the same id, wherever it is now. One in
 	// the trash only is the same if it was deleted at the same time.
-	const sameId = ({ id, content, t }: Saved) => {
-		const gone = deleted.get(id);
-		return [
-			active.get(id),
-			t !== undefined && gone?.deletedAt === t ? gone : undefined,
-		].find((i): i is ReadableItem => i?.type === content.type);
-	};
+	const sameId = ({ id, content, t }: Saved) =>
+		findStored(id, (at) => {
+			const gone = deleted.get(at);
+			return [
+				active.get(at),
+				gone && backupTime(gone.deletedAt) === t ? gone : undefined,
+			].find((i): i is ReadableItem => i?.type === content.type);
+		});
+	const savedParents = new Map(
+		parts.flatMap(({ all }) =>
+			all
+				.filter(isSaved('folder'))
+				.filter((i) => i.t === undefined)
+				.map((i) => [i.id, i.content.parentId])
+		)
+	);
+	// Whether an entry of the store names a folder which is missing there and
+	// comes back with its id: the entry then shows somewhere else
+	const isWaiting = ({ id, parentId }: ReadableItem) =>
+		parentId !== null &&
+		!active.has(parentId) &&
+		savedParents.has(parentId) &&
+		!isInside(parentId, id, savedParents);
 	// An entry may name a tag or folder which is gone or has not arrived yet.
 	// That is no difference: `item` cannot name it.
 	function isUnchanged(stored: ReadableItem, item: ReadableItem): boolean {
@@ -425,6 +482,7 @@ export function planRestore(
 		const same = { ...stored };
 		if (
 			parentId !== item.parentId &&
+			!isWaiting(stored) &&
 			active.get(parentId ?? '')?.type !== 'folder'
 		)
 			same.parentId = null;
@@ -439,22 +497,29 @@ export function planRestore(
 		parts.flatMap(({ all }) =>
 			all
 				.filter(isSaved('folder', 'bookmark', 'note'))
-				.filter((i) => i.t === undefined && sameId(i))
-				.map((i) => i.id)
+				.flatMap((i) =>
+					i.t === undefined ? (sameId(i)?.id ?? []) : []
+				)
 		)
 	);
+
+	const waiting = current.items.filter(isWaiting).map((i) => i.id);
 
 	// Where everything is after the restore. An entry of the store may name a
 	// folder which is missing there, and which the backup brings back.
 	const parents = new Map(
 		[...current.items, ...current.trash].map((i) => [i.id, i.parentId])
 	);
-	function isInside(start: string | null, id: string): boolean {
+	function isInside(
+		start: string | null,
+		id: string,
+		folders = parents
+	): boolean {
 		const seen = new Set<string>();
 		for (
 			let at = start;
 			at && !seen.has(at);
-			at = parents.get(at) ?? null
+			at = folders.get(at) ?? null
 		) {
 			if (at === id) return true;
 			seen.add(at);
@@ -477,7 +542,7 @@ export function planRestore(
 		const namesAt = folderNames(
 			current.items,
 			vaultId,
-			mode === 'replace' ? claimed : undefined
+			new Set([...(mode === 'replace' ? claimed : []), ...waiting])
 		);
 		const byUrl = Map.groupBy(
 			current.items.filter(
@@ -544,8 +609,7 @@ export function planRestore(
 				(isActive ? namesAt(parentId).get(name) : undefined);
 			// Under its own id it could close a ring
 			const id =
-				there ??
-				freeId(isInside(parentId, folder.id) ? randomId() : folder.id);
+				there ?? freeId(folder.id, (free) => !isInside(parentId, free));
 			if (!there) put(folder, { id, vaultId, parentId });
 			else if (same && isActive && mode === 'replace')
 				replace(

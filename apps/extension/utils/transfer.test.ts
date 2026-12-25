@@ -1,11 +1,12 @@
 import { DOMParser } from 'linkedom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type {
-	BackupContent,
-	BackupItem,
-	BookmarkContent,
-	ItemContent,
-	NoteContent,
+import {
+	MAX_TIME,
+	type BackupContent,
+	type BackupItem,
+	type BookmarkContent,
+	type ItemContent,
+	type NoteContent,
 } from '@wirelock/core';
 import type { Folder, ReadableItem, Tag, Trashed } from '../types/items';
 import { parseBookmarksHtml, type ImportNode } from './bookmarksHtml';
@@ -1016,7 +1017,16 @@ describe('planRestore', () => {
 		]);
 	});
 
-	it('keeps the tree whole, whatever is there: random pairs', () => {
+	const isRing = (parents: Map<string, string | null>, from: string) => {
+		let next: string | null | undefined = from;
+		for (let steps = 0; next; steps++) {
+			if (steps > parents.size) return true;
+			next = parents.get(next);
+		}
+		return false;
+	};
+	// Always the same ones
+	function* randomPairs() {
 		let seed = 1;
 		const random = (n: number) => {
 			seed = (seed * 48_271) % 2_147_483_647;
@@ -1026,14 +1036,6 @@ describe('planRestore', () => {
 		const W = id('work');
 		const folders = ['a', 'b', 'c', 'd', 'e'].map(id);
 		const notes = ['x', 'y', 'z'].map(id);
-		const isRing = (parents: Map<string, string | null>, from: string) => {
-			let next: string | null | undefined = from;
-			for (let steps = 0; next; steps++) {
-				if (steps > parents.size) return true;
-				next = parents.get(next);
-			}
-			return false;
-		};
 		// `whole`: one without rings, and no parent in another vault
 		function side(vaults: string[], whole: boolean): BackupContent {
 			const items = new Map(vaults.map((v) => [v, [] as BackupItem[]]));
@@ -1072,6 +1074,174 @@ describe('planRestore', () => {
 			const vaults = round % 2 ? [V] : [V, W];
 			const current = holding(side(vaults, true));
 			const content = side(vaults, round % 3 > 0);
+			yield { content, current, round };
+		}
+	}
+
+	describe('the same backup again', () => {
+		const t = NOW - DAY;
+		// The store after `plan` was written
+		function after(current: Current, plan: ReturnType<typeof run>) {
+			const put = <T extends { id: string }>(old: T[], more: T[]) => [
+				...new Map([...old, ...more].map((i) => [i.id, i])).values(),
+			];
+			const next: Current = {
+				vaults: [
+					...current.vaults,
+					...plan.vaults.map((vault) => ({ ...vault, size: 0 })),
+				],
+				items: put(current.items, plan.items),
+				trash: put(current.trash, plan.trash),
+				tags: put(current.tags, plan.tags),
+				takenIds: new Set(current.takenIds),
+			};
+			for (const { id } of [
+				...plan.vaults,
+				...plan.items,
+				...plan.trash,
+				...plan.tags,
+			])
+				next.takenIds.add(id);
+			return next;
+		}
+		const again = (
+			content: BackupContent,
+			current: Current,
+			mode: OnDuplicate
+		) => {
+			const first = run(content, current, mode);
+			return { first, second: run(content, after(current, first), mode) };
+		};
+		const TWICE = ['keep', 'replace'] as const;
+
+		it.each(TWICE)(
+			'finds what it brought back beside the trash: %s',
+			(mode) => {
+				const saved = one(
+					dir(F),
+					text(N, { parentId: F }),
+					link(B, 'https://b.example/', { parentId: F })
+				);
+				const current = holding(
+					one(
+						dir(F, null, t),
+						text(N, { parentId: F }, t),
+						link(B, 'https://b.example/', { parentId: F }, t)
+					)
+				);
+				const { first, second } = again(saved, current, mode);
+				expect(first).toMatchObject({ added: 2, kept: 0 });
+				expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 2 });
+			}
+		);
+
+		it.each(TWICE)('finds a group deleted at another time: %s', (mode) => {
+			const group = (time: number) =>
+				one(dir(F, null, time), text(N, { parentId: F }, time));
+			const { first, second } = again(
+				group(t),
+				holding(group(t + 5)),
+				mode
+			);
+			expect(first.trash).toHaveLength(2);
+			expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 1 });
+		});
+
+		it.each([1e300, -9e15])('finds what has no date: %s', (time) => {
+			const current = holding(
+				one(dir(F, null, time), text(N, { parentId: F }, time))
+			);
+			// As a backup holds it
+			const saved = one(
+				dir(F, null, MAX_TIME),
+				text(N, { parentId: F }, MAX_TIME)
+			);
+			for (const mode of TWICE)
+				expect(run(saved, current, mode)).toMatchObject({
+					...NOTHING,
+					added: 0,
+					kept: 1,
+				});
+		});
+
+		it.each(TWICE)(
+			'finds vaults of one name whose ids are taken: %s',
+			(mode) => {
+				const saved: BackupContent = {
+					vaults: [
+						{ id: V, name: 'Same', items: [text(N)] },
+						{ id: id('work'), name: 'Same', items: [text(B)] },
+					],
+				};
+				const current = {
+					...EMPTY,
+					takenIds: new Set([V, id('work'), N, B]),
+				};
+				const { first, second } = again(saved, current, mode);
+				expect(first.vaults).toHaveLength(2);
+				expect(first.added).toBe(2);
+				expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 2 });
+			}
+		);
+
+		it.each(TWICE)(
+			'takes no entry of the backup for a copy: %s',
+			(mode) => {
+				// The backup was made after N had come back beside the trash
+				const trashed = holding(one(text(N, {}, t)));
+				const [copy] = run(one(text(N)), trashed, mode).items;
+				const saved = one(
+					text(N, { content: 'First' }),
+					text(copy.id, { content: 'Second' })
+				);
+				const { first, second } = again(saved, trashed, mode);
+				expect(
+					first.items
+						.map((i) => i.type === 'note' && i.content)
+						.sort()
+				).toEqual(['First', 'Second']);
+				expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 2 });
+			}
+		);
+
+		it.each(TWICE)('keeps an entry and its copy apart: %s', (mode) => {
+			const [copy] = run(
+				one(text(N)),
+				holding(one(text(N, {}, t))),
+				mode
+			).items;
+			const both = (time?: number) =>
+				one(
+					text(N, { content: 'First' }, time),
+					text(copy.id, { content: 'Second' }, time)
+				);
+			const { first, second } = again(both(), holding(both(t)), mode);
+			expect(new Set(first.items.map((i) => i.id)).size).toBe(2);
+			expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 2 });
+		});
+
+		it('makes copies every time with both', () => {
+			const saved = one(text(N), text(B, {}, t));
+			const { first, second } = again(saved, holding(saved), 'both');
+			for (const plan of [first, second])
+				expect(plan).toMatchObject({ added: 2, kept: 0 });
+			const ids = [first, second].flatMap((plan) =>
+				[...plan.items, ...plan.trash].map((i) => i.id)
+			);
+			expect(new Set([N, B, ...ids]).size).toBe(6);
+		});
+
+		it.each(TWICE)('changes nothing: %s, random pairs', (mode) => {
+			for (const { content, current, round } of randomPairs())
+				expect(
+					again(content, current, mode).second,
+					`round ${round}`
+				).toMatchObject({ ...NOTHING, added: 0, replaced: 0 });
+		});
+	});
+
+	it('keeps the tree whole, whatever is there: random pairs', () => {
+		for (const { content, current, round } of randomPairs()) {
 			const saved = content.vaults.flatMap((vault) => vault.items);
 			for (const mode of MODES) {
 				const plan = run(content, current, mode);

@@ -212,7 +212,11 @@ Whoever knows the password can make such a file, so its content is untrusted:
   a ring counts as none, and folders are nested at most 50 deep.
 
 Restoring seals everything anew with the keys of the open account. IDs stay
-unless they are taken.
+unless they are taken. What cannot keep its ID gets one derived from it, so that
+restoring the same file again finds it there instead of adding it once more:
+`copyId` in `packages/core/src/bytes.ts`. This tells whoever sees the IDs that
+one entry is a copy of the other. Only restoring as copies on purpose ("keep
+both") gives random ones.
 
 ## What the format does not protect
 

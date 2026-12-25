@@ -1,6 +1,7 @@
 import { argon2id } from 'hash-wasm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+	copyId,
 	createAccount,
 	createVault,
 	exportUserKey,
@@ -26,7 +27,7 @@ import {
 	type ItemContent,
 } from '../src/index.ts';
 import { aad } from '../src/aad.ts';
-import { fromBase64Url, toBase64Url, utf8 } from '../src/bytes.ts';
+import { fromBase64Url, isId, toBase64Url, utf8 } from '../src/bytes.ts';
 import { importAesKey, openWith, seal, sealTo } from '../src/envelope.ts';
 import { argon2 } from '../src/kdf.ts';
 
@@ -79,6 +80,16 @@ describe('account', () => {
 		}
 		expect(account.record.password.kdf).toEqual({ m: 65536, t: 3, p: 1 });
 		expect(account.record.recovery.kdf).toEqual({ m: 65536, t: 3, p: 1 });
+	});
+
+	it('gives a copy always the same id, a copy of it another one', () => {
+		const id = toBase64Url(new Uint8Array(16).fill(255));
+		const copies = [1, 2, 3].map((n) => copyId(id, n));
+		expect(copyId(id, 0)).toBe(id);
+		expect([1, 2, 3].map((n) => copyId(id, n))).toEqual(copies);
+		const all = [id, ...copies, ...copies.map((copy) => copyId(copy, 1))];
+		expect(new Set(all).size).toBe(7);
+		expect(all.every(isId)).toBe(true);
 	});
 
 	it('opens with the password in NFC and NFD', async () => {

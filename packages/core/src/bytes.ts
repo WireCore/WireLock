@@ -46,6 +46,18 @@ export function fromBase64Url(text: string): Bytes {
 
 export const randomId = (): string => toBase64Url(random(16));
 
+// The id of the `n`th copy of `id`, itself with 0: always the same, so it can be
+// found again. The second word keeps the copies of a copy apart from them.
+export function copyId(id: string, n: number): string {
+	if (n === 0) return id;
+	const bytes = fromBase64Url(id);
+	const view = new DataView(bytes.buffer);
+	const first = view.getUint32(0) + n;
+	view.setUint32(0, first);
+	view.setUint32(4, view.getUint32(4) + (Math.imul(first, 0x9e3779b1) | 1));
+	return toBase64Url(bytes);
+}
+
 // Whether it has the form of `randomId`: 128 bits, the last four are none
 export const isId = (value: unknown): boolean =>
 	typeof value === 'string' && /^[A-Za-z0-9_-]{21}[AQgw]$/.test(value);
