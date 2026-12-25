@@ -59,6 +59,8 @@ interface Write {
 	saw: string[];
 	// One side of a conflict, instead of something new
 	chosen?: true;
+	// Moved while in the trash, which says nothing about whether it is to live
+	inTrash?: true;
 }
 interface Deletion {
 	t: number | null;
@@ -361,10 +363,12 @@ export async function runWorld(
 		write(item, entry, 'parentId', parentId);
 		tagsOf(entry).forEach((tag) => history.left.add(tag));
 		// Moved in the trash: it stays deleted
-		if (entry.t != null)
+		if (entry.t != null) {
+			history.writes.at(-1)!.inTrash = true;
 			for (const { t, by, view } of history.deletions)
 				// Or it is back in there with the `t` of an earlier time
 				if (t === entry.t || by === state.number) view.add(parentId);
+		}
 		const content = { ...entry.content, parentId } as BookmarkContent;
 		delete content.tags;
 		device.save(
@@ -1034,7 +1038,10 @@ export async function runWorld(
 				!withdrawn && !history.restorations.some((back) => back.t === t)
 		);
 		const seen = (by: Deletion[]) =>
-			open.every(({ value }) => by.some(({ view }) => view.has(value)));
+			open.every(
+				({ value, inTrash }) =>
+					inTrash || by.some(({ view }) => view.has(value))
+			);
 		if (!isLive) {
 			const agreed = deletions.filter(
 				(deletion) =>
