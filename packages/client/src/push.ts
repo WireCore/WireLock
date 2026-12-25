@@ -1,4 +1,5 @@
 import type { Api } from './api.ts';
+import { MAX_CONTENT } from './check.ts';
 import { Draft, ITEM, VAULT } from './draft.ts';
 import { ApiError } from './http.ts';
 import { itemRecord } from './pull.ts';
@@ -15,7 +16,6 @@ import type {
 const MAX_CHANGES = 200;
 // Of a request with 4 MiB: the rest is for the epochs and the JSON around
 const MAX_SIZE = 3 * 1024 * 1024;
-const MAX_CONTENT = 1024 * 1024;
 
 // Refused as a whole, before anything was written
 const NOTHING_WRITTEN = ['A-UA', 'K-NF', 'RL', 'V-IP'];
@@ -166,7 +166,8 @@ function settleResult(
 		progress.waiting.add(key);
 		progress.again = true;
 		if (code === 'NF') progress.missing.add(key);
-		if (current) {
+		// Into a vault removed here, only the next pull can bring it back
+		if (current && draft.local(VAULT + current.v).record) {
 			const { revision } = current;
 			const theirs = { record: itemRecord(current), revision };
 			draft.set(key, settle(draft.local(key), theirs, true));
@@ -254,7 +255,9 @@ const isRemoved = (draft: Draft, vault: string): boolean =>
 function fits(draft: Draft, vault: string): boolean {
 	const { record, mark } = draft.local(VAULT + vault);
 	if (!record) return false;
-	return !mark || (mark.theirs?.record ?? mark.base)?.key === record.key;
+	const { theirs } = mark ?? {};
+	const there = (theirs?.server ?? theirs)?.record ?? mark?.base;
+	return !mark || there?.key === record.key;
 }
 
 // Deleted vaults which nothing holds back: no entry is in them here, every move

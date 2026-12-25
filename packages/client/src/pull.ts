@@ -3,7 +3,7 @@ import type { Api } from './api.ts';
 import { isId } from './check.ts';
 import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
 import { ApiError, INVALID } from './http.ts';
-import { isTrashed, settle, type Local } from './settle.ts';
+import { isTrashed, same, settle, type Local } from './settle.ts';
 import type {
 	ItemDto,
 	KeysDto,
@@ -27,6 +27,9 @@ export const accountOf = ({ records }: Replica): string | undefined =>
 		.find(([key, record]) => key.startsWith(ACCOUNT) && record)?.[0]
 		.slice(ACCOUNT.length);
 
+// Each has at least one entry, usually 1,000 or 4 MB: more than any account has
+const MAX_PAGES = 1_000;
+
 // Everything that is newer on the server
 export interface Pass {
 	reset: boolean;
@@ -35,6 +38,8 @@ export interface Pass {
 	items: Map<string, ItemDto>;
 	deleted: Set<string>;
 	unknown: Set<string>;
+	// Vaults which came in full, also if they are gone by now
+	full: Set<string>;
 }
 
 // shortcut: a pass is in memory until it is complete and starts again if it is
@@ -53,6 +58,7 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 			items: new Map(),
 			deleted: new Set(),
 			unknown: new Set(),
+			full: new Set(),
 		},
 		new Map(
 			named.map((id) => [
@@ -62,8 +68,8 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 		),
 	];
 	let [pass, reached] = start();
-	let restarted = false;
-	for (;;) {
+	for (let page = 1; ; page++) {
+		if (page > MAX_PAGES) throw new ApiError(INVALID, 200);
 		const request: SyncRequest = {
 			accountId,
 			keys: now.revisions.get(ACCOUNT + accountId) ?? 0,
@@ -75,19 +81,13 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 		if (answer.keys === null) return pass;
 		// The history has changed since the first page
 		if (answer.vaults.some(({ id, full }) => full && pass.vaults.has(id))) {
-			if (restarted) throw new ApiError(INVALID, 200);
-			restarted = true;
 			[pass, reached] = start();
 			continue;
 		}
-		const further = answer.vaults.some(
-			({ id, seq, full }) => full || seq > reached.get(id)!.seq
-		);
-		if (answer.more && !further) throw new ApiError(INVALID, 200);
 		for (const vault of answer.vaults) {
-			const { id, seq, epoch, items } = vault;
-			const full = vault.full || (pass.vaults.get(id)?.full ?? false);
-			pass.vaults.set(id, { ...vault, full });
+			const { id, seq, epoch, items, full } = vault;
+			if (full) pass.full.add(id);
+			pass.vaults.set(id, vault);
 			reached.set(id, { seq, epoch });
 			// A later page is newer
 			for (const item of items) pass.items.set(item.id, item);
@@ -95,6 +95,12 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 		if (!answer.more) {
 			pass.deleted = new Set(answer.deletedVaults);
 			pass.unknown = new Set(answer.unknownVaults);
+			// Deleted since an earlier page
+			for (const id of [...pass.deleted, ...pass.unknown]) {
+				pass.vaults.delete(id);
+				for (const { v, id: item } of pass.items.values())
+					if (v === id) pass.items.delete(item);
+			}
 			return pass;
 		}
 	}
@@ -126,10 +132,16 @@ export const itemRecord = ({ v, k, d, t }: ItemDto): StoredRecord | null =>
 	k === null || d === null ? null : { v, k, d, ...(t !== null && { t }) };
 
 // The vault in which the server has the entry, as far as the device knows
-const homeOf = ({ record, mark }: Local): string | undefined =>
-	mark
-		? (mark.theirs?.record ?? mark.base ?? mark.sent)?.v
-		: (record?.v ?? undefined);
+function homeOf({ record, mark }: Local): string | undefined {
+	if (!mark) return record?.v;
+	const { base, sent, theirs } = mark;
+	if (theirs?.server) return theirs.server.record?.v;
+	return (theirs?.record ?? base ?? sent)?.v;
+}
+
+// The record of a vault with its key, also if it was removed here
+const keyOf = ({ record, mark }: Local): StoredRecord | null =>
+	record ?? mark?.theirs?.record ?? mark?.base ?? null;
 
 export interface Pulled {
 	draft: Draft;
@@ -185,10 +197,10 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	const { now } = draft;
 	let pulled = 0;
 	const put = (key: string, before: Local, next: Local) => {
-		if (next.record !== before.record) pulled++;
+		if (!same(next.record, before.record)) pulled++;
 		draft.set(key, next);
 	};
-	const { keys, vaults, items, deleted, unknown } = pass;
+	const { keys, vaults, items, deleted, unknown, full } = pass;
 	const account = accountOf(now) ?? keys!.accountId;
 
 	const problem = checkKeys(now, keys);
@@ -196,21 +208,14 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	if (keys && !problem && keys.revision > known) {
 		const { record, revision } = keys;
 		const stored = { record: record as StoredRecord, revision };
-		put(ACCOUNT + account, draft.local(ACCOUNT + account), stored);
+		draft.set(ACCOUNT + account, stored);
+		pulled++;
 	}
 
-	for (const {
-		id,
-		key,
-		name,
-		revision,
-		seq,
-		epoch,
-		full,
-	} of vaults.values()) {
+	for (const { id, key, name, revision, seq, epoch } of vaults.values()) {
 		const local = draft.local(VAULT + id);
 		const theirs = { record: { account, key, name }, revision };
-		put(VAULT + id, local, settle(local, theirs, !full));
+		put(VAULT + id, local, settle(local, theirs, !full.has(id)));
 		draft.patch.vaults.set(id, { seq, epoch });
 	}
 	for (const id of unknown) {
@@ -232,12 +237,16 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	}
 	for (const id of deleted) draft.patch.vaults.set(id, undefined);
 
-	// What the device knew of a vault means nothing any more
-	const isStale = (id: string) =>
-		unknown.has(id) || (vaults.get(id)?.full ?? false);
-	const isRenewed = (id: string) => now.vaults.has(id) && isStale(id);
-	// Then who deleted a vault may never have seen what is in it here
-	const wasRestored = [...now.vaults.keys()].some(isStale);
+	const isStale = (id: string) => unknown.has(id) || full.has(id);
+	const past: Past = {
+		deleted,
+		unknown,
+		isStale,
+		isRenewed: (id) => now.vaults.has(id) && isStale(id),
+		wasRestored: [...now.vaults.keys()].some(isStale),
+		canOpen: (id) =>
+			!deleted.has(id) || keyOf(draft.local(VAULT + id)) !== null,
+	};
 	const alive = draft.vaults;
 	const itemKeys = new Set(
 		[
@@ -248,45 +257,8 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	);
 	for (const key of itemKeys) {
 		const local = draft.local(key);
-		const { record, mark } = local;
-		const home = homeOf(local);
-		const item = items.get(key.slice(ITEM.length));
-		let next = local;
-		if (item) {
-			const theirs = {
-				record: itemRecord(item),
-				revision: item.revision,
-			};
-			const isFromBefore =
-				home !== undefined &&
-				(isStale(home) || (wasRestored && deleted.has(home)));
-			const continuous = !isRenewed(item.v) && !isFromBefore;
-			next = settle(local, theirs, continuous);
-		} else if (
-			home !== undefined &&
-			deleted.has(home) &&
-			!(wasRestored && !mark && record && !isTrashed(record))
-		) {
-			// Gone with its vault. What was under way cannot arrive any more.
-			const open =
-				mark?.base === null
-					? { revision: mark.revision, base: null }
-					: mark;
-			next = settle(
-				{ ...local, mark: open },
-				{ record: null, revision: 0 },
-				true
-			);
-		} else if (home !== undefined && (isStale(home) || deleted.has(home))) {
-			next = settle(local, null, false);
-		} else if (missing.has(key) && !isGone((mark?.sent ?? record)?.v)) {
-			next = settle(local, null, false);
-		} else if (mark?.theirs) {
-			// The device may have changed it since
-			next = settle(local, mark.theirs, true);
-		} else if (!mark && record === null) {
-			next = { record, revision: 0 };
-		}
+		const id = key.slice(ITEM.length);
+		let next = settleEntry(local, items.get(id), missing.has(key), past);
 		// It cannot arrive in a vault which is gone, nor be sent again
 		if (
 			next.mark?.sent &&
@@ -298,12 +270,6 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		}
 		if (next !== local) put(key, local, next);
 	}
-	function isGone(vault: string | undefined): boolean {
-		return (
-			vault !== undefined && (deleted.has(vault) || unknown.has(vault))
-		);
-	}
-
 	// Vaults with something in them, or which a merge may choose
 	const inUse = new Set<string | undefined>();
 	const { marks } = draft;
@@ -320,12 +286,82 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		if (inUse.has(id) || (isNew && record !== null)) {
 			lostVaults.push(id);
 			// Its key is still needed
-			if (record === null && mark?.base)
-				draft.set(VAULT + id, { record: mark.base, revision: 0 });
+			if (record === null && keyOf(local))
+				draft.set(VAULT + id, { record: keyOf(local), revision: 0 });
 			continue;
 		}
 		put(VAULT + id, local, { record: null, revision: 0 });
 	}
 
 	return { pulled, lostVaults, inUse };
+}
+
+// What a pass says about the vaults the device knew
+interface Past {
+	deleted: Set<string>;
+	unknown: Set<string>;
+	// What the device knew of it means nothing any more
+	isStale: (vault: string) => boolean;
+	// Stale, and not only new to the device
+	isRenewed: (vault: string) => boolean;
+	// Then who deleted a vault may never have seen what is in it here
+	wasRestored: boolean;
+	// Its key is here, or comes back below
+	canOpen: (vault: string) => boolean;
+}
+
+// `item`: as the server has it, if the pass names it. `isMissing`: the server
+// said that it does not have it
+function settleEntry(
+	local: Local,
+	item: ItemDto | undefined,
+	isMissing: boolean,
+	{ deleted, unknown, isStale, isRenewed, wasRestored, canOpen }: Past
+): Local {
+	const { record, mark } = local;
+	const { theirs } = mark ?? {};
+	if (theirs?.server && !canOpen(theirs.record!.v!)) {
+		const { revision, base } = mark!;
+		const without = { ...local, mark: { revision, base } };
+		const server = item && {
+			record: itemRecord(item),
+			revision: item.revision,
+		};
+		return settle(without, server ?? theirs.server, false);
+	}
+	const home = homeOf(local);
+	const isDeleted = home !== undefined && deleted.has(home);
+	const isLost = home !== undefined && isStale(home);
+	if (item) {
+		const { revision } = item;
+		const isFromBefore = isLost || (wasRestored && isDeleted);
+		const continuous = !isRenewed(item.v) && !isFromBefore;
+		return settle(
+			local,
+			{ record: itemRecord(item), revision },
+			continuous
+		);
+	}
+	if (isDeleted) {
+		if (wasRestored && !mark && record && !isTrashed(record))
+			return settle(local, null, false);
+		if (theirs?.server || (theirs && wasRestored && canOpen(home)))
+			return settle(local, null, false);
+		// Gone with its vault. What was under way cannot arrive any more.
+		const open =
+			mark?.base === null
+				? { revision: mark.revision, base: null }
+				: mark;
+		const gone = { record: null, revision: 0 };
+		return settle({ ...local, mark: open }, gone, true);
+	}
+	if (isLost) return settle(local, null, false);
+	const vault = (mark?.sent ?? record)?.v;
+	const isGone =
+		vault !== undefined && (deleted.has(vault) || unknown.has(vault));
+	if (isMissing && !isGone) return settle(local, null, false);
+	// The device may have changed it since
+	if (mark?.theirs) return settle(local, mark.theirs, true);
+	if (!mark && record === null) return { record, revision: 0 };
+	return local;
 }

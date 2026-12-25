@@ -40,6 +40,11 @@ it('loses nothing and reports what it cannot decide', async () => {
 		'conflict',
 		'serverRestore',
 		'promised',
+		'S-CF',
+		'S-EP',
+		'NF',
+		'chosen',
+		'replaced',
 	])
 		expect(total[name], name).toBeGreaterThan(0);
 }, 600_000);

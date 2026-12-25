@@ -28,7 +28,13 @@ import {
 } from '../src/index.ts';
 import { aad } from '../src/aad.ts';
 import { fromBase64Url, isId, toBase64Url, utf8 } from '../src/bytes.ts';
-import { importAesKey, openWith, seal, sealTo } from '../src/envelope.ts';
+import {
+	importAesKey,
+	isEnvelope,
+	openWith,
+	seal,
+	sealTo,
+} from '../src/envelope.ts';
 import { argon2 } from '../src/kdf.ts';
 
 vi.mock('hash-wasm', { spy: true });
@@ -230,6 +236,7 @@ describe('envelopes', () => {
 		await expect(
 			openVault(vault.id, { ...vault.record, name }, account.userKey)
 		).rejects.toMatchObject({ code: 'format' });
+		expect(isEnvelope(name, 'a256gcm')).toBe(false);
 	});
 
 	it.each([
@@ -238,6 +245,7 @@ describe('envelopes', () => {
 		['nonce length', swap(asym, 3, b64(11))],
 		['without sender', swap(asym, 1, 'x25519-hkdf-a256gcm')],
 	])('rejects malformed wraps: %s', async (_, envelope) => {
+		expect(isEnvelope(envelope, 'x25519a-hkdf-a256gcm')).toBe(false);
 		await expect(
 			openWith(
 				account.userKey,
@@ -246,6 +254,13 @@ describe('envelopes', () => {
 				new Uint8Array()
 			)
 		).rejects.toMatchObject({ code: 'format' });
+	});
+
+	it('knows a well formed one without a key', () => {
+		expect(isEnvelope(sym.join('.'), 'a256gcm')).toBe(true);
+		expect(isEnvelope(sym.join('.'), 'a256gcm', 48)).toBe(true);
+		expect(isEnvelope(sym.join('.'), 'a256gcm', 64)).toBe(false);
+		expect(isEnvelope(asym.join('.'), 'x25519a-hkdf-a256gcm')).toBe(true);
 	});
 
 	it('rejects an all-zero shared secret in either half', async () => {

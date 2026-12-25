@@ -20,8 +20,10 @@ import {
 	id,
 	nameOf,
 	seal,
+	vaultKey,
 	vaultRecord,
 } from './device.ts';
+import type { StoredRecord } from '../src/types.ts';
 import { FakeServer, newEpoch } from './fakeServer.ts';
 
 const A = id('vault-a');
@@ -121,6 +123,8 @@ class Phone extends Device {
 	title = (name: string): string | undefined =>
 		(this.open(id(name))?.content as BookmarkContent | undefined)?.title;
 }
+
+const note = (title: string) => ({ title }) as BookmarkContent;
 
 const titleOnServer = (name: string): string | undefined => {
 	const item = server.data.items.get(id(name));
@@ -269,7 +273,7 @@ describe('keys and account', () => {
 			'other',
 			{
 				accountId: ACCOUNT_ID,
-				record: { ...accountRecord, publicKey: 'another' },
+				record: { ...accountRecord, publicKey: 'A'.repeat(43) },
 				revision: 9,
 			},
 		],
@@ -297,7 +301,7 @@ describe('keys and account', () => {
 
 	it('takes newer keys, but not over unsent ones', async () => {
 		const [phone, other] = await phones(2);
-		const record = { ...accountRecord, pending: 'new' };
+		const record = { ...accountRecord, pending: vaultKey('new') };
 		server.data.keys = { accountId: ACCOUNT_ID, record, revision: 5 };
 		expect((await phone.sync()).keys).toBeUndefined();
 		expect(phone.records.get(ACCOUNT_KEY)).toEqual(record);
@@ -397,6 +401,102 @@ describe('fetching', () => {
 		expect(await phone.read()).toEqual(before);
 		online(phone);
 		expect((await phone.sync()).pulled).toBe(5);
+	});
+
+	it('forgets entries of a vault which is deleted between two pages', async () => {
+		const [phone, other] = await phones(2);
+		for (let i = 0; i < 3; i++) other.create(`item${i}`);
+		await other.sync();
+		server.pageSize = 2;
+		let calls = 0;
+		phone.network = async ({ send }) => {
+			if (++calls === 2) {
+				other.removeVault(A);
+				server.pageSize = 100;
+				await other.sync();
+				server.pageSize = 2;
+			}
+			return send();
+		};
+		const { lostVaults } = await phone.sync();
+		expect(lostVaults).toEqual([]);
+		expect(phone.list(ITEM)).toEqual([]);
+		expect(phone.vault(A)).toBeUndefined();
+	});
+
+	it('knows of a restore also from a vault deleted between two pages', async () => {
+		const [phone, other] = await phones(2, 'x', 'y', 'z');
+		other.removeVault(B);
+		await other.sync();
+		await phone.sync();
+		server.restore(server.snapshot());
+		await other.sync();
+		server.pageSize = 2;
+		let calls = 0;
+		phone.network = async ({ send }) => {
+			if (++calls === 2) {
+				server.pageSize = 100;
+				other.removeVault(A);
+				await other.sync();
+			}
+			return send();
+		};
+		// Whoever deleted it may never have seen what is in it here
+		expect((await phone.sync()).lostVaults).toEqual([A]);
+		expect(phone.list(ITEM)).toHaveLength(3);
+	});
+
+	// Rule 24
+	it('ends if the server never does', async () => {
+		const [phone] = await phones(1, 'x');
+		const before = await phone.read();
+		let seq = 1_000;
+		const endless =
+			(items: object[]) =>
+			async ({ send }: Request) => {
+				const answer = (await (await send()).json()) as object;
+				const { key, name } = phone.vault(A)!;
+				const { epoch } = phone.vaults.get(A)!;
+				const vault = { id: A, key, name, revision: 1, epoch };
+				return Response.json({
+					...answer,
+					vaults: [{ ...vault, seq: seq++, items, full: false }],
+					more: true,
+				});
+			};
+		phone.network = endless([]);
+		await expect(phone.sync()).rejects.toMatchObject({ code: 'invalid' });
+		expect(phone.requests).toHaveLength(1);
+		const { k, d } = phone.item('x')!;
+		const item = { id: id('x'), v: A, k, d, t: null, revision: 1 };
+		phone.network = endless([item]);
+		await expect(phone.sync()).rejects.toMatchObject({ code: 'invalid' });
+		expect(await phone.read()).toEqual(before);
+	});
+
+	it('goes on if the server is restored twice meanwhile', async () => {
+		const [phone, other] = await phones(2);
+		for (let i = 0; i < 5; i++) other.create(`item${i}`);
+		await other.sync();
+		server.pageSize = 2;
+		let calls = 0;
+		phone.network = ({ send }) => {
+			if (++calls === 2 || calls === 4) server.restore(server.snapshot());
+			return send();
+		};
+		await phone.sync();
+		expect(phone.list(ITEM)).toHaveLength(5);
+	});
+
+	it('counts only what looks different now', async () => {
+		const [phone, other] = await phones(2, 'x', 'y');
+		// The same on both devices
+		phone.trash('x');
+		other.trash('x');
+		other.edit('y', 'theirs');
+		await other.sync();
+		expect((await phone.sync()).pulled).toBe(1);
+		expect(phone.marks.size).toBe(0);
 	});
 
 	// Rule 2: `full` only says so on the first page
@@ -559,6 +659,26 @@ describe('changes on two devices', () => {
 			expect(titleOnServer('x')).toBe('theirs');
 		}
 	);
+
+	it('stores nothing from S-CF into a vault it has just removed', async () => {
+		const [phone, other] = await phones(2, 'x');
+		phone.edit('x', 'mine');
+		let calls = 0;
+		phone.network = async ({ path, send }) => {
+			if (path === 'sync' && calls++) throw new TypeError('offline');
+			if (path === 'changes') {
+				other.edit('x', 'theirs');
+				await other.sync();
+				phone.removeVault(A);
+			}
+			return send();
+		};
+		await expect(phone.sync()).rejects.toThrow(Unreachable);
+		expect(phone.list(ITEM)).toEqual([]);
+		phone.network = ({ send }) => send();
+		expect((await phone.sync()).toConfirm).toEqual([A]);
+		expect(phone.title('x')).toBe('theirs');
+	});
 
 	it('has the state from S-CF stored before the next pull', async () => {
 		const [phone, other] = await phones(2, 'x');
@@ -1497,6 +1617,143 @@ describe('writeMerge', () => {
 		expect(phone.marks.size).toBe(0);
 		expect(phone.item('x')).toEqual(theirs.record);
 		expect(phone.revisions.get(key)).toBe(theirs.revision);
+	});
+
+	// Rule 23. `older`: the state of the backup, before "theirs"
+	describe('of a version a restored server does not have', () => {
+		const merge = (phone: Phone, record: StoredRecord) =>
+			writeMerge(
+				phone,
+				key,
+				{ record: phone.item('x')!, mark: phone.mark('x')! },
+				record
+			);
+		async function lost(older: string | null) {
+			const [phone, other] = await phones(2);
+			let old = server.snapshot();
+			phone.create('x', { title: 'old' });
+			await phone.sync();
+			await other.sync();
+			if (older !== null) old = server.snapshot();
+			other.edit('x', 'theirs');
+			await other.sync();
+			const theirs = other.item('x')!;
+			phone.edit('x', 'mine');
+			await phone.sync();
+			server.seconds = 100;
+			server.restore(old);
+			// The other device does not exist any more
+			expect((await phone.sync()).toMerge).toEqual([key]);
+			expect(phone.title('x')).toBe('mine');
+			expect(phone.mark('x')!.theirs!.record).toEqual(theirs);
+			return { phone, theirs };
+		}
+
+		it.each([
+			['has an older state', 'old'],
+			['lacks the entry', null],
+		])('keeps it if the backup %s, and sends it', async (_, older) => {
+			const { phone, theirs } = await lost(older);
+			// Nor does another sync forget it
+			expect((await phone.sync()).toMerge).toEqual([key]);
+			expect(await merge(phone, theirs)).toBe(true);
+			expect(phone.marks.size).toBe(1);
+			await phone.sync();
+			expect(titleOnServer('x')).toBe('theirs');
+			expect(phone.marks.size).toBe(0);
+		});
+
+		it('sends another result over the older state', async () => {
+			const { phone } = await lost('old');
+			await merge(phone, seal(id('x'), A, phone.vault(A)!, note('both')));
+			expect((await phone.sync()).toMerge).toEqual([]);
+			expect(titleOnServer('x')).toBe('both');
+		});
+
+		it('takes it if the own version is removed meanwhile', async () => {
+			const { phone } = await lost('old');
+			phone.remove('x');
+			await phone.sync();
+			expect(titleOnServer('x')).toBe('theirs');
+			expect(phone.title('x')).toBe('theirs');
+		});
+
+		it('merges with both if somebody has written since', async () => {
+			const { phone, theirs } = await lost('old');
+			const third = new Phone();
+			await third.sync();
+			third.edit('x', 'third');
+			await third.sync();
+			await phone.sync();
+			expect(phone.mark('x')!.theirs!.record).toEqual(theirs);
+			await merge(phone, seal(id('x'), A, phone.vault(A)!, note('both')));
+			const { toMerge } = await phone.sync();
+			expect(toMerge).toEqual([key]);
+			expect(phone.title('x')).toBe('both');
+			expect(phone.mark('x')!.theirs!.record).toEqual(third.item('x'));
+			expect(titleOnServer('x')).toBe('third');
+		});
+
+		it.each(['known', 'unknown'])(
+			'stays if its vault is deleted as well, with the base %s',
+			async (base) => {
+				const { phone, theirs } = await lost('old');
+				if (base === 'unknown') phone.mark('x')!.base = null;
+				const third = new Phone();
+				await third.sync();
+				third.removeVault(A);
+				await third.sync();
+				const { toMerge, lostVaults } = await phone.sync();
+				expect([toMerge, lostVaults]).toEqual([[key], [A]]);
+				expect(phone.mark('x')!.theirs!.record).toEqual(theirs);
+			}
+		);
+
+		it('stays if the restore and a deleted vault come together', async () => {
+			const [phone, other] = await phones(2, 'x');
+			const old = server.snapshot();
+			phone.edit('x', 'mine');
+			other.edit('x', 'theirs');
+			await other.sync();
+			await phone.sync();
+			server.restore(old);
+			const third = new Phone();
+			await third.sync();
+			third.removeVault(A);
+			await third.sync();
+			expect((await phone.sync()).lostVaults).toEqual([A]);
+			expect(phone.mark('x')!.theirs!.record).toEqual(other.item('x'));
+		});
+
+		it('ends with the key of its vault, and goes on with the server', async () => {
+			const { phone } = await lost('old');
+			phone.move('x', B);
+			const third = new Phone();
+			await third.sync();
+			third.edit('x', 'third');
+			third.move('x', B);
+			third.removeVault(A);
+			await third.sync();
+			// Nothing can open "theirs" any more
+			phone.records.delete(VAULT + A);
+			phone.requests = [];
+			expect((await phone.sync()).toMerge).toEqual([key]);
+			expect(phone.sent).toEqual([]);
+			expect(phone.mark('x')!.theirs!.record).toEqual(third.item('x'));
+		});
+
+		it('is a usual conflict again once its device is back', async () => {
+			const { phone, theirs } = await lost('old');
+			const other = new Phone();
+			await other.sync();
+			other.save(key, theirs);
+			await other.sync();
+			await phone.sync();
+			expect(phone.mark('x')!.theirs).toEqual({
+				record: theirs,
+				revision: 100,
+			});
+		});
 	});
 
 	it('writes nothing if the entry or its mark has changed since', async () => {

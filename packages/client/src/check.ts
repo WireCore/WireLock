@@ -1,4 +1,12 @@
-// The form of what the server sends: it can be anything
+// The form of what the server sends: it can be anything. As strict as the server
+// is with a request, in its `format.ts`
+import {
+	checkKdf,
+	fromBase64Url,
+	isEnvelope,
+	type AccountRecord,
+	type SecretWrap,
+} from '@wirelock/core';
 import type {
 	ChangeResult,
 	ItemDto,
@@ -7,6 +15,9 @@ import type {
 	SyncAnswer,
 	VaultDto,
 } from './types.ts';
+
+// Characters of the content of an entry
+export const MAX_CONTENT = 1024 * 1024;
 
 type Check = (value: unknown) => boolean;
 
@@ -39,33 +50,55 @@ const isCount: Check = (value) =>
 export const isId: Check = (value) =>
 	typeof value === 'string' && /^[A-Za-z0-9_-]{22}$/.test(value);
 
+// Whether the core takes it without an error
+const passes =
+	<T>(check: (value: T) => unknown): Check =>
+	(value) => {
+		try {
+			return check(value as T) !== false;
+		} catch {
+			return false;
+		}
+	};
+const isBytes = (length: number) =>
+	passes((text: string) => fromBase64Url(text).length === length);
+
+const isShort: Check = (value) =>
+	typeof value === 'string' && value.length <= 4096;
+const isSymmetric: Check = (value) =>
+	isShort(value) && isEnvelope(value as string, 'a256gcm');
+const isToUserKey: Check = (value) =>
+	isShort(value) && isEnvelope(value as string, 'x25519a-hkdf-a256gcm');
+const isContent: Check = (value) =>
+	typeof value === 'string' &&
+	value.length <= MAX_CONTENT &&
+	isEnvelope(value, 'a256gcm');
+
+// The private key is 48 bytes, with 16 for the tag
 const isWrap = has({
-	kdf: has({
-		m: Number.isInteger,
-		t: Number.isInteger,
-		p: Number.isInteger,
-	}),
-	salt: isString,
-	data: isString,
-});
+	kdf: passes(checkKdf),
+	salt: isBytes(16),
+	data: (value) =>
+		isShort(value) && isEnvelope(value as string, 'a256gcm', 64),
+} satisfies Record<keyof SecretWrap, Check>);
 
 const isKeys = has({
 	accountId: isId,
 	record: has({
 		keyId: (value) => value === 1,
-		publicKey: isString,
+		publicKey: isBytes(32),
 		password: isWrap,
 		recovery: isWrap,
-		pending: optional(isString),
-	}),
+		pending: optional(isToUserKey),
+	} satisfies Record<keyof AccountRecord, Check>),
 	revision: isCount,
 } satisfies Record<keyof KeysDto, Check>);
 
 const hasItem = has({
 	id: isId,
 	v: isId,
-	k: nullable(isString),
-	d: nullable(isString),
+	k: nullable(isSymmetric),
+	d: nullable(isContent),
 	t: nullable(Number.isFinite),
 	revision: isCount,
 } satisfies Record<keyof ItemDto, Check>);
@@ -75,8 +108,8 @@ const isItem: Check = (value) =>
 
 const hasVault = has({
 	id: isId,
-	key: isString,
-	name: isString,
+	key: isToUserKey,
+	name: isSymmetric,
 	revision: isCount,
 	seq: isCount,
 	epoch: isId,

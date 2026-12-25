@@ -6,20 +6,23 @@ import {
 	type Change,
 	type SyncRequest,
 } from '../src/index.ts';
+import type { BookmarkContent } from '@wirelock/core';
 import type { Fetch } from '../src/http.ts';
-import { ACCOUNT_ID, accountRecord, id } from './device.ts';
+import { ACCOUNT_ID, accountRecord, id, seal, vaultRecord } from './device.ts';
 
 const VAULT = id('vault');
 const EPOCH = id('epoch');
 const known: SyncRequest = {
+	accountId: ACCOUNT_ID,
 	keys: 0,
 	vaults: { [VAULT]: { seq: 0, epoch: EPOCH } },
 };
-const item = {
-	...{ id: id('item'), v: VAULT, k: 'k', d: 'd', t: null, revision: 1 },
-};
+const { key, name } = vaultRecord('vault');
+const content = { title: 'x' } as BookmarkContent;
+const { k, d } = seal(id('item'), VAULT, { key, name }, content);
+const item = { id: id('item'), v: VAULT, k, d, t: null, revision: 1 };
 const vault = {
-	...{ id: VAULT, key: 'key', name: 'name', revision: 1, seq: 2 },
+	...{ id: VAULT, key, name, revision: 1, seq: 2 },
 	...{ epoch: EPOCH, items: [item], full: true },
 };
 const keys = { accountId: ACCOUNT_ID, record: accountRecord, revision: 1 };
@@ -121,6 +124,57 @@ describe('the form of an answer', () => {
 				keys: { ...keys, record: { ...accountRecord, keyId: 2 } },
 			},
 		],
+		...Object.entries({
+			'an empty salt': { salt: '' },
+			'no data': { data: '' },
+			'another length of the key': { data: d },
+			'too little memory': { kdf: { m: 1024, t: 3, p: 1 } },
+			'too much memory': { kdf: { m: 2 ** 30, t: 3, p: 1 } },
+			'no rounds': { kdf: { m: 65536, t: 0, p: 1 } },
+		}).flatMap(([what, wrong]) =>
+			(['password', 'recovery'] as const).map(
+				(kind): [string, unknown] => {
+					const wrap = { ...accountRecord[kind], ...wrong };
+					const record = { ...accountRecord, [kind]: wrap };
+					return [
+						`${what}, ${kind}`,
+						{ ...answer, keys: { ...keys, record } },
+					];
+				}
+			)
+		),
+		...Object.entries({ publicKey: 'x', pending: d }).map(
+			([part, wrong]): [string, unknown] => [
+				part,
+				{
+					...answer,
+					keys: {
+						...keys,
+						record: { ...accountRecord, [part]: wrong },
+					},
+				},
+			]
+		),
+		['a vault key', { ...answer, vaults: [{ ...vault, key: name }] }],
+		['a vault name', { ...answer, vaults: [{ ...vault, name: '' }] }],
+		[
+			'a vault nobody asked for is not full',
+			{
+				...answer,
+				vaults: [{ ...vault, id: id('b'), items: [], full: false }],
+			},
+		],
+		[
+			'another epoch, but not full',
+			{
+				...answer,
+				vaults: [{ ...vault, epoch: id('other'), full: false }],
+			},
+		],
+		[
+			'more without entries',
+			{ ...answer, vaults: [{ ...vault, items: [] }], more: true },
+		],
 		['an id', { ...answer, vaults: [{ ...vault, id: '__proto__' }] }],
 		['a revision', { ...answer, vaults: [{ ...vault, revision: -1 }] }],
 		['seq', { ...answer, vaults: [{ ...vault, seq: 1.5 }] }],
@@ -130,6 +184,13 @@ describe('the form of an answer', () => {
 			{ ...item, d: 1 },
 			{ ...item, t: 'now' },
 			{ ...item, id: 'x' },
+			{ ...item, k: '', d: '' },
+			{ ...item, k: `${k}=` },
+			{ ...item, d: key },
+			{ ...item, k: `${k!.slice(0, -20)}${'A'.repeat(4096)}` },
+			{ ...item, d: d!.replace('wl1', 'wl2') },
+			{ ...item, d: `wl1.a256gcm.${'0'.repeat(16)}.AAAA` },
+			{ ...item, d: `${d!.slice(0, -20)}${'A'.repeat(1024 * 1024)}` },
 			{ ...item, v: id('another') },
 		].map((wrong, i): [string, unknown] => [
 			`entry ${i}`,
@@ -148,6 +209,11 @@ describe('the form of an answer', () => {
 			code: 'invalid',
 		})
 	);
+
+	it('is refused: reset without an account', () =>
+		expect(
+			answering({ ...answer, reset: true }).sync({ keys: 0, vaults: {} })
+		).rejects.toMatchObject({ code: 'invalid' }));
 
 	it('may have more than this version knows', async () => {
 		const more = { ...answer, later: 1 };
@@ -175,7 +241,7 @@ describe('the form of an answer', () => {
 	);
 
 	it('of a new vault needs its epoch', async () => {
-		const parts = { revision: 0, key: 'key', name: 'name' };
+		const parts = { revision: 0, key: key, name: name };
 		const changes: Change[] = [{ kind: 'vault', id: item.id, ...parts }];
 		const request = { epochs: {}, changes };
 		await expect(

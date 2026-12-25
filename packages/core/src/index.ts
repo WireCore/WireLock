@@ -19,9 +19,9 @@ export {
 	type BackupFile,
 	type BackupItem,
 } from './backup.ts';
-export { copyId, randomId } from './bytes.ts';
+export { copyId, fromBase64Url, randomId } from './bytes.ts';
 export { isDate, MAX_TIME } from './check.ts';
-export type { UserKey } from './envelope.ts';
+export { isEnvelope, type UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';
 export {
 	openItem,
@@ -33,6 +33,7 @@ export {
 	type NoteContent,
 	type TagContent,
 } from './item.ts';
+export { checkKdf } from './kdf.ts';
 export { proofTag } from './proof.ts';
 export {
 	createVault,

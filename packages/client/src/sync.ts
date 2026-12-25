@@ -9,7 +9,7 @@ import {
 	type Pulled,
 } from './pull.ts';
 import { push, type Apply, type Progress } from './push.ts';
-import { same } from './settle.ts';
+import { merged as settled, same } from './settle.ts';
 import type { Mark, RefusalCode, ReplicaStore, StoredRecord } from './types.ts';
 
 export interface SyncResult {
@@ -118,28 +118,15 @@ export async function writeMerge(
 	seen: { record: StoredRecord; mark: Mark },
 	merged: StoredRecord
 ): Promise<boolean> {
-	const theirs = seen.mark.theirs!;
 	let done = false;
 	await store.apply((now) => {
 		const draft = new Draft(now);
-		const { record, mark, revision } = draft.local(key);
+		const { record, mark } = draft.local(key);
 		done =
 			same(record, seen.record) &&
 			JSON.stringify(mark) === JSON.stringify(seen.mark);
 		if (!done) return {};
-		draft.set(
-			key,
-			same(merged, theirs.record)
-				? { record: merged, revision: theirs.revision }
-				: {
-						record: merged,
-						mark: {
-							revision: theirs.revision,
-							base: theirs.record,
-						},
-						revision,
-					}
-		);
+		draft.set(key, settled(merged, seen.mark.theirs!));
 		return draft.patch;
 	});
 	return done;

@@ -11,7 +11,8 @@ const CHOICES = [
 	'color',
 	'parentId',
 ] as const;
-export type Conflict = (typeof CHOICES)[number];
+// `other`: something this version does not know
+export type Conflict = (typeof CHOICES)[number] | 'other';
 
 type Fields = Map<string, unknown>;
 
@@ -30,6 +31,14 @@ const canonical = (value: unknown): string =>
 				)
 			: part
 	) ?? '';
+
+const isEmpty = (value: unknown) =>
+	value === undefined ||
+	value === '' ||
+	(Array.isArray(value) && value.length === 0);
+// Empty is as good as missing
+const alike = (a: unknown, b: unknown) =>
+	(isEmpty(a) && isEmpty(b)) || equal(a, b);
 
 // `mine` is what the user sees here, so it stands where both have changed
 // something.
@@ -59,22 +68,27 @@ function mergeFrom(
 	for (const name of new Set([...here.keys(), ...there.keys()])) {
 		const a = here.get(name);
 		const b = there.get(name);
-		if (equal(a, b)) continue;
+		if (alike(a, b)) continue;
 		if (name === 'tags') {
 			const tags = mergeTags(old, isKnown, here, there);
 			if (tags.length > 0 || a !== undefined) merged.set(name, tags);
 			continue;
 		}
-		if (isKnown && old.every((fields) => equal(fields.get(name), a))) {
+		if (isKnown && old.every((fields) => alike(fields.get(name), a))) {
 			if (b === undefined) merged.delete(name);
 			else merged.set(name, b);
 			continue;
 		}
-		if (old.some((fields) => equal(fields.get(name), b))) continue;
-		if ((CHOICES as readonly string[]).includes(name))
+		if (old.some((fields) => alike(fields.get(name), b))) continue;
+		if ((CHOICES as readonly string[]).includes(name)) {
 			conflicts.push(name as Conflict);
-		// Nobody can choose here: rather one side than none
-		else if (a === undefined) merged.set(name, b);
+			continue;
+		}
+		// Rather one side than none
+		if (a === undefined) merged.set(name, b);
+		// There or not, so nobody has to choose
+		if (name !== 'keep' && !conflicts.includes('other'))
+			conflicts.push('other');
 	}
 	return {
 		merged: Object.fromEntries(merged) as unknown as ItemContent,
@@ -153,8 +167,15 @@ export function mergeEntry(
 	// Changing beats deleting: in the trash only if it is there on both sides
 	if (Number.isFinite(mine.t) && Number.isFinite(theirs.t))
 		merged.t = theirs.t;
-	const is = (entry: Entry) =>
-		entry.v === merged.v && equal(entry.content, merged.content);
+	const is = ({ v, content }: Entry) => {
+		const [a, b] = [fieldsOf(content), fieldsOf(merged.content)];
+		return (
+			v === merged.v &&
+			[...a.keys(), ...b.keys()].every((name) =>
+				alike(a.get(name), b.get(name))
+			)
+		);
+	};
 	const from = is(theirs) ? 'theirs' : is(mine) ? 'mine' : undefined;
 	return { merged, conflicts: all, ...(from && { from }) };
 }

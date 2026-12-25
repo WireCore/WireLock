@@ -106,6 +106,51 @@ describe('mergeContent', () => {
 		});
 	});
 
+	// Rule 25
+	it('reports unknown fields which both have changed', () => {
+		const old = changed({ stars: 1, plan: 1 });
+		const mine = changed({ stars: 2, plan: 2 });
+		const theirs = changed({ stars: 3, plan: 3 });
+		expect(mergeContent(old, mine, theirs)).toEqual({
+			merged: mine,
+			conflicts: ['other'],
+		});
+		const removed = changed({ stars: 1 });
+		expect(mergeContent(old, removed, theirs)).toEqual({
+			merged: changed({ stars: 3, plan: 3 }),
+			conflicts: ['other'],
+		});
+		// Known, and nobody has to choose
+		expect(
+			mergeContent(null, changed({}), changed({ keep: true }))
+		).toEqual({ merged: changed({ keep: true }), conflicts: [] });
+	});
+
+	it('takes empty and missing for the same', () => {
+		const none = changed({ note: undefined, tags: undefined });
+		const empty = changed({ note: '', tags: [] });
+		for (const [mine, theirs] of [
+			[none, empty],
+			[empty, none],
+		] as const) {
+			expect(mergeContent(null, mine, theirs).conflicts).toEqual([]);
+			expect(mergeContent(base, mine, theirs).conflicts).toEqual([]);
+			expect(
+				mergeEntry(
+					null,
+					undefined,
+					{ v: 'v', content: mine },
+					{ v: 'v', content: theirs }
+				).from
+			).toBe('theirs');
+		}
+		const edited = changed({ note: 'mine', tags: undefined });
+		expect(mergeContent(none, edited, empty)).toEqual({
+			merged: changed({ note: 'mine', tags: undefined }),
+			conflicts: [],
+		});
+	});
+
 	it('has a conflict about the folder only if both have moved it', () => {
 		const mine = changed({ parentId: 'x' });
 		expect(mergeContent(base, mine, base)).toEqual({

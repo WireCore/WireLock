@@ -87,6 +87,9 @@ export interface StoredRecord {
 export interface Theirs {
 	record: StoredRecord | null;
 	revision: number;
+	// After a restored backup: what the server has now instead of `record`, which
+	// only this device may still know
+	server?: Theirs;
 }
 
 // Of a record with changes the server has not confirmed

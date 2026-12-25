@@ -52,6 +52,21 @@ function parse(
 	});
 }
 
+// What shows without a key. `length` of the ciphertext, with its tag
+export function isEnvelope(
+	value: string,
+	algorithm: typeof SYMMETRIC | typeof TO_PUBLIC_KEY,
+	length?: number
+): boolean {
+	const lengths = algorithm === SYMMETRIC ? [12, 16] : [32, 12, 16];
+	try {
+		const ciphertext = parse(value, algorithm, lengths).at(-1)!;
+		return length === undefined || ciphertext.length === length;
+	} catch {
+		return false;
+	}
+}
+
 export async function seal(
 	key: CryptoKey,
 	plaintext: Bytes,

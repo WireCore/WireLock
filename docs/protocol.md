@@ -274,7 +274,7 @@ interface SyncAnswer {
 	}[]; // only those with something newer
 	deletedVaults: Id[]; // named by the client, deleted on purpose
 	unknownVaults: Id[]; // named by the client, unknown to the server
-	more: boolean; // ask again with the new seq and epoch
+	more: boolean; // ask again with the new seq and epoch; there are entries then
 }
 
 interface ItemDto {
@@ -404,6 +404,9 @@ Without these rules, entries can be lost or come back.
   only put the entry into the trash or deleted it, and others could know of that,
   the older state counts: somebody may have restored the entry since, which looks
   just like the backup.
+- A version of another device which waits for a merge stays, also if the server has
+  an older one after a restored backup. No other device may still have it, so the
+  result of the merge is sent even if it equals that version.
 - If the keys of the server are older than those of the device, or missing, the
   device keeps its own. Missing ones it creates again, without `again`. Older ones
   it leaves and tells the user: change the master password once more, and if the

@@ -43,6 +43,44 @@ const send = (record: StoredRecord | null, over: Theirs): Local => ({
 	revision: over.revision,
 });
 
+// `record` is what became of the merge with `theirs`
+export function merged(record: StoredRecord, theirs: Theirs): Local {
+	const { server, revision } = theirs;
+	if (!server)
+		return same(record, theirs.record)
+			? take(theirs)
+			: send(record, theirs);
+	if (server.record === null || server.revision < revision)
+		return send(record, server);
+	// Somebody has written since the restore, without knowing `theirs`
+	const mark = { revision: server.revision, base: null, theirs: server };
+	return { record, mark, revision: server.revision };
+}
+
+// Changing beats deleting: in the trash only if it is there on both sides
+function withTime(
+	content: StoredRecord,
+	mine: StoredRecord,
+	theirs: StoredRecord
+): StoredRecord {
+	const next = { ...content };
+	if (isTrashed(mine) && isTrashed(theirs)) next.t = theirs.t;
+	else delete next.t;
+	return next;
+}
+
+// The server has `server` instead of what waits here for a merge. Nobody else
+// may know that, so it stays.
+function keep(mine: Local, server: Theirs): Local {
+	const { record, mark } = mine;
+	const { record: theirs, revision } = mark!.theirs!;
+	const next = { record: theirs, revision, server };
+	if (record === null) return merged(theirs!, next);
+	if (sameContent(record, theirs!))
+		return merged(withTime(theirs!, record, theirs!), next);
+	return { ...mine, mark: { ...mark!, theirs: next } };
+}
+
 // Whether the request without an answer arrived. A changed content is sealed anew,
 // so nobody else can have written it. A new entry can also come from others:
 // after a restored backup, every device sends what the server lacks.
@@ -70,7 +108,11 @@ export function settle(
 ): Local {
 	const { record, mark, revision } = mine;
 	if (!mark) return settleUnchanged(mine, theirs, known);
-	const { base, sent } = mark;
+	const { base, sent, theirs: held } = mark;
+	if (held && (held.server || !known || !theirs)) {
+		const now = theirs?.server ?? theirs ?? { record: null, revision: 0 };
+		if (!same(now.record, held.record)) return keep(mine, now);
+	}
 	if (!theirs) {
 		// On its way, perhaps
 		if (known && base === null && sent !== undefined) return mine;
@@ -119,10 +161,7 @@ export function settle(
 		content = server;
 	else if (base && sameContent(server, base)) content = record;
 	else return hold(mine, theirs, known);
-	const merged = { ...content };
-	if (isTrashed(record) && isTrashed(server)) merged.t = server.t;
-	else delete merged.t;
-	return same(merged, server) ? take(theirs) : send(merged, theirs);
+	return merged(withTime(content, record, server), theirs);
 }
 
 function settleUnchanged(
@@ -151,6 +190,7 @@ function hold(mine: Local, theirs: Theirs, known: boolean): Local {
 	const { revision, base, sent, theirs: before } = mine.mark!;
 	if (
 		before &&
+		!before.server &&
 		before.revision === theirs.revision &&
 		same(before.record, theirs.record)
 	) {

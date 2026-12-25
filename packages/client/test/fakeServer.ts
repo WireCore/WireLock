@@ -206,11 +206,13 @@ export class FakeServer {
 					.find((other) => other !== vault && other.key !== null);
 				for (const inside of [...items.values()]) {
 					if (inside.v !== id) continue;
-					vault.revision = Math.max(vault.revision, inside.revision);
 					if (inside.moved && heir) {
 						inside.v = heir.id;
 						this.bury(inside, heir);
-					} else items.delete(inside.id);
+						continue;
+					}
+					vault.revision = Math.max(vault.revision, inside.revision);
+					items.delete(inside.id);
 				}
 				vault.key = vault.name = null;
 				vault.revision = this.next(vault.revision);

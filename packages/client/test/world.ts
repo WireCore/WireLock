@@ -14,6 +14,7 @@ import {
 	type Entry,
 	type SyncResult,
 } from '../src/index.ts';
+import { equal } from '../src/merge.ts';
 import { same } from '../src/settle.ts';
 import type { StoredRecord } from '../src/types.ts';
 import {
@@ -56,6 +57,8 @@ interface Write {
 	field: string;
 	value: string;
 	saw: string[];
+	// One side of a conflict, instead of something new
+	chosen?: true;
 }
 interface Deletion {
 	t: number | null;
@@ -75,8 +78,20 @@ interface History {
 	restorations: { t: number; by: number }[];
 	reported: Set<string>;
 	untagged: Set<string>;
-	moves: number;
+	// Tags do not follow into another vault
+	left: Set<string>;
+	// Untagged, but the other side of a merge between two vaults had it
+	returned: Set<string>;
+	// Not on the server nor on any device, after a restore or a lost device
+	vanished: Set<string>;
+	// No version of it at all
+	isLost: boolean;
 	imports: number;
+	// The backup had another state of it than the server just before
+	rewound: boolean;
+	// It is older than a restore: a device that has not synced since cannot tell
+	// whether a deletion is the newer state, and then the entry stays
+	restored: boolean;
 	// For good, after which older states can come back
 	purged: boolean;
 	// Some device does not know whether its change arrived
@@ -118,9 +133,9 @@ export async function runWorld(
 	const nameWrites = new Map<string, Write[]>();
 	const reportedNames = new Set<string>();
 	const deletedVaults = new Set<string>();
+	const vanishedNames = new Set<string>();
 	const late: { url: string; init: RequestInit }[] = [];
 	const withRestore = chance(0.5);
-	let restored = false;
 	let snapshot: unknown;
 	let calm = false;
 	let tokens = 0;
@@ -157,8 +172,13 @@ export async function runWorld(
 				restorations: [],
 				reported: new Set(),
 				untagged: new Set(),
-				moves: 0,
+				left: new Set(),
+				returned: new Set(),
+				vanished: new Set(),
+				isLost: false,
 				imports: 0,
+				rewound: false,
+				restored: false,
 				purged: false,
 				unsure: false,
 			};
@@ -201,6 +221,7 @@ export async function runWorld(
 				if (calm) return backend.fetch(url, init);
 				const isChange = url.endsWith('/changes');
 				if (chance(0.15)) act(state);
+				await meanwhile();
 				const luck = rng();
 				if (state.offline || luck < 0.08)
 					throw new TypeError('offline');
@@ -215,16 +236,25 @@ export async function runWorld(
 					throw new TypeError('timeout');
 				}
 				const response = await backend.fetch(url, init);
+				if (isChange && response.ok) {
+					const { results } = (await response.clone().json()) as {
+						results: { code?: string }[];
+					};
+					for (const { code } of results) if (code) count(code);
+				}
 				if (luck < 0.3) {
 					count('lost');
 					if (isChange) markUnsure(init);
 					throw new TypeError('reset');
 				}
 				if (chance(0.15)) act(state);
+				await meanwhile();
 				return response;
 			}
 		);
 		device.beforeApply = () => {
+			// It writes several times, and another device acts in between
+			settleDeletions(state);
 			if (!calm && state.syncing && chance(0.03)) {
 				count('killed');
 				for (const [key, { sent }] of device.marks)
@@ -236,6 +266,20 @@ export async function runWorld(
 		return { ...state, state, api };
 	});
 	type State = (typeof devices)[number]['state'];
+
+	// During the request of one device, another one can do something
+	let isBusy = false;
+	async function meanwhile() {
+		if (isBusy || !chance(0.15)) return;
+		isBusy = true;
+		const free = devices.filter(({ state }) => !state.syncing);
+		const other = pick(free);
+		for (let i = 0; i < 3; i++) act(other.state);
+		await sync(other);
+		await merge(other);
+		if (chance(0.05)) await restore();
+		isBusy = false;
+	}
 
 	const note = (state: State, text: string) =>
 		log(`device ${state.number}: ${text}`);
@@ -274,7 +318,6 @@ export async function runWorld(
 		// Perhaps once more, after it was deleted here
 		const gone = historyOf(item).deletions.flatMap(({ view }) => [...view]);
 		write(item, undefined, 'parentId', parentId, gone);
-		if (gone.length > 0) historyOf(item).moves++;
 		device.save(ITEM + item, seal(item, v, device.vault(v)!, content));
 		note(state, `create ${item} in ${v}`);
 	}
@@ -282,7 +325,8 @@ export async function runWorld(
 	function trash(state: State, item: string, entry: Entry) {
 		const t = ++clock;
 		const view = new Set(viewOf(entry).values());
-		historyOf(item).deletions.push({ t, view, at: entry.v });
+		const by = state.number;
+		historyOf(item).deletions.push({ t, view, at: entry.v, by });
 		const { device } = state;
 		device.save(ITEM + item, { ...device.records.get(ITEM + item), t });
 		note(state, `trash ${item} ${t}`);
@@ -294,10 +338,12 @@ export async function runWorld(
 		const parentId = `${token('place')}@${v}`;
 		const history = historyOf(item);
 		write(item, entry, 'parentId', parentId);
-		history.moves++;
+		tagsOf(entry).forEach((tag) => history.left.add(tag));
 		// Moved in the trash: it stays deleted
-		for (const { t, view } of history.deletions)
-			if (entry.t != null && t === entry.t) view.add(parentId);
+		if (entry.t != null)
+			for (const { t, by, view } of history.deletions)
+				// Or it is back in there with the `t` of an earlier time
+				if (t === entry.t || by === state.number) view.add(parentId);
 		const content = { ...entry.content, parentId } as BookmarkContent;
 		delete content.tags;
 		device.save(
@@ -320,8 +366,7 @@ export async function runWorld(
 			// The same backup on several devices
 			const item = id(`backup${Math.floor(rng() * 3)}`);
 			if (device.records.get(ITEM + item)) return;
-			// Into any vault, so the others see it as moved
-			if (++historyOf(item).imports > 1) historyOf(item).moves++;
+			historyOf(item).imports++;
 			count('import');
 			return create(state, item, `title-${item}`, `note-${item}`);
 		}
@@ -461,6 +506,32 @@ export async function runWorld(
 		device.save(VAULT + vault, null);
 	}
 
+	// What the sync has made of the vaults a user deleted
+	function settleDeletions({ device, number }: State) {
+		for (const [item, { deletions }] of histories) {
+			const record = device.records.get(ITEM + item);
+			const mark = device.marks.get(ITEM + item);
+			for (const deletion of deletions) {
+				const { vault, view, by, t } = deletion;
+				if (!vault || by !== number) continue;
+				// Back by itself, and not with its vault
+				if (record && !device.vault(vault)) delete deletion.vault;
+				// Gone on both sides, so nothing brings it back
+				if (!record && !mark) delete deletion.vault;
+				// Another device wrote instead of what was sent last
+				if (record || !mark?.base || mark.sent) continue;
+				const { v, d } = mark.base as Required<StoredRecord>;
+				const known = new Set(
+					viewOf({ v, content: contentOf(d) }).values()
+				);
+				const rest = [...view].filter((value) => !known.has(value));
+				if (rest.length === 0) continue;
+				rest.forEach((value) => view.delete(value));
+				deletions.push({ t, view: new Set(rest), forGood: true });
+			}
+		}
+	}
+
 	async function sync({ api, device, state }: (typeof devices)[number]) {
 		state.syncing = true;
 		let result: SyncResult;
@@ -477,28 +548,7 @@ export async function runWorld(
 			return undefined;
 		} finally {
 			state.syncing = false;
-			for (const [item, { deletions }] of histories) {
-				const record = device.records.get(ITEM + item);
-				const mark = device.marks.get(ITEM + item);
-				for (const deletion of deletions) {
-					const { vault, view, by, t } = deletion;
-					if (!vault || by !== state.number) continue;
-					// Back by itself, and not with its vault
-					if (record && !device.vault(vault)) delete deletion.vault;
-					// Gone on both sides, so nothing brings it back
-					if (!record && !mark) delete deletion.vault;
-					// Another device wrote instead of what was sent last
-					if (record || !mark?.base || mark.sent) continue;
-					const { v, d } = mark.base as Required<StoredRecord>;
-					const known = new Set(
-						viewOf({ v, content: contentOf(d) }).values()
-					);
-					const rest = [...view].filter((value) => !known.has(value));
-					if (rest.length === 0) continue;
-					rest.forEach((value) => view.delete(value));
-					deletions.push({ t, view: new Set(rest), forGood: true });
-				}
-			}
+			settleDeletions(state);
 			for (const [
 				key,
 				{ revision, base, sent, theirs },
@@ -554,7 +604,11 @@ export async function runWorld(
 			const entry = device.open(item)!;
 			if (entry.v === vault) move(state, item, entry, target);
 		}
-		if (device.marks.get(VAULT + vault)?.base === null)
+		const isOpen = [...device.marks.values()].some(
+			({ theirs }) => theirs?.record?.v === vault
+		);
+		// The key of what waits for a merge
+		if (!isOpen && device.marks.get(VAULT + vault)?.base === null)
 			device.save(VAULT + vault, null);
 	}
 
@@ -611,33 +665,56 @@ export async function runWorld(
 				problems.push(`${item}: device ${state.number} was asked`);
 			for (const conflict of conflicts) {
 				count('conflict');
-				if (conflict === 'vault') history.moves++;
 				const field = conflict === 'vault' ? 'parentId' : conflict;
 				const both = [a.get(field)!, b.get(field)!];
 				if (
 					base &&
 					!sent &&
 					!isGone &&
-					!restored &&
+					!history.rewound &&
 					!history.purged &&
 					!history.imports &&
 					!isConcurrent(history, both)
 				)
 					problems.push(`no conflict: ${item} ${both.join(' ')}`);
-				const value =
-					field === 'parentId'
-						? `${token('place')}@${merged.v}`
-						: token(field);
-				Object.assign(content, { [field]: value });
-				pending.push({ field, value, saw: both });
+				if (chance(0.5)) {
+					const mayTake = both.filter(
+						(value) =>
+							field !== 'parentId' ||
+							value.endsWith(`@${merged.v}`)
+					);
+					const value = pick(mayTake);
+					Object.assign(content, { [field]: value });
+					const saw = both.filter((other) => other !== value);
+					pending.push({ field, value, saw, chosen: true });
+					count('chosen');
+				} else {
+					const value =
+						field === 'parentId'
+							? `${token('place')}@${merged.v}`
+							: token(field);
+					Object.assign(content, { [field]: value });
+					pending.push({ field, value, saw: both });
+				}
 				// The tags of the other vault go with it
 				if (conflict === 'vault')
-					both.push(...tagsOf(mine), ...tagsOf(other));
+					pending.at(-1)!.saw.push(...tagsOf(mine), ...tagsOf(other));
 			}
 			const { v, t } = merged;
 			let next: StoredRecord;
-			if (from && conflicts.length === 0) {
-				next = { ...(from === 'mine' ? record : theirs) };
+			// Chosen on one side only: that one as it is
+			const isLike = (entry: Entry) =>
+				entry.v === v && equal(entry.content, content);
+			const side = isLike(other)
+				? theirs
+				: isLike(mine)
+					? record
+					: conflicts.length === 0 &&
+						from &&
+						(from === 'mine' ? record : theirs);
+			if (side) {
+				if (conflicts.length > 0) count('oneSide');
+				next = { ...side };
 				delete next.t;
 				if (t != null) next.t = t;
 			} else next = seal(item, v, device.vault(v)!, content, t);
@@ -645,6 +722,16 @@ export async function runWorld(
 				count('merged');
 				touch(item, state.number);
 				history.writes.push(...pending);
+				if (mine.v !== other.v)
+					for (const tag of [...tagsOf(mine), ...tagsOf(other)]) {
+						const isIn = content.tags?.includes(tag);
+						history[isIn ? 'returned' : 'left'].add(tag);
+					}
+				// Whoever chose the deleted side wants it back
+				if (t == null && pending.some(({ chosen }) => chosen))
+					for (const { t } of [mine, other])
+						if (t != null)
+							history.restorations.push({ t, by: state.number });
 				// Merged in the trash: it stays deleted
 				for (const deletion of history.deletions)
 					if (t != null)
@@ -683,14 +770,126 @@ export async function runWorld(
 			snapshot = await backend.snapshot();
 			changed.clear();
 			backup = new Map((await backend.entries()).map((e) => [e.id, e]));
-		} else if (withRestore && snapshot && chance(0.4)) {
-			log('restore the server');
-			count('serverRestore');
-			restored = true;
-			await backend.restore(snapshot);
-			pass(60);
-			promise();
+		} else if (chance(0.4)) await restore();
+	}
+
+	// All versions of each entry, on the server and on the devices
+	async function versions() {
+		const copies = new Map<string, StoredRecord[]>();
+		const add = (item: string, record?: StoredRecord | null) => {
+			if (!record) return;
+			copies.set(item, [...(copies.get(item) ?? []), record]);
+		};
+		for (const { id, v, t, d } of await backend.entries())
+			add(id, { v, d, t });
+		for (const { device } of devices) {
+			for (const [key, record] of device.records)
+				if (key.startsWith(ITEM)) add(key.slice(ITEM.length), record);
+			for (const [key, { sent, theirs }] of device.marks) {
+				if (!key.startsWith(ITEM)) continue;
+				const item = key.slice(ITEM.length);
+				[sent, theirs?.record, theirs?.server?.record].forEach((old) =>
+					add(item, old)
+				);
+			}
 		}
+		return copies;
+	}
+
+	// What was there `before` and is lost with the backup and the replaced
+	// device: nobody has it any more
+	async function forget(before: Map<string, StoredRecord[]>) {
+		const after = await versions();
+		const names = new Set(
+			devices.flatMap(({ device: { records, marks } }) =>
+				[
+					...records.values(),
+					...[...marks.values()].flatMap(({ sent, theirs }) => [
+						sent,
+						theirs?.record,
+						theirs?.server?.record,
+					]),
+				].map((record) => record?.name && nameOf(record))
+			)
+		);
+		for (const { value } of [...nameWrites.values()].flat())
+			if (!names.has(value)) vanishedNames.add(value);
+		for (const [item, history] of histories) {
+			const [old, all] = [before, after].map(
+				(copies) => copies.get(item) ?? []
+			) as [StoredRecord[], StoredRecord[]];
+			const [had, has] = [old, all].map(
+				(records) =>
+					new Set(
+						records.flatMap(({ v, d }) => [
+							...viewOf({
+								v: v!,
+								content: contentOf(d!),
+							}).values(),
+						])
+					)
+			) as [Set<string>, Set<string>];
+			history.isLost ||= old.length > 0 && all.length === 0;
+			for (const { value } of history.writes)
+				if (had.has(value) && !has.has(value))
+					history.vanished.add(value);
+			// Nor does anybody know that it was taken out of the trash
+			history.restorations = history.restorations.filter(({ t }) => {
+				const trashed = history.deletions
+					.filter((deletion) => deletion.t === t)
+					.flatMap(({ view }) => [...view]);
+				// Neither in the trash nor older than that
+				const isOut = ({ v, d, t: time }: StoredRecord) =>
+					time !== t &&
+					![
+						...viewOf({ v: v!, content: contentOf(d!) }).values(),
+					].some((value) =>
+						trashed.some((newer) =>
+							replaces(history.writes, newer, value)
+						)
+					);
+				return !old.some(isOut) || all.some(isOut);
+			});
+		}
+	}
+
+	// What the server has, by id
+	async function states() {
+		const entries = await backend.entries();
+		return new Map(
+			entries.map(({ id, v, t, d }) => [id, [v, t, d].join()])
+		);
+	}
+
+	async function restore() {
+		if (!withRestore || !snapshot) return;
+		log('restore the server');
+		count('serverRestore');
+		const versionsBefore = await versions();
+		// The browser of a device is gone. All it had is on the server.
+		const settled = devices.filter(
+			({ state, device }) => !state.syncing && device.marks.size === 0
+		);
+		if (settled.length > 0 && chance(0.4)) {
+			const { device, state } = pick(settled);
+			count('replaced');
+			note(state, 'is replaced');
+			for (const map of [device.records, device.revisions, device.vaults])
+				map.clear();
+			device.records.set(ACCOUNT + ACCOUNT_ID, accountRecord as object);
+		}
+		const before = await states();
+		await backend.restore(snapshot);
+		await forget(versionsBefore);
+		const after = await states();
+		for (const [item, history] of histories) {
+			history.restored = true;
+			history.rewound ||= before.get(item) !== after.get(item);
+		}
+		pass(60);
+		promised.clear();
+		// A device may be about to store what the server had before
+		if (!devices.some(({ state }) => state.syncing)) promise();
 	}
 
 	// Nobody is asked about an entry which only one device has changed since the
@@ -698,7 +897,6 @@ export async function runWorld(
 	// has it as in the backup and syncs after the change is back: it cannot know
 	// which one is newer.
 	function promise() {
-		promised.clear();
 		for (const [item, authors] of changed) {
 			const [by] = authors;
 			if (authors.size > 1 || by === -1) continue;
@@ -783,69 +981,69 @@ export async function runWorld(
 	for (const [item, history] of histories)
 		check(item, history, one!.open(item));
 	for (const vault of one!.list(VAULT)) {
-		// Its name went with it, and only the backup brought it back
-		if (restored && deletedVaults.has(vault)) continue;
 		const name = nameOf(one!.vault(vault)!);
 		const writes = nameWrites.get(vault)!;
 		for (const { value } of writes) {
 			if (value === name || reportedNames.has(value)) continue;
+			if (vanishedNames.has(value)) continue;
 			if (writes.some(({ saw }) => saw.includes(value))) continue;
 			problems.push(`lost name ${value} of ${vault}`);
 		}
 	}
 
 	function check(item: string, history: History, entry: Entry | undefined) {
-		const { writes, deletions, reported, untagged, moves } = history;
+		const { writes, deletions, reported, untagged, left } = history;
 		const view = entry ? viewOf(entry) : new Map<string, string>();
 		if (entry && !view.get('parentId')!.endsWith(`@${entry.v}`))
 			problems.push(`${item} has the folder of another vault`);
 		// What nobody has replaced and nobody was asked about
-		const open = writes.filter(
+		const latest = writes.filter(
 			({ value }) =>
 				!reported.has(value) &&
 				!untagged.has(value) &&
+				!history.vanished.has(value) &&
 				!writes.some(({ saw }) => saw.includes(value))
 		);
+		const open = latest.filter(({ value }) => !left.has(value));
 		const isLive = !!entry && entry.t == null;
 		const valid = deletions.filter(
 			({ t, withdrawn }) =>
 				!withdrawn && !history.restorations.some((back) => back.t === t)
 		);
-		// Tags do not follow into another vault
-		const asked = open.filter(
-			({ field }) => moves === 0 || !field.startsWith('tag')
-		);
 		const seen = (by: Deletion[]) =>
-			asked.every(({ value }) => by.some(({ view }) => view.has(value)));
+			open.every(({ value }) => by.some(({ view }) => view.has(value)));
 		if (!isLive) {
 			const agreed = deletions.filter(
 				(deletion) =>
 					valid.includes(deletion) ||
-					// In the trash twice, once undone without knowing it
-					(entry && history.unsure) ||
+					// After a restore, others upload the same entry with its
+					// old `t`: that looks like one's own lost request (15 c)
+					(entry && history.restored && history.unsure) ||
 					(deletion.forGood && !deletion.withdrawn)
 			);
-			if (valid.length === 0 || !seen(agreed))
+			const isLost = !entry && history.isLost && open.length === 0;
+			if (!isLost && (valid.length === 0 || !seen(agreed)))
 				problems.push(
-					`${item} is gone, but nobody deleted that state: ${asked
+					`${item} is gone, but nobody deleted that state: ${open
 						.map(({ value }) => value)
 						.join(' ')}; ${valid.length}`
 				);
 		} else if (
-			!restored &&
+			!history.restored &&
 			history.restorations.length === 0 &&
 			history.imports === 0 &&
 			!history.unsure &&
 			untagged.size === 0 &&
 			deletions.every(({ withdrawn }) => !withdrawn) &&
-			valid.some(({ view }) => open.every(({ value }) => view.has(value)))
+			valid.some(({ view }) =>
+				latest.every(({ value }) => view.has(value))
+			)
 		) {
 			problems.push(`${item} is back`);
 		}
 		if (!entry) return;
 		for (const { field, value } of open) {
 			if (view.get(field) === value) continue;
-			if (field.startsWith('tag') && moves > 0) continue;
 			// Deleted with it, before another device's change brought it back
 			if (
 				deletions.some(
@@ -862,9 +1060,10 @@ export async function runWorld(
 				continue;
 			problems.push(`${item} has lost ${value}`);
 		}
-		if (restored || moves > 0 || history.purged || history.unsure) return;
+		if (history.restored || history.purged || history.unsure) return;
 		for (const tag of untagged)
-			if (view.has(tag)) problems.push(`${item} has ${tag} again`);
+			if (view.has(tag) && !history.returned.has(tag))
+				problems.push(`${item} has ${tag} again`);
 	}
 
 	return {
@@ -892,12 +1091,18 @@ const short = (record: StoredRecord | null | undefined) =>
 const tagsOf = ({ content }: Entry) => (content as BookmarkContent).tags ?? [];
 
 function isConcurrent({ writes }: History, [a, b]: string[]): boolean {
-	const knew = (value: string, other: string): boolean =>
-		writes
-			.filter((write) => write.value === value)
-			.some(
-				({ saw }) =>
-					saw.includes(other) || saw.some((old) => knew(old, other))
-			);
-	return !knew(a!, b!) && !knew(b!, a!);
+	// Chosen again, an old value is a new one
+	if (writes.some(({ value, chosen }) => chosen && [a, b].includes(value)))
+		return true;
+	return !replaces(writes, a!, b!) && !replaces(writes, b!, a!);
+}
+
+// Whether whoever wrote `value` knew `other`, perhaps from an older one
+function replaces(writes: Write[], value: string, other: string): boolean {
+	const known = new Set([value]);
+	// Grows while it is read
+	for (const newer of known)
+		for (const { value: written, saw, chosen } of writes)
+			if (written === newer && !chosen) saw.forEach((v) => known.add(v));
+	return value !== other && known.has(other);
 }

@@ -28,11 +28,19 @@ export function createApi(
 				known,
 				isSyncAnswer
 			);
-			// About vaults which were not named, it can say nothing
-			const named = new Set(Object.keys(known.vaults));
+			// About what was not named, it can say nothing
+			const { accountId, vaults } = known;
+			const named = new Map(Object.entries(vaults));
 			const gone = [...answer.deletedVaults, ...answer.unknownVaults];
-			if (!gone.every((id) => named.has(id)))
-				throw new ApiError(INVALID, 200);
+			const fits =
+				gone.every((id) => named.has(id)) &&
+				!(answer.reset && accountId === undefined) &&
+				answer.vaults.every(
+					({ id, epoch, full }) =>
+						full || named.get(id)?.epoch === epoch
+				) &&
+				(!answer.more || answer.vaults.some((v) => v.items.length > 0));
+			if (!fits) throw new ApiError(INVALID, 200);
 			return answer;
 		},
 		async changes(request) {
