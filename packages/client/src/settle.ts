@@ -27,6 +27,10 @@ export const same = (
 
 export const isTrashed = ({ t }: StoredRecord): boolean => Number.isFinite(t);
 
+// Whether `record` is `old`, only in the trash or gone
+const isRemoval = (record: StoredRecord | null, old: StoredRecord): boolean =>
+	record === null || (isTrashed(record) && sameContent(record, old));
+
 const GONE: Local = { record: null, revision: 0 };
 
 const take = ({ record, revision }: Theirs): Local =>
@@ -56,8 +60,9 @@ const onlyTime = ({ base, sent }: Mark, record: StoredRecord): boolean =>
 	(!sent || sameContent(sent, base));
 
 // `theirs` null: the server has nothing under this id, not even a tombstone.
-// `known`: the revisions here and there count the same history. Without that,
-// after a new epoch, only equal contents prove anything.
+// `known`: still the same epoch. After a new one, the server is older if its
+// revision is lower than the one known here; otherwise another device has written
+// since, unless the content is the same.
 export function settle(
 	mine: Local,
 	theirs: Theirs | null,
@@ -73,9 +78,7 @@ export function settle(
 		return send(record, { record: null, revision: 0 });
 	}
 	const server = theirs.record;
-	// After a new epoch, `base` can have come back by itself or by a user
-	const atBase =
-		known && same(server, base) && theirs.revision === mark.revision;
+	const atBase = same(server, base) && theirs.revision === mark.revision;
 	if (arrived(mark, server)) {
 		const next = same(record, sent!)
 			? undefined
@@ -83,10 +86,23 @@ export function settle(
 		return settle({ record, mark: next, revision }, theirs, known);
 	}
 	// It can still arrive: the same once more, before anything newer
-	if (atBase && sent !== undefined) return mine;
+	if (known && atBase && sent !== undefined) return mine;
 	if (same(record, server)) return take(theirs);
 	// What was to be merged is no longer there
-	if (atBase) return mark.theirs ? send(record, theirs) : mine;
+	if (known && atBase) return mark.theirs ? send(record, theirs) : mine;
+	if (record && server && record.key !== server.key)
+		return hold(mine, theirs, known);
+	if (!known && theirs.revision <= mark.revision) {
+		// Nobody else knows of the change
+		if (same(server, base) && sent === undefined)
+			return send(record, theirs);
+		// The server is older. But if the device has only put the entry into the
+		// trash, somebody can have restored it since, which looks like the backup.
+		if (theirs.revision < mark.revision)
+			return server && isRemoval(record, server)
+				? take(theirs)
+				: send(record, theirs);
+	}
 	if (server === null) {
 		return isTrashed(record!) && onlyTime(mark, record!)
 			? GONE
@@ -99,7 +115,6 @@ export function settle(
 			: take(theirs);
 	}
 	let content: StoredRecord;
-	if (record.key !== server.key) return hold(mine, theirs, known);
 	if (sameContent(record, server) || (known && onlyTime(mark, record)))
 		content = server;
 	else if (base && sameContent(server, base)) content = record;
@@ -121,7 +136,8 @@ function settleUnchanged(
 	const server = theirs.record;
 	if (same(record, server)) return { record, revision: theirs.revision };
 	if (known && (!server || server.key === record.key)) return take(theirs);
-	if (server === null && isTrashed(record)) return GONE;
+	if (server === null && isTrashed(record) && theirs.revision >= revision)
+		return GONE;
 	return settle(
 		{ record, mark: { revision, base: null }, revision },
 		theirs,
@@ -129,15 +145,14 @@ function settleUnchanged(
 	);
 }
 
-// Only who can open both can go on. `base` means nothing after a new epoch: the
-// server may have an older state than that.
+// Only who can open both can go on. `base` means nothing after a new epoch: what
+// another device has written since may come from an older state than that.
 function hold(mine: Local, theirs: Theirs, known: boolean): Local {
 	const { revision, base, sent, theirs: before } = mine.mark!;
 	if (
 		before &&
 		before.revision === theirs.revision &&
-		same(before.record, theirs.record) &&
-		(known || (base === null && sent === undefined))
+		same(before.record, theirs.record)
 	) {
 		return mine;
 	}

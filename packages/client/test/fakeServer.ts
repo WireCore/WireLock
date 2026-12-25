@@ -39,6 +39,8 @@ export class FakeServer {
 	// With `false` only the first conflict of an answer has `current`, as if it
 	// were large already
 	withCurrent = true;
+	// The clock: a revision is never below it
+	seconds = 0;
 	private hasRoom = true;
 
 	// The body of an answer to `POST /api/v1/<path>`, with its status
@@ -139,6 +141,8 @@ export class FakeServer {
 		return answer;
 	}
 
+	private next = (revision: number) => Math.max(revision + 1, this.seconds);
+
 	private change(known: Map<string, string>, change: Change): ChangeResult {
 		const { vaults, items } = this.data;
 		const { id, revision } = change;
@@ -170,7 +174,7 @@ export class FakeServer {
 						id,
 						key,
 						name,
-						revision: 1,
+						revision: this.next(0),
 						seq: 1,
 						epoch,
 					};
@@ -179,17 +183,14 @@ export class FakeServer {
 				}
 				if (vault.key === null)
 					return refused(revision === 0 ? 'EX' : 'NF');
-				const repeated =
-					vault.revision === revision + 1 &&
-					vault.key === key &&
-					vault.name === name;
+				const repeated = vault.key === key && vault.name === name;
 				if (revision === 0 && repeated && !known.has(id))
 					return accept(vault);
 				if (!inEpoch(vault)) return refused('S-EP');
 				if (repeated) return accept(vault);
 				if (vault.revision !== revision) return refused('S-CF');
 				Object.assign(vault, { key, name });
-				vault.revision++;
+				vault.revision = this.next(vault.revision);
 				vault.seq++;
 				return accept(vault);
 			}
@@ -205,13 +206,14 @@ export class FakeServer {
 					.find((other) => other !== vault && other.key !== null);
 				for (const inside of [...items.values()]) {
 					if (inside.v !== id) continue;
+					vault.revision = Math.max(vault.revision, inside.revision);
 					if (inside.moved && heir) {
 						inside.v = heir.id;
 						this.bury(inside, heir);
 					} else items.delete(inside.id);
 				}
 				vault.key = vault.name = null;
-				vault.revision++;
+				vault.revision = this.next(vault.revision);
 				vault.seq++;
 				return { id, ok: true, revision: vault.revision };
 			}
@@ -224,33 +226,38 @@ export class FakeServer {
 				if (this.foreign.has(id)) return refused('EX');
 				const source = item && vaults.get(item.v)!;
 				if (source && !inEpoch(source)) return refused('S-EP');
-				if (item && item.revision !== revision) {
-					const repeated =
-						item.revision === revision + 1 &&
-						item.v === v &&
-						item.k === k &&
-						item.d === d &&
-						item.t === t;
-					return repeated
-						? { id, ok: true, revision: item.revision }
-						: refused('S-CF', item);
-				}
+				if (
+					item?.v === v &&
+					item.k === k &&
+					item.d === d &&
+					item.t === t
+				)
+					return { id, ok: true, revision: item.revision };
+				if (item && item.revision !== revision)
+					return refused('S-CF', item);
 				if (!item || item.k === null) {
 					const live = [...items.values()].filter(
 						(i) => i.k !== null
 					);
 					if (live.length >= this.maxItems) return refused('S-FL');
 				}
+				// Above what a deleted vault had in it
+				const before = [...vaults.values()]
+					.filter((vault) => vault.key === null)
+					.map((vault) => vault.revision);
+				const next = this.next(
+					item ? revision : Math.max(0, ...before)
+				);
 				const moved = !!source && source !== target;
 				target.seq++;
 				if (moved) source.seq++;
 				items.set(id, {
 					...{ id, v, k, d, t },
-					revision: revision + 1,
+					revision: next,
 					seq: target.seq,
 					moved: moved || (item?.moved ?? false),
 				});
-				return { id, ok: true, revision: revision + 1 };
+				return { id, ok: true, revision: next };
 			}
 			case 'deleteItem': {
 				if (!item) return refused('NF');
@@ -269,7 +276,7 @@ export class FakeServer {
 	private bury(item: Item, vault: Vault): void {
 		vault.seq++;
 		Object.assign(item, { k: null, d: null, seq: vault.seq });
-		item.revision++;
+		item.revision = this.next(item.revision);
 	}
 }
 

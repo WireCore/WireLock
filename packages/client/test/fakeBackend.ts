@@ -12,9 +12,16 @@ export function fakeBackend(server = new FakeServer()): Backend {
 				revision: 1,
 			};
 			for (const vault of vaults) {
-				const state = { revision: 1, seq: 1, epoch: newEpoch() };
+				const state = {
+					revision: server.seconds,
+					seq: 1,
+					epoch: newEpoch(),
+				};
 				server.data.vaults.set(vault.id, { ...vault, ...state });
 			}
+		},
+		setTime(seconds) {
+			server.seconds = seconds;
 		},
 		snapshot: async () => server.snapshot(),
 		restore: async (data) =>
@@ -23,7 +30,10 @@ export function fakeBackend(server = new FakeServer()): Backend {
 		entries: async () =>
 			[...server.data.items.values()]
 				.filter(({ k }) => k !== null)
-				.map(({ id, v, t, d }) => ({ id, v, t, d: d! }))
+				.map(({ id, v, t, d, revision }) => ({
+					...{ id, v, t, d: d! },
+					revision,
+				}))
 				.sort((a, b) => (a.id < b.id ? -1 : 1)),
 		fill(full) {
 			const { items } = server.data;

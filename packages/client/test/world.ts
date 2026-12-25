@@ -31,6 +31,8 @@ import {
 
 export interface Backend {
 	fetch(url: string, init: RequestInit): Promise<Response>;
+	// The clock of the server, in seconds since 2026
+	setTime(seconds: number): void;
 	// Creates the account with these vaults
 	setup(vaults: { id: string; key: string; name: string }[]): Promise<void>;
 	snapshot(): Promise<unknown>;
@@ -38,7 +40,13 @@ export interface Backend {
 	purge(id: string): Promise<void>;
 	// Entries as the server has them, by id, without tombstones
 	entries(): Promise<
-		{ id: string; v: string; t: number | null; d: string }[]
+		{
+			id: string;
+			v: string;
+			t: number | null;
+			d: string;
+			revision: number;
+		}[]
 	>;
 	// Makes the account full or lets it have room again; absent: never full
 	fill?(full: boolean): void;
@@ -118,6 +126,17 @@ export async function runWorld(
 	let tokens = 0;
 	const token = (name: string) => `${name}${++tokens}`;
 	let clock = 1_000;
+	let seconds = 1_000;
+	// Of its own, so that the time does not change what the devices do
+	const ticks = random(~seed);
+	const pass = (time: number) => backend.setTime((seconds += time));
+	pass(0);
+	// Which devices have changed an entry since the backup
+	const changed = new Map<string, Set<number>>();
+	let backup = new Map<string, StoredRecord & { revision: number }>();
+	// After a restore, entries which only one device had changed, with those
+	// devices which must not be asked about them
+	const promised = new Map<string, number[]>();
 
 	const first = [id('vault-a'), id('vault-b')].map((vault) => ({
 		id: vault,
@@ -146,6 +165,11 @@ export async function runWorld(
 			histories.set(item, history);
 		}
 		return history;
+	};
+	// `by` -1: the server
+	const touch = (item: string, by: number) => {
+		changed.set(item, (changed.get(item) ?? new Set()).add(by));
+		promised.delete(item);
 	};
 	const viewOf = ({ content }: Entry): Map<string, string> => {
 		const { title, note, parentId, tags = [] } = content as BookmarkContent;
@@ -234,6 +258,7 @@ export async function runWorld(
 		const { device } = state;
 		const vaults = liveVaults(device);
 		if (vaults.length === 0) return;
+		touch(item, state.number);
 		const v = pick(vaults);
 		const parentId = `${item}@${v}`;
 		const content: BookmarkContent = {
@@ -265,6 +290,7 @@ export async function runWorld(
 
 	function move(state: State, item: string, entry: Entry, v: string) {
 		const { device } = state;
+		touch(item, state.number);
 		const parentId = `${token('place')}@${v}`;
 		const history = historyOf(item);
 		write(item, entry, 'parentId', parentId);
@@ -304,6 +330,7 @@ export async function runWorld(
 		const entry = device.open(item)!;
 		const history = historyOf(item);
 		const vault = device.vault(entry.v)!;
+		touch(item, state.number);
 		const isTrashed = entry.t != null;
 		if (isTrashed) {
 			if (luck < 0.7) {
@@ -394,6 +421,7 @@ export async function runWorld(
 			const view = new Set(viewOf(entry).values());
 			const t = entry.t ?? null;
 			historyOf(item).purged = true;
+			touch(item, number);
 			device.save(ITEM + item, null);
 			// If the vault comes back, then with what was sent last
 			const mark = device.marks.get(ITEM + item);
@@ -457,6 +485,8 @@ export async function runWorld(
 					if (!vault || by !== state.number) continue;
 					// Back by itself, and not with its vault
 					if (record && !device.vault(vault)) delete deletion.vault;
+					// Gone on both sides, so nothing brings it back
+					if (!record && !mark) delete deletion.vault;
 					// Another device wrote instead of what was sent last
 					if (record || !mark?.base || mark.sent) continue;
 					const { v, d } = mark.base as Required<StoredRecord>;
@@ -574,6 +604,11 @@ export async function runWorld(
 			const pending: Write[] = [];
 			const [a, b] = [viewOf(mine), viewOf(other)];
 			const content = { ...merged.content } as BookmarkContent;
+			if (
+				conflicts.length > 0 &&
+				promised.get(item)?.includes(state.number)
+			)
+				problems.push(`${item}: device ${state.number} was asked`);
 			for (const conflict of conflicts) {
 				count('conflict');
 				if (conflict === 'vault') history.moves++;
@@ -608,6 +643,7 @@ export async function runWorld(
 			} else next = seal(item, v, device.vault(v)!, content, t);
 			if (await writeMerge(device, key, seen, next)) {
 				count('merged');
+				touch(item, state.number);
 				history.writes.push(...pending);
 				// Merged in the trash: it stays deleted
 				for (const deletion of history.deletions)
@@ -623,6 +659,8 @@ export async function runWorld(
 	}
 
 	for (let step = 0; step < steps; step++) {
+		// Often several things within one second
+		pass(Math.max(0, Math.floor(ticks() * 5) - 2));
 		const it = pick(devices);
 		const luck = rng();
 		if (luck < 0.45) act(it.state);
@@ -641,16 +679,64 @@ export async function runWorld(
 			);
 			if (trashed.length > 0) await purge(pick(trashed).id);
 		} else if (luck < 0.975) backend.fill?.(chance(0.5));
-		else if (luck < 0.985) snapshot = await backend.snapshot();
-		else if (withRestore && snapshot && chance(0.4)) {
+		else if (luck < 0.985) {
+			snapshot = await backend.snapshot();
+			changed.clear();
+			backup = new Map((await backend.entries()).map((e) => [e.id, e]));
+		} else if (withRestore && snapshot && chance(0.4)) {
 			log('restore the server');
 			count('serverRestore');
 			restored = true;
 			await backend.restore(snapshot);
+			pass(60);
+			promise();
+		}
+	}
+
+	// Nobody is asked about an entry which only one device has changed since the
+	// backup, as long as nobody changes it again. Except on a device which still
+	// has it as in the backup and syncs after the change is back: it cannot know
+	// which one is newer.
+	function promise() {
+		promised.clear();
+		for (const [item, authors] of changed) {
+			const [by] = authors;
+			if (authors.size > 1 || by === -1) continue;
+			const key = ITEM + item;
+			const { device } = devices[by!]!;
+			const newest = device.records.get(key);
+			const mark = device.marks.get(key);
+			const old = backup.get(item);
+			const seen = (mark ?? { revision: device.revisions.get(key) ?? 0 })
+				.revision;
+			if (!newest || mark?.theirs || seen < (old?.revision ?? 0))
+				continue;
+			// Its own is a new one: it has never seen that of the backup
+			if (old && mark?.base === null) continue;
+			const has = (record: StoredRecord | undefined, other: Device) =>
+				!!record &&
+				!other.marks.has(key) &&
+				contentIs(record, other.records.get(key));
+			const others = devices.filter(({ number }) => number !== by);
+			if (
+				!others.every(
+					({ device: other }) =>
+						(!other.marks.has(key) && !other.records.has(key)) ||
+						has(newest, other) ||
+						has(old, other)
+				)
+			)
+				continue;
+			const informed = others.filter((o) => has(newest, o.device));
+			// It does not know that they have it
+			if (mark && informed.length > 0) continue;
+			count('promised');
+			promised.set(item, [by!, ...informed.map(({ number }) => number)]);
 		}
 	}
 
 	async function purge(item: string) {
+		touch(item, -1);
 		const entry = (await backend.entries()).find((e) => e.id === item)!;
 		const { d, v, t } = entry;
 		const view = new Set(viewOf({ v, content: contentOf(d) }).values());
@@ -789,6 +875,9 @@ export async function runWorld(
 			.sort(),
 	};
 }
+
+const contentIs = (a: StoredRecord, b?: StoredRecord | null) =>
+	!!b && a.v === b.v && a.d === b.d && (a.t ?? null) === (b.t ?? null);
 
 // For the log
 const short = (record: StoredRecord | null | undefined) =>

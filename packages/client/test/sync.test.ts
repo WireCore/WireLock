@@ -1,6 +1,7 @@
 import type { BookmarkContent } from '@wirelock/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ACCOUNT, ITEM, VAULT } from '../src/draft.ts';
+import { same } from '../src/settle.ts';
 import {
 	createApi,
 	Unreachable,
@@ -425,14 +426,17 @@ describe('fetching', () => {
 
 	// Rule 2: an entry can be in another vault there
 	it('finds an entry of a restored server in another vault', async () => {
+		server.seconds = 10;
 		const [phone] = await phones(1, 'x');
 		const old = server.snapshot();
 		phone.move('x', B);
 		await phone.sync();
 		server.restore(old);
 		const { toMerge } = await phone.sync();
-		expect(toMerge).toEqual([ITEM + id('x')]);
-		expect(phone.sent.flat()).toHaveLength(1);
+		expect(toMerge).toEqual([]);
+		// Not as a new one
+		expect(phone.sent.at(-1)).toMatchObject([{ revision: 10, v: B }]);
+		expect(phone.marks.size).toBe(0);
 	});
 
 	it('starts again if the server is restored between two pages', async () => {
@@ -1007,8 +1011,130 @@ describe('after the server was restored from a backup', () => {
 		expect(titleOnServer('x')).toBe('x');
 	});
 
-	// Rule 3
-	it('does not believe an equal revision', async () => {
+	// Rule 5: the backup has less than the device, and nobody has written since
+	it.each([
+		['edited', (phone: Phone) => phone.edit('x', 'mine')],
+		[
+			'edited and in the trash',
+			(phone: Phone) => {
+				phone.edit('x', 'mine');
+				phone.trash('x');
+			},
+		],
+		['moved', (phone: Phone) => phone.move('x', B)],
+	])('sends its state without a question (lower), %s', async (_, change) => {
+		const [phone, other] = await phones(2, 'x');
+		const old = server.snapshot();
+		change(phone);
+		await phone.sync();
+		const mine = phone.item('x');
+		server.restore(old);
+		await other.sync();
+		for (const device of [phone, other]) {
+			const { toMerge, toConfirm } = await device.sync();
+			expect([toMerge, toConfirm]).toEqual([[], []]);
+		}
+		expect(same(phone.item('x') ?? null, mine ?? null)).toBe(true);
+		expect(same(other.item('x') ?? null, mine ?? null)).toBe(true);
+		expect(phone.marks.size + other.marks.size).toBe(0);
+	});
+
+	// Found by the random test: the state after a restoration is that of the
+	// backup, so nobody tells the others about it
+	it('leaves what was only removed as the backup has it (lower)', async () => {
+		const [phone, other] = await phones(2, 'x', 'y');
+		const old = server.snapshot();
+		phone.trash('x');
+		phone.trash('y');
+		await phone.sync();
+		await other.sync();
+		other.restore('x');
+		other.restore('y');
+		await other.sync();
+		phone.remove('y');
+		server.restore(old);
+		await other.sync();
+		expect((await phone.sync()).toMerge).toEqual([]);
+		await other.sync();
+		for (const name of ['x', 'y']) {
+			expect(titleOnServer(name)).toBe(name);
+			expect(server.data.items.get(id(name))!.t).toBe(null);
+			expect(other.title(name)).toBe(name);
+		}
+	});
+
+	it('does so too if it is not known whether that arrived (equal)', async () => {
+		const [phone, other] = await phones(2, 'x', 'y');
+		const old = server.snapshot();
+		phone.trash('x');
+		phone.edit('y', 'mine');
+		lose(phone, 'answer');
+		await expect(phone.sync()).rejects.toThrow(Unreachable);
+		await other.sync();
+		other.restore('x');
+		await other.sync();
+		server.restore(old);
+		await other.sync();
+		expect((await phone.sync()).toMerge).toEqual([]);
+		expect(server.data.items.get(id('x'))!.t).toBe(null);
+		expect(titleOnServer('y')).toBe('mine');
+	});
+
+	it('sends a name of a vault without a question, too (lower)', async () => {
+		const [phone, other] = await phones(2);
+		const old = server.snapshot();
+		phone.save(VAULT + A, vaultRecord('mine', phone.vault(A)!.key));
+		await phone.sync();
+		server.restore(old);
+		await other.sync();
+		expect((await phone.sync()).toMerge).toEqual([]);
+		await other.sync();
+		expect(nameOf(other.vault(A)!)).toBe('mine');
+	});
+
+	it('sends what was not confirmed yet without a question (lower)', async () => {
+		const [phone] = await phones(1, 'x');
+		const old = server.snapshot();
+		phone.edit('x', 'one');
+		await phone.sync();
+		phone.edit('x', 'two');
+		server.restore(old);
+		expect((await phone.sync()).toMerge).toEqual([]);
+		expect(titleOnServer('x')).toBe('two');
+	});
+
+	it('sends a waiting change of what is there as before (equal)', async () => {
+		const [phone] = await phones(1, 'x', 'y', 'z');
+		phone.edit('x', 'mine');
+		phone.trash('y');
+		phone.save(ITEM + id('z'), null);
+		server.restore(server.snapshot());
+		expect((await phone.sync()).toMerge).toEqual([]);
+		expect(titleOnServer('x')).toBe('mine');
+		expect(server.data.items.get(id('y'))!.t).toBe(5);
+		expect(titleOnServer('z')).toBe('tombstone');
+	});
+
+	it('keeps both if another device wrote since (higher)', async () => {
+		const [phone, other] = await phones(2, 'x');
+		const old = server.snapshot();
+		phone.edit('x', 'mine');
+		await phone.sync();
+		server.restore(old);
+		await other.sync();
+		server.seconds = 100;
+		other.edit('x', 'theirs');
+		await other.sync();
+		expect((await phone.sync()).toMerge).toEqual([ITEM + id('x')]);
+		expect(phone.title('x')).toBe('mine');
+		expect(phone.mark('x')).toMatchObject({
+			base: null,
+			theirs: { record: other.item('x'), revision: 100 },
+		});
+	});
+
+	// Only within one second, or with a clock that was set back
+	it('compares the content at the same revision (equal)', async () => {
 		const [phone, other] = await phones(2, 'x');
 		const old = server.snapshot();
 		phone.edit('x', 'mine');
@@ -1020,10 +1146,6 @@ describe('after the server was restored from a backup', () => {
 		expect(revisionOf('x')).toBe(phone.revisions.get(ITEM + id('x')));
 		expect((await phone.sync()).toMerge).toEqual([ITEM + id('x')]);
 		expect(phone.title('x')).toBe('mine');
-		expect(phone.mark('x')).toMatchObject({
-			base: null,
-			theirs: { record: other.item('x') },
-		});
 	});
 
 	// One noticed it first, one has written on, one comes last
@@ -1035,11 +1157,12 @@ describe('after the server was restored from a backup', () => {
 		await one.sync();
 		await three.sync();
 		server.restore(old);
+		server.seconds = 100;
 		await two.sync();
 		two.edit('x', 'written on');
 		two.edit('y', 'two');
 		await two.sync();
-		// Nothing tells whether "y" or "two" is the newer one either
+		// Whoever wrote "two" may not have known "y"
 		const both = [ITEM + id('x'), ITEM + id('y')];
 		expect((await three.sync()).toMerge.sort()).toEqual(both);
 		expect((await one.sync()).toMerge.sort()).toEqual(both);
@@ -1095,6 +1218,7 @@ describe('after the server was restored from a backup', () => {
 		lose(phone, 'answer');
 		await expect(phone.sync()).rejects.toThrow(Unreachable);
 		server.restore(old);
+		server.seconds = 100;
 		await other.sync();
 		other.edit('x', 'theirs');
 		await other.sync();
@@ -1105,19 +1229,6 @@ describe('after the server was restored from a backup', () => {
 		expect(phone.mark('x')!.base).toBe(null);
 	});
 
-	it('does not undo what another device restored since', async () => {
-		const [phone, other] = await phones(2, 'x');
-		const old = server.snapshot();
-		phone.trash('x');
-		server.restore(old);
-		await phone.sync();
-		// Not known whether somebody has taken it out of the trash there
-		expect(titleOnServer('x')).toBe('x');
-		expect(phone.item('x')!.t ?? null).toBe(null);
-		await other.sync();
-		expect(other.title('x')).toBe('x');
-	});
-
 	// Its old vault is gone and the new one nobody knew: neither is renewed
 	it('does not take an entry for newer because it was moved since', async () => {
 		const [phone, other] = await phones(2, 'x');
@@ -1125,6 +1236,7 @@ describe('after the server was restored from a backup', () => {
 		phone.edit('x', 'mine');
 		await phone.sync();
 		server.restore(old);
+		server.seconds = 100;
 		await other.sync();
 		const vault = id('new');
 		other.save(VAULT + vault, vaultRecord('new'));

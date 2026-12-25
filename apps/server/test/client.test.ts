@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Fetch } from '../../../packages/client/src/http.ts';
 import {
 	ACCOUNT_ID,
@@ -12,6 +12,7 @@ import { purgeTrash } from '../src/services/ChangeService.js';
 import { bearerOf, signUp } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
 import { inject } from './helpers/http.js';
+import { setClock } from './helpers/sync.js';
 
 // SEEDS=100 FIRST=1 for more
 const { SEEDS = '3', FIRST = '1' } = process.env;
@@ -22,8 +23,11 @@ describe('the sync of the client', () => {
 	let headers: Record<string, string>;
 	beforeEach(async () => {
 		await resetDb();
+		setClock(0);
 		headers = bearerOf(await signUp());
 	});
+
+	afterEach(() => vi.useRealTimers());
 
 	const fetch: Fetch = async (url, init) => {
 		const res = await inject({
@@ -37,6 +41,7 @@ describe('the sync of the client', () => {
 
 	const backend: Backend = {
 		fetch,
+		setTime: setClock,
 		async setup(vaults) {
 			const res = await inject({
 				method: 'POST',
@@ -81,7 +86,10 @@ describe('the sync of the client', () => {
 				where: { k: { not: null } },
 			});
 			return items
-				.map(({ id, vaultId: v, t, d }) => ({ id, v, t, d: d! }))
+				.map(({ id, vaultId: v, t, d, revision }) => ({
+					...{ id, v, t, d: d! },
+					revision,
+				}))
 				.sort((a, b) => (a.id < b.id ? -1 : 1));
 		},
 	};

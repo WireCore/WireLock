@@ -25,7 +25,7 @@ describe('settle', () => {
 		});
 	});
 
-	// Rule 3: after a new epoch the content decides, not the revision
+	// Rule 3
 	it('sends a change of what a restored server still has', () => {
 		const mark = { revision: 7, base: old };
 		const theirs = { record: old, revision: 2 };
@@ -36,6 +36,37 @@ describe('settle', () => {
 			mark: { revision: 2, base: old },
 			revision: 2,
 		});
+	});
+
+	// Rule 5: after a new epoch, with 7 as the last revision known here
+	const later = { v: 'v', k: 'k3', d: 'd3' };
+	it.each([
+		['lower', 6, later, false],
+		['higher', 8, later, true],
+		['equal, with another content', 7, later, true],
+		['lower, with a tombstone', 6, null, false],
+		['higher, with a tombstone', 8, null, false],
+	])('compares the revision: %s', (_, at, server, isHeld) => {
+		const theirs = { record: server, revision: at };
+		const asked = { revision: 7, base: null, theirs };
+		const sent = { revision: at, base: server };
+		const unchanged = { record: mine, revision: 7 };
+		expect(settle(unchanged, theirs, false)).toMatchObject({
+			record: mine,
+			mark: isHeld ? asked : sent,
+		});
+		const mark = { revision: 7, base: old, sent: old };
+		expect(settle({ ...unchanged, mark }, theirs, false).mark).toEqual(
+			isHeld ? asked : sent
+		);
+	});
+
+	it('takes the trash of the device for newer only over an older state', () => {
+		const local = { record: { ...mine, t: 5 }, revision: 7 };
+		const at = (revision: number) =>
+			settle(local, { record: null, revision }, false).record;
+		expect(at(6)).toEqual(local.record);
+		expect(at(8)).toBe(null);
 	});
 
 	// Its revision can be that of an earlier epoch

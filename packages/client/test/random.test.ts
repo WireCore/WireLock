@@ -33,6 +33,13 @@ it('loses nothing and reports what it cannot decide', async () => {
 	expect(failed.slice(0, 15)).toEqual([]);
 	// Too few seeds do not meet all of it
 	if (TRACE || Number(SEEDS) < 60) return;
-	for (const name of ['lost', 'late', 'killed', 'conflict', 'serverRestore'])
+	for (const name of [
+		'lost',
+		'late',
+		'killed',
+		'conflict',
+		'serverRestore',
+		'promised',
+	])
 		expect(total[name], name).toBeGreaterThan(0);
 }, 600_000);
