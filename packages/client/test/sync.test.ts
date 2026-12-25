@@ -933,7 +933,35 @@ describe('the mark of a record', () => {
 		expect(phone.marks.size).toBe(0);
 	});
 
-	it('knows its own change if another device put it into the trash (c)', async () => {
+	// The next two look the same to the device, so the live state wins in both
+	it('is not confirmed by the same content in the trash after a restore (c)', async () => {
+		const [phone, other] = await phones(2, 'x');
+		const backup = server.snapshot();
+		phone.edit('x', 'newer');
+		phone.trash('x');
+		await phone.sync();
+		await other.sync();
+		server.restore(backup);
+		phone.restore('x');
+		lose(phone, 'request');
+		await expect(phone.sync()).rejects.toThrow(Unreachable);
+		// Still has it in the trash, and the server has only the older one
+		await other.sync();
+		expect(server.data.items.get(id('x'))).toMatchObject({
+			d: phone.item('x')!.d,
+			t: 5,
+		});
+		await phone.sync();
+		await other.sync();
+		for (const device of [phone, other]) {
+			expect(device.title('x')).toBe('newer');
+			expect(device.item('x')!.t ?? null).toBe(null);
+			expect(device.marks.size).toBe(0);
+		}
+		expect(server.data.items.get(id('x'))!.t).toBe(null);
+	});
+
+	it('takes an entry out of the trash again after a lost answer (c)', async () => {
 		const [phone, other] = await phones(2, 'x');
 		phone.edit('x', 'one');
 		lose(phone, 'answer');
@@ -941,10 +969,38 @@ describe('the mark of a record', () => {
 		await other.sync();
 		other.trash('x');
 		await other.sync();
-		expect(await phone.sync()).toMatchObject({ toMerge: [], pushed: 0 });
-		expect(phone.item('x')!.t).toBe(5);
+		expect(await phone.sync()).toMatchObject({ toMerge: [], pushed: 1 });
+		expect(phone.item('x')!.t ?? null).toBe(null);
+		expect(server.data.items.get(id('x'))!.t).toBe(null);
 		expect(phone.marks.size).toBe(0);
 	});
+
+	it.each([
+		['edited', (phone: Phone) => phone.edit('x', 'two'), 'two', 'two'],
+		[
+			'removed',
+			(phone: Phone) => phone.remove('x'),
+			undefined,
+			'tombstone',
+		],
+	])(
+		'needs no merge if it was %s after that (c)',
+		async (_, act, title, there) => {
+			const [phone, other] = await phones(2, 'x');
+			phone.edit('x', 'one');
+			lose(phone, 'answer');
+			await expect(phone.sync()).rejects.toThrow(Unreachable);
+			act(phone);
+			await other.sync();
+			other.trash('x');
+			await other.sync();
+			expect((await phone.sync()).toMerge).toEqual([]);
+			expect(phone.title('x')).toBe(title);
+			expect(titleOnServer('x')).toBe(there);
+			expect(phone.item('x')?.t ?? null).toBe(null);
+			expect(phone.marks.size).toBe(0);
+		}
+	);
 
 	it('sends the same once more before anything newer (c)', async () => {
 		const [phone] = await phones(1, 'x');

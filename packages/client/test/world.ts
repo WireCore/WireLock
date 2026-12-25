@@ -94,6 +94,9 @@ interface History {
 	restored: boolean;
 	// For good, after which older states can come back
 	purged: boolean;
+	// Back for a reason: deleted elsewhere while a request with it had no answer
+	// (15 c), or a user has chosen a side which is not in the trash
+	revived: boolean;
 	// Some device does not know whether its change arrived
 	unsure: boolean;
 }
@@ -180,6 +183,7 @@ export async function runWorld(
 				rewound: false,
 				restored: false,
 				purged: false,
+				revived: false,
 				unsure: false,
 			};
 			histories.set(item, history);
@@ -209,6 +213,18 @@ export async function runWorld(
 			if (kind === 'item') historyOf(id).unsure = true;
 	};
 
+	// The device does not know whether its entry arrived, and the server has it in
+	// the trash, or not any more
+	async function noteRevived({ marks }: Device) {
+		const stored = new Map((await backend.entries()).map((e) => [e.id, e]));
+		for (const [key, { sent }] of marks) {
+			if (!key.startsWith(ITEM) || !sent || sent.t != null) continue;
+			const item = key.slice(ITEM.length);
+			const there = stored.get(item);
+			if (!there || there.t !== null) historyOf(item).revived = true;
+		}
+	}
+
 	const devices = [0, 1, 2].map((number) => {
 		const device = new Device();
 		// It has signed in, which brings the keys
@@ -218,7 +234,11 @@ export async function runWorld(
 			'https://sync.example.com',
 			async () => 'token',
 			async (url, init) => {
-				if (calm) return backend.fetch(url, init);
+				if (calm) {
+					const response = await backend.fetch(url, init);
+					await noteRevived(device);
+					return response;
+				}
 				const isChange = url.endsWith('/changes');
 				if (chance(0.15)) act(state);
 				await meanwhile();
@@ -236,6 +256,7 @@ export async function runWorld(
 					throw new TypeError('timeout');
 				}
 				const response = await backend.fetch(url, init);
+				await noteRevived(device);
 				if (isChange && response.ok) {
 					const { results } = (await response.clone().json()) as {
 						results: { code?: string }[];
@@ -582,7 +603,7 @@ export async function runWorld(
 					deletion.withdrawn = true;
 				}
 				// One that was removed by itself before does
-				if (shown) history.unsure = true;
+				if (shown) history.unsure = history.revived = true;
 			}
 			if (device.vault(vault) && chance(0.5)) deleteVault(state, vault);
 		}
@@ -728,10 +749,12 @@ export async function runWorld(
 						history[isIn ? 'returned' : 'left'].add(tag);
 					}
 				// Whoever chose the deleted side wants it back
-				if (t == null && pending.some(({ chosen }) => chosen))
+				if (t == null && pending.some(({ chosen }) => chosen)) {
+					history.revived = true;
 					for (const { t } of [mine, other])
 						if (t != null)
 							history.restorations.push({ t, by: state.number });
+				}
 				// Merged in the trash: it stays deleted
 				for (const deletion of history.deletions)
 					if (t != null)
@@ -1016,9 +1039,6 @@ export async function runWorld(
 			const agreed = deletions.filter(
 				(deletion) =>
 					valid.includes(deletion) ||
-					// After a restore, others upload the same entry with its
-					// old `t`: that looks like one's own lost request (15 c)
-					(entry && history.restored && history.unsure) ||
 					(deletion.forGood && !deletion.withdrawn)
 			);
 			const isLost = !entry && history.isLost && open.length === 0;
@@ -1032,7 +1052,7 @@ export async function runWorld(
 			!history.restored &&
 			history.restorations.length === 0 &&
 			history.imports === 0 &&
-			!history.unsure &&
+			!history.revived &&
 			untagged.size === 0 &&
 			deletions.every(({ withdrawn }) => !withdrawn) &&
 			valid.some(({ view }) =>

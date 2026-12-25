@@ -38,6 +38,15 @@ describe('settle', () => {
 		});
 	});
 
+	// Rule 15 c
+	it('sends the removal of what arrived, also if only `t` differs', () => {
+		const mark = { revision: 7, base: old, sent: { ...mine, t: 5 } };
+		const theirs = { record: { ...mine, t: 7 }, revision: 6 };
+		expect(
+			settle({ record: null, mark, revision: 7 }, theirs, false).mark
+		).toEqual({ revision: 6, base: theirs.record });
+	});
+
 	// Rule 5: after a new epoch, with 7 as the last revision known here
 	const later = { v: 'v', k: 'k3', d: 'd3' };
 	it.each([

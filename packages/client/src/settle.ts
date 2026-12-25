@@ -82,12 +82,14 @@ function keep(mine: Local, server: Theirs): Local {
 }
 
 // Whether the request without an answer arrived. A changed content is sealed anew,
-// so nobody else can have written it. A new entry can also come from others:
-// after a restored backup, every device sends what the server lacks.
+// so another device can only have it from here. But after a restored backup, every
+// device sends what the server lacks: a new entry, or this content as it was in the
+// trash before.
 function arrived({ base, sent }: Mark, server: StoredRecord | null): boolean {
 	if (sent === undefined) return false;
 	if (same(server, sent)) return true;
 	if (!server || !sent || !base) return false;
+	if (isTrashed(server) && !isTrashed(sent)) return false;
 	return sameContent(server, sent) && !sameContent(base, sent);
 }
 
@@ -150,16 +152,17 @@ export function settle(
 			? GONE
 			: send(record, theirs);
 	}
+	// What this device has changed since, whether or not `sent` arrived
+	const isOlder =
+		!!base && [base, sent].some((old) => !!old && sameContent(server, old));
 	if (record === null) {
 		// Deleted on both sides, unless the other one changed or restored it
-		return base && sameContent(server, base) && isTrashed(server)
-			? send(null, theirs)
-			: take(theirs);
+		return isOlder && isTrashed(server) ? send(null, theirs) : take(theirs);
 	}
 	let content: StoredRecord;
 	if (sameContent(record, server) || (known && onlyTime(mark, record)))
 		content = server;
-	else if (base && sameContent(server, base)) content = record;
+	else if (isOlder) content = record;
 	else return hold(mine, theirs, known);
 	return merged(withTime(content, record, server), theirs);
 }
