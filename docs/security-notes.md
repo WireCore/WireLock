@@ -30,11 +30,14 @@ In the database, and so in every backup:
   device and is the same for a folder and what was in it, so it shows **which
   entries were deleted together** and how wrong that clock is. IDs of deleted entries and vaults stay,
 - **which entries are copies of each other**, in a few cases. If an ID is taken,
-  WireLock derives the new one from it in a way anybody can repeat
-  (`copyId`, see [format.md](format.md#backup-file)): when a backup is restored,
-  when both versions of an entry are kept after a conflict, and when an entry or
-  vault moves to a server where its ID belongs to someone else. So the server can
-  tell that two accounts have restored the same backup, but not what is in it,
+  WireLock can derive the new one from it in a way anybody can repeat
+  (`copyId`, see [format.md](format.md#backup-file)). It does so when the server
+  refuses a new entry or vault because its ID belongs to someone else, when both
+  versions of an entry are kept after a conflict, and when a backup is restored
+  and its ID is in use on the device for something else. So the server can tell
+  that two accounts have restored the same backup, but not what is in it.
+  Restoring with "Keep both" gives random IDs instead, and a move to a server
+  stops if an ID is taken there,
 - the encrypted account record: the public key, and the user key wrapped with the
   master password and with the recovery key. Whoever has it can try master
   passwords offline, slowed down by Argon2id. A long master password is the

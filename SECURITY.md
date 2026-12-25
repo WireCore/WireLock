@@ -97,7 +97,9 @@ These are known; a report that goes beyond them is welcome.
 - With a server, the device keeps its address, your e-mail address and the token
   of the session unencrypted in the browser's storage. The token gives access to
   the encrypted entries, and lets someone change or delete them. It does not give
-  the login password, the master password or a readable entry. Signing out
+  the login password, the master password or a readable entry. The token of an
+  admin also lets someone list the invitation codes with the e-mail addresses
+  they are for, create codes and withdraw them. Signing out
   removes it and the copy from the device and ends the session. If the server
   cannot be reached then, the session ends after 30 days.
 - Someone who can write to the storage (in the browser cloud, for example) can

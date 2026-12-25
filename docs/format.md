@@ -219,8 +219,8 @@ unless they are taken. What cannot keep its ID gets one derived from it, so that
 restoring the same file again finds it there instead of adding it once more:
 `copyId` in `packages/core/src/bytes.ts`. This tells whoever sees the IDs that
 one entry is a copy of the other. Only restoring as copies on purpose ("keep
-both") gives random ones. With a server, `copyId` also gives the ID of an entry
-or vault whose own one belongs to someone else there, and of the second entry if
+both") gives random ones. With a server in use, `copyId` also gives the ID of a new
+entry or vault whose own one belongs to someone else there, and of the second entry if
 both versions are kept after a conflict.
 
 ## Known limits of the browser cloud
