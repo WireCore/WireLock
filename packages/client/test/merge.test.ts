@@ -1,6 +1,11 @@
 import type { BookmarkContent, ItemContent } from '@wirelock/core';
 import { describe, expect, it } from 'vitest';
-import { mergeContent, mergeEntry, type Entry } from '../src/index.ts';
+import {
+	chooseSide,
+	mergeContent,
+	mergeEntry,
+	type Entry,
+} from '../src/index.ts';
 
 const base: BookmarkContent = {
 	type: 'bookmark',
@@ -275,5 +280,83 @@ describe('mergeEntry', () => {
 		expect(merged(5, 7).t).toBe(7);
 		expect(merged(5)).not.toHaveProperty('t');
 		expect(merged(undefined, 7)).not.toHaveProperty('t');
+	});
+});
+
+describe('chooseSide', () => {
+	const entry = (by: Record<string, unknown> = {}, v = 'one'): Entry => ({
+		v,
+		content: changed(by),
+	});
+	const choose = (
+		side: 'mine' | 'theirs',
+		mine: Entry,
+		theirs: Entry,
+		base: Entry | null = entry()
+	) =>
+		chooseSide(mergeEntry(base, undefined, mine, theirs), {
+			mine,
+			theirs,
+			side,
+		});
+
+	it('takes only what was in conflict from the side', () => {
+		const mine = entry({ title: 'mine', url: 'https://mine.example' });
+		const theirs = entry({ title: 'theirs', note: 'theirs' });
+		expect(choose('theirs', mine, theirs)).toEqual({
+			entry: entry({
+				title: 'theirs',
+				url: 'https://mine.example',
+				note: 'theirs',
+			}),
+		});
+		expect(choose('mine', mine, theirs).entry).toEqual(
+			entry({
+				title: 'mine',
+				url: 'https://mine.example',
+				note: 'theirs',
+			})
+		);
+	});
+
+	it('keeps the tags of both if nobody knows what was before', () => {
+		const mine = entry({ title: 'mine', tags: ['a', 'here'] });
+		const theirs = entry({ title: 'theirs', tags: ['a', 'there'] });
+		for (const side of ['mine', 'theirs'] as const)
+			expect(choose(side, mine, theirs, null).entry).toEqual(
+				entry({ title: side, tags: ['a', 'here', 'there'] })
+			);
+	});
+
+	it('names the side which is the result', () => {
+		const mine = entry({ title: 'mine' });
+		const theirs = entry({ title: 'theirs' });
+		expect(choose('mine', mine, theirs).from).toBe('mine');
+		expect(choose('theirs', mine, theirs).from).toBe('theirs');
+	});
+
+	it('takes what it does not know as a whole, and drops none of it', () => {
+		const mine = entry({ x: 1, y: 1, own: 1 });
+		const theirs = entry({ x: 2, y: 2, z: 2 });
+		const base = entry({ x: 0, y: 1, own: 1 });
+		// `y` was changed there only, `z` is only there
+		expect(choose('mine', mine, theirs, base).entry).toEqual(
+			entry({ x: 1, y: 2, z: 2 })
+		);
+		expect(choose('theirs', mine, theirs, base).entry).toEqual(
+			entry({ x: 2, y: 2, z: 2 })
+		);
+	});
+
+	it('takes folder and tags with the vault', () => {
+		const mine = entry({ parentId: 'f', tags: ['m'], note: 'mine' }, 'two');
+		const theirs = entry({ parentId: 'g', tags: ['t'] }, 'three');
+		expect(choose('theirs', mine, theirs).entry).toEqual(
+			entry({ parentId: 'g', tags: ['t'], note: 'mine' }, 'three')
+		);
+		expect(choose('mine', mine, theirs)).toMatchObject({
+			entry: mine,
+			from: 'mine',
+		});
 	});
 });

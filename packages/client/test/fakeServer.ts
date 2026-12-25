@@ -3,6 +3,7 @@
 import type {
 	Change,
 	ChangeResult,
+	ChangesRequest,
 	ItemDto,
 	KeysDto,
 	SyncAnswer,
@@ -47,11 +48,10 @@ export class FakeServer {
 	handle(path: string, body: unknown): { status: number; body: unknown } {
 		if (path === 'sync')
 			return { status: 200, body: this.sync(body as SyncRequest) };
-		const { epochs, changes } = body as {
-			epochs: Record<string, string>;
-			changes: Change[];
-		};
+		const { epochs, changes, keys } = body as ChangesRequest;
 		if (!this.data.keys) return { status: 404, body: { code: 'K-NF' } };
+		if (keys !== undefined && keys !== this.data.keys.revision)
+			return { status: 409, body: { code: 'S-CF' } };
 		if (changes.length < 1 || changes.length > 200)
 			return { status: 400, body: { code: 'V-IP' } };
 		const known = new Map(Object.entries(epochs));

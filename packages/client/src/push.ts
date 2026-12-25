@@ -18,7 +18,7 @@ const MAX_CHANGES = 200;
 const MAX_SIZE = 3 * 1024 * 1024;
 
 // Refused as a whole, before anything was written
-const NOTHING_WRITTEN = ['A-UA', 'K-NF', 'RL', 'V-IP'];
+const NOTHING_WRITTEN = ['A-UA', 'K-NF', 'RL', 'V-IP', 'S-CF'];
 
 // What the runs of one sync have in common
 export interface Progress {

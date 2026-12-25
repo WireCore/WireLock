@@ -44,8 +44,11 @@ export function registerKeyRoutes(app: FastifyInstance): void {
 
 	app.post('/api/v1/keys/me', async (request, reply) => {
 		const { user } = await requireSession(request);
-		await keys.create(user.id, newKeys.parse(request.body));
-		return reply.status(201).send();
+		const revision = await keys.create(
+			user.id,
+			newKeys.parse(request.body)
+		);
+		return reply.status(201).send({ revision });
 	});
 
 	app.put('/api/v1/keys/me', async (request) => {

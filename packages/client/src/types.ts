@@ -63,6 +63,8 @@ export type Change =
 export interface ChangesRequest {
 	epochs: Record<string, string>;
 	changes: Change[];
+	// Only while the keys have this revision, else `S-CF` for all of it
+	keys?: number;
 }
 
 export type RefusalCode = 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP';

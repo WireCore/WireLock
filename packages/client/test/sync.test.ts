@@ -359,6 +359,14 @@ describe('errors', () => {
 		expect((await phone.sync()).pushed).toBe(1);
 	});
 
+	it('takes back what the server has refused as a whole', async () => {
+		const [phone] = await phones(1, 'x');
+		phone.edit('x', 'mine');
+		refuse(phone, 409, 'S-CF');
+		await expect(phone.sync()).rejects.toMatchObject({ code: 'S-CF' });
+		expect(phone.mark('x')).not.toHaveProperty('sent');
+	});
+
 	it('does not know after 500 whether something was written', async () => {
 		const [phone] = await phones(1, 'x');
 		phone.edit('x', 'mine');

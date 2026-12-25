@@ -128,7 +128,8 @@ describe('POST keys/me', () => {
 		await expectCode(call('GET'), 404, 'K-NF');
 		await ageSessions(60);
 		const res = await post();
-		expect([res.statusCode, res.body]).toEqual([201, '']);
+		const { revision } = await get();
+		expect([res.statusCode, res.json()]).toEqual([201, { revision }]);
 		expect(await get()).toEqual({
 			accountId: ACCOUNT,
 			record,

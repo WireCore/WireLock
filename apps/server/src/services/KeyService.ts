@@ -136,7 +136,7 @@ export const clockRevision = () =>
 export const nextRevision = (revision: number) =>
 	Math.max(revision + 1, clockRevision());
 
-/// The keys and their vaults, or nothing at all. An account that was deleted on
+/// The keys and their vaults, or nothing at all. Returns the revision. An account that was deleted on
 /// purpose comes back only with `again`.
 export async function create(
 	userId: string,
@@ -146,7 +146,7 @@ export async function create(
 		vaults: z.infer<typeof vault>[];
 		again?: true;
 	}
-): Promise<void> {
+): Promise<number> {
 	const { accountId, record, vaults, again } = keys;
 	const work = async (tx: Prisma.TransactionClient) => {
 		const revision = clockRevision();
@@ -170,8 +170,9 @@ export async function create(
 				})),
 			})
 			.catch(ifTaken(400, 'V-IP'));
+		return revision;
 	};
-	await inTurn(userId, () => transaction(work));
+	return inTurn(userId, () => transaction(work));
 }
 
 const ifTaken = (status: number, code: string) => (error: unknown) => {

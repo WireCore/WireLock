@@ -62,6 +62,25 @@ describe('the request', () => {
 		expect([res.statusCode, res.json()]).toEqual([400, { code: 'V-IP' }]);
 	});
 
+	it('writes nothing if the keys have changed since', async () => {
+		const { revision } = await prisma.userKeys.findFirstOrThrow();
+		const send = (keys: number) =>
+			post(
+				'changes',
+				{ epochs: me.epochs, changes: [item('x', 'a')], keys },
+				me.headers
+			);
+		const refused = await send(revision - 1);
+		expect([refused.statusCode, refused.json()]).toEqual([
+			409,
+			{ code: 'S-CF' },
+		]);
+		expect(await stored('x')).toBeNull();
+		expect((await send(revision)).json()).toMatchObject({
+			results: [{ ok: true }],
+		});
+	});
+
 	it('takes 4 MB, other routes 1 MB', async () => {
 		const body = (mb: number) => ({ x: 'x'.repeat(mb * 1024 * 1024 - 8) });
 		const status = async (path: string, mb: number) =>

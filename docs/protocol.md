@@ -182,7 +182,7 @@ interface KeysDto {
 | Route                         | Body                                | Answer                                             |
 | ----------------------------- | ----------------------------------- | -------------------------------------------------- |
 | `GET /api/v1/keys/me`         |                                     | 200 `KeysDto`, `K-NF`                              |
-| `POST /api/v1/keys/me`        | `accountId, record, vaults, again?` | 201, `K-EX`, `K-RS`, `V-IP`                        |
+| `POST /api/v1/keys/me`        | `accountId, record, vaults, again?` | 201 `{ revision }`, `K-EX`, `K-RS`, `V-IP`         |
 | `PUT /api/v1/keys/me`         | `revision, change`                  | 200 `{ revision }`, `A-RA`, `K-NF`, `K-PR`, `S-CF` |
 | `PUT /api/v1/keys/me/pending` | `revision, pending: null`           | 200 `{ revision }`, `K-NF`, `S-CF`                 |
 | `DELETE /api/v1/keys/me`      | `revision, vaults`, or none         | 204, `A-RA`, `K-NF`, `S-CF`                        |
@@ -318,6 +318,7 @@ heard of the deletion would undo it.
 interface ChangesRequest {
 	epochs: Record<Id, Id>; // the known epoch of every vault concerned
 	changes: Change[]; // 1 to 200
+	keys?: number; // the revision of the keys the client has seen
 }
 
 type Change =
@@ -343,7 +344,9 @@ type ChangeResult =
 `revision` is the one the client has seen, 0 for something new. **Each change
 stands for itself:** a refused one does not stop the others. The request as a
 whole can fail with `V-IP`, `A-UA`, `K-NF` (no keys) or `RL`; then nothing was
-written.
+written. So it does with 409 `S-CF` if it names `keys` and the keys have another
+revision by now. A client which moves an account sends `keys` with everything it
+deletes: another device which uses the account since has changed the keys.
 
 | Code   | Meaning                                                                                        |
 | ------ | ---------------------------------------------------------------------------------------------- |

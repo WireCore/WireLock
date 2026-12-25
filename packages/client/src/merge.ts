@@ -47,7 +47,13 @@ export function mergeContent(
 	mine: ItemContent,
 	theirs: ItemContent
 ): { merged: ItemContent; conflicts: Conflict[] } {
-	return mergeFrom(base ? [base] : [], base !== null, mine, theirs);
+	const { merged, conflicts } = mergeFrom(
+		base ? [base] : [],
+		base !== null,
+		mine,
+		theirs
+	);
+	return { merged, conflicts };
 }
 
 // `before`: older contents of this device, the last one which both sides know
@@ -59,12 +65,13 @@ function mergeFrom(
 	isKnown: boolean,
 	mine: ItemContent,
 	theirs: ItemContent
-): { merged: ItemContent; conflicts: Conflict[] } {
+): { merged: ItemContent; conflicts: Conflict[]; others: string[] } {
 	const old = before.map(fieldsOf);
 	const here = fieldsOf(mine);
 	const there = fieldsOf(theirs);
 	const merged: Fields = new Map(here);
 	const conflicts: Conflict[] = [];
+	const others: string[] = [];
 	for (const name of new Set([...here.keys(), ...there.keys()])) {
 		const a = here.get(name);
 		const b = there.get(name);
@@ -87,12 +94,13 @@ function mergeFrom(
 		// Rather one side than none
 		if (a === undefined) merged.set(name, b);
 		// There or not, so nobody has to choose
-		if (name !== 'keep' && !conflicts.includes('other'))
-			conflicts.push('other');
+		if (name !== 'keep') others.push(name);
 	}
+	if (others.length > 0) conflicts.push('other');
 	return {
 		merged: Object.fromEntries(merged) as unknown as ItemContent,
 		conflicts,
+		others,
 	};
 }
 
@@ -128,6 +136,8 @@ export interface MergedEntry {
 	merged: Entry;
 	// `vault`: moved on both sides, into different vaults
 	conflicts: (Conflict | 'vault')[];
+	// The names of the fields behind `other`
+	others?: string[];
 	// The side which has just this vault and content already. Its record is
 	// stored with `t` as it is: sealed again, other devices would take it for
 	// another change.
@@ -143,7 +153,11 @@ export function mergeEntry(
 	theirs: Entry
 ): MergedEntry {
 	const before = [base, sent].filter((entry) => !!entry);
-	const { merged: content, conflicts } = mergeFrom(
+	const {
+		merged: content,
+		conflicts,
+		others,
+	} = mergeFrom(
 		before.map((entry) => entry.content),
 		base !== null,
 		mine.content,
@@ -167,6 +181,20 @@ export function mergeEntry(
 	// Changing beats deleting: in the trash only if it is there on both sides
 	if (Number.isFinite(mine.t) && Number.isFinite(theirs.t))
 		merged.t = theirs.t;
+	const from = sideOf(merged, mine, theirs);
+	return {
+		merged,
+		conflicts: all,
+		...(others.length > 0 && { others }),
+		...(from && { from }),
+	};
+}
+
+function sideOf(
+	merged: Entry,
+	mine: Entry,
+	theirs: Entry
+): 'mine' | 'theirs' | undefined {
 	const is = ({ v, content }: Entry) => {
 		const [a, b] = [fieldsOf(content), fieldsOf(merged.content)];
 		return (
@@ -176,8 +204,39 @@ export function mergeEntry(
 			)
 		);
 	};
-	const from = is(theirs) ? 'theirs' : is(mine) ? 'mine' : undefined;
-	return { merged, conflicts: all, ...(from && { from }) };
+	return is(theirs) ? 'theirs' : is(mine) ? 'mine' : undefined;
+}
+
+// What the user has chosen for the conflicts, with everything else as it was
+// merged. `from` as in `mergeEntry`.
+export function chooseSide(
+	{ merged, conflicts, others = [] }: MergedEntry,
+	{
+		mine,
+		theirs,
+		side,
+	}: { mine: Entry; theirs: Entry; side: 'mine' | 'theirs' }
+): { entry: Entry; from?: 'mine' | 'theirs' } {
+	const chosen = side === 'mine' ? mine : theirs;
+	const there = fieldsOf(chosen.content);
+	const fields = fieldsOf(merged.content);
+	for (const name of conflicts) {
+		if (name === 'vault' || name === 'other') continue;
+		if (there.has(name)) fields.set(name, there.get(name));
+		else fields.delete(name);
+	}
+	// Nobody saw what is in these, so what only the other side has stays
+	for (const name of others)
+		if (there.has(name)) fields.set(name, there.get(name));
+	const content = Object.fromEntries(fields) as unknown as ItemContent;
+	const isMoved = conflicts.includes('vault');
+	const entry: Entry = {
+		...merged,
+		v: isMoved ? chosen.v : merged.v,
+		content: isMoved ? withPlaceOf(chosen.content, content) : content,
+	};
+	const from = sideOf(entry, mine, theirs);
+	return { entry, ...(from && { from }) };
 }
 
 function withPlaceOf(place: ItemContent, content: ItemContent): ItemContent {

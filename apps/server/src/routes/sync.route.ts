@@ -19,6 +19,7 @@ const outbox = z.strictObject({
 		.array(z.looseObject({ id: z.string() }))
 		.min(1)
 		.max(200),
+	keys: count.optional(),
 });
 
 export function registerSyncRoutes(app: FastifyInstance): void {
@@ -32,7 +33,7 @@ export function registerSyncRoutes(app: FastifyInstance): void {
 		{ bodyLimit: 4 * 1024 * 1024 },
 		async (request) => {
 			const { user } = await requireSession(request);
-			const { epochs, changes } = outbox.parse(request.body);
+			const { epochs, changes, keys } = outbox.parse(request.body);
 			const results = await apply(
 				user.id,
 				epochs,
@@ -42,7 +43,8 @@ export function registerSyncRoutes(app: FastifyInstance): void {
 							kind: 'invalid',
 							id: raw.id,
 						}
-				)
+				),
+				keys
 			);
 			return { results };
 		}

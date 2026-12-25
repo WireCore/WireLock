@@ -64,9 +64,13 @@ interface VaultRow {
 /// it is stored at the end, so that nobody sees a number before all smaller ones.
 function withVaults<T>(
 	userId: string,
-	work: (tx: Tx, vaults: Map<string, VaultRow>) => Promise<T>
+	work: (
+		tx: Tx,
+		vaults: Map<string, VaultRow>,
+		keys: { revision: number }
+	) => Promise<T>
 ): Promise<T> {
-	return withKeys(userId, async (tx) => {
+	return withKeys(userId, async (tx, keys) => {
 		// With the index, it reads and locks no row of another user.
 		const rows = await tx.$queryRaw<VaultRow[]>`
 			SELECT id, \`key\`, name, revision, seq, epoch
@@ -74,7 +78,7 @@ function withVaults<T>(
 			WHERE userId = ${userId} ORDER BY id FOR UPDATE`;
 		const before = new Map(rows.map((vault) => [vault.id, vault.seq]));
 		const vaults = new Map(rows.map((vault) => [vault.id, vault]));
-		const result = await work(tx, vaults);
+		const result = await work(tx, vaults, keys);
 		for (const { id, seq } of vaults.values()) {
 			if (seq === before.get(id)) continue;
 			await tx.vault.updateMany({ where: { id }, data: { seq } });
@@ -140,13 +144,17 @@ const inserted = (insert: Promise<unknown>): Promise<boolean> =>
 /// Applies each change by itself, in their order. A change the client repeats
 /// because it did not get the answer has the content that is stored, and is
 /// answered like the first time.
-/// `epochs`: the epoch of each vault the client knows.
+/// `epochs`: the epoch of each vault the client knows. `seen`: the revision of
+/// the keys it has seen; with another one nothing is applied, 409 `S-CF`.
 export function apply(
 	userId: string,
 	epochs: Record<string, string>,
-	changes: (Change | { kind: 'invalid'; id: string })[]
+	changes: (Change | { kind: 'invalid'; id: string })[],
+	seen?: number
 ): Promise<ChangeResult[]> {
-	return withVaults(userId, async (tx, vaults) => {
+	return withVaults(userId, async (tx, vaults, keys) => {
+		if (seen !== undefined && seen !== keys.revision)
+			throw new ApiError(409, 'S-CF');
 		const ids = changes
 			.filter(({ kind }) => kind !== 'invalid')
 			.map(({ id }) => id);
