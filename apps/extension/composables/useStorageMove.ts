@@ -2,6 +2,7 @@ import { ref, shallowRef } from 'vue';
 import { ApiError } from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
 import { closeMerge, type OpenMerge } from '../utils/afterSync';
+import { cancelMove } from '../utils/cancelMove';
 import {
 	ACCOUNT,
 	ITEM,
@@ -22,7 +23,6 @@ import {
 	removeCopy,
 } from '../utils/serverArea';
 import {
-	cancelMove,
 	eraseLater,
 	eraseServer,
 	forgetMove,

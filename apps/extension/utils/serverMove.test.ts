@@ -25,9 +25,10 @@ import {
 import { LOGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import type { SavingMethod } from '../types/items';
+import { plan } from './movePlan';
 import { loginItem } from './server';
 import { createReplicaStore, readPending } from './serverArea';
-import { moveItem, plan, type MoveProgress } from './serverMove';
+import { moveItem, type MoveProgress } from './serverMove';
 import { runSync, startSyncing } from './syncRunner';
 
 let server: TestServer;

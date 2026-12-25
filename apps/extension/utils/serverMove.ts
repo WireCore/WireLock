@@ -9,10 +9,7 @@ import {
 	ApiError,
 	createApi,
 	syncOnce,
-	type Change,
-	type Mark,
 	type Replica,
-	type ReplicaPatch,
 	type ReplicaStore,
 	type StoredRecord,
 	type SyncResult,
@@ -28,6 +25,15 @@ import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
 import type { SavingMethod } from '../types/items';
 import { mergeAll, openMerge, type OpenMerge } from './afterSync';
+import {
+	TAKEN,
+	accountPrint,
+	plan,
+	printOf,
+	readTaken,
+	same,
+	type Taken,
+} from './movePlan';
 import {
 	ACCOUNT,
 	ITEM,
@@ -90,7 +96,7 @@ export type ServerMove = {
 	// The vaults are at another place by now, and still on the server too
 	| ({ step: 'erase' } & SeenAccount)
 );
-type Sending = Extract<ServerMove, { from: Source }>;
+export type Sending = Extract<ServerMove, { from: Source }>;
 
 export const moveItem = storage.defineItem<ServerMove>('local:srv:move');
 
@@ -142,130 +148,9 @@ export class MoveError extends Error {
 // What the server takes, see docs/protocol.md
 export const MAX_ENTRIES = 50_000;
 export const MAX_VAULTS = 200;
-const MAX_CHANGES = 200;
 // Pull, fill, send and check, and some changes made in between
 const MAX_ROUNDS = 10;
 const MAX_WAIT_SECONDS = 120;
-
-// ---- What was taken from the source -------------------------------------
-
-// `by`: the marks of all versions this move has taken, the last one at the end.
-// `isNew`: the server did not have it.
-interface Taken {
-	by: string[];
-	isNew?: true;
-}
-type TakenMap = Map<string, Taken>;
-const TAKEN = 'srv:moved';
-
-async function readTaken(): Promise<TakenMap> {
-	const stored =
-		await browser.storage.local.get<Record<string, Record<string, Taken>>>(
-			TAKEN
-		);
-	// eslint-disable-next-line security/detect-object-injection -- a constant key
-	return new Map(Object.entries(stored[TAKEN] ?? {}));
-}
-
-// Ciphertexts end with their tag, which no other one has
-const tail = (sealed?: string) => String(sealed ?? '').slice(-22);
-const printOf = ({ v, t, d, key, name }: StoredRecord) =>
-	[v, t, tail(d), tail(key), tail(name)].join(' ');
-
-const same = (a: StoredRecord, b: StoredRecord) =>
-	a.v === b.v &&
-	a.k === b.k &&
-	a.d === b.d &&
-	a.key === b.key &&
-	a.name === b.name &&
-	(a.t ?? null) === (b.t ?? null);
-
-const accountPrint = ({ password, recovery, pending }: AccountRecord) =>
-	JSON.stringify(
-		[password, recovery].map(({ kdf, salt, data }) => [
-			Object.entries(kdf).sort(([a], [b]) => (a < b ? -1 : 1)),
-			salt,
-			data,
-		])
-	) + (pending ?? '');
-
-const NEW: Mark = { revision: 0, base: null };
-
-// What has to be written to the copy so that it holds what is at the source, by
-// the rules of a sync: nothing that both sides have changed is overwritten. An
-// entry which is gone on one side only by the server stays, as it does here.
-// `isDone`: nothing.
-export function plan(
-	{ records, marks, revisions }: Replica,
-	source: Map<string, StoredRecord>,
-	taken: TakenMap
-): { patch: ReplicaPatch; taken: TakenMap; isDone: boolean } {
-	const patch = {
-		records: new Map<string, StoredRecord | null | undefined>(),
-		marks: new Map<string, Mark | undefined>(),
-	};
-	const next = new Map(taken);
-	let isDone = true;
-	for (const [key, record] of source) {
-		const print = printOf(record);
-		const before = taken.get(key);
-		const last = before?.by.at(-1);
-		const there = records.get(key) ?? null;
-		const mark = marks.get(key);
-		const take = (isNew = before?.isNew) =>
-			next.set(key, {
-				by:
-					last === print
-						? before!.by
-						: [...(before?.by ?? []), print],
-				...(isNew && { isNew }),
-			});
-		const put = (mark: Mark) => {
-			patch.records.set(key, record);
-			patch.marks.set(key, mark);
-			isDone = false;
-		};
-		const revision = revisions.get(key) ?? 0;
-		if (!there) {
-			put(mark ?? NEW);
-			take(before ? before.isNew : true);
-		} else if (same(there, record)) {
-			if (last !== print) take();
-		} else if (last === print) {
-			// The server has a newer one
-		} else if (last === printOf(there) || mark?.theirs) {
-			put(mark ?? { revision, base: there });
-			take();
-		} else if (mark) {
-			// A merge which is on its way: with the next round
-			isDone = false;
-		} else {
-			put({
-				revision,
-				base: null,
-				theirs: { record: there, revision },
-			});
-			take();
-		}
-	}
-	// Deleted at the source since
-	for (const [key, { by }] of taken) {
-		const there = records.get(key);
-		const mark = marks.get(key);
-		if (source.has(key) || !there || mark?.theirs) continue;
-		if (printOf(there) !== by.at(-1)) continue;
-		const wasSent = !mark || mark.base !== null || mark.sent !== undefined;
-		patch.records.set(key, wasSent ? null : undefined);
-		patch.marks.set(
-			key,
-			wasSent
-				? (mark ?? { revision: revisions.get(key) ?? 0, base: there })
-				: undefined
-		);
-		isDone = false;
-	}
-	return { patch, taken: next, isDone };
-}
 
 // ---- The source -----------------------------------------------------------
 
@@ -277,7 +162,7 @@ interface Own {
 }
 
 // Call inside the items lock to rely on it
-async function readSource({
+export async function readSource({
 	from,
 	accountId,
 }: Pick<Sending, 'from' | 'accountId'>): Promise<Own> {
@@ -327,7 +212,7 @@ function sleep(seconds: number, signal?: AbortSignal): Promise<void> {
 }
 
 // The server asks for a pause: nothing was written, so the same once more
-async function patiently<T>(
+export async function patiently<T>(
 	task: () => Promise<T>,
 	signal?: AbortSignal
 ): Promise<T> {
@@ -350,7 +235,7 @@ async function patiently<T>(
 const GRACE_MS = 5_000;
 
 // For one login: if another one comes, it ends
-function connect(login: Login, signal?: AbortSignal) {
+export function connect(login: Login, signal?: AbortSignal) {
 	const owner = ownerOf(login);
 	let used = '';
 	const late = new AbortController();
@@ -389,7 +274,7 @@ function connect(login: Login, signal?: AbortSignal) {
 type Server = ReturnType<typeof connect>;
 
 // Everything the server has, read anew and kept apart from the copy
-async function fetchAll(
+export async function fetchAll(
 	server: Server,
 	onPage: (entries: number) => void = () => {}
 ): Promise<Replica> {
@@ -433,7 +318,7 @@ async function fetchAll(
 	return now;
 }
 
-const seenAccount = (
+export const seenAccount = (
 	accountId: string,
 	{ revisions, vaults }: Replica
 ): SeenAccount => ({
@@ -874,125 +759,6 @@ export async function openConflicts(opened: Opened): Promise<OpenMerge[]> {
 			.map(([key]) => openMerge(now, key, opened))
 	);
 	return open.filter((merge) => merge !== null);
-}
-
-// ---- Cancelling -----------------------------------------------------------
-
-// Takes back what this move has brought to the server, and nothing else. `kept`:
-// something of it stays there, because another device has changed it or uses the
-// account by now. It can be repeated after any error. The source is in use all
-// the time.
-export async function cancelMove(): Promise<'removed' | 'kept'> {
-	return withSyncLock(async () => {
-		const move = await moveItem.getValue();
-		if (!move || move.step === 'erase') return 'removed';
-		const taken = await readTaken();
-		// Nothing was sent
-		const result =
-			!move.created && taken.size === 0
-				? 'removed'
-				: await undo({ ...move, step: 'undo' }, taken);
-		await forgetMove();
-		return result;
-	});
-}
-
-async function undo(
-	move: Sending,
-	taken: TakenMap
-): Promise<'removed' | 'kept'> {
-	await moveItem.setValue(move);
-	const { accountId, created } = move;
-	const login = await currentLogin();
-	if (ownerOf(login) !== move.owner) throw new MoveError('otherLogin');
-	const server = connect(login);
-	const isOurs = (key: string, record: StoredRecord | null) => {
-		const { by = [], isNew } = taken.get(key) ?? {};
-		return !!record && (created || !!isNew) && by.includes(printOf(record));
-	};
-	const isBrought = (key: string, record: StoredRecord | null) =>
-		key.startsWith(ACCOUNT)
-			? created && accountPrint(record as never) === move.account
-			: isOurs(key, record);
-	for (let attempt = 1; attempt <= 3; attempt++) {
-		const keys = await patiently(() => readKeys(login));
-		// Deleted meanwhile, or it never arrived
-		if (keys?.accountId !== accountId) return 'removed';
-		// Without a revision the answer to its creation was lost
-		if (move.revision !== undefined && keys.revision !== move.revision)
-			return 'kept';
-		// If the vaults are gone here, what is there may be all there is
-		const isHere = await readSource(move).then(
-			() => true,
-			() => false
-		);
-		if (!isHere) return 'kept';
-		const there = await fetchAll(server);
-		const records = [...there.records];
-		if (created && isAllBrought(records)) {
-			try {
-				await deleteKeys(seenAccount(accountId, there));
-				return 'removed';
-			} catch (error) {
-				if (error instanceof ApiError && error.code === 'S-CF')
-					continue;
-				throw error;
-			}
-		}
-		const changes = removals(there, isOurs);
-		if (changes.length === 0) return created ? 'kept' : 'removed';
-		const epochs = Object.fromEntries(
-			[...there.vaults].map(([id, { epoch }]) => [id, epoch])
-		);
-		for (let i = 0; i < changes.length; i += MAX_CHANGES)
-			await server.changes({
-				epochs,
-				changes: changes.slice(i, i + MAX_CHANGES),
-			});
-	}
-	return 'kept';
-
-	// The vaults came with the account, before they were taken
-	function isAllBrought(records: [string, StoredRecord | null][]) {
-		return records.every(([key, record]) => isBrought(key, record));
-	}
-}
-
-// Every one names what the server has now, which refuses if it has changed since
-function removals(
-	{ records, revisions, vaults }: Replica,
-	isOurs: (key: string, record: StoredRecord | null) => boolean
-): Change[] {
-	const revision = (key: string) => revisions.get(key) ?? 0;
-	const used = new Set<string | undefined>();
-	for (const [key, record] of records)
-		if (key.startsWith(ITEM) && !isOurs(key, record)) used.add(record?.v);
-	const gone = [...records].flatMap(([key, record]) => {
-		const id = key.slice(VAULT.length);
-		return key.startsWith(VAULT) && isOurs(key, record) && !used.has(id)
-			? [id]
-			: [];
-	});
-	return [
-		...[...records]
-			.filter(
-				([key, record]) =>
-					key.startsWith(ITEM) &&
-					isOurs(key, record) &&
-					!gone.includes(record!.v!)
-			)
-			.map(([key]) => ({
-				kind: 'deleteItem' as const,
-				id: key.slice(ITEM.length),
-				revision: revision(key),
-			})),
-		...gone.map((id) => ({
-			kind: 'deleteVault' as const,
-			id,
-			revision: revision(VAULT + id),
-			seq: vaults.get(id)!.seq,
-		})),
-	];
 }
 
 // ---- Away from the server -------------------------------------------------
