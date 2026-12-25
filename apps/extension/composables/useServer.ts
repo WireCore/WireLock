@@ -92,13 +92,15 @@ async function connect(address: string): Promise<Instance> {
 	return instance;
 }
 
-async function originOf(): Promise<string> {
-	const login = await loginItem.getValue();
-	if (!login) throw new Error('Not connected');
-	return login.origin;
+// The functions below take the `origin` which the user saw: another window may
+// have connected elsewhere, and a password is for no other server.
+async function checkOrigin(origin: string): Promise<void> {
+	if ((await loginItem.getValue())?.origin !== origin)
+		throw new Error('Not connected');
 }
 
 async function enter(origin: string, email: string, token: string) {
+	let old: string | null = null;
 	// A sync must not fetch a copy between the check and the change
 	await withSyncLock(async () => {
 		const login = { origin, email, token };
@@ -110,6 +112,7 @@ async function enter(origin: string, email: string, token: string) {
 			await updateLogin((now) => {
 				// Another window has connected elsewhere
 				if (now?.origin !== origin) throw new Error('Not connected');
+				old = now.token;
 				return login;
 			});
 		} catch (error) {
@@ -118,6 +121,8 @@ async function enter(origin: string, email: string, token: string) {
 		}
 	});
 	step = undefined;
+	// Nobody waits for it, and the server forgets the session after 30 days
+	if (old) void endToken(origin, old).catch(report);
 	// What failed before counts no more
 	await updateStatus(({ owner, toConfirm, lostVaults }) => ({
 		owner,
@@ -129,10 +134,11 @@ async function enter(origin: string, email: string, token: string) {
 
 // 'code': goes on with `verifyTotp`
 async function signIn(
+	origin: string,
 	email: string,
 	password: string
 ): Promise<'signedIn' | 'code'> {
-	const origin = await originOf();
+	await checkOrigin(origin);
 	const address = email.trim().toLowerCase();
 	const { token, challenge } = await authRequest(origin, 'sign-in/email', {
 		email: address,
@@ -156,11 +162,12 @@ async function verifyTotp(code: string): Promise<void> {
 
 // 'verify': the server has sent a code for `verifyEmail`
 async function signUp(
+	origin: string,
 	email: string,
 	password: string,
 	inviteCode?: string
 ): Promise<'signedIn' | 'verify'> {
-	const origin = await originOf();
+	await checkOrigin(origin);
 	const address = email.trim().toLowerCase();
 	const { token } = await authRequest(origin, 'sign-up/email', {
 		email: address,
@@ -172,23 +179,32 @@ async function signUp(
 	return 'signedIn';
 }
 
-const post = async (path: string, body: object): Promise<void> =>
-	void (await authRequest(await originOf(), `email-otp/${path}`, body));
+async function post(origin: string, path: string, body: object) {
+	await checkOrigin(origin);
+	await authRequest(origin, `email-otp/${path}`, body);
+}
 
 // Another code for `verifyEmail`
-const sendCode = (email: string) =>
-	post('send-verification-otp', { email, type: 'email-verification' });
+const sendCode = (origin: string, email: string) =>
+	post(origin, 'send-verification-otp', {
+		email,
+		type: 'email-verification',
+	});
 
 // Does not sign in: `signIn` follows
-const verifyEmail = (email: string, otp: string) =>
-	post('verify-email', { email, otp });
+const verifyEmail = (origin: string, email: string, otp: string) =>
+	post(origin, 'verify-email', { email, otp });
 
 // Always the same answer, also for an address without an account
-const requestReset = (email: string) =>
-	post('request-password-reset', { email });
+const requestReset = (origin: string, email: string) =>
+	post(origin, 'request-password-reset', { email });
 
-const resetPassword = (email: string, otp: string, password: string) =>
-	post('reset-password', { email, otp, password });
+const resetPassword = (
+	origin: string,
+	email: string,
+	otp: string,
+	password: string
+) => post(origin, 'reset-password', { email, otp, password });
 
 // What signing out would lose, the worst first
 async function lossOf(): Promise<

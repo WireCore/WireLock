@@ -33,6 +33,7 @@ afterEach(() => {
 });
 
 const page = async () => (await import('../composables/useServer')).useServer();
+const calls = () => server.calls;
 const code = (value: string) => ({ code: value });
 
 describe('an address', () => {
@@ -160,12 +161,12 @@ describe('signing in', () => {
 		await start();
 		expect(state.value).toBe('signedOut');
 		await connect(ORIGIN);
-		await expect(signIn(LOGIN.email, 'wrong')).rejects.toMatchObject(
-			code('INVALID_EMAIL_OR_PASSWORD')
-		);
+		await expect(
+			signIn(ORIGIN, LOGIN.email, 'wrong')
+		).rejects.toMatchObject(code('INVALID_EMAIL_OR_PASSWORD'));
 		expect(state.value).toBe('signedOut');
 		await expect(
-			signIn(` ${LOGIN.email.toUpperCase()}`, LOGIN.password)
+			signIn(ORIGIN, ` ${LOGIN.email.toUpperCase()}`, LOGIN.password)
 		).resolves.toBe('signedIn');
 		expect(await loginItem.getValue()).toEqual({
 			origin: ORIGIN,
@@ -180,23 +181,70 @@ describe('signing in', () => {
 		server.needsCode = true;
 		const { signIn: enter, verifyTotp } = await page();
 		await expect(verifyTotp(CODE)).rejects.toThrow('Not signing in');
-		await expect(enter(LOGIN.email, LOGIN.password)).resolves.toBe('code');
+		await expect(enter(ORIGIN, LOGIN.email, LOGIN.password)).resolves.toBe(
+			'code'
+		);
 		await expect(verifyTotp('000000')).rejects.toMatchObject(
 			code('INVALID_CODE')
 		);
 		await verifyTotp('123 456');
-		const last = server.calls.at(-1)!;
-		expect(last.path).toBe('/api/auth/two-factor/verify-totp');
+		const last = server.calls.findLast(({ path }) =>
+			path.endsWith('two-factor/verify-totp')
+		)!;
 		expect(last.headers.has('authorization')).toBe(false);
 		expect((await loginItem.getValue())?.token).toBe('token2');
 		await expect(verifyTotp(CODE)).rejects.toThrow('Not signing in');
 	});
 
+	it('sends nothing if another window has connected elsewhere', async () => {
+		const server = await page();
+		await server.connect('https://other.example.com');
+		const { email, password } = LOGIN;
+		const { length } = calls();
+		for (const attempt of [
+			server.signIn(ORIGIN, email, password),
+			server.signUp(ORIGIN, email, password),
+			server.sendCode(ORIGIN, email),
+			server.verifyEmail(ORIGIN, email, CODE),
+			server.requestReset(ORIGIN, email),
+			server.resetPassword(ORIGIN, email, CODE, password),
+		])
+			await expect(attempt).rejects.toThrow('Not connected');
+		expect(calls()).toHaveLength(length);
+	});
+
+	it.each([false, true])(
+		'ends the session it replaces, without an answer: %s',
+		async (isLost) => {
+			await signIn(server);
+			server.after = ({ path }) => {
+				if (isLost && path.endsWith('sign-out'))
+					throw new TypeError('lost');
+			};
+			const log = vi.spyOn(console, 'error').mockReturnValue();
+			const { signIn: enter } = await page();
+			await expect(
+				enter(ORIGIN, LOGIN.email, LOGIN.password)
+			).resolves.toBe('signedIn');
+			expect((await loginItem.getValue())?.token).toBe('token2');
+			await vi.waitFor(() =>
+				expect(
+					calls()
+						.filter(({ path }) => path.endsWith('sign-out'))
+						.map(({ headers }) => headers.get('authorization'))
+				).toEqual(['Bearer token1'])
+			);
+			await vi.waitFor(() =>
+				expect(log).toHaveBeenCalledTimes(isLost ? 1 : 0)
+			);
+		}
+	);
+
 	it('takes what is no code of an app for a backup code', async () => {
 		server.needsCode = true;
 		const { connect, signIn, verifyTotp } = await page();
 		await connect(ORIGIN);
-		await signIn(LOGIN.email, LOGIN.password);
+		await signIn(ORIGIN, LOGIN.email, LOGIN.password);
 		await verifyTotp('abcde-fghij').catch(() => {});
 		expect(server.calls.at(-1)).toMatchObject({
 			path: '/api/auth/two-factor/verify-backup-code',

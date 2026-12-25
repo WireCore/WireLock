@@ -578,6 +578,8 @@
 		"opening": "WireLock sieht nach, ob dein Konto schon einen Tresor hat…",
 		"signedInAs": "Angemeldet als {email} auf {host}.",
 		"otherLogin": "Mit anderem Konto anmelden",
-		"backupText": "Gib einen deiner Ersatzcodes ein. Jeder gilt nur einmal."
+		"backupText": "Gib einen deiner Ersatzcodes ein. Jeder gilt nur einmal.",
+		"changed": "In einem anderen Fenster wurde ein Server gewählt.",
+		"resetUnknown": "Die Verbindung brach ab. Vielleicht gilt dein neues Login-Passwort schon: Melde dich damit an. Klappt das nicht, fordere einen neuen Code an."
 	}
 }

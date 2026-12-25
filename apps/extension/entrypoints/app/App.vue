@@ -60,8 +60,11 @@
 			exists.value = result === 'exists';
 			if (result === 'passwordUsed') failed.value = result;
 			if (result !== 'created') settingUp.value = undefined;
-			// Another place was chosen after signing in at a server
-			else if (!beside && method !== 'server' && login.value)
+			// Another place was chosen after signing in at a server, also by
+			// another window
+			const isElsewhere =
+				method !== 'server' && savingMethod.value !== 'server';
+			if (!beside && isElsewhere && login.value)
 				void signOut().catch(report);
 		} catch (error) {
 			if (method === 'server') failed.value = failureOf(error);

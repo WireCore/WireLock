@@ -335,6 +335,8 @@ test('selects the neighbour of a deleted entry', async () => {
 		await expect(heading('Umzug')).toBeVisible();
 		await button('Rückgängig').click();
 		await expect(heading('Worker')).toBeVisible();
+		// The next round shows one of its own
+		await expect(button('Rückgängig')).toHaveCount(0);
 	}
 });
 

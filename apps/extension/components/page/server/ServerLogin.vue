@@ -10,7 +10,7 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { ApiError } from '@wirelock/client';
+	import { ApiError, Unreachable } from '@wirelock/client';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AddressForm from './AddressForm.vue';
 	import EmailCodeForm from './EmailCodeForm.vue';
@@ -20,8 +20,10 @@
 	import SignUpForm from './SignUpForm.vue';
 	import TotpForm from './TotpForm.vue';
 	import { useServer } from '@@/composables/useServer';
+	import { report } from '@@/utils/report';
 	import {
 		hostOf,
+		loginItem,
 		normalizeAddress,
 		readInstance,
 		type Instance,
@@ -60,7 +62,8 @@
 	// None while the server is asked who may sign up
 	const view = ref<View>();
 	const instance = shallowRef<Instance>();
-	// As this window knows it; another one may connect elsewhere
+	// As shown, and the only one which gets what is typed here. Another window
+	// may connect elsewhere, see `follow`.
 	const origin = ref<string>();
 	const address = ref('');
 	const email = ref('');
@@ -170,6 +173,7 @@
 		} finally {
 			busy.value = false;
 		}
+		await follow();
 	}
 
 	const root = useTemplateRef<HTMLElement>('root');
@@ -187,39 +191,77 @@
 	}
 
 	// Goes on where the login is now
-	async function resume() {
-		origin.value = login.value?.origin;
-		address.value = origin.value ?? address.value;
+	async function resume(now: string | undefined) {
+		origin.value = now;
+		password.value = '';
+		resetSent.value = false;
+		address.value = now ?? address.value;
 		email.value ||= login.value?.email ?? '';
 		view.value = undefined;
-		if (origin.value)
-			await run(async () => arrive(await readInstance(origin.value!)));
+		if (now) await run(async () => arrive(await readInstance(now)));
 		// Not reached: from the click on it also asks for the permission
 		view.value ??= 'address';
 	}
+
+	// The stored login decides: `login` hears of a change a little later
+	async function follow() {
+		const now = (await loginItem.getValue())?.origin;
+		if (busy.value || now === origin.value) return;
+		notice.value = now ? 'server.changed' : 'server.signedOut';
+		await resume(now);
+	}
 	watch(
 		() => login.value?.origin,
-		(now) => {
-			if (!busy.value && now !== origin.value) void resume();
-		}
+		() => void follow().catch(report)
 	);
-	void resume();
+	void resume(login.value?.origin);
 
-	const submitAddress = () =>
-		run(async () => {
-			const found = connect(address.value);
+	// The fields stay open while the server is asked. So every task reads them
+	// once, before its first `await`, and puts back what it has sent.
+	const submitAddress = () => {
+		const sent = address.value;
+		return run(async () => {
+			const found = connect(sent);
 			notice.value = undefined;
-			const now = await found;
-			origin.value = normalizeAddress(address.value);
-			arrive(now);
+			try {
+				const now = await found;
+				origin.value = normalizeAddress(sent);
+				arrive(now);
+			} finally {
+				address.value = sent;
+			}
 		});
+	};
 
-	async function enter() {
+	interface Sent {
+		origin: string;
+		email: string;
+		password: string;
+	}
+	const read = (): Sent => ({
+		origin: origin.value!,
+		email: email.value.trim(),
+		password: password.value,
+	});
+	const runWith = (task: (sent: Sent) => Promise<void>) => {
+		const sent = read();
+		return run(async () => {
+			try {
+				await task(sent);
+			} finally {
+				email.value = sent.email;
+				password.value = sent.password;
+			}
+		});
+	};
+
+	async function enter(sent: Sent) {
 		try {
-			if ((await signIn(email.value, password.value)) === 'code') {
+			const result = await signIn(sent.origin, sent.email, sent.password);
+			if (result === 'code') {
 				isBackup.value = false;
 				show('totp');
-			} else emit('signedIn', password.value);
+			} else emit('signedIn', sent.password);
 		} catch (error) {
 			if (
 				!(error instanceof ApiError) ||
@@ -228,13 +270,13 @@
 				throw error;
 			// The first code may be too old, or there was none
 			show('emailCode');
-			await sendCode(email.value.trim()).catch(fail);
+			await sendCode(sent.origin, sent.email).catch(fail);
 		}
 	}
 	// What came before is done, and its code used up
-	async function enterAfter(done: string) {
+	async function enterAfter(done: string, sent: Sent) {
 		try {
-			await enter();
+			await enter(sent);
 		} catch (error) {
 			show('signIn', done);
 			throw error;
@@ -242,15 +284,16 @@
 	}
 
 	const submitSignUp = (inviteCode?: string) =>
-		run(async () => {
+		runWith(async (sent) => {
 			try {
 				const result = await signUp(
-					email.value,
-					password.value,
+					sent.origin,
+					sent.email,
+					sent.password,
 					inviteCode
 				);
 				if (result === 'verify') show('emailCode');
-				else emit('signedIn', password.value);
+				else emit('signedIn', sent.password);
 			} catch (error) {
 				// Somebody else was first, or the server has changed
 				if (error instanceof ApiError && error.code === 'I-RQ')
@@ -263,7 +306,7 @@
 		});
 
 	const submitCode = (code: string) =>
-		run(async () => {
+		runWith(async (sent) => {
 			try {
 				await verifyTotp(code);
 			} catch (error) {
@@ -279,39 +322,48 @@
 				}
 				return show('signIn', 'server.codeUsed');
 			}
-			emit('signedIn', password.value);
+			emit('signedIn', sent.password);
 		});
 
 	const submitEmailCode = (code: string) =>
-		run(async () => {
-			await verifyEmail(email.value.trim(), code);
-			await enterAfter('server.verified');
+		runWith(async (sent) => {
+			await verifyEmail(sent.origin, sent.email, code);
+			await enterAfter('server.verified', sent);
 		});
 	const resend = () =>
-		run(async () => {
+		runWith(async (sent) => {
 			notice.value = undefined;
-			await sendCode(email.value.trim());
+			await sendCode(sent.origin, sent.email);
 			notice.value = 'server.resent';
 		});
 
 	const askForReset = () =>
-		run(async () => {
+		runWith(async (sent) => {
 			notice.value = undefined;
-			await requestReset(email.value.trim());
+			await requestReset(sent.origin, sent.email);
 			if (resetSent.value) notice.value = 'server.resent';
 			resetSent.value = true;
 		});
-	const savePassword = (code: string, next: string) =>
-		run(async () => {
-			await resetPassword(email.value.trim(), code, next);
-			password.value = next;
-			await enterAfter('server.resetDone');
+	const savePassword = (code: string, next: string) => {
+		password.value = next;
+		return runWith(async (sent) => {
+			try {
+				await resetPassword(sent.origin, sent.email, code, next);
+			} catch (error) {
+				// It may count already, and the code is used up then
+				if (error instanceof Unreachable)
+					return show('signIn', 'server.resetUnknown');
+				throw error;
+			}
+			await enterAfter('server.resetDone', sent);
 		});
+	};
 
 	const endLogin = () =>
 		run(async () => {
 			await signOut();
 			origin.value = undefined;
+			password.value = '';
 			show('address', 'server.signedOut');
 		});
 </script>
@@ -369,7 +421,7 @@
 			:busy="busy"
 			:errors="errors"
 			:invited="registration === 'invite'"
-			@submit="run(enter)"
+			@submit="runWith(enter)"
 			@sign-up="go('signUp')"
 			@forgot="go('reset')"
 		/>

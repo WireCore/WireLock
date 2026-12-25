@@ -1,7 +1,12 @@
 // The server of `playwright.config.ts`, as the browsers of a test reach it
 import { expect, type Page } from '@playwright/test';
 import { createHmac } from 'node:crypto';
-import { createServer, request, type Server } from 'node:http';
+import {
+	createServer,
+	request,
+	type IncomingMessage,
+	type Server,
+} from 'node:http';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { createApi } from '@wirelock/client';
 import {
@@ -32,6 +37,9 @@ export class Line {
 	private isCut = false;
 	// The server does what is asked, but its answer does not arrive
 	losesAnswer?: RegExp;
+	private held?: { path: RegExp; released: Promise<void> };
+	// What was asked for
+	readonly paths: string[] = [];
 
 	private constructor(private readonly server: Server) {
 		const { port } = server.address() as AddressInfo;
@@ -46,6 +54,7 @@ export class Line {
 				return;
 			}
 			const { method, url: path, headers } = incoming;
+			line.paths.push(path!);
 			const outgoing = request(
 				{
 					host: '127.0.0.1',
@@ -54,15 +63,17 @@ export class Line {
 					path,
 					headers: { ...headers, 'x-forwarded-for': address },
 				},
-				(response) => {
-					if (line.losesAnswer?.test(path!)) {
-						incoming.socket.destroy();
-						return;
-					}
-					answer.writeHead(response.statusCode!, response.headers);
-					response.pipe(answer);
-				}
+				(response) => void hand(response)
 			);
+			async function hand(response: IncomingMessage) {
+				if (line.held?.path.test(path!)) await line.held.released;
+				if (line.losesAnswer?.test(path!)) {
+					incoming.socket.destroy();
+					return;
+				}
+				answer.writeHead(response.statusCode!, response.headers);
+				response.pipe(answer);
+			}
 			outgoing.on('error', () => incoming.socket.destroy());
 			incoming.pipe(outgoing);
 		});
@@ -71,6 +82,13 @@ export class Line {
 		);
 		const line = new Line(server);
 		return line;
+	}
+
+	// Keeps the answers back until the returned function is called
+	hold(path: RegExp): () => void {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		this.held = { path, released: promise };
+		return resolve;
 	}
 
 	cut() {

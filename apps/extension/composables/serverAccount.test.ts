@@ -616,7 +616,7 @@ describe('signing in with a copy on this device', () => {
 			other();
 			server.needsCode = withCode;
 			const { signIn: enter, verifyTotp } = await useServer();
-			const signedIn = enter(LOGIN.email, LOGIN.password);
+			const signedIn = enter(ORIGIN, LOGIN.email, LOGIN.password);
 			if (withCode) await expect(signedIn).resolves.toBe('code');
 			await expect(
 				withCode ? verifyTotp(CODE) : signedIn
@@ -635,13 +635,13 @@ describe('signing in with a copy on this device', () => {
 		const { signIn: enter } = await useServer();
 		const token = async () => (await loginItem.getValue())!.token;
 		const first = await token();
-		await expect(enter(LOGIN.email, LOGIN.password)).resolves.toBe(
+		await expect(enter(ORIGIN, LOGIN.email, LOGIN.password)).resolves.toBe(
 			'signedIn'
 		);
 		const second = await token();
 		expect(second).not.toBe(first);
 		server.data.data.keys = null;
-		await expect(enter(LOGIN.email, LOGIN.password)).resolves.toBe(
+		await expect(enter(ORIGIN, LOGIN.email, LOGIN.password)).resolves.toBe(
 			'signedIn'
 		);
 		expect(await token()).not.toBe(second);
