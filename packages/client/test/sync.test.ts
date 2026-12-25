@@ -1684,7 +1684,7 @@ describe('writeMerge', () => {
 				{ record: phone.item('x')!, mark: phone.mark('x')! },
 				record
 			);
-		async function lost(older: string | null) {
+		async function lost(older: string | null, syncs = true) {
 			const [phone, other] = await phones(2);
 			let old = server.snapshot();
 			phone.create('x', { title: 'old' });
@@ -1699,7 +1699,7 @@ describe('writeMerge', () => {
 			server.seconds = 100;
 			server.restore(old);
 			// The other device does not exist any more
-			expect((await phone.sync()).toMerge).toEqual([key]);
+			if (syncs) expect((await phone.sync()).toMerge).toEqual([key]);
 			expect(phone.title('x')).toBe('mine');
 			expect(phone.mark('x')!.theirs!.record).toEqual(theirs);
 			return { phone, theirs };
@@ -1748,6 +1748,52 @@ describe('writeMerge', () => {
 			expect(phone.title('x')).toBe('both');
 			expect(phone.mark('x')!.theirs!.record).toEqual(third.item('x'));
 			expect(titleOnServer('x')).toBe('third');
+		});
+
+		// Changes the entry and moves it into another vault
+		async function moveByThird() {
+			const third = new Phone();
+			await third.sync();
+			third.edit('x', 'third');
+			third.move('x', B);
+			await third.sync();
+			return third;
+		}
+
+		// Rule 7
+		it.each([
+			['after a sync', true],
+			['without a sync', false],
+		])(
+			'holds the vault back into which it was moved since, %s',
+			async (_, syncs) => {
+				const { phone, theirs } = await lost('old', syncs);
+				const third = await moveByThird();
+				phone.removeVault(B);
+				expect((await phone.sync()).toConfirm).toEqual([B]);
+				expect(phone.vault(B)).toBeTruthy();
+				expect(phone.title('x')).toBe('mine');
+				expect(phone.mark('x')!.theirs).toMatchObject({
+					record: theirs,
+					server: { record: third.item('x') },
+				});
+				expect(titleOnServer('x')).toBe('third');
+				await third.sync();
+				expect(third.title('x')).toBe('third');
+			}
+		);
+
+		it('holds it back if it is deleted between pull and push', async () => {
+			const { phone } = await lost('old');
+			const third = await moveByThird();
+			phone.beforeApply = () => {
+				const v = phone.mark('x')?.theirs?.server?.record?.v;
+				if (v === B && phone.vault(B)) phone.removeVault(B);
+			};
+			await phone.sync();
+			expect(titleOnServer('x')).toBe('third');
+			await third.sync();
+			expect(third.title('x')).toBe('third');
 		});
 
 		it.each(['known', 'unknown'])(

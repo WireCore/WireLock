@@ -70,6 +70,18 @@ describe('settle', () => {
 		);
 	});
 
+	// Rule 23
+	it('keeps the merge open if an older server has just what waits', () => {
+		const theirs = { record: later, revision: 7 };
+		const mark = { revision: 7, base: null, theirs };
+		const local = { record: mine, mark, revision: 7 };
+		const older = { record: later, revision: 5 };
+		expect(settle(local, older, false)).toEqual({
+			...local,
+			mark: { ...mark, theirs: older },
+		});
+	});
+
 	it('takes the trash of the device for newer only over an older state', () => {
 		const local = { record: { ...mine, t: 5 }, revision: 7 };
 		const at = (revision: number) =>

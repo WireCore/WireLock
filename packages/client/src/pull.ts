@@ -276,7 +276,9 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	for (const [key, record] of draft.records) {
 		if (!key.startsWith(ITEM) || !record) continue;
 		inUse.add(record.v);
-		inUse.add(marks.get(key)?.theirs?.record?.v);
+		const { theirs } = marks.get(key) ?? {};
+		inUse.add(theirs?.record?.v);
+		inUse.add(theirs?.server?.record?.v);
 	}
 	const lostVaults: string[] = [];
 	for (const id of deleted) {

@@ -273,6 +273,7 @@ function removable(
 		const mark = now.marks.get(key);
 		// Nobody has seen it yet: the next pull brings it back
 		held.add(mark?.theirs?.record?.v);
+		held.add(mark?.theirs?.server?.record?.v);
 		if (!record) continue;
 		held.add(record.v);
 		held.add(mark?.base?.v);

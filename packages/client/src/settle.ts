@@ -136,7 +136,8 @@ export function settle(
 	if (known && atBase) return mark.theirs ? send(record, theirs) : mine;
 	if (record && server && record.key !== server.key)
 		return hold(mine, theirs, known);
-	if (!known && theirs.revision <= mark.revision) {
+	// What waits here is no older state, also if the server has just that
+	if (!known && !held && theirs.revision <= mark.revision) {
 		// Nobody else knows of the change
 		if (same(server, base) && sent === undefined)
 			return send(record, theirs);
