@@ -99,7 +99,7 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
 - Manifest permissions are exactly `storage`, `tabs`, `alarms`, `contextMenus`,
-  plus `favicon` in Chrome only, and the optional `bookmarks`. No
+  `unlimitedStorage`, plus `favicon` in Chrome only, and the optional `bookmarks`. No
   `host_permissions`; `optional_host_permissions` are exactly `https://*/*`,
   `http://localhost/*` and `http://127.0.0.1/*`, and only the origin of the
   user's own server is requested. Never add a manifest `key`.

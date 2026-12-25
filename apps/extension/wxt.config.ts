@@ -24,6 +24,8 @@ export default defineConfig({
 			'tabs',
 			'alarms',
 			'contextMenus',
+			// Chrome stops at 10 MB otherwise, less than a full account needs
+			'unlimitedStorage',
 			...(browser === 'firefox' ? [] : ['favicon']),
 		],
 		// Asked for only when importing from the browser

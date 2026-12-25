@@ -29,7 +29,8 @@ All notable changes to WireLock. The format follows
 - Deleting moves entries and folders to the trash and offers an undo, instead of
   removing them at once. A folder with something in it asks first.
 - Lists show 100 entries at a time, so that thousands of them stay usable.
-- New permission `contextMenus`, and the optional `bookmarks`, which the browser
+- New permissions `contextMenus` and `unlimitedStorage` (Chrome otherwise allows
+  10 MB on a device), and the optional `bookmarks`, which the browser
   asks for when you import from it.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different version of your vaults there.

@@ -496,6 +496,7 @@ test('asks for no more permissions than it needs', async () => {
 		'tabs',
 		'alarms',
 		'contextMenus',
+		'unlimitedStorage',
 		'favicon',
 	]);
 	expect(manifest.optional_permissions).toEqual(['bookmarks']);

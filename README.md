@@ -44,7 +44,7 @@ German.
   [Privacy](#privacy).
 - **No account.** Once it is loaded, you only set a password.
 - **Small and open.** The extension asks for few permissions (`storage`,
-  `tabs`, `alarms`, `contextMenus`, plus `favicon` in Chrome, and `bookmarks`
+  `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, plus `favicon` in Chrome, and `bookmarks`
   only when you import from the browser) and no host permissions, and its
   source is here.
 
@@ -158,7 +158,8 @@ German.
 - **Permissions:** `storage` for the vault, `tabs` to read the address and
   title of the page you save and to find an open WireLock tab, `alarms` to
   lock on time and to clear the trash after 30 days, `contextMenus` for _Save
-  to WireLock_ on right-click, and in Chrome `favicon`. `bookmarks` is optional:
+  to WireLock_ on right-click, `unlimitedStorage` because Chrome otherwise
+  stops at 10 MB on this device, and in Chrome `favicon`. `bookmarks` is optional:
   the browser asks you when you import from it, WireLock only reads, and gives
   the permission back right after reading. No host permissions.
 - **HTML export:** the exported file is not encrypted. Whoever has it can read
