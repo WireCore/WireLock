@@ -1897,6 +1897,15 @@ describe('away from the server', () => {
 		}
 	);
 
+	it('deletes it there also right after a change', async () => {
+		const page = await onServer();
+		await page.add(named('Just now'));
+		await expect(page.move.fromServer('local')).resolves.toBe('done');
+		expect(await titles(page)).toContain('Just now');
+		expect(server.data.data.keys).toBeNull();
+		expect(await moveItem.getValue()).toBeNull();
+	});
+
 	it('lets the user choose where the new place has another version', async () => {
 		const page = await filled('local');
 		const old = await vaultData('local');

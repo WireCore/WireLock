@@ -440,7 +440,10 @@ export function useStorageMove() {
 	): Promise<'done' | 'kept'> {
 		const { accountId } = opened();
 		await withSyncLock(async () => {
-			const result = await syncLocked(true);
+			let result = await syncLocked(true);
+			// What it has sent raises the revision, and only a sync brings that:
+			// `erase` would find the server changed
+			if (result && result.pushed > 0) result = await syncLocked(true);
 			if (!result) throw new ApiError('A-UA', 401);
 			if (result.reset) {
 				const { stopped } = await statusItem.getValue();
