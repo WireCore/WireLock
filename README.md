@@ -169,6 +169,9 @@ interface is available in English and German.
   can be back afterwards. Delete it again.
 - **A vault whose key on the server does not open on a device** cannot be
   settled or deleted on that device.
+- **Very many entries make it slow.** Measured with 5,000 entries, unlocking took
+  1.5 seconds and saving a quarter of a second. With 50,000, both took about 10
+  seconds, and the first sync 16.
 
 ## Privacy
 
