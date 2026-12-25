@@ -84,9 +84,13 @@ async function answered(headers = me) {
 	return { challenge, answer: { id: challenge.id, tag } };
 }
 
-/// Lets the tests name revisions as 1, 2, 3.
-const restartRevision = () =>
-	prisma.userKeys.updateMany({ data: { revision: 1 } });
+/// Above the clock, so that every change adds 1.
+const FIRST = 2_000_000_000;
+const setRevision = (revision = FIRST) =>
+	prisma.userKeys.updateMany({ data: { revision } });
+
+/// Since 2026-01-01
+const seconds = () => Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
 
 const answer = (payload: object, headers = me) =>
 	call('POST', '/proof', payload, headers);
@@ -149,8 +153,7 @@ describe('POST keys/me', () => {
 	});
 
 	it('starts at the seconds since 2026, above any earlier life', async () => {
-		const seconds = () => (Date.now() - Date.UTC(2026, 0, 1)) / 1000;
-		const before = Math.floor(seconds());
+		const before = seconds();
 		await post();
 		const { revision } = await get();
 		expect(revision).toBeGreaterThanOrEqual(before);
@@ -478,22 +481,25 @@ describe('PUT keys/me', () => {
 	const change = { password: NEW };
 	beforeEach(async () => {
 		await post();
-		await restartRevision();
+		await setRevision();
 	});
 
 	it('changes only the parts it names', async () => {
 		await prove();
-		const res = await put({ revision: 1, change });
-		expect([res.statusCode, res.json()]).toEqual([200, { revision: 2 }]);
+		const res = await put({ revision: FIRST, change });
+		expect([res.statusCode, res.json()]).toEqual([
+			200,
+			{ revision: FIRST + 1 },
+		]);
 		expect(await get()).toEqual({
 			accountId: ACCOUNT,
 			record: { ...record, password: NEW },
-			revision: 2,
+			revision: FIRST + 1,
 		});
 		await prove();
 		const recovery = record.password;
 		await put({
-			revision: 2,
+			revision: FIRST + 1,
 			change: { password: record.password, recovery },
 		});
 		// The old pending key belongs to the old recovery wrap
@@ -501,23 +507,40 @@ describe('PUT keys/me', () => {
 		expect((await get()).record).toEqual({ ...rest, recovery });
 		await prove();
 		await put({
-			revision: 3,
+			revision: FIRST + 2,
 			change: { recovery: record.recovery, pending },
 		});
-		expect(await get()).toMatchObject({ record, revision: 4 });
+		expect(await get()).toMatchObject({ record, revision: FIRST + 3 });
+	});
+
+	it('continues at the clock, above what devices saw before a restore', async () => {
+		const before = seconds();
+		await setRevision(5);
+		await prove();
+		const { revision } = (await put({ revision: 5, change })).json<{
+			revision: number;
+		}>();
+		expect(revision).toBeGreaterThanOrEqual(before);
+		expect(revision).toBeLessThanOrEqual(seconds());
+		expect((await get()).revision).toBe(revision);
+		const pending = { revision, pending: null };
+		const cleared = await call('PUT', '/pending', pending);
+		expect(cleared.json<{ revision: number }>().revision).toBeGreaterThan(
+			revision
+		);
 	});
 
 	it('needs a fresh session', async () => {
 		await prove();
 		await ageSessions(10);
-		await expectCode(put({ revision: 1, change }), 403, 'A-RA');
+		await expectCode(put({ revision: FIRST, change }), 403, 'A-RA');
 	});
 
 	it('needs a proof of its own session', async () => {
-		await expectCode(put({ revision: 1, change }), 403, 'K-PR');
+		await expectCode(put({ revision: FIRST, change }), 403, 'K-PR');
 		await prove(bearerOf(await signIn()));
-		await expectCode(put({ revision: 1, change }), 403, 'K-PR');
-		expect((await get()).revision).toBe(1);
+		await expectCode(put({ revision: FIRST, change }), 403, 'K-PR');
+		expect((await get()).revision).toBe(FIRST);
 	});
 
 	it('takes a proof for 2 minutes', async () => {
@@ -527,20 +550,20 @@ describe('PUT keys/me', () => {
 			});
 		await prove();
 		await age(2 * MINUTE);
-		await expectCode(put({ revision: 1, change }), 403, 'K-PR');
+		await expectCode(put({ revision: FIRST, change }), 403, 'K-PR');
 		// A new one replaces it
 		await prove();
 		await age(1.9 * MINUTE);
-		expect((await put({ revision: 1, change })).statusCode).toBe(200);
+		expect((await put({ revision: FIRST, change })).statusCode).toBe(200);
 	});
 
 	it('uses the proof up with the change, not with a refusal', async () => {
 		await prove();
-		await expectCode(put({ revision: 2, change }), 409, 'S-CF');
-		await expectCode(put({ revision: 1, change: {} }), 400, 'V-IP');
-		expect((await put({ revision: 1, change })).statusCode).toBe(200);
-		await expectCode(put({ revision: 2, change }), 403, 'K-PR');
-		expect((await get()).revision).toBe(2);
+		await expectCode(put({ revision: FIRST + 1, change }), 409, 'S-CF');
+		await expectCode(put({ revision: FIRST, change: {} }), 400, 'V-IP');
+		expect((await put({ revision: FIRST, change })).statusCode).toBe(200);
+		await expectCode(put({ revision: FIRST + 1, change }), 403, 'K-PR');
+		expect((await get()).revision).toBe(FIRST + 1);
 	});
 
 	it('lets one of several changes at the same time through', async () => {
@@ -548,20 +571,20 @@ describe('PUT keys/me', () => {
 		for (let i = 0; i < 3; i++) devices.push(bearerOf(await signIn()));
 		for (const device of devices) await prove(device);
 		const all = await Promise.all(
-			devices.map((device) => put({ revision: 1, change }, device))
+			devices.map((device) => put({ revision: FIRST, change }, device))
 		);
 		expect(all.map((res) => res.statusCode).sort()).toEqual([
 			200, 409, 409, 409,
 		]);
-		expect((await get()).revision).toBe(2);
+		expect((await get()).revision).toBe(FIRST + 1);
 		expect((await count()).proofs).toBe(3);
 	});
 
 	it('uses one proof for one of two changes at the same time', async () => {
 		await prove();
 		const all = await Promise.all([
-			put({ revision: 1, change }),
-			put({ revision: 1, change }),
+			put({ revision: FIRST, change }),
+			put({ revision: FIRST, change }),
 		]);
 		expect(all.map((res) => res.statusCode).sort()).toEqual([200, 403]);
 	});
@@ -579,40 +602,47 @@ describe('PUT keys/me', () => {
 		['no KDF', { password: { salt: NEW.salt, data: NEW.data } }],
 	])('does not accept %s', async (_, bad) => {
 		await prove();
-		await expectCode(put({ revision: 1, change: bad }), 400, 'V-IP');
+		await expectCode(put({ revision: FIRST, change: bad }), 400, 'V-IP');
 		await expectCode(
-			put({ revision: 1, change, accountId: id('b') }),
+			put({ revision: FIRST, change, accountId: id('b') }),
 			400,
 			'V-IP'
 		);
 		expect(await get()).toEqual({
 			accountId: ACCOUNT,
 			record,
-			revision: 1,
+			revision: FIRST,
 		});
 	});
 });
 
 describe('PUT keys/me/pending', () => {
-	const clear = (payload: object = { revision: 1, pending: null }) =>
+	const clear = (payload: object = { revision: FIRST, pending: null }) =>
 		call('PUT', '/pending', payload);
 
 	it('only clears the pending key, without a fresh session or a proof', async () => {
 		await expectCode(clear(), 404, 'K-NF');
 		await post();
-		await restartRevision();
+		await setRevision();
 		await ageSessions(60);
-		await expectCode(clear({ revision: 2, pending: null }), 409, 'S-CF');
+		await expectCode(
+			clear({ revision: FIRST + 1, pending: null }),
+			409,
+			'S-CF'
+		);
 		for (const bad of [
-			{ revision: 1, pending: record.pending },
-			{ revision: 1 },
-			{ revision: 1, pending: null, password: NEW },
+			{ revision: FIRST, pending: record.pending },
+			{ revision: FIRST },
+			{ revision: FIRST, pending: null, password: NEW },
 		]) {
 			await expectCode(clear(bad), 400, 'V-IP');
 		}
-		expect(await get()).toMatchObject({ record, revision: 1 });
+		expect(await get()).toMatchObject({ record, revision: FIRST });
 		const res = await clear();
-		expect([res.statusCode, res.json()]).toEqual([200, { revision: 2 }]);
+		expect([res.statusCode, res.json()]).toEqual([
+			200,
+			{ revision: FIRST + 1 },
+		]);
 		const { pending, ...rest } = record;
 		expect(pending).toBeDefined();
 		expect((await get()).record).toEqual(rest);

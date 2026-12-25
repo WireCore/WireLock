@@ -126,9 +126,10 @@ export async function find(db: Prisma.TransactionClient, userId: string) {
 	};
 }
 
-/// New keys start above every revision that the same account had in an earlier
-/// life, so that no device takes its old ones for the current ones.
-const firstRevision = () =>
+/// The seconds since 2026. New keys start here and every change goes at least
+/// this far: above what the account had in an earlier life or before a restored
+/// backup, so that no device takes its old ones for the current ones.
+const clockRevision = () =>
 	Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
 
 /// The keys and their vaults, or nothing at all. An account that was deleted on
@@ -144,7 +145,7 @@ export async function create(
 ): Promise<void> {
 	const { accountId, record, vaults, again } = keys;
 	const work = async (tx: Prisma.TransactionClient) => {
-		const revision = firstRevision();
+		const revision = clockRevision();
 		await tx.userKeys
 			.create({ data: { userId, accountId, ...record, revision } })
 			.catch(ifTaken(409, 'K-EX'));
@@ -218,7 +219,7 @@ async function write(
 	data: Prisma.UserKeysUpdateInput
 ): Promise<number> {
 	if (stored !== known) throw new ApiError(409, 'S-CF');
-	const revision = stored + 1;
+	const revision = Math.max(stored + 1, clockRevision());
 	await tx.userKeys.update({
 		where: { userId },
 		data: { ...data, revision },

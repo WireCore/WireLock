@@ -194,9 +194,10 @@ interface KeysDto {
 - `PUT …/pending` removes the recovery key which the user has confirmed.
 - `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
   answer means that it was done.
-- **The first `revision`** is the number of seconds since 2026-01-01 00:00 UTC,
-  and every change adds 1. So keys which are created again are above those of an
-  earlier life of the same account, and no device takes old ones for current.
+- **The first `revision`** is the number of seconds since 2026-01-01 00:00 UTC.
+  Every change sets it to that number, or adds 1 if that is more. So keys which
+  are created again, or changed after a restored backup, are above those the
+  devices have seen before, and no device takes old ones for current.
 
 ### Proof of possession
 
