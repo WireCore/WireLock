@@ -1,5 +1,9 @@
 import { computed, shallowRef, triggerRef, watch } from 'vue';
-import { finishSync, sendMissingKeys } from '../utils/afterSync';
+import {
+	finishSync,
+	restoredVaults,
+	sendMissingKeys,
+} from '../utils/afterSync';
 import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import {
@@ -69,6 +73,8 @@ async function readConflicts() {
 const hasWork = () =>
 	Object.values(_pending.value).some(({ theirs }) => theirs) ||
 	Object.values(status.value.refused ?? {}).includes('EX') ||
+	restoredVaults(status.value, new Map(Object.entries(_pending.value)))
+		.length > 0 ||
 	status.value.keys === 'missing';
 
 // What needs the keys, once this page has them

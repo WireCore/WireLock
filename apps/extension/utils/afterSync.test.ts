@@ -682,6 +682,50 @@ describe('an id which belongs to somebody else', () => {
 		expect(page.store.vaults.value.map((vault) => vault.id)).toContain(id);
 	});
 
+	it('is replaced for a vault which a backup has brought back', async () => {
+		const page = await openVault('server');
+		const { id } = await page.store.createVault('Work');
+		const [a, b] = [randomId(), randomId()];
+		await page.store.save({ ...bookmark(a), vaultId: id });
+		await page.store.save({ ...bookmark(b), vaultId: id });
+		await page.store.moveToTrash(b);
+		await runSync();
+		await runSync();
+		const { content } = await page.store.backupContent();
+		await page.store.deleteVault(id);
+		await runSync();
+		await runSync();
+		expect(await readPending()).toEqual({});
+
+		const vaults = async () => {
+			await vi.waitFor(async () => {
+				await runSync();
+				expect(await readPending()).toEqual({});
+			});
+			await page.store.load();
+			return page.store.vaults.value.map((vault) => vault.id).sort();
+		};
+		await page.store.restoreBackup(content, 'keep');
+		const after = await vaults();
+		expect(after).toHaveLength(2);
+		expect(after).toContain(copyId(id, 1));
+		expect((await statusItem.getValue()).lostVaults).toEqual([]);
+		expect((await find(page, a)).vaultId).toBe(copyId(id, 1));
+		expect(page.store.trash.value).toMatchObject([{ id: b }]);
+		await elsewhere(async (other) => {
+			expect(await find(other, a)).toMatchObject({
+				vaultId: copyId(id, 1),
+			});
+		});
+
+		// Again, it is found
+		const again = await openPage();
+		await again.store.restoreBackup(content, 'keep');
+		await again.store.load();
+		expect(again.store.vaults.value).toHaveLength(2);
+		expect(again.store.items.value).toHaveLength(1);
+	});
+
 	it('is replaced for a vault, which keeps its entries', async () => {
 		const page = await openVault('server');
 		const { id } = await page.store.createVault('Work');

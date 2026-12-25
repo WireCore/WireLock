@@ -30,7 +30,7 @@ import { ACCOUNT, ITEM, VAULT } from './records';
 import { report } from './report';
 import { createKeys, loginItem } from './server';
 import { conflictKey, createReplicaStore } from './serverArea';
-import { ownerOf, statusItem, syncInUse } from './syncRunner';
+import { ownerOf, statusItem, syncInUse, type SyncStatus } from './syncRunner';
 
 interface Seen {
 	record: StoredRecord;
@@ -519,12 +519,35 @@ export async function sendMissingKeys(
 	await syncInUse();
 }
 
+// Vaults which the server has deleted, but which never left this device: a
+// backup has brought them back here. One that was sent before is a question for
+// the user, as another device may have deleted it.
+export const restoredVaults = (
+	{ lostVaults = [], refused = {} }: SyncStatus,
+	marks: Map<string, Mark>
+): string[] =>
+	lostVaults.filter((id) => {
+		const mark = marks.get(VAULT + id);
+		return (
+			mark?.base === null &&
+			!mark.sent &&
+			!mark.theirs &&
+			new Map(Object.entries(refused)).get(VAULT + id) !== 'EX'
+		);
+	});
+
 // One after the other: each step can be repeated, and a sync follows whatever
 // it has changed.
 export async function finishSync(opened: Opened): Promise<void> {
 	const store = createReplicaStore();
 	await sendMissingKeys(store, opened);
-	const { refused = {}, lostVaults = [] } = await statusItem.getValue();
+	const status = await statusItem.getValue();
+	const { refused = {}, lostVaults = [] } = status;
+	const { marks } = await store.read();
+	for (const id of restoredVaults(status, marks))
+		await replace(store, (now) => renameVault(now, id, opened)).catch(
+			report
+		);
 	const taken = Object.entries(refused)
 		.filter(([, code]) => code === 'EX')
 		.map(([key]) => key);

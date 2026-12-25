@@ -5,7 +5,7 @@ import {
 	type Locator,
 	type Page,
 } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ItemContent } from '@wirelock/core';
@@ -429,6 +429,57 @@ test('tells of a vault which another device has deleted, and how it goes on', as
 	await expect(notice).toHaveCount(0);
 	await expect(vaultOf(one, 'Arbeit')).toHaveCount(0);
 	await expect(row(one, 'Plan')).toBeVisible();
+});
+
+test('a deleted vault which a backup brings back reaches the others', async () => {
+	await account.add([bookmark('Plan')]);
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await moveTo(one, 'Plan', 'Arbeit');
+	const two = await connected();
+	await sent(one);
+	await askForSync(two);
+	await expect(vaultOf(two, 'Arbeit')).toBeVisible();
+
+	await button(one, 'Import und Export').click();
+	await button(one, 'Backup erstellen').click();
+	const dialog = one.getByRole('dialog');
+	await dialog.getByLabel('Passwort für das Backup').fill('staple battery');
+	const repeat = dialog.getByLabel('Wiederholen', { exact: true });
+	await repeat.fill('staple battery');
+	const [download] = await Promise.all([
+		one.waitForEvent('download'),
+		repeat.press('Enter'),
+	]);
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the path of the download
+	const buffer = await readFile(await download.path());
+	await openDelete(one, 'Arbeit');
+	await deleteVault(one, 'Arbeit');
+	await sent(one);
+	await askForSync(two);
+	await expect(vaultOf(two, 'Arbeit')).toHaveCount(0);
+
+	const restore = async () => {
+		await button(one, 'Import und Export').click();
+		await one.locator('input[type=file]').setInputFiles({
+			name: 'backup.json',
+			mimeType: 'application/json',
+			buffer,
+		});
+		const password = dialog.getByLabel('Passwort des Backups');
+		await password.fill('staple battery');
+		await password.press('Enter');
+	};
+	await restore();
+	await expect(one.getByText('Backup eingespielt')).toBeVisible();
+	await sent(one);
+	await askForSync(two);
+	await expect(vaultOf(two, 'Arbeit')).toHaveCount(1);
+	await expect(row(two, 'Plan')).toHaveCount(1);
+	await expect(one.locator('[data-notice]')).toHaveCount(0);
+
+	await restore();
+	await expect(dialog).toContainText('Dieses Backup ändert hier nichts.');
 });
 
 test('tells that a deleted vault is back, to keep or to delete', async () => {

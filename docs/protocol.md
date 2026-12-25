@@ -446,7 +446,9 @@ Without these rules, entries can be lost or come back.
   `changes` does not name the new `seq`; own changes come back with the next sync.
 - After `EX` for a new vault, sync and name its ID. If it comes in
   `deletedVaults`, the user deleted it on another device: do not create it again
-  without asking.
+  without asking. This is different for a vault which a backup has just brought
+  back and which was never sent: give it another ID by itself, always the same
+  one, so that restoring again finds it.
 - `NF` for `deleteItem` means done. `NF` for a changed entry: sync, and send it
   with revision 0 only if it is not known as deleted. Entries of `unknownVaults`
   go up with revision 0, after their vault.
