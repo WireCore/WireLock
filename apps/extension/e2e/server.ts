@@ -1,7 +1,8 @@
 // The server of `playwright.config.ts`, as the browsers of a test reach it
 import { expect, type Page } from '@playwright/test';
+import { createHmac } from 'node:crypto';
 import { createServer, request, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { createApi } from '@wirelock/client';
 import {
 	createAccount,
@@ -17,21 +18,27 @@ import { PASSWORD } from './helpers';
 declare const chrome: typeof import('wxt/browser').browser;
 
 const PORT = 8100;
-const LOGIN_PASSWORD = 'the login password';
+// The other server: with invitations and mails
+export const MAIL_PORT = 8104;
+export const LOGIN_PASSWORD = 'the login password';
+// Of the account which `first.setup.ts` makes
+export const ADMIN = 'admin@example.com';
 const byte = () => Math.floor(Math.random() * 254) + 1;
 
 // Stands between the browsers and the server: with an address of its own, as the
 // limits of the server count by address, and it can be cut
-class Line {
+export class Line {
 	readonly origin: string;
 	private isCut = false;
+	// The server does what is asked, but its answer does not arrive
+	losesAnswer?: RegExp;
 
 	private constructor(private readonly server: Server) {
 		const { port } = server.address() as AddressInfo;
 		this.origin = `http://localhost:${port}`;
 	}
 
-	static async open(): Promise<Line> {
+	static async open(to = PORT): Promise<Line> {
 		const address = `10.${byte()}.${byte()}.${byte()}`;
 		const server = createServer((incoming, answer) => {
 			if (line.isCut) {
@@ -42,12 +49,16 @@ class Line {
 			const outgoing = request(
 				{
 					host: '127.0.0.1',
-					port: PORT,
+					port: to,
 					method,
 					path,
 					headers: { ...headers, 'x-forwarded-for': address },
 				},
 				(response) => {
+					if (line.losesAnswer?.test(path!)) {
+						incoming.socket.destroy();
+						return;
+					}
 					answer.writeHead(response.statusCode!, response.headers);
 					response.pipe(answer);
 				}
@@ -130,8 +141,8 @@ export class ServerAccount {
 
 	signIn = () => signIn(this.line.origin, 'sign-in', this.email);
 
-	// As after the sign-in on a device without a vault. Nothing in the interface
-	// leads there yet.
+	// As after the sign-in on a device without a vault, which `server-setup.spec.ts`
+	// goes through
 	async connect(page: Page): Promise<void> {
 		await this.useToken(page, await this.signIn());
 		await page.evaluate(() =>
@@ -187,7 +198,7 @@ export class ServerAccount {
 	}
 }
 
-async function signIn(
+export async function signIn(
 	origin: string,
 	way: 'sign-in' | 'sign-up',
 	email: string
@@ -207,4 +218,110 @@ export async function endToken(origin: string, token: string): Promise<void> {
 		headers: { authorization: `Bearer ${token}` },
 	});
 	expect(answer.ok).toBe(true);
+}
+
+const post = async (
+	origin: string,
+	path: string,
+	token: string,
+	body: object
+): Promise<Response> => {
+	const answer = await fetch(`${origin}/api/${path}`, {
+		method: 'POST',
+		headers: {
+			authorization: `Bearer ${token}`,
+			'content-type': 'application/json',
+		},
+		body: JSON.stringify(body),
+	});
+	expect(answer.ok).toBe(true);
+	return answer;
+};
+
+// Of either server. On the one with mails the admin has no confirmed address.
+export async function createInvite(): Promise<string> {
+	const line = await Line.open();
+	const token = await signIn(line.origin, 'sign-in', ADMIN);
+	const answer = await post(line.origin, 'v1/invites', token, {});
+	line.close();
+	return ((await answer.json()) as { code: string }).code;
+}
+
+// The code which an authenticator app shows for `uri`
+export function totp(uri: string): string {
+	const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+	const bits = [...new URL(uri).searchParams.get('secret')!]
+		.map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0'))
+		.join('');
+	const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+	const counter = Buffer.alloc(8);
+	counter.writeUInt32BE(Math.floor(Date.now() / 30_000), 4);
+	const mac = createHmac('sha1', key).update(counter).digest();
+	const number = mac.readUInt32BE(mac.readUInt8(19) & 15) & 0x7fffffff;
+	return String(number % 1_000_000).padStart(6, '0');
+}
+
+// Switches the second factor on for the account of `token`
+export async function enableTwoFactor(
+	origin: string,
+	token: string
+): Promise<{ uri: string; backupCodes: string[] }> {
+	const answer = await post(origin, 'auth/two-factor/enable', token, {
+		password: LOGIN_PASSWORD,
+	});
+	const { totpURI, backupCodes } = (await answer.json()) as {
+		totpURI: string;
+		backupCodes: string[];
+	};
+	await post(origin, 'auth/two-factor/verify-totp', token, {
+		code: totp(totpURI),
+	});
+	return { uri: totpURI, backupCodes };
+}
+
+// Receives the mails of the second server. One per run at a time.
+export async function openMailbox() {
+	const mails: { to: string; text: string }[] = [];
+	const server = createTcpServer((socket) => {
+		let to = '';
+		let mail: string | undefined;
+		let rest = '';
+		const say = (line: string) => socket.write(`${line}\r\n`);
+		say('220 mailbox');
+		socket.on('error', () => {});
+		socket.on('data', (data) => {
+			const lines = (rest + data.toString()).split('\r\n');
+			rest = lines.pop()!;
+			for (const line of lines) {
+				if (mail !== undefined) {
+					if (line === '.') {
+						mails.push({ to, text: mail });
+						mail = undefined;
+						say('250 ok');
+					} else mail += `${line}\n`;
+				} else if (/^data/i.test(line)) {
+					mail = '';
+					say('354 go on');
+				} else if (/^quit/i.test(line)) socket.end('221 bye\r\n');
+				else {
+					to = /^rcpt to:<(.*)>/i.exec(line)?.[1] ?? to;
+					say('250 ok');
+				}
+			}
+		});
+	});
+	await new Promise<void>((done) =>
+		server.listen(8125, '127.0.0.1', () => done())
+	);
+	return {
+		// The code of the mail number `count` to that address
+		async codeOf(email: string, count = 1): Promise<string> {
+			const all = () => mails.filter(({ to }) => to === email);
+			await expect.poll(() => all().length).toBe(count);
+			const { text } = all().at(-1)!;
+			const body = text.slice(text.indexOf('\n\n'));
+			return /\b\d{6}\b/.exec(body)![0];
+		},
+		close: () => new Promise((done) => server.close(done)),
+	};
 }

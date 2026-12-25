@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Cloud, Monitor } from '@lucide/vue';
+	import { Cloud, Monitor, Server } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -10,14 +10,25 @@
 		RadioCard,
 		RadioGroup,
 	} from '@wirecore/wirelayer-vue';
+	import ServerFailure from './server/ServerFailure.vue';
+	import ServerLogin from './server/ServerLogin.vue';
+	import { useApp } from '@@/composables/useApp';
+	import { useServer } from '@@/composables/useServer';
 	import { vFocus } from '@@/utils/focus';
-	import type { SavingMethod } from '@@/types/items';
+	import { report } from '@@/utils/report';
+	import { hostOf } from '@@/utils/server';
+	import {
+		failureOf,
+		isSignedOut,
+		type Failure,
+	} from '@@/utils/serverErrors';
+	import type { SavingMethod, SetupStep } from '@@/types/items';
 
-	// Steps 1 and 2; nothing is stored before `create`
-	const step = defineModel<number>('step', { required: true });
+	// Before `create`, nothing but the login at a server is stored
+	const step = defineModel<SetupStep>('step', { required: true });
 	const props = defineProps<{
 		busy: boolean;
-		failed?: 'full' | 'passwordUsed' | 'other';
+		failed?: 'full' | 'passwordUsed' | 'other' | Failure;
 		// Where there are vaults already: only step 2, for another one there
 		beside?: SavingMethod;
 	}>();
@@ -31,7 +42,109 @@
 	const repeat = ref('');
 
 	const match = computed(() => password.value === repeat.value);
-	const valid = computed(() => password.value.length >= 8 && match.value);
+	// The server knows the login password. Only if it was typed in this window.
+	const loginPassword = ref('');
+	const isLoginPassword = computed(
+		() =>
+			method.value === 'server' &&
+			!!password.value &&
+			password.value === loginPassword.value
+	);
+	const valid = computed(
+		() =>
+			password.value.length >= 8 && match.value && !isLoginPassword.value
+	);
+	const passwordError = computed(() => {
+		if (isLoginPassword.value) return t('setup.sameAsLogin');
+		return props.failed === 'passwordUsed'
+			? t('setup.passwordUsed')
+			: undefined;
+	});
+
+	const { openServer } = useApp();
+	const { start, login, signOut } = useServer();
+	const ready = ref(!!props.beside);
+	const serverFailure = shallowRef<Failure>();
+	const notice = ref<string>();
+	const isSignedIn = computed(() => !!login.value?.token);
+	// Signed in: does the account have a vault?
+	const opening = ref(false);
+
+	async function open() {
+		opening.value = true;
+		serverFailure.value = undefined;
+		try {
+			// If there is one, the unlock screen replaces this one
+			if ((await openServer()) === 'empty') {
+				step.value = 'password';
+				opening.value = false;
+			}
+		} catch (error) {
+			if (isSignedOut(error)) signInAgain();
+			else serverFailure.value = failureOf(error);
+		}
+	}
+
+	function signInAgain() {
+		notice.value = 'server.expired';
+		opening.value = false;
+		step.value = 'server';
+	}
+
+	function toServer() {
+		notice.value = undefined;
+		opening.value = false;
+		step.value = 'server';
+		if (isSignedIn.value) void open();
+	}
+
+	function onSignedIn(typed: string) {
+		loginPassword.value = typed;
+		void open();
+	}
+
+	const returned = ref(false);
+	function toPlace() {
+		returned.value = true;
+		opening.value = false;
+		step.value = 'place';
+	}
+
+	async function changeLogin() {
+		try {
+			await signOut();
+			loginPassword.value = '';
+			notice.value = undefined;
+			opening.value = false;
+			step.value = 'server';
+		} catch (error) {
+			serverFailure.value = failureOf(error);
+		}
+	}
+
+	watch(isSignedIn, (now) => {
+		if (now || step.value !== 'password' || method.value !== 'server')
+			return;
+		// Ended by the server, else here or in another window
+		if (login.value) signInAgain();
+		else toServer();
+	});
+
+	// A window which was closed goes on where the login is
+	if (!props.beside)
+		void start()
+			.catch(report)
+			.then(() => {
+				ready.value = true;
+				if (!login.value) return;
+				method.value = 'server';
+				toServer();
+			});
+
+	function choose() {
+		if (method.value === 'server') toServer();
+		else if (method.value) step.value = 'password';
+	}
 
 	function submit() {
 		if (valid.value && method.value)
@@ -41,9 +154,10 @@
 
 <template>
 	<form
-		v-if="step === 0"
+		v-if="ready && step === 'place'"
+		v-focus="returned"
 		class="flex flex-col gap-6"
-		@submit.prevent="method && (step = 1)"
+		@submit.prevent="choose"
 	>
 		<div class="flex flex-col gap-1.5">
 			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
@@ -70,13 +184,54 @@
 				:title="t('setup.browsercloud')"
 				:description="t('setup.browsercloudText')"
 			/>
+			<RadioCard
+				value="server"
+				:icon="Server"
+				:title="t('setup.server')"
+				:description="t('setup.serverText')"
+			/>
 		</RadioGroup>
 		<Button type="submit" class="self-start" :disabled="!method">
 			{{ t('setup.next') }}
 		</Button>
 	</form>
 
-	<form v-else class="flex flex-col gap-6" @submit.prevent="submit">
+	<template v-else-if="ready && step === 'server'">
+		<ServerLogin
+			v-if="!opening"
+			:notice="notice"
+			@signed-in="onSignedIn"
+			@leave="toPlace"
+		/>
+		<template v-else>
+			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
+				{{ t('server.title') }}
+			</h1>
+			<p v-if="!serverFailure" class="text-muted" role="status">
+				{{ t('server.opening') }}
+			</p>
+			<template v-else>
+				<ServerFailure :failure="serverFailure" />
+				<div class="flex flex-col gap-3">
+					<Button @click="open">
+						{{ t('server.retry') }}
+					</Button>
+					<Button variant="text" @click="changeLogin">
+						{{ t('server.otherLogin') }}
+					</Button>
+					<Button variant="text" @click="toPlace">
+						{{ t('server.otherPlace') }}
+					</Button>
+				</div>
+			</template>
+		</template>
+	</template>
+
+	<form
+		v-else-if="ready"
+		class="flex flex-col gap-6"
+		@submit.prevent="submit"
+	>
 		<div class="flex flex-col gap-1.5">
 			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
 				{{ t(beside ? 'unlock.newVault' : 'setup.passwordTitle') }}
@@ -84,22 +239,36 @@
 			<p class="text-muted text-[15px] text-pretty">
 				{{ t(beside ? 'setup.besideText' : 'setup.passwordText') }}
 			</p>
+			<p
+				v-if="method === 'server' && login"
+				class="flex flex-wrap items-center gap-x-3 wrap-anywhere"
+			>
+				{{
+					t('server.signedInAs', {
+						email: login.email,
+						host: hostOf(login.origin),
+					})
+				}}
+				<Button variant="link" :disabled="busy" @click="changeLogin">
+					{{ t('server.otherLogin') }}
+				</Button>
+			</p>
 		</div>
 		<div class="flex flex-col gap-4">
 			<Field
 				:label="t('password.label')"
-				:helper-text="t('password.minLength')"
-				:error="
-					failed === 'passwordUsed'
-						? t('setup.passwordUsed')
-						: undefined
+				:helper-text="
+					method === 'server'
+						? `${t('password.minLength')} ${t('setup.notLogin')}`
+						: t('password.minLength')
 				"
+				:error="passwordError"
 			>
 				<PasswordInput
 					v-model="password"
 					v-focus
 					autocomplete="off"
-					:invalid="failed === 'passwordUsed'"
+					:invalid="!!passwordError"
 				/>
 			</Field>
 			<Field
@@ -120,11 +289,15 @@
 		<Alert v-else-if="failed === 'other'" status="danger">
 			{{ t('setup.failed') }}
 		</Alert>
+		<ServerFailure
+			v-else-if="typeof failed === 'object' || serverFailure"
+			:failure="typeof failed === 'object' ? failed : serverFailure!"
+		/>
 		<div class="flex gap-2">
 			<Button type="submit" :loading="busy" :disabled="!valid">
 				{{ t('setup.next') }}
 			</Button>
-			<Button variant="text" :disabled="busy" @click="step = 0">
+			<Button variant="text" :disabled="busy" @click="toPlace">
 				{{ t('setup.back') }}
 			</Button>
 		</div>

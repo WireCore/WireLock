@@ -2,6 +2,9 @@ import type { ItemContent } from '@wirelock/core';
 
 export type SavingMethod = 'browsercloud' | 'local' | 'server';
 
+// Of `SetupView`; the recovery key follows
+export type SetupStep = 'place' | 'server' | 'password';
+
 interface Stored {
 	id: string;
 	vaultId: string;

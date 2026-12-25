@@ -10,13 +10,16 @@
 	import EntriesView from '@@/components/page/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
+	import { useServer } from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import { StorageError } from '@@/utils/records';
-	import type { SavingMethod } from '@@/types/items';
+	import { failureOf, type Failure } from '@@/utils/serverErrors';
+	import type { SavingMethod, SetupStep } from '@@/types/items';
 
 	const { t } = useI18n();
 	const { state, savingMethod, completeSetup, lock } = useApp();
 	const { pendingRecoveryKey, keyReplaced } = useAuth();
+	const { login, signOut } = useServer();
 
 	// app.html#recover and app.html#setup show instead of the lock screen; other
 	// views show the entries
@@ -24,7 +27,9 @@
 	window.addEventListener('hashchange', () => (hash.value = location.hash));
 	const recovering = computed(() => hash.value === '#recover');
 	// Another vault next to those which are there
-	const adding = computed(() => hash.value === '#setup');
+	const adding = computed(
+		() => hash.value === '#setup' && savingMethod.value !== 'server'
+	);
 	function showLocked(view: '#recover' | '#setup' | '') {
 		history.replaceState(null, '', view || location.pathname);
 		hash.value = location.hash;
@@ -33,10 +38,12 @@
 
 	// The setup runs in this page: its steps stay above the key
 	const settingUp = ref<'first' | 'beside'>();
-	const step = ref(0);
+	const step = ref<SetupStep>('place');
 	const busy = ref(false);
-	const failed = ref<'full' | 'passwordUsed' | 'other'>();
+	const failed = ref<'full' | 'passwordUsed' | 'other' | Failure>();
 	const exists = ref(false);
+	// The vault has just come from the server
+	const welcome = ref(false);
 
 	async function create(method: SavingMethod, password: string) {
 		const beside = state.value === 'locked';
@@ -53,11 +60,16 @@
 			exists.value = result === 'exists';
 			if (result === 'passwordUsed') failed.value = result;
 			if (result !== 'created') settingUp.value = undefined;
+			// Another place was chosen after signing in at a server
+			else if (!beside && method !== 'server' && login.value)
+				void signOut().catch(report);
 		} catch (error) {
-			failed.value =
-				error instanceof StorageError && error.code === 'full'
-					? 'full'
-					: 'other';
+			if (method === 'server') failed.value = failureOf(error);
+			else
+				failed.value =
+					error instanceof StorageError && error.code === 'full'
+						? 'full'
+						: 'other';
 			settingUp.value = undefined;
 		} finally {
 			busy.value = false;
@@ -66,9 +78,13 @@
 
 	watch([state, step], () => (failed.value = undefined));
 
-	watch(state, (value) => {
+	watch(state, (value, before) => {
 		// SetupView forgets its input when it leaves, so its step does too
-		if (value !== 'setup') step.value = 0;
+		if (value !== 'setup') step.value = 'place';
+		welcome.value =
+			value === 'locked' &&
+			before === 'setup' &&
+			savingMethod.value === 'server';
 		if (value === 'setup' || value === 'open') exists.value = false;
 		// A key shown after unlocking is resumed, not the one of this setup
 		if (value !== 'recoveryKey') settingUp.value = undefined;
@@ -86,7 +102,7 @@
 	});
 
 	const stepIndex = computed(() => {
-		if (state.value === 'setup') return step.value;
+		if (state.value === 'setup') return step.value === 'password' ? 1 : 0;
 		if (state.value === 'locked') return adding.value ? 0 : null;
 		return state.value === 'recoveryKey' && settingUp.value
 			? steps.value.length - 1
@@ -132,7 +148,7 @@
 			v-else
 			class="border-line bg-card mx-4 mt-10 mb-12 flex w-[calc(100%-2rem)] flex-col gap-6 rounded-[20px] border p-8"
 			:class="
-				state === 'setup' && step === 0
+				state === 'setup' && step === 'place'
 					? 'max-w-[560px]'
 					: 'max-w-[480px]'
 			"
@@ -155,7 +171,7 @@
 
 			<SetupView
 				v-else-if="adding"
-				:step="1"
+				step="password"
 				:busy="busy"
 				:failed="failed"
 				:beside="savingMethod!"
@@ -184,7 +200,16 @@
 
 			<UnlockForm
 				v-else
-				:notice="exists ? t('unlock.exists') : undefined"
+				:notice="
+					exists
+						? t(
+								savingMethod === 'server'
+									? 'unlock.existsServer'
+									: 'unlock.exists'
+							)
+						: undefined
+				"
+				:welcome="welcome && !exists"
 				@recover="showLocked('#recover')"
 				@create="showLocked('#setup')"
 			/>

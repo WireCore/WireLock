@@ -1,0 +1,538 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	alertOf,
+	launchExtension,
+	openApp,
+	openPopup,
+	readRecoveryKey,
+	setUpVault,
+} from './helpers';
+import {
+	LOGIN_PASSWORD,
+	Line,
+	MAIL_PORT,
+	ServerAccount,
+	createInvite,
+	enableTwoFactor,
+	endToken,
+	openMailbox,
+	signIn,
+	totp,
+} from './server';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+const OTHER_PASSWORD = 'staple battery horse';
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+let page: Page;
+let line: Line;
+
+test.beforeEach(async () => {
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	({ context, extensionId } = await launchExtension(
+		userDataDir,
+		'de-DE',
+		true
+	));
+	page = await openApp(context, extensionId);
+	line = await Line.open();
+});
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+	line.close();
+});
+
+const button = (name: string) =>
+	page.getByRole('button', { name, exact: true });
+const field = (label: string) => page.getByLabel(label, { exact: true });
+const text = (value: string | RegExp) => page.getByText(value);
+const heading = (name: string) => page.getByRole('heading', { name });
+const newEmail = () => `${crypto.randomUUID()}@example.com`;
+const stored = () =>
+	page.evaluate(() =>
+		chrome.storage.local.get<Record<string, unknown>>(null)
+	);
+
+async function connect(origin = line.origin) {
+	await page
+		.getByRole('radio', { name: 'WireLock-Server' })
+		.check({ force: true });
+	await button('Weiter').click();
+	await field('Server-Adresse').fill(origin);
+	await button('Weiter').click();
+}
+
+async function logIn(email: string, password = LOGIN_PASSWORD) {
+	await field('E-Mail').fill(email);
+	await field('Login-Passwort').fill(password);
+	await button('Anmelden').click();
+}
+
+async function setMaster(password = PASSWORD) {
+	await field('Master-Passwort').fill(password);
+	await field('Wiederholen').fill(password);
+	await button('Weiter').click();
+}
+
+async function typeCode(code: string) {
+	await page.getByLabel(/1/).and(page.getByRole('textbox')).first().focus();
+	await page.keyboard.type(code);
+}
+
+// A closed window, and a new one
+async function reopen() {
+	await page.close();
+	page = await openApp(context, extensionId);
+}
+
+async function unlock(password = PASSWORD) {
+	await field('Master-Passwort').fill(password);
+	await button('Entsperren').click();
+}
+
+test('creates an account and a vault, and stores no password', async () => {
+	const email = newEmail();
+	await connect();
+	await button('Konto anlegen').click();
+	await field('E-Mail').fill(email);
+	await field('Login-Passwort').fill(LOGIN_PASSWORD);
+	await button('Konto anlegen').click();
+
+	await expect(text(`Angemeldet als ${email}`)).toBeVisible();
+	await expect(text('Nimm ein anderes als')).toBeVisible();
+	await field('Master-Passwort').fill(LOGIN_PASSWORD);
+	await field('Wiederholen').fill(LOGIN_PASSWORD);
+	await expect(text('Das ist dein Login-Passwort.')).toBeVisible();
+	await expect(button('Weiter')).toBeDisabled();
+	await setMaster();
+	await readRecoveryKey(page);
+	// It was made here, so nobody asks about an earlier one
+	await expect(text('Nur dieser Key gilt.')).toBeHidden();
+	const data = JSON.stringify(await stored());
+	expect(data).toContain('srv:wl1:vault:');
+	expect(data).not.toContain(LOGIN_PASSWORD);
+	expect(data).not.toContain(PASSWORD);
+});
+
+test('says for a taken address that there is an account', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await button('Konto anlegen').click();
+	await field('E-Mail').fill(email);
+	await field('Login-Passwort').fill(LOGIN_PASSWORD);
+	await button('Konto anlegen').click();
+	await expect(text('gibt es schon ein Konto')).toBeVisible();
+	await expect(field('E-Mail')).toBeFocused();
+});
+
+test('says what is wrong with an address', async () => {
+	await connect('https://lock.example.com/path');
+	await expect(text('Das ist keine Server-Adresse.')).toBeVisible();
+	const address = field('Server-Adresse');
+	await expect(address).toBeFocused();
+	await expect(address).toHaveAccessibleDescription(/ohne Pfad/);
+
+	await address.fill('http://lock.example.com');
+	await page.keyboard.press('Enter');
+	await expect(text('Gib die Adresse mit https ein.')).toBeVisible();
+
+	line.cut();
+	await address.fill(line.origin);
+	await button('Noch einmal versuchen').click();
+	const host = new URL(line.origin).host;
+	await expect(alertOf(page)).toContainText(`${host} antwortet nicht`);
+	await expect(alertOf(page)).toBeFocused();
+	expect(await stored()).not.toHaveProperty('srv:session');
+
+	line.mend();
+	await page.route('**/api/v1/instance', (route) =>
+		route.fulfill({ status: 404, body: 'Not here' })
+	);
+	await button('Noch einmal versuchen').click();
+	await expect(alertOf(page)).toContainText('ist kein WireLock-Server');
+	await page.unroute('**/api/v1/instance');
+	await button('Noch einmal versuchen').click();
+	await expect(field('Login-Passwort')).toBeVisible();
+	await button('Adresse ändern').click();
+	await button('Anderen Speicherort wählen').click();
+	await expect(heading('Wo sollen deine Einträge liegen?')).toBeVisible();
+});
+
+test('asks for the permission in the click, also a second time', async () => {
+	await page.evaluate(() => {
+		const asked: unknown[] = [];
+		Object.assign(window, { asked });
+		chrome.permissions.request = (({ origins }: { origins: string[] }) => {
+			asked.push([origins, navigator.userActivation.isActive]);
+			return Promise.resolve(asked.length > 1);
+		}) as never;
+	});
+	await connect();
+	await expect(alertOf(page)).toContainText('Die Freigabe fehlt');
+	await button('Noch einmal versuchen').click();
+	await expect(field('Login-Passwort')).toBeVisible();
+	const once = [['http://localhost/*'], true];
+	expect(
+		await page.evaluate(() => Reflect.get(window, 'asked') as unknown)
+	).toEqual([once, once]);
+});
+
+test('opens the vault on a second device', async () => {
+	const account = await ServerAccount.create();
+	account.line.close();
+	await connect();
+	await logIn(account.email, 'not the password');
+	await expect(
+		text('E-Mail oder Login-Passwort stimmt nicht.')
+	).toBeVisible();
+	await expect(field('Login-Passwort')).toBeFocused();
+	await field('Login-Passwort').fill(LOGIN_PASSWORD);
+	await page.keyboard.press('Enter');
+
+	await expect(heading('Willkommen zurück')).toBeVisible();
+	await expect(field('Master-Passwort')).toBeFocused();
+	// A login has one account
+	await expect(button('Neuen Tresor anlegen')).toHaveCount(0);
+	const popup = await openPopup(context, extensionId);
+	await expect(
+		popup.getByText('Das ist nicht dein Login-Passwort.')
+	).toBeVisible();
+	await popup.close();
+	await unlock();
+	await expect(button('Sperren')).toBeVisible();
+	expect(
+		Object.keys(await stored()).filter((k) =>
+			k.startsWith('srv:wl1:vault:')
+		)
+	).toEqual([`srv:wl1:vault:${account.vaultId}`]);
+});
+
+test('goes on when the server is back', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await expect(field('E-Mail')).toBeVisible();
+	line.cut();
+	await logIn(email);
+	await expect(alertOf(page)).toContainText('antwortet nicht');
+	line.mend();
+	// Signed in, but the question for the vault is not answered
+	line.losesAnswer = /sync/;
+	await button('Anmelden').click();
+	await expect(button('Mit anderem Konto anmelden')).toBeVisible();
+	await expect(alertOf(page)).toContainText('antwortet nicht');
+	line.losesAnswer = undefined;
+	await button('Noch einmal versuchen').click();
+
+	await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	line.cut();
+	await setMaster();
+	await expect(alertOf(page).last()).toContainText('antwortet nicht');
+	await expect(alertOf(page).last()).toBeFocused();
+	line.mend();
+	await button('Weiter').click();
+	await readRecoveryKey(page);
+});
+
+test('makes one vault only when the answer is lost', async () => {
+	const email = newEmail();
+	const token = await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await logIn(email);
+	line.losesAnswer = /keys\/me/;
+	await setMaster();
+	await expect(alertOf(page).last()).toContainText('antwortet nicht');
+	line.losesAnswer = undefined;
+	await button('Weiter').click();
+	await expect(
+		text('Zu deinem Konto gibt es schon einen Tresor.')
+	).toBeVisible();
+	await unlock();
+	// The key was never shown
+	await readRecoveryKey(page);
+	const answer = await fetch(`${line.origin}/api/v1/sync`, {
+		method: 'POST',
+		headers: {
+			authorization: `Bearer ${token}`,
+			'content-type': 'application/json',
+		},
+		body: JSON.stringify({ keys: 0, vaults: {} }),
+	});
+	expect(((await answer.json()) as { vaults: [] }).vaults).toHaveLength(1);
+});
+
+test('leads two devices which set up at once to one vault', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	const otherDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const other = await launchExtension(otherDir, 'de-DE', true);
+	try {
+		await connect();
+		await logIn(email);
+		await expect(heading('Master-Passwort festlegen')).toBeVisible();
+		const mine = page;
+		page = await openApp(other.context, other.extensionId);
+		await connect();
+		await logIn(email);
+		await setMaster(OTHER_PASSWORD);
+		await readRecoveryKey(page);
+		page = mine;
+		await setMaster();
+		await expect(
+			text('Zu deinem Konto gibt es schon einen Tresor.')
+		).toBeVisible();
+		await unlock();
+		await expect(text('Das Master-Passwort stimmt nicht.')).toBeVisible();
+		await unlock(OTHER_PASSWORD);
+		await readRecoveryKey(page);
+	} finally {
+		await other.context.close();
+		await rm(otherDir, { recursive: true, force: true });
+	}
+});
+
+test('goes on where a closed window has stopped', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await expect(field('E-Mail')).toBeVisible();
+	line.cut();
+	await reopen();
+	await expect(alertOf(page)).toContainText('antwortet nicht');
+	await expect(field('Server-Adresse')).toHaveValue(line.origin);
+	line.mend();
+	await reopen();
+	await expect(text(`Server: ${new URL(line.origin).host}`)).toBeVisible();
+	await logIn(email);
+	await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	await reopen();
+	await expect(text(`Angemeldet als ${email}`)).toBeVisible();
+
+	// The session ends meanwhile
+	const session = (await stored())['srv:session'] as { token: string };
+	await endToken(line.origin, session.token);
+	await setMaster();
+	await expect(text('Deine Anmeldung ist abgelaufen.')).toBeVisible();
+	await expect(field('E-Mail')).toHaveValue(email);
+	await field('Login-Passwort').fill(LOGIN_PASSWORD);
+	await button('Anmelden').click();
+	await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	await button('Mit anderem Konto anmelden').click();
+	await expect(field('Server-Adresse')).toBeVisible();
+	expect(await stored()).not.toHaveProperty('srv:session');
+});
+
+test('keeps no login when another place is chosen', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await logIn(email);
+	await button('Zurück').click();
+	await setUpVault(page);
+	await expect.poll(stored).not.toHaveProperty('srv:session');
+	expect(await stored()).toMatchObject({ savingMethod: 'local' });
+});
+
+test('asks for the second factor', async () => {
+	const email = newEmail();
+	const token = await signIn(line.origin, 'sign-up', email);
+	const { uri, backupCodes } = await enableTwoFactor(line.origin, token);
+	await connect();
+	await logIn(email);
+	await expect(heading('Code eingeben')).toBeVisible();
+	await typeCode(totp(uri) === '000000' ? '111111' : '000000');
+	await page.keyboard.press('Enter');
+	await expect(text('Der Code stimmt nicht.')).toBeVisible();
+	await button('Ersatzcode verwenden').click();
+	await expect(text('Der Code stimmt nicht.')).toBeHidden();
+	await button('Code aus der App verwenden').click();
+
+	// The code has arrived, the answer has not
+	line.losesAnswer = /verify-totp/;
+	await typeCode(totp(uri));
+	await page.keyboard.press('Enter');
+	await expect(text('Der Code ist damit verbraucht.')).toBeVisible();
+	line.losesAnswer = undefined;
+	await button('Anmelden').click();
+
+	await button('Ersatzcode verwenden').click();
+	await field('Ersatzcode').fill('wrong-wrong');
+	await button('Anmelden').click();
+	await expect(text('Dieser Ersatzcode stimmt nicht')).toBeVisible();
+	await field('Ersatzcode').fill(backupCodes[0]);
+	await button('Anmelden').click();
+	await expect(heading('Master-Passwort festlegen')).toBeVisible();
+});
+
+test('says how long to wait after too many attempts', async () => {
+	await connect();
+	await expect(field('E-Mail')).toBeVisible();
+	const email = newEmail();
+	for (let i = 0; i < 20; i++)
+		await fetch(`${line.origin}/api/auth/sign-in/email`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ email, password: 'x' }),
+		});
+	await logIn(email);
+	await expect(alertOf(page)).toContainText(
+		/Zu viele Versuche\. In \d+ Sekunden? geht es weiter\./
+	);
+});
+
+test('offers no mail if the server sends none', async () => {
+	await connect();
+	await button('Login-Passwort vergessen').click();
+	await expect(text('Dein Server verschickt keine E-Mails.')).toBeVisible();
+	await expect(page.getByRole('textbox')).toHaveCount(0);
+	await expect(button('Zurück')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(field('Login-Passwort')).toBeVisible();
+});
+
+test('signs out first if the copy here is of another account', async () => {
+	const account = await ServerAccount.create();
+	account.line.close();
+	await connect();
+	await logIn(account.email);
+	await expect(heading('Willkommen zurück')).toBeVisible();
+	// As if the window had closed before the place was stored
+	await page.evaluate(() =>
+		chrome.storage.local.remove(['savingMethod', 'srv:session'])
+	);
+	await reopen();
+
+	const other = await ServerAccount.create();
+	other.line.close();
+	await connect();
+	await logIn(other.email);
+	await expect(alertOf(page)).toContainText(
+		'Vielleicht wurde das Konto gelöscht'
+	);
+	await button('Auf diesem Gerät abmelden').click();
+	await expect(text('Du bist auf diesem Gerät abgemeldet.')).toBeVisible();
+	await button('Weiter').click();
+	await expect(field('Login-Passwort')).toBeVisible();
+	await expect(text('Du bist auf diesem Gerät abgemeldet.')).toBeHidden();
+	await logIn(other.email);
+	await unlock();
+	await expect(button('Sperren')).toBeVisible();
+});
+
+test('needs an invitation if somebody else was first', async () => {
+	line.close();
+	line = await Line.open(MAIL_PORT);
+	// As it was before that one signed up
+	await page.route('**/api/v1/instance', async (route) => {
+		const response = await route.fetch();
+		const instance = (await response.json()) as object;
+		await route.fulfill({
+			response,
+			json: { ...instance, registration: 'setup' },
+		});
+	});
+	await connect();
+	await expect(heading('Du bist die erste Person hier')).toBeVisible();
+	await field('E-Mail').fill(newEmail());
+	await field('Login-Passwort').fill(LOGIN_PASSWORD);
+	await field('Wiederholen').fill(LOGIN_PASSWORD);
+	await button('Admin-Konto anlegen').click();
+	await expect(text('Sonst brauchst du einen Einladungscode')).toBeVisible();
+	await expect(field('Einladungscode')).toBeFocused();
+	await field('Einladungscode').fill('AAAA-BBBB-CCCC');
+	await button('Konto anlegen').click();
+	await expect(text('Der Code ist falsch, abgelaufen')).toBeVisible();
+});
+
+test.describe('with mails', () => {
+	// One mailbox for the server, so one after the other
+	test.describe.configure({ mode: 'default' });
+	let mailbox: Awaited<ReturnType<typeof openMailbox>>;
+	test.beforeAll(async () => {
+		mailbox = await openMailbox();
+	});
+	test.afterAll(() => mailbox.close());
+	test.beforeEach(async () => {
+		line.close();
+		line = await Line.open(MAIL_PORT);
+	});
+
+	async function signUpInvited(email: string) {
+		const code = await createInvite();
+		await connect();
+		await button('Konto mit Einladungscode anlegen').click();
+		await field('Einladungscode').fill(code);
+		await field('E-Mail').fill(email);
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await button('Konto anlegen').click();
+		await expect(heading('E-Mail bestätigen')).toBeVisible();
+	}
+
+	test('confirms the address with the code of a mail', async () => {
+		const email = newEmail();
+		await signUpInvited(email);
+		const first = await mailbox.codeOf(email);
+		await typeCode(first === '000000' ? '111111' : '000000');
+		await button('Bestätigen').click();
+		await expect(text('Der Code stimmt nicht oder gilt')).toBeVisible();
+		await button('Neuen Code anfordern').click();
+		await expect(text('Ein neuer Code ist angefordert.')).toBeVisible();
+		await typeCode(await mailbox.codeOf(email, 2));
+		// Confirmed, but the sign-in does not arrive
+		line.losesAnswer = /sign-in/;
+		await button('Bestätigen').click();
+		await expect(text('Deine E-Mail-Adresse ist bestätigt.')).toBeVisible();
+		line.losesAnswer = undefined;
+		await button('Anmelden').click();
+		await setMaster();
+		await readRecoveryKey(page);
+	});
+
+	test('sends a new code after the window was closed', async () => {
+		const email = newEmail();
+		await signUpInvited(email);
+		await mailbox.codeOf(email);
+		await reopen();
+		await logIn(email);
+		await expect(heading('E-Mail bestätigen')).toBeVisible();
+		await typeCode(await mailbox.codeOf(email, 2));
+		await page.keyboard.press('Enter');
+		await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	});
+
+	test('resets the login password', async () => {
+		const account = await ServerAccount.create();
+		account.line.close();
+		const reset = async (email: string) => {
+			await button('Login-Passwort vergessen').click();
+			await field('E-Mail').fill(email);
+			await button('Code anfordern').click();
+			await expect(text(`Gibt es zu ${email} ein Konto`)).toBeVisible();
+		};
+		await connect();
+		// The same for one which does not exist
+		await reset(newEmail());
+		await button('Zurück').click();
+		await reset(account.email);
+		await field('Code aus der E-Mail').fill(
+			await mailbox.codeOf(account.email)
+		);
+		await field('Neues Login-Passwort').fill('a new login password');
+		await field('Wiederholen').fill('a new login password');
+		await button('Speichern und anmelden').click();
+		// Made on the server without mails: never confirmed until now
+		await expect(heading('Willkommen zurück')).toBeVisible();
+		await unlock();
+		await expect(button('Sperren')).toBeVisible();
+	});
+});

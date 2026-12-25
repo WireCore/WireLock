@@ -80,6 +80,15 @@ export function normalizeAddress(input: string): string {
 	return url.origin;
 }
 
+// To show it; empty if it is no address
+export function hostOf(address: string): string {
+	try {
+		return new URL(normalizeAddress(address)).host;
+	} catch {
+		return '';
+	}
+}
+
 // Without the port: Firefox takes none in a pattern
 export function permissionOf(origin: string) {
 	const { protocol, hostname } = new URL(origin);
