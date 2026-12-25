@@ -14,16 +14,23 @@ All text files use LF, see `.gitattributes`.
 
 - `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
   full page: entries, `#settings`, `#tags`, `#trash`, `#transfer`,
-  `#duplicates`; while locked `#recover` and `#setup`), `background.ts` (locks
-  on the session alarm, clears the expired trash, context menu, shortcut and
-  the page waiting to be saved).
-- `components/popup`, `components/page`, shared ones in `components/`.
+  `#duplicates`, `#conflicts`; while locked `#recover` and `#setup`),
+  `background.ts` (locks on the session alarm, clears the expired trash, context
+  menu, shortcut, the page waiting to be saved, and the sync with the server,
+  which sees ciphertext only).
+- `components/popup`, `components/page` (`server/` for sign-in and account,
+  `settings/`), shared ones in `components/`.
 - `composables/`: `useApp` state, `useAuth` accounts and session, `useItems`
-  vaults and entries (one store per page), `useStorageMove`, `useSearch`,
-  `useTrashList`, `useImport`, `usePlace` (vault and folder of a form),
-  `useRowLimit` (100 rows at first), `useDragMove`.
+  vaults and entries (one store per page, its state in `itemStore.ts`),
+  `useStorageMove`, `useSearch`, `useTrashList`, `useImport`, `useTransfer`,
+  `useDuplicates`, `usePlace` (vault and folder of a form), `useRowLimit` (100
+  rows at first), `useDragMove`, `usePageView`. For the server: `useServer`,
+  `useSync`, `useSyncNotice`, `useConflicts`, `useFresh`.
 - `utils/`: `records.ts` is the only writer of `wl1:` records, `transfer.ts`
-  plans imports and restores, `trash.ts` has the 30 days. Texts are in
+  plans imports and restores, `trash.ts` has the 30 days. For the server:
+  `serverArea.ts` (the copy on the device and its `srv:` keys), `syncRunner.ts`,
+  `afterSync.ts` (merging in an unlocked page), `serverMove.ts`, `movePlan.ts`,
+  `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`. Texts are in
   `locales/{de,en}.json`.
 - `e2e/` Playwright, `test/` setup and helpers of the unit tests, which replace
   Argon2id by a fast function.
@@ -36,6 +43,40 @@ browsers and Node: WebCrypto and `hash-wasm` only, relative imports with
 `.ts`. A format change needs new vectors: `node
 packages/core/test/vectors/generate.mjs`.
 
+## Structure (`packages/client`, `apps/server`)
+
+- `docs/protocol.md` is the contract between both. A change of it goes into the
+  document, the server and the client together.
+- `packages/client`: `@wirelock/client`, requests and the rules of syncing and
+  merging, without browser APIs. `sync.ts` and its neighbours decide, the
+  extension stores.
+- `apps/server`: Fastify, Prisma and better-auth. `routes/` check the input,
+  `services/` do the work, `scripts/` are commands for the operator.
+- The server never gets plaintext, the master password or the recovery key.
+  Nothing a user has sent goes into the log, error messages neither.
+- Errors are `ApiError` (`lib/errors.ts`) with a code of `docs/protocol.md`.
+  `lib/fresh.ts` checks for a recent sign-in. `lib/format.ts` repeats forms and
+  limits of the core; a test ties them together.
+- `routes/auth.route.ts` has the closed list of better-auth routes with their
+  exact fields. A new one is added there on purpose, never by a wildcard.
+- Vaults and entries change only inside `withKeys` (`KeyService`) or `withVaults`
+  (`ChangeService`): one writer per account. Inside of it, never enter `inTurn`
+  again, it would wait for itself.
+- IDs are `ascii_bin` in the migrations, edited by hand: check a new
+  migration for it.
+
+## Data that must not get lost
+
+- `writeRecords` runs only inside `wirelock-items`. No network call while that
+  lock is held.
+- A copy with unsent changes or open conflicts is never removed without a
+  question. `stopped` in `srv:status`: nothing syncs until the user keeps the
+  vaults here or signs out.
+- Every form passes what it knew when it opened (`utils/changes.ts`,
+  `OtherValue.vue`), so that only changed fields are written.
+- A typed login password goes through `useFresh` or `MasterWarning` before it is
+  sent: it could be the master password.
+
 ## Interface
 
 - UI from `@wirecore/wirelayer-vue` (exact versions), icons from `@lucide/vue`;
@@ -44,8 +85,9 @@ packages/core/test/vectors/generate.mjs`.
   `locales/en.json`. `utils/i18n.test.ts` checks the Vue templates for fixed
   text (not the script code) and that every key is used; a key built in code
   (``t(`prefix.${value}`)``) has to be listed there with its values.
-- Locks in this order only: `wirelock-vault`, `wirelock-items`,
-  `wirelock-session` (`utils/vault.ts`, `utils/session.ts`).
+- Locks in this order only: `wirelock-sync`, `wirelock-vault`,
+  `wirelock-items`, `wirelock-session` (`utils/syncRunner.ts`, `utils/vault.ts`,
+  `utils/session.ts`).
 
 ## Environment
 
@@ -66,18 +108,26 @@ Never use 8080, 8081, 8082, 1025.
 | 8102 | maildev UI     |
 | 1027 | maildev SMTP   |
 | 8103 | WXT dev server |
+| 8104 | server (e2e)   |
 
 ## Database
 
 `docker compose up -d` also starts MariaDB (`wirelock_db`), phpMyAdmin and
 maildev for `apps/server`.
-`.docker/db/init.sql` creates the test database and the shadow-database grant
+`.docker/db/init.sql` creates the test databases (`wirelock_test`,
+`wirelock_e2e_test`, both emptied by the tests) and the shadow-database grant
 for `prisma migrate dev`; it runs only when `db-data/` is empty.
+`npm test` needs the running database.
+
+The production image is checked with `sh scripts/prod-smoke.sh` (own project
+`wirelock-smoke`). `overrides` in the root `package.json` hold patched versions
+of indirect dependencies.
 
 ## Browser test (e2e)
 
 Playwright builds the extension and drives it in Chromium, in its own
-container. Not started by `docker compose up`; never run it next to heavy jobs
+container, with a real server beside it (`first.setup.ts` makes
+its first account). Not started by `docker compose up`; never run it next to heavy jobs
 (little RAM):
 
 ```bash
