@@ -102,6 +102,52 @@ it.each([
 	}
 );
 
+describe('an account which is empty on the server', () => {
+	it('is told if it stays so, before what does not count then', async () => {
+		const { notice, isInSync } = await open();
+		await setStatus({ keys: 'missing', refused: { a: 'V-IP' } });
+		expect(isInSync.value).toBe(false);
+		await vi.advanceTimersByTimeAsync(6_000);
+		// Another sync with the same answer does not begin again
+		await setStatus({ keys: 'missing', syncedAt: 1 });
+		await vi.advanceTimersByTimeAsync(4_100);
+		expect(notice.value).toBe('noVaults');
+		await setStatus({});
+		expect(notice.value).toBeUndefined();
+	});
+
+	it('is not told while the page creates the keys again', async () => {
+		const { notice } = await open();
+		await setStatus({ keys: 'missing' });
+		await vi.advanceTimersByTimeAsync(9_000);
+		await setStatus({});
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(notice.value).toBeUndefined();
+	});
+});
+
+it('is not in sync while something waits, whatever is told', async () => {
+	const { notice, isInSync, pendingCount } = await open();
+	const mark = 'srv:mark:wl1:item:x';
+	await setStatus({ error: 'RL', failures: 1 });
+	const before = pendingCount.value;
+	await browser.storage.local.set({ [mark]: { revision: 0, base: null } });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(notice.value).toBeUndefined();
+	expect(pendingCount.value).toBe(before + 1);
+	expect(isInSync.value).toBe(false);
+	const marks = Object.keys(await browser.storage.local.get(null)).filter(
+		(key) => key.startsWith('srv:mark:')
+	);
+	await browser.storage.local.set(
+		Object.fromEntries(marks.map((key) => [key, null]))
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(isInSync.value).toBe(true);
+	await setStatus({ keys: 'missing' });
+	expect(isInSync.value).toBe(false);
+});
+
 describe('two versions of an entry', () => {
 	const key = 'wl1:item:x';
 	const record = { v: 'gone', k: 'k', d: 'd' };

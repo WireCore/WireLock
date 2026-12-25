@@ -32,7 +32,7 @@
 	}>();
 
 	const { t } = useI18n();
-	const { notice, pendingCount } = useSyncNotice();
+	const { notice, pendingCount, isInSync } = useSyncNotice();
 	const place = computed(() => {
 		const n = pendingCount.value;
 		if (props.savingMethod === 'local')
@@ -43,7 +43,9 @@
 			// The second one works too, and only wants to be known
 			case undefined:
 			case 'returned':
-				return { color: 'bg-success', text: t('sync.upToDate') };
+				return isInSync.value
+					? { color: 'bg-success', text: t('sync.upToDate') }
+					: { color: 'bg-info', text: t('sync.pending', { n }, n) };
 			case 'signedOut':
 				return { color: 'bg-warn', text: t('sync.signedOut') };
 			case 'offline':

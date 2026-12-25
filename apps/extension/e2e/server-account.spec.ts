@@ -693,6 +693,8 @@ test.describe('signing out', () => {
 	});
 
 	test('warns also where another login is chosen', async () => {
+		const other = await ServerAccount.create();
+		other.line.close();
 		account.line.cut();
 		await addNote('Only here');
 		// As if the window had closed before the place was stored
@@ -702,8 +704,6 @@ test.describe('signing out', () => {
 		await page.goto(page.url().replace(/#.*$/, ''));
 		await page.reload();
 		account.line.mend();
-		const other = await ServerAccount.create();
-		other.line.close();
 		await page
 			.getByRole('radio', { name: 'WireLock-Server' })
 			.check({ force: true });
@@ -954,6 +954,40 @@ test.describe('notices', () => {
 		await button('Anmelden', popup).click();
 		await expect(field('Login-Passwort')).toBeVisible();
 		expect(new URL(page.url()).hash).toBe('');
+	});
+
+	test('offer an empty account the vaults of this device', async () => {
+		const email = `${crypto.randomUUID()}@example.com`;
+		const mine = await signIn(account.line.origin, 'sign-up', email);
+		await expire();
+		await notice().getByRole('button', { name: 'Anmelden' }).click();
+		await field('E-Mail').fill(email);
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		await addNote('Only here');
+		await askForSync();
+
+		await expect(notice()).toContainText(
+			'Dieses Konto auf dem Server ist leer',
+			{ timeout: 15_000 }
+		);
+		await expect(notice()).toContainText(email);
+		await expect(page.getByText('Synchron', { exact: true })).toBeHidden();
+		const upload = notice().getByRole('button', {
+			name: 'Tresore dieses Geräts in dieses Konto hochladen',
+		});
+		await upload.click();
+		await expect(notice()).toContainText(
+			'Dieser Tresor gehört dort schon zu einem anderen Konto'
+		);
+		// The server was set up anew
+		await sql(`DELETE FROM User WHERE email = '${account.email}'`);
+		await upload.click();
+		await expect(notice()).toBeHidden({ timeout: 15_000 });
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		expect(await pending()).toBe(0);
+		await endToken(account.line.origin, mine);
 	});
 
 	test('say that the account is full, without blocking', async () => {

@@ -808,7 +808,8 @@ describe('keys which the server has lost', () => {
 	});
 
 	it('do not go to another login', async () => {
-		await openVault('server');
+		const page = await openVault('server');
+		await page.add(bookmark(randomId()));
 		await runSync();
 		lose();
 		const { loginItem } = await import('./server');
@@ -820,5 +821,14 @@ describe('keys which the server has lost', () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(server.data.data.keys).toBeNull();
 		expect((await statusItem.getValue()).keys).toBe('missing');
+
+		// Until the user says so
+		const { uploadVaults } = await sync();
+		server.data.seconds += 10;
+		await uploadVaults();
+		expect(server.data.data.keys).not.toBeNull();
+		expect((await statusItem.getValue()).keys).toBeUndefined();
+		expect(server.data.data.items.size).toBeGreaterThan(0);
+		expect(await readPending()).toEqual({});
 	});
 });

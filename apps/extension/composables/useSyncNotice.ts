@@ -10,6 +10,8 @@ export type Notice =
 	| 'signedOut'
 	| 'offline'
 	| 'otherAccount'
+	// The account there is empty, and stays so by itself
+	| 'noVaults'
 	| 'deviceFull'
 	| 'accountFull'
 	| 'failing'
@@ -37,6 +39,7 @@ function create() {
 		toConfirm,
 		lostVaults,
 		dismissReturned,
+		uploadVaults,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
 
@@ -68,6 +71,20 @@ function create() {
 		{ immediate: true, flush: 'sync' }
 	);
 
+	// Usually an unlocked page creates them again at once
+	const isEmpty = ref(false);
+	let wait: ReturnType<typeof setTimeout> | undefined;
+	watch(
+		() => status.value.keys === 'missing',
+		(value) => {
+			clearTimeout(wait);
+			isEmpty.value = false;
+			if (value)
+				wait = setTimeout(() => (isEmpty.value = true), QUIET_MS);
+		},
+		{ immediate: true, flush: 'sync' }
+	);
+
 	// By `wl1:` key. During a move there the server is not in use yet.
 	const conflicts = computed(
 		() => new Set(savingMethod.value === 'server' ? merges.value : [])
@@ -84,6 +101,7 @@ function create() {
 		const { keys, error, failures = 0, refused = {} } = status.value;
 		const codes = Object.values(refused);
 		if (keys === 'other') return 'otherAccount';
+		if (isEmpty.value) return 'noVaults';
 		if (error === 'deviceFull') return 'deviceFull';
 		if (codes.includes('S-FL')) return 'accountFull';
 		// The first may be over with the next try, and `RL` always is
@@ -96,6 +114,11 @@ function create() {
 		if (codes.includes('V-IP')) return 'refused';
 		return undefined;
 	});
+
+	// Whether the server has everything, also while there is nothing to tell
+	const isInSync = computed(
+		() => pendingCount.value === 0 && !status.value.keys
+	);
 
 	// The id of the one which the notice is about
 	const vault = computed(() =>
@@ -122,8 +145,10 @@ function create() {
 		notice,
 		vault,
 		dismissReturned,
+		uploadVaults,
 		conflicts,
 		pendingCount,
+		isInSync,
 		isWithoutLogin,
 		goOn,
 	};

@@ -1,12 +1,15 @@
 <script lang="ts" setup>
-	import { computed, nextTick, watch } from 'vue';
+	import { computed, nextTick, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { LogOut, WifiOff } from '@lucide/vue';
 	import { Banner, Button } from '@wirecore/wirelayer-vue';
+	import { ApiError } from '@wirelock/client';
 	import { useItems } from '@@/composables/useItems';
+	import { useServer } from '@@/composables/useServer';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { titleOf } from '@@/utils/items';
 	import { report } from '@@/utils/report';
+	import { failureOf } from '@@/utils/serverErrors';
 	import type { Vault } from '@@/types/items';
 
 	// `popup`: little room, and being signed out has a view of its own there.
@@ -31,11 +34,13 @@
 		notice,
 		vault,
 		dismissReturned,
+		uploadVaults,
 		conflicts,
 		pendingCount,
 		isWithoutLogin,
 		goOn,
 	} = useSyncNotice();
+	const { login } = useServer();
 	const { items, trash, tags, vaults } = useItems();
 
 	// One which does not open has no name
@@ -70,6 +75,29 @@
 		return t('conflict.notice', { name });
 	});
 
+	const uploading = ref(false);
+	const uploadFailed = ref<{ title: string; text: string }>();
+	async function upload() {
+		uploading.value = true;
+		uploadFailed.value = undefined;
+		try {
+			await uploadVaults();
+		} catch (error) {
+			report(error);
+			// Their ids belong to someone else there
+			const isTaken = error instanceof ApiError && error.code === 'V-IP';
+			const { title, text, n } = isTaken
+				? { title: 'serverMove.taken', text: 'serverMove.takenText' }
+				: { n: 0, title: 'sync.noVaults', ...failureOf(error) };
+			uploadFailed.value = {
+				title: t(title),
+				text: t(text, { n }, n ?? 0),
+			};
+		} finally {
+			uploading.value = false;
+		}
+	}
+
 	const shown = computed(() => {
 		const n = pendingCount.value;
 		switch (notice.value) {
@@ -92,6 +120,15 @@
 					title: t('sync.stopped'),
 					text: t('server.otherAccount'),
 				};
+			case 'noVaults':
+				return (
+					uploadFailed.value ?? {
+						title: t('sync.noVaults'),
+						text: t('sync.noVaultsText', {
+							email: login.value?.email ?? '',
+						}),
+					}
+				);
 			case 'older':
 				return { title: t('older.title'), text: t('older.short') };
 			case 'deviceFull':
@@ -186,6 +223,7 @@
 			v-if="
 				notice === 'signedOut' ||
 				notice === 'conflict' ||
+				notice === 'noVaults' ||
 				isVault ||
 				(!isPlain && !settings)
 			"
@@ -200,12 +238,21 @@
 				</Button>
 			</template>
 			<Button
-				v-else-if="isVault && popup"
+				v-else-if="(isVault || notice === 'noVaults') && popup"
 				size="sm"
 				variant="soft"
 				@click="emit('page')"
 			>
 				{{ t('page.open') }}
+			</Button>
+			<Button
+				v-else-if="notice === 'noVaults'"
+				size="sm"
+				variant="soft"
+				:loading="uploading"
+				@click="upload"
+			>
+				{{ t('sync.uploadVaults') }}
 			</Button>
 			<template v-else-if="isVault">
 				<Button

@@ -1,11 +1,12 @@
 import { computed, shallowRef, triggerRef, watch } from 'vue';
-import { finishSync } from '../utils/afterSync';
-import { VAULT } from '../utils/records';
+import { finishSync, sendMissingKeys } from '../utils/afterSync';
+import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import {
 	changedMarks,
 	changedRecords,
 	conflictKey,
+	createReplicaStore,
 	mergingVaults,
 	readPending,
 	serverArea,
@@ -93,6 +94,13 @@ function finish(): Promise<void> {
 		.finally(() => (finishing = undefined)));
 }
 
+// The server has no keys, and the user wants this account to get the vaults
+async function uploadVaults(): Promise<void> {
+	if (!userKey.value || !accountId.value) throw new StorageError('locked');
+	const opened = { userKey: userKey.value, accountId: accountId.value };
+	await sendMissingKeys(createReplicaStore(), opened, true);
+}
+
 // Writes them into what is known: with thousands of them, a sync changes only a
 // few at a time
 function follow(marks: ReturnType<typeof changedMarks>) {
@@ -165,6 +173,7 @@ export function useSync() {
 		lostVaults: _lostVaults,
 		// Merges what needs no user, as after each sync
 		finish,
+		uploadVaults,
 		// Throws what `runSync` throws; `null` as in `syncInUse`
 		syncNow: syncInUse,
 	};

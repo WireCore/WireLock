@@ -494,14 +494,17 @@ async function isClosed(
 }
 
 // The server has none after a restored backup: the ones here are sent again.
-// Only for the login they came from, so that no other one gets them.
-async function sendMissingKeys(
+// By itself only for the login they came from, so that no other one gets them;
+// `isAsked`: the user wants this one to have them.
+export async function sendMissingKeys(
 	store: ReplicaStore,
-	{ accountId }: Opened
+	{ accountId }: Opened,
+	isAsked = false
 ): Promise<void> {
 	const { keys, owner } = await statusItem.getValue();
 	const login = await loginItem.getValue();
-	if (keys !== 'missing' || !login?.token || ownerOf(login) !== owner) return;
+	if (keys !== 'missing' || !login?.token) return;
+	if (!isAsked && ownerOf(login) !== owner) return;
 	const { records } = await store.read();
 	const account = records.get(ACCOUNT + accountId);
 	const vaults = new Map<string, VaultRecord>();
