@@ -303,7 +303,9 @@ A restored server is as old as the backup:
 - If someone has changed their **master password** or created a new **recovery
   key** since the backup, the server has the old one again. They should change the
   master password once more, on a device which knows the new one. That also brings
-  back the newer recovery key, so the one they noted down stays valid.
+  back the newer recovery key, so the one they noted down stays valid. Before
+  changing either, they should lock WireLock and unlock it once with the current
+  master password.
 
 ## Updates
 
