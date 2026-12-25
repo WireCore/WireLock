@@ -8,7 +8,7 @@ import {
 	readPending,
 	type Pending,
 } from '../utils/serverArea';
-import { askForSync, runSync, updateStatus } from '../utils/syncRunner';
+import { askForSync, syncInUse, updateStatus } from '../utils/syncRunner';
 import { storedMethod } from '../utils/vault';
 import { useAuth } from './useAuth';
 import { useServer } from './useServer';
@@ -127,7 +127,7 @@ export function useSync() {
 		// Ids of vaults deleted here which are back
 		toConfirm: _toConfirm,
 		dismissReturned,
-		// Throws what `runSync` throws; `null`: nobody is signed in
-		syncNow: () => runSync(),
+		// Throws what `runSync` throws; `null` as in `syncInUse`
+		syncNow: syncInUse,
 	};
 }

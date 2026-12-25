@@ -201,20 +201,27 @@ export function useStorageMove() {
 		return { userKey: userKey.value, accountId: accountId.value };
 	};
 
+	// Until it has ended, nothing is called unfinished here
+	async function whileMoving<T>(task: () => Promise<T>): Promise<T> {
+		_isMoving.value = true;
+		try {
+			return await task();
+		} finally {
+			_isMoving.value = false;
+		}
+	}
+
 	// Begins the move to the server of the login, or goes on with it: see there
 	async function toServer(
 		signal: AbortSignal,
 		onProgress?: (progress: MoveProgress) => void
 	): Promise<{ otherSecret: boolean }> {
-		_isMoving.value = true;
-		try {
+		return whileMoving(async () => {
 			const result = await moveToServer(opened(), signal, onProgress);
 			await follow('server');
 			void askForSync(true);
 			return result;
-		} finally {
-			_isMoving.value = false;
-		}
+		});
 	}
 
 	// The login was only for the server which is not used now. Without a copy
@@ -368,7 +375,7 @@ export function useStorageMove() {
 		toServer,
 		cancel,
 		leaveThere,
-		fromServer,
+		fromServer: (method: Source) => whileMoving(() => fromServer(method)),
 		erase,
 		conflicts: () => openConflicts(opened()),
 		// False: it has changed meanwhile

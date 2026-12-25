@@ -21,7 +21,7 @@ import {
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
-import { checkRemovable, runSync } from '../utils/syncRunner';
+import { checkRemovable, syncInUse } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
@@ -475,7 +475,7 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 async function deleteVault(id: string): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
-	if (isOnServer && !(await runSync())) throw new StorageError('unsent');
+	if (isOnServer && !(await syncInUse())) throw new StorageError('unsent');
 	return changeVaults(async (state) => {
 		ownVault(state, id);
 		if (isOnServer) {

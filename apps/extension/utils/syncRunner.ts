@@ -152,6 +152,13 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 export const runSync = (force = true): Promise<SyncResult | null> =>
 	withSyncLock(() => syncLocked(force));
 
+// The same for the place in use: `null` also if that is another one by now. A
+// move may have ended while this waited, and it would fetch the copy again.
+export const syncInUse = (): Promise<SyncResult | null> =>
+	withSyncLock(async () =>
+		(await storedMethod()) === 'server' ? syncLocked(true) : null
+	);
+
 // Call inside the sync lock
 export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 	const start = await loginItem.getValue();
@@ -249,9 +256,10 @@ export function startSyncing(): void {
 		}
 		const next = (waiting = { force });
 		try {
-			await withSyncLock(() => {
+			await withSyncLock(async () => {
 				waiting = undefined;
-				return syncLocked(next.force);
+				if ((await storedMethod()) === 'server')
+					await syncLocked(next.force);
 			});
 		} catch (error) {
 			const isKnown =

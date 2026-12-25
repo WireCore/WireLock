@@ -28,7 +28,7 @@ import type { SavingMethod } from '../types/items';
 import { loginItem } from './server';
 import { createReplicaStore, readPending } from './serverArea';
 import { moveItem, plan, type MoveProgress } from './serverMove';
-import { runSync } from './syncRunner';
+import { runSync, startSyncing } from './syncRunner';
 
 let server: TestServer;
 let set: ReturnType<typeof keepNull>['set'];
@@ -1075,6 +1075,26 @@ describe('away from the server', () => {
 		expect(await place()).toBe('server');
 		await expect(page.move.fromServer('local')).resolves.toBe('done');
 		expect(await page.list()).toHaveLength(4);
+	});
+
+	it('fetches no copy again with a sync which has waited for it', async () => {
+		const page = await onServer();
+		startSyncing();
+		server.after = ({ path }) => {
+			if (path.endsWith('/sync'))
+				void fakeBrowser.alarms.onAlarm.trigger({
+					name: 'sync',
+					scheduledTime: 0,
+				});
+		};
+		server.intercept = ({ method }) => {
+			if (method === 'DELETE') throw new TypeError('lost');
+		};
+		await expect(page.move.fromServer('local')).resolves.toBe('kept');
+		// The one which waits comes next
+		await new Promise((done) => setTimeout(done, 50));
+		await navigator.locks.request('wirelock-sync', () => {});
+		expect(await copy()).toEqual([]);
 	});
 
 	it('deletes nothing of an account which came after it', async () => {

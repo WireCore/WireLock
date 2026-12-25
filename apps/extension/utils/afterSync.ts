@@ -28,7 +28,7 @@ import { ACCOUNT, ITEM, VAULT } from './records';
 import { report } from './report';
 import { createKeys, loginItem } from './server';
 import { conflictKey, createReplicaStore } from './serverArea';
-import { ownerOf, runSync, statusItem } from './syncRunner';
+import { ownerOf, statusItem, syncInUse } from './syncRunner';
 
 interface Seen {
 	record: StoredRecord;
@@ -415,7 +415,7 @@ async function sendMissingKeys(
 		...login,
 		token: login.token,
 	});
-	await runSync();
+	await syncInUse();
 }
 
 // One after the other: each step can be repeated, and a sync follows whatever
