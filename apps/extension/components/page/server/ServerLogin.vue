@@ -20,7 +20,11 @@
 	import SignInForm from './SignInForm.vue';
 	import SignUpForm from './SignUpForm.vue';
 	import TotpForm from './TotpForm.vue';
-	import { lossIn, useServer, type Loss } from '@@/composables/useServer';
+	import {
+		knownLosses,
+		useServer,
+		type Losses,
+	} from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import {
 		hostOf,
@@ -58,7 +62,6 @@
 		verifyEmail,
 		requestReset,
 		resetPassword,
-		signOut,
 	} = useServer();
 
 	// None while the server is asked who may sign up
@@ -361,30 +364,22 @@
 		});
 	};
 
-	const loss = ref<Loss>();
+	const losses = shallowRef<Losses>();
 	const signOutOpen = ref(false);
 	function ended() {
 		origin.value = undefined;
 		password.value = '';
 		show('address', 'server.signedOut');
 	}
-	const endLogin = () => {
-		const before = failure.value;
-		return run(async () => {
-			try {
-				await signOut();
-			} catch (error) {
-				loss.value = lossIn(error);
-				if (!loss.value) throw error;
-				// The dialog returns the focus there
-				failure.value = before;
-				await nextTick();
-				signOutOpen.value = true;
-				return;
-			}
-			ended();
-		});
-	};
+	// The copy here is of another account, as `failure` says. That stays, with
+	// the button to which the dialog returns the focus.
+	async function endLogin() {
+		losses.value = new Map([
+			['otherAccount', []],
+			...(await knownLosses()),
+		]);
+		signOutOpen.value = true;
+	}
 </script>
 
 <template>
@@ -491,7 +486,7 @@
 		<SignOutDialog
 			v-if="signOutOpen"
 			v-model:open="signOutOpen"
-			:loss="loss"
+			:losses="losses"
 			@signed-out="ended"
 		/>
 	</div>

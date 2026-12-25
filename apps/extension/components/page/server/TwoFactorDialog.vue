@@ -17,13 +17,10 @@
 	import FreshFields from '@@/components/FreshFields.vue';
 	import { useFresh } from '@@/composables/useFresh';
 	import { useServer } from '@@/composables/useServer';
-	import {
-		readUser,
-		startTwoFactor,
-		verifyTwoFactor,
-	} from '@@/utils/account';
+	import { startTwoFactor, verifyTwoFactor } from '@@/utils/account';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
+	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
 	import { failureOf, type Failure } from '@@/utils/serverErrors';
 
@@ -45,6 +42,15 @@
 	// `unknown`: no answer, so it may be on. `signIn`: on, but the session ended
 	// with that.
 	const after = ref<'unknown' | 'signIn'>();
+	// Why it is unknown
+	const reason = shallowRef<Failure>();
+	// With these the same would come again
+	const canCheck = computed(
+		() =>
+			!['server.wrongLogin', 'server.expired', 'fresh.changed'].includes(
+				reason.value?.text ?? ''
+			)
+	);
 
 	const secret = computed(
 		() => new URL(uri.value).searchParams.get('secret') ?? ''
@@ -89,8 +95,9 @@
 		}
 	}
 
-	async function finish(state?: 'unknown' | 'signIn') {
+	async function finish(state?: 'unknown' | 'signIn', why?: Failure) {
 		after.value = state;
+		reason.value = why;
 		emit('changed');
 		await show('codes');
 	}
@@ -98,19 +105,20 @@
 	// The answer to a valid code can be lost, and the old session with it. The
 	// backup codes count from then on: so they show unless it is surely off.
 	async function settle(typed: string) {
+		const [origin, sent] = [fresh.origin.value, password.value];
+		let isOn: boolean;
 		try {
-			const isIn = await confirmFresh(
-				fresh.origin.value,
-				password.value,
-				typed
-			);
-			// Asked for a code: it is on
-			if (isIn === 'code') return await finish('signIn');
-			if ((await readUser()).hasTwoFactor) return await finish();
+			// The server asks for a code only if it is on
+			isOn = (await confirmFresh(origin, sent)) === 'code';
 		} catch (error) {
-			const isOn =
-				error instanceof ApiError && error.code === 'INVALID_CODE';
-			return finish(isOn ? 'signIn' : 'unknown');
+			return finish('unknown', failureOf(error));
+		}
+		if (isOn) {
+			// Else the user signs in with the next code
+			const result = await confirmFresh(origin, sent, typed).catch(
+				report
+			);
+			return finish(result === 'done' ? undefined : 'signIn');
 		}
 		// It goes on with the next code
 		if (step.value === 'codes') await show('scan');
@@ -171,11 +179,15 @@
 			t('recoveryKey.copied'),
 			t('recoveryKey.copyFailed')
 		);
+	const sheetTitle = computed(() =>
+		t('twoFactor.sheetTitle', { host: hostOf(fresh.origin.value) })
+	);
 	const file = () =>
-		t('twoFactor.file', {
-			host: hostOf(fresh.origin.value),
-			codes: backupCodes.value.join('\n'),
-		});
+		[
+			sheetTitle.value,
+			backupCodes.value.join('\n'),
+			t('twoFactor.sheetText'),
+		].join('\n\n') + '\n';
 	const print = () => window.print();
 </script>
 
@@ -321,17 +333,24 @@
 									: 'twoFactor.signInAgain'
 							)
 						}}
-						<template v-if="after === 'unknown'" #actions>
-							<Button
-								size="sm"
-								variant="secondary"
-								:loading="busy"
-								@click="checkAgain"
-							>
-								{{ t('twoFactor.check') }}
-							</Button>
-						</template>
 					</Alert>
+					<ServerFailure
+						v-if="reason"
+						:failure="{
+							...reason,
+							host: hostOf(fresh.origin.value),
+						}"
+					>
+						<Button
+							v-if="canCheck"
+							size="sm"
+							variant="secondary"
+							:loading="busy"
+							@click="checkAgain"
+						>
+							{{ t('twoFactor.check') }}
+						</Button>
+					</ServerFailure>
 					<p
 						data-codes
 						tabindex="-1"
@@ -339,15 +358,22 @@
 					>
 						{{ t('twoFactor.codesText') }}
 					</p>
-					<ul
-						data-print
-						:aria-label="t('twoFactor.codes')"
-						class="bg-bg-2 grid grid-cols-2 gap-x-2 gap-y-2.5 rounded-xl px-4 py-5 text-center font-mono text-sm"
-					>
-						<li v-for="item in backupCodes" :key="item">
-							{{ item }}
-						</li>
-					</ul>
+					<div data-print>
+						<p class="hidden pb-4 font-semibold print:block">
+							{{ sheetTitle }}
+						</p>
+						<ul
+							:aria-label="t('twoFactor.codes')"
+							class="bg-bg-2 grid grid-cols-2 gap-x-2 gap-y-2.5 rounded-xl px-4 py-5 text-center font-mono text-sm"
+						>
+							<li v-for="item in backupCodes" :key="item">
+								{{ item }}
+							</li>
+						</ul>
+						<p class="hidden pt-4 print:block">
+							{{ t('twoFactor.sheetText') }}
+						</p>
+					</div>
 					<div class="flex flex-wrap gap-2">
 						<Button variant="secondary" @click="copyCodes">
 							{{ t('recoveryKey.copy') }}

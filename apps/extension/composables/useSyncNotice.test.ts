@@ -65,6 +65,15 @@ describe('offline', () => {
 		expect(notice.value).toBeUndefined();
 	});
 
+	it('asks no server while the browser itself is offline', async () => {
+		const { notice } = await open();
+		vi.stubGlobal('navigator', { ...navigator, onLine: false });
+		await setStatus({ offlineSince: Date.now() });
+		await vi.advanceTimersByTimeAsync(11_000);
+		expect(notice.value).toBe('offline');
+		expect(asked).toEqual([]);
+	});
+
 	it('is told at once in a window opened later', async () => {
 		const { notice } = await open();
 		await setStatus({ offlineSince: Date.now() - 60_000 });
@@ -75,11 +84,12 @@ describe('offline', () => {
 
 it.each([
 	['otherAccount', { keys: 'other' }],
-	['older', { keys: 'older', refused: { a: 'S-FL' } }],
-	['deviceFull', { error: 'deviceFull', failures: 1 }],
-	['accountFull', { refused: { a: 'V-IP', b: 'S-FL' } }],
+	['deviceFull', { keys: 'older', error: 'deviceFull', failures: 1 }],
+	['accountFull', { keys: 'older', refused: { a: 'V-IP', b: 'S-FL' } }],
+	['failing', { keys: 'older', error: 'other', failures: 2 }],
+	['failing', { refused: { a: 'V-IP' }, error: 'other', failures: 2 }],
+	['older', { keys: 'older', refused: { a: 'V-IP' } }],
 	['refused', { refused: { a: 'V-IP' } }],
-	['failing', { error: 'other', failures: 2 }],
 	[undefined, { error: 'other', failures: 1 }],
 	[undefined, { error: 'RL', failures: 5 }],
 	[undefined, { refused: { a: 'S-CF' } }],
@@ -108,6 +118,13 @@ it('tells that the login is over, until the user goes on without', async () => {
 	await vi.advanceTimersByTimeAsync(0);
 	expect(isWithoutLogin.value).toBe(false);
 	expect(notice.value).toBeUndefined();
+});
+
+it('does not ask to sign in before it knows whether the user goes on without', async () => {
+	const { isWithoutLogin } = await open();
+	expect(isWithoutLogin.value).toBe(true);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(isWithoutLogin.value).toBe(false);
 });
 
 it('tells nothing about a server if the vault is elsewhere', async () => {

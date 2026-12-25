@@ -57,6 +57,8 @@
 
 	function fail(error: unknown) {
 		if (error instanceof ApiError && error.code === 'A-NATR') emit('leave');
+		else if (failureOf(error).text === 'fresh.changed')
+			failure.value = { text: 'invites.changed' };
 		else failure.value = failureOf(error);
 	}
 	async function load() {
@@ -74,6 +76,7 @@
 	});
 	async function retry() {
 		failure.value = undefined;
+		origin.value = login.value?.origin ?? '';
 		await load();
 		if (!failure.value) await focus('h1');
 	}

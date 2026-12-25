@@ -103,6 +103,9 @@
 				<Badge v-else-if="notice === 'offline'" variant="info">
 					{{ t('sync.offline') }}
 				</Badge>
+				<Badge v-else-if="notice" variant="warn">
+					{{ t('sync.problem') }}
+				</Badge>
 				<Badge v-else variant="success">
 					{{ t('sync.connected') }}
 				</Badge>

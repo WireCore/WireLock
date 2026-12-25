@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, nextTick, ref, useTemplateRef } from 'vue';
+	import {
+		computed,
+		nextTick,
+		ref,
+		shallowRef,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -7,34 +14,57 @@
 		Dialog,
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
-	import { lossIn, useServer, type Loss } from '@@/composables/useServer';
+	import {
+		LossError,
+		knownLosses,
+		useServer,
+		type Loss,
+		type Losses,
+	} from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
 	import { report } from '@@/utils/report';
 
-	// `loss`: `signOut` has refused already, so this one starts with the second
-	// step
-	const props = defineProps<{ loss?: Loss }>();
+	// `losses`: known before, so this one starts with the second step
+	const props = defineProps<{ losses?: Losses }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ signedOut: [] }>();
 
 	const { t } = useI18n();
 	const { signOut, state, status } = useServer();
-	const { pendingCount, syncNow } = useSync();
+	const { pendingCount } = useSync();
 
-	const loss = ref(props.loss);
+	// Shown in the second step, and exactly that is given up with it
+	const losses = shallowRef(props.losses);
 	const failed = ref(false);
 	const running = ref<AbortController>();
 
-	// Known before the server was asked
-	const shown = computed<Loss | undefined>(() => {
-		if (loss.value) return loss.value;
-		if (status.value.keys === 'missing') return 'keysMissing';
-		if (pendingCount.value > 0) return 'unsent';
-		return status.value.keys === 'older' ? 'keysOlder' : undefined;
-	});
-	const warning = computed(() => {
-		const n = pendingCount.value;
-		switch (shown.value) {
+	// Before the server was asked
+	const known = shallowRef<Losses>(new Map());
+	watch(
+		[pendingCount, status],
+		() => {
+			knownLosses()
+				.then((found) => (known.value = found))
+				.catch(report);
+		},
+		{ immediate: true }
+	);
+	function textOf(loss: Loss, n: number) {
+		switch (loss) {
+			case 'unchecked':
+				return {
+					title: t('signOut.unchecked'),
+					text: t(
+						state.value === 'signedOut'
+							? 'signOut.cannotTell'
+							: 'signOut.uncheckedText'
+					),
+				};
+			case 'otherAccount':
+				return {
+					title: t('signOut.other'),
+					text: t('signOut.otherText'),
+				};
 			case 'keysMissing':
 				return {
 					title: t('signOut.missing'),
@@ -45,15 +75,24 @@
 					title: t('signOut.unsent', { n }, n),
 					text: t('signOut.unsentText', n),
 				};
-			case 'keysOlder':
+			case 'unmerged':
+				return {
+					title: t('signOut.unmerged', { n }, n),
+					text: t('signOut.unmergedText', n),
+				};
+			default:
 				return {
 					title: t('signOut.older'),
 					text: t('signOut.olderText'),
 				};
-			default:
-				return undefined;
 		}
-	});
+	}
+	const warnings = computed(() =>
+		[...(losses.value ?? known.value)].map(([loss, keys]) => ({
+			loss,
+			...textOf(loss, keys.length),
+		}))
+	);
 
 	const root = useTemplateRef<HTMLElement>('root');
 	const focusCancel = async () => {
@@ -63,32 +102,18 @@
 			?.focus();
 	};
 
-	async function run(signal: AbortSignal) {
-		const accepted = loss.value;
-		if (!accepted && state.value !== 'signedOut') {
-			const stopped = new Promise<void>((done) =>
-				signal.addEventListener('abort', () => done())
-			);
-			// What it could not send, `signOut` finds
-			await Promise.race([syncNow().catch(report), stopped]);
-		}
-		signal.throwIfAborted();
-		await signOut(accepted, signal);
-	}
-
 	async function submit() {
 		if (running.value) return;
 		const controller = new AbortController();
 		running.value = controller;
 		failed.value = false;
 		try {
-			await run(controller.signal);
+			await signOut(losses.value, controller.signal);
 			open.value = false;
 			emit('signedOut');
 		} catch (error) {
 			if (controller.signal.aborted) return;
-			const found = lossIn(error);
-			if (found) loss.value = found;
+			if (error instanceof LossError) losses.value = error.losses;
 			else {
 				report(error);
 				failed.value = true;
@@ -117,10 +142,15 @@
 			size="md"
 		>
 			<div ref="root" class="flex flex-col gap-4">
-				<Alert v-if="warning" status="warn" :title="warning.title">
-					{{ warning.text }}
+				<Alert
+					v-for="{ loss, title, text } in warnings"
+					:key="loss"
+					status="warn"
+					:title="title"
+				>
+					{{ text }}
 				</Alert>
-				<Alert v-if="state === 'signedOut'" status="warn">
+				<Alert v-if="!losses && state === 'signedOut'" status="warn">
 					{{ t('signOut.cannotTell') }}
 				</Alert>
 				<p class="text-pretty">{{ t('signOut.copy') }}</p>
@@ -140,11 +170,11 @@
 						{{ t('common.cancel') }}
 					</Button>
 					<Button
-						:variant="loss ? 'danger' : 'primary'"
+						:variant="losses ? 'danger' : 'primary'"
 						:loading="!!running"
 						@click="submit"
 					>
-						{{ t(loss ? 'signOut.anyway' : 'signOut.name') }}
+						{{ t(losses ? 'signOut.anyway' : 'signOut.name') }}
 					</Button>
 				</div>
 			</div>

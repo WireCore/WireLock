@@ -602,6 +602,35 @@ describe('a reset', () => {
 
 const useServer = async () => (await import('./useServer')).useServer();
 
+it('keeps a permission which the new server needs too', async () => {
+	const removed: unknown[] = [];
+	Object.assign(fakeBrowser.permissions, {
+		request: async () => true,
+		remove: async (what: unknown) => removed.push(what),
+	});
+	const { connect } = await useServer();
+	// The permission has no port
+	await connect(`${ORIGIN}:8443`);
+	await vi.waitFor(() =>
+		expect(server.paths()).toContain('/api/auth/sign-out')
+	);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(removed).toEqual([]);
+	await connect('https://other.example.com');
+	await vi.waitFor(() =>
+		expect(removed).toEqual([{ origins: [`${ORIGIN}/*`] }])
+	);
+});
+
+it('ends "without login" with the next sign-in', async () => {
+	await openVault('server');
+	const { withoutLogin } = await import('./useServer');
+	await withoutLogin.setValue(true);
+	const { signIn: enter } = await useServer();
+	await enter(ORIGIN, LOGIN.email, LOGIN.password);
+	expect(await withoutLogin.getValue()).toBe(false);
+});
+
 describe('signing in with a copy on this device', () => {
 	const other = () => {
 		server.data.data.keys = { ...keys(), accountId: randomId() };
@@ -649,6 +678,20 @@ describe('signing in with a copy on this device', () => {
 });
 
 describe('signing out', () => {
+	// What it refuses to lose, by its reason
+	const refusal = async (signingOut: Promise<void>) => {
+		const error: unknown = await signingOut.then(
+			() => new Error('signed out'),
+			(error: unknown) => error
+		);
+		const { LossError } = await import('./useServer');
+		if (!(error instanceof LossError)) throw error;
+		return error.losses;
+	};
+	const lossesOf = async (signingOut: Promise<void>) => [
+		...(await refusal(signingOut)).keys(),
+	];
+
 	it('warns if only this device has the vault, or newer keys', async () => {
 		const page = await openVault('server');
 		const { signOut } = await useServer();
@@ -657,19 +700,115 @@ describe('signing out', () => {
 		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
 		server.data.restore(data);
 		await page.auth.lock();
+		const older = await refusal(signOut());
+		expect([...older.keys()]).toEqual(['keysOlder']);
+		server.data.data.keys = null;
+		server.data.data.vaults.clear();
+		// Not what the user has agreed to
+		const missing = await refusal(signOut(older));
+		expect([...missing.keys()]).toEqual(['keysMissing']);
+		expect(await copy()).not.toEqual([]);
+		await signOut(missing);
+		expect(await all()).not.toHaveProperty('srv:status');
+		expect(await copy()).toEqual([]);
+	});
+
+	it('warns if the server has the vault of another account', async () => {
+		await openVault('server');
+		const { signOut } = await useServer();
+		server.data.data.keys = { ...keys(), accountId: randomId() };
+		const losses = await refusal(signOut());
+		expect([...losses.keys()]).toEqual(['otherAccount']);
+		expect(await copy()).not.toEqual([]);
+		await signOut(losses);
+		expect(await copy()).toEqual([]);
+	});
+
+	it.each([
+		['down', () => void (server.isDown = true)],
+		['signed out', () => server.expire()],
+	])('warns if nothing can be checked: %s', async (_, end) => {
+		await openVault('server');
 		await runSync();
-		await expect(signOut()).rejects.toMatchObject({ code: 'keysOlder' });
+		const { signOut } = await useServer();
+		end();
+		const losses = await refusal(signOut());
+		expect([...losses.keys()]).toEqual(['unchecked']);
+		expect(await copy()).not.toEqual([]);
+		await signOut(losses);
+		expect(await copy()).toEqual([]);
+	});
+
+	it('knows after a sign-in that the server had lost the vault', async () => {
+		const page = await openVault('server');
+		await page.auth.lock();
+		const { signIn: enter, signOut } = await useServer();
 		server.data.data.keys = null;
 		server.data.data.vaults.clear();
 		await runSync();
-		await expect(signOut()).rejects.toMatchObject({ code: 'keysMissing' });
-		expect(await copy()).not.toEqual([]);
-		// More is lost than what the user has agreed to
-		await expect(signOut('unsent')).rejects.toMatchObject({
-			code: 'keysMissing',
+		await enter(ORIGIN, LOGIN.email, LOGIN.password);
+		server.isDown = true;
+		expect(await lossesOf(signOut())).toEqual(['unchecked', 'keysMissing']);
+	});
+
+	it('names newer keys also beside unsent changes', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		const data = structuredClone(server.data.data);
+		server.data.seconds = 100;
+		await page.auth.changePassword(PASSWORD, NEW_PASSWORD);
+		server.data.restore(data);
+		await runSync();
+		await page.add(bookmark(randomId()));
+		server.isDown = true;
+		const losses = await refusal(signOut());
+		expect([...losses.keys()]).toEqual([
+			'unchecked',
+			'unsent',
+			'keysOlder',
+		]);
+		const without = new Map(
+			[...losses].filter(([loss]) => loss !== 'keysOlder')
+		);
+		expect(await lossesOf(signOut(without))).toContain('keysOlder');
+		await signOut(losses);
+		expect(await copy()).toEqual([]);
+	});
+
+	it('tells an open merge from an unsent change', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		await page.add(bookmark(randomId()));
+		await page.add(bookmark(randomId()));
+		const pending = await readPending();
+		const [merge, change] = Object.keys(pending);
+		await browser.storage.local.set({
+			'srv:pending': {
+				...pending,
+				[merge]: {
+					...Object.values(pending)[0],
+					theirs: { record: null, revision: 2 },
+				},
+			},
 		});
-		await signOut('keysMissing');
-		expect(await all()).not.toHaveProperty('srv:status');
+		server.isDown = true;
+		expect(Object.fromEntries(await refusal(signOut()))).toEqual({
+			unchecked: [],
+			unmerged: [merge],
+			unsent: [change],
+		});
+	});
+
+	it('asks again about a change made after the question', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		await page.add(bookmark(randomId()));
+		server.isDown = true;
+		const one = await refusal(signOut());
+		await page.add(bookmark(randomId()));
+		const two = await refusal(signOut(one));
+		expect(two.get('unsent')).toHaveLength(2);
+		await signOut(two);
 		expect(await copy()).toEqual([]);
 	});
 
@@ -723,9 +862,7 @@ describe('signing out', () => {
 		});
 		const { signOut } = await useServer();
 		await page.add(bookmark(randomId()));
-		await expect(signOut()).rejects.toMatchObject({ code: 'unsent' });
-		expect(await loginItem.getValue()).not.toBeNull();
-		await runSync();
+		// Sent on the way
 		await signOut();
 		expect(
 			Object.entries(await all()).filter(
@@ -736,15 +873,6 @@ describe('signing out', () => {
 		expect(removed).toEqual([{ origins: [`${ORIGIN}/*`] }]);
 		expect(server.calls.at(-1)!.path).toBe('/api/auth/sign-out');
 		await vi.waitFor(() => expect(page.app.state.value).toBe('setup'));
-	});
-
-	it('works offline, and drops unsent changes only on request', async () => {
-		const page = await openVault('server');
-		await page.add(bookmark(randomId()));
-		server.isDown = true;
-		const { signOut } = await useServer();
-		await signOut('unsent');
-		expect(await copy()).toEqual([]);
 	});
 });
 

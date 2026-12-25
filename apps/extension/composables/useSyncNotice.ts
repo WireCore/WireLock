@@ -9,11 +9,11 @@ export type Notice =
 	| 'signedOut'
 	| 'offline'
 	| 'otherAccount'
-	| 'older'
 	| 'deviceFull'
 	| 'accountFull'
-	| 'refused'
-	| 'failing';
+	| 'failing'
+	| 'older'
+	| 'refused';
 
 // A shorter disturbance is none
 const QUIET_MS = 10_000;
@@ -61,22 +61,26 @@ function create() {
 		const { keys, error, failures = 0, refused = {} } = status.value;
 		const codes = Object.values(refused);
 		if (keys === 'other') return 'otherAccount';
-		if (keys === 'older') return 'older';
 		if (error === 'deviceFull') return 'deviceFull';
 		if (codes.includes('S-FL')) return 'accountFull';
-		if (codes.includes('V-IP')) return 'refused';
 		// The first may be over with the next try, and `RL` always is
 		if (error && error !== 'RL' && error !== 'A-UA' && failures > 1)
 			return 'failing';
+		if (keys === 'older') return 'older';
+		if (codes.includes('V-IP')) return 'refused';
 		return undefined;
 	});
 
-	const isWithoutLogin = ref(false);
+	// Until the storage has answered: the question must not flash up
+	const isWithoutLogin = ref(true);
 	withoutLogin.watch((value) => (isWithoutLogin.value = value));
 	void withoutLogin
 		.getValue()
-		.then((value) => (isWithoutLogin.value = value))
-		.catch(report);
+		.catch((error: unknown) => {
+			report(error);
+			return false;
+		})
+		.then((value) => (isWithoutLogin.value = value));
 	const goOn = () => withoutLogin.setValue(true);
 
 	return { notice, pendingCount, isWithoutLogin, goOn };

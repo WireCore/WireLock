@@ -10,15 +10,19 @@
 	import type { LoginField } from '@@/utils/serverErrors';
 
 	// `own`: the dialog has a field for the login password, and shows what is
-	// wrong with it
-	const props = defineProps<{ fresh: Fresh; own?: boolean }>();
+	// wrong with it. `error`: what is wrong with the login password already.
+	const props = defineProps<{
+		fresh: Fresh;
+		own?: boolean;
+		error?: string;
+	}>();
 
 	const { t } = useI18n();
 	const { origin, asks, password, code, failure } = props.fresh;
 
 	const errorOf = (field: LoginField) =>
 		failure.value?.field === field ? t(failure.value.text) : undefined;
-	const passwordError = computed(() => errorOf('password'));
+	const passwordError = computed(() => props.error ?? errorOf('password'));
 	const codeError = computed(() => errorOf('code'));
 	const isAtField = computed(
 		() =>

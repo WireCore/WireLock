@@ -14,10 +14,11 @@
 	import ServerLogin from './server/ServerLogin.vue';
 	import SignOutDialog from './server/SignOutDialog.vue';
 	import { useApp } from '@@/composables/useApp';
-	import { lossIn, useServer, type Loss } from '@@/composables/useServer';
+	import { useServer } from '@@/composables/useServer';
 	import { vFocus } from '@@/utils/focus';
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
+	import { copyAccountId } from '@@/utils/serverArea';
 	import {
 		failureOf,
 		isSignedOut,
@@ -111,7 +112,6 @@
 		step.value = 'place';
 	}
 
-	const loss = ref<Loss>();
 	const signOutOpen = ref(false);
 	function loggedOut() {
 		loginPassword.value = '';
@@ -121,14 +121,16 @@
 	}
 	async function changeLogin() {
 		try {
+			// The dialog says that the copy goes, and what is lost with it
+			if (await copyAccountId()) {
+				signOutOpen.value = true;
+				return;
+			}
 			await signOut();
+			loggedOut();
 		} catch (error) {
-			loss.value = lossIn(error);
-			if (loss.value) signOutOpen.value = true;
-			else serverFailure.value = failureOf(error);
-			return;
+			serverFailure.value = failureOf(error);
 		}
-		loggedOut();
 	}
 
 	watch(isSignedIn, (now) => {
@@ -172,7 +174,6 @@
 	<SignOutDialog
 		v-if="signOutOpen"
 		v-model:open="signOutOpen"
-		:loss="loss"
 		@signed-out="loggedOut"
 	/>
 

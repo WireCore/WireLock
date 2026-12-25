@@ -71,7 +71,7 @@
 			trashed && t('vault.deleteTrash', { n: trashed }, trashed),
 			n &&
 				t(size ? 'vault.deleteTags' : 'vault.deleteOnlyTags', { n }, n),
-			savingMethod.value === 'browsercloud' && t('reset.allDevices'),
+			savingMethod.value !== 'local' && t('reset.allDevices'),
 			t('delete.final'),
 		]
 			.filter(Boolean)

@@ -149,6 +149,17 @@ test.describe('settings', () => {
 		await inDialog('Ändern').click();
 
 		await expect(field('Login-Passwort')).toBeFocused();
+		// The old master password counts still
+		account.line.paths.length = 0;
+		await field('Login-Passwort').fill(PASSWORD);
+		await expect(
+			dialog().getByText('Das ist dein Master-Passwort.')
+		).toBeVisible();
+		await expect(inDialog('Ändern')).toBeDisabled();
+		await page.keyboard.press('Enter');
+		expect(account.line.paths.filter((p) => p.includes('/auth/'))).toEqual(
+			[]
+		);
 		await field('Login-Passwort').fill('wrong password');
 		await page.keyboard.press('Enter');
 		await expect(
@@ -297,6 +308,22 @@ test.describe('login password', () => {
 		).toBeVisible();
 	});
 
+	test('changes with an old session, after a login in between', async () => {
+		await ageSessions(account.email);
+		await fill(LOGIN_PASSWORD, NEW_LOGIN);
+		account.line.paths.length = 0;
+		await inDialog('Ändern').click();
+		await expect(dialog()).toBeHidden();
+		const sent = account.line.paths.filter((p) => /sign-in|change/.test(p));
+		expect(sent.map((path) => path.split('/').at(-1))).toEqual([
+			'change-password',
+			'email',
+			'change-password',
+		]);
+		expect((await signInWith(LOGIN_PASSWORD)).status).toBe(401);
+		expect((await signInWith(NEW_LOGIN)).status).toBe(200);
+	});
+
 	test('never gets the master password', async () => {
 		await fill(LOGIN_PASSWORD, PASSWORD);
 		account.line.paths.length = 0;
@@ -382,8 +409,13 @@ test.describe('two factors', () => {
 		const backup = await codes().allInnerTexts();
 		await page.keyboard.press('Escape');
 		await expect(codes()).toHaveCount(10);
+		const sheet = page.locator('[data-print]');
+		const heading = sheet.getByText('WireLock – Ersatzcodes für');
+		await expect(heading).toBeHidden();
 		await page.emulateMedia({ media: 'print' });
-		await expect(page.locator('[data-print] li').first()).toBeVisible();
+		await expect(sheet.locator('li').first()).toBeVisible();
+		await expect(heading).toContainText(new URL(account.line.origin).host);
+		await expect(sheet.getByText('für die Anmeldung am')).toBeVisible();
 		await expect(inDialog('Drucken')).toBeHidden();
 		await page.emulateMedia({ media: 'screen' });
 		await inDialog('Ich habe sie abgelegt').click();
@@ -425,8 +457,20 @@ test.describe('two factors', () => {
 		await typeCode(totp(uri));
 		await page.keyboard.press('Enter');
 		await expect(codes()).toHaveCount(10);
-		await expect(alertOf(page)).toContainText('Vielleicht ist die');
+		await expect(dialog()).toContainText('Vielleicht ist die');
+		await expect(dialog()).toContainText('antwortet nicht');
+		// Something else than a dead line
+		await page.route('**/sign-in/email', (route) =>
+			route.fulfill({
+				status: 429,
+				json: { code: 'RL' },
+			})
+		);
 		account.line.losesAnswer = undefined;
+		await inDialog('Noch einmal prüfen').click();
+		await expect(dialog()).toContainText('Sekunden');
+		await expect(dialog()).not.toContainText('antwortet nicht');
+		await page.unroute('**/sign-in/email');
 		await inDialog('Noch einmal prüfen').click();
 		await expect(dialog().getByText('Vielleicht ist die')).toBeHidden();
 		await expect(codes()).toHaveCount(10);
@@ -502,6 +546,8 @@ test.describe('signing out', () => {
 		await expect(inDialog('Trotzdem abmelden')).toBeHidden();
 		await inDialog('Abmelden').click();
 		await expect(inDialog('Trotzdem abmelden')).toBeVisible();
+		await expect(dialog()).toContainText('WireLock kann nicht prüfen');
+		await expect(dialog()).toContainText('2 Änderungen sind noch nicht');
 		await expect(inDialog('Abbrechen')).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(dialog()).toBeHidden();
@@ -565,6 +611,29 @@ test.describe('signing out', () => {
 		expect(await pending()).toBe(0);
 	});
 
+	test('asks once more if the server cannot be asked', async () => {
+		account.line.cut();
+		await openSettings();
+		await leave().click();
+		await inDialog('Abmelden').click();
+		await expect(dialog()).toContainText('WireLock kann nicht prüfen');
+		expect(await isEmpty()).toBe(false);
+		await inDialog('Trotzdem abmelden').click();
+		await expect.poll(isEmpty).toBe(true);
+	});
+
+	test('names every reason, newer keys too', async () => {
+		account.line.cut();
+		await addNote('One');
+		await pretend({ keys: 'older' });
+		await openSettings();
+		await leave().click();
+		await inDialog('Abmelden').click();
+		await expect(inDialog('Trotzdem abmelden')).toBeVisible();
+		await expect(dialog()).toContainText('1 Änderung ist noch nicht');
+		await expect(dialog()).toContainText('neueres Passwort gibt es nur');
+	});
+
 	test('warns more while signed out', async () => {
 		await expire();
 		await openSettings();
@@ -622,6 +691,27 @@ test.describe('invitation codes', () => {
 		await expect(row(email)).toBeHidden();
 	});
 
+	test('go on at the server which another window has chosen', async () => {
+		await openSettings();
+		await button('Einladungscodes verwalten').click();
+		await expect(button('Code erzeugen')).toBeVisible();
+		const login = await stored('srv:session');
+		const save = (value?: object) =>
+			page.evaluate(
+				(value) => chrome.storage.local.set({ 'srv:session': value }),
+				value
+			);
+		await save({ ...login, origin: 'https://other.example.com' });
+		await button('Code erzeugen').click();
+		await expect(alertOf(page)).toContainText('ein anderer Server gewählt');
+		await expect(alertOf(page)).not.toContainText('Dialog');
+		await save(login);
+		await button('Noch einmal versuchen').click();
+		await expect(alertOf(page)).toBeHidden();
+		await button('Code erzeugen').click();
+		await expect(page.locator('[data-invite]')).toHaveCount(1);
+	});
+
 	test('disappear without an error for who is no admin any more', async () => {
 		await openSettings();
 		await expect(button('Einladungscodes verwalten')).toBeVisible();
@@ -670,6 +760,16 @@ test.describe('notices', () => {
 		await askForSync();
 		await expect(notice()).toBeHidden({ timeout: 15_000 });
 		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+	});
+
+	test('say in the settings too that the sync is disturbed', async () => {
+		await openSettings();
+		await expect(
+			page.getByText('verbunden', { exact: true })
+		).toBeVisible();
+		await pretend({ keys: 'other' });
+		await expect(page.getByText('verbunden', { exact: true })).toBeHidden();
+		await expect(page.getByText('Abgleich gestört')).toHaveCount(2);
 	});
 
 	test('lead back to the sign-in, over what is shown', async () => {

@@ -57,7 +57,7 @@
 		"server": "WireLock-Server",
 		"serverText": "Für mehrere Geräte, mit deinem eigenen Server.",
 		"sameAsLogin": "Das ist dein Login-Passwort. Nimm hier ein anderes: Das Master-Passwort darf der Server nie kennen.",
-		"notLogin": "Nimm ein anderes als dein Login-Passwort.",
+		"notLogin": "Nimm ein anderes als dein Login-Passwort: Der Server darf das Master-Passwort nie kennen.",
 		"deleted": "Dein Tresor wurde gelöscht",
 		"deletedText": "Das ist auf einem anderen Gerät oder auf dem Server passiert. Die Kopie auf diesem Gerät ist deshalb auch entfernt."
 	},
@@ -574,7 +574,7 @@
 		"tooLong": "Höchstens 128 Zeichen.",
 		"waitSeconds": "Zu viele Versuche. In {n} Sekunde geht es weiter. | Zu viele Versuche. In {n} Sekunden geht es weiter.",
 		"waitMinutes": "Zu viele Versuche. In {n} Minute geht es weiter. | Zu viele Versuche. In {n} Minuten geht es weiter.",
-		"otherAccount": "Die Einträge auf diesem Gerät passen nicht zu dem Tresor, der jetzt auf dem Server liegt. Vielleicht wurde das Konto gelöscht und neu eingerichtet. Melde dich auf diesem Gerät ab und danach neu an.",
+		"otherAccount": "Die Einträge auf diesem Gerät passen nicht zu dem Tresor, der jetzt auf dem Server liegt. Vielleicht wurde das Konto gelöscht und neu eingerichtet. Um dieses Konto zu nutzen, melde dich auf diesem Gerät ab und danach neu an. Dabei werden die Einträge auf diesem Gerät gelöscht.",
 		"signOutHere": "Auf diesem Gerät abmelden",
 		"failed": "Das hat nicht geklappt. Versuch es noch einmal.",
 		"opening": "WireLock sieht nach, ob dein Konto schon einen Tresor hat…",
@@ -603,7 +603,7 @@
 		"copyKey": "Kopieren: Schlüssel für die App",
 		"already": "Die Zwei-Faktor-Anmeldung ist schon eingeschaltet. Schalte sie erst aus, wenn du sie neu einrichten willst.",
 		"notYet": "Die Verbindung brach ab, die Zwei-Faktor-Anmeldung ist noch nicht eingeschaltet. Gib den Code ein, den deine App jetzt zeigt.",
-		"maybeOn": "Der Server antwortet nicht. Vielleicht ist die Zwei-Faktor-Anmeldung schon eingeschaltet: Bewahre die Ersatzcodes auf jeden Fall auf.",
+		"maybeOn": "Vielleicht ist die Zwei-Faktor-Anmeldung schon eingeschaltet. Bewahre die Ersatzcodes auf jeden Fall auf.",
 		"check": "Noch einmal prüfen",
 		"signInAgain": "Die Zwei-Faktor-Anmeldung ist eingeschaltet, aber die Verbindung brach dabei ab. Bewahre die Ersatzcodes auf und melde dich danach mit einem neuen Code an.",
 		"codesTitle": "Ersatzcodes aufbewahren",
@@ -611,7 +611,8 @@
 		"codesText": "Die Zwei-Faktor-Anmeldung braucht ab jetzt deine Authenticator-App. Mit einem dieser Codes kommst du ohne sie in dein Konto. Jeder gilt nur einmal, und sie werden nur jetzt angezeigt.",
 		"codesLost": "Neue Codes bekommst du, wenn du die Zwei-Faktor-Anmeldung aus- und wieder einschaltest.",
 		"stored": "Ich habe sie abgelegt",
-		"file": "WireLock – Ersatzcodes für {host}\n\n{codes}\n\nJeder Code gilt nur einmal, zusammen mit deinem Login-Passwort. Den Tresor öffnen sie nicht.\n",
+		"sheetTitle": "WireLock – Ersatzcodes für {host}",
+		"sheetText": "Jeder Code gilt nur einmal, zusammen mit deinem Login-Passwort: für die Anmeldung am Server, wenn du deine Authenticator-App nicht hast. Den Tresor öffnen sie nicht.",
 		"offTitle": "Zwei-Faktor-Anmeldung ausschalten?",
 		"offText": "Zum Anmelden am Server genügt dann dein Login-Passwort. Die Ersatzcodes gelten nicht mehr.",
 		"off": "Zwei-Faktor-Anmeldung ausgeschaltet"
@@ -647,7 +648,8 @@
 		"remove": "Zurückziehen",
 		"removeOf": "Zurückziehen: {code}",
 		"copyOf": "Kopieren: {code}",
-		"none": "Es gibt noch keinen Einladungscode."
+		"none": "Es gibt noch keinen Einladungscode.",
+		"changed": "In einem anderen Fenster wurde ein anderer Server gewählt oder du wurdest abgemeldet."
 	},
 	"signOut": {
 		"name": "Abmelden",
@@ -659,10 +661,16 @@
 		"missing": "Der Server hat deine Daten nicht",
 		"missingText": "Was auf diesem Gerät liegt, gibt es dort nicht. Meldest du dich jetzt ab, ist es verloren, wenn es auf keinem anderen Gerät liegt.",
 		"older": "Dein neueres Passwort gibt es nur hier",
-		"olderText": "Der Server hat ältere Schlüssel. Meldest du dich jetzt ab, gelten nur noch dein früheres Master-Passwort und dein früherer Recovery-Key. Ändere vorher das Master-Passwort oder erzeuge einen neuen Recovery-Key.",
+		"olderText": "Der Server hat andere Schlüssel. Meldest du dich jetzt ab, gelten nur noch die von dort, also zum Beispiel dein früheres Master-Passwort und dein früherer Recovery-Key. Ändere vorher das Master-Passwort oder erzeuge einen neuen Recovery-Key.",
 		"cannotTell": "Du bist nicht angemeldet. WireLock kann deshalb nicht prüfen, was auf dem Server liegt. Melde dich am besten erst wieder an: Was nur auf diesem Gerät ist, geht sonst endgültig verloren.",
 		"busy": "WireLock gleicht noch ab. Du kannst jederzeit abbrechen.",
-		"anyway": "Trotzdem abmelden"
+		"anyway": "Trotzdem abmelden",
+		"unmerged": "{n} Änderung ist noch nicht zusammengeführt | {n} Änderungen sind noch nicht zusammengeführt",
+		"unmergedText": "Auf dem Server liegt dazu eine andere Fassung. Meldest du dich jetzt ab, bleibt nur die vom Server. | Auf dem Server liegen dazu andere Fassungen. Meldest du dich jetzt ab, bleiben nur die vom Server.",
+		"other": "Der Server hat andere Einträge",
+		"otherText": "Auf dem Server liegt der Tresor eines anderen Kontos. Die Einträge auf diesem Gerät werden gelöscht. Gibt es sie nirgends sonst, sind sie endgültig verloren.",
+		"unchecked": "WireLock kann nicht prüfen, ob der Server alles hat",
+		"uncheckedText": "Der Abgleich mit dem Server ist gerade nicht möglich. Warte am besten, bis die Verbindung wieder steht: Was nur auf diesem Gerät ist, geht sonst endgültig verloren."
 	},
 	"sync": {
 		"upToDate": "Synchron",
@@ -700,6 +708,7 @@
 		"code": "Code der Zwei-Faktor-Anmeldung",
 		"codeHint": "Sechs Ziffern aus deiner App oder ein Ersatzcode.",
 		"wrong": "Das Login-Passwort stimmt nicht.",
-		"changed": "In einem anderen Fenster wurde ein anderer Server gewählt oder du wurdest abgemeldet. Schließe diesen Dialog und fang neu an."
+		"changed": "In einem anderen Fenster wurde ein anderer Server gewählt oder du wurdest abgemeldet. Schließe diesen Dialog und fang neu an.",
+		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen. Gib hier dein Login-Passwort ein."
 	}
 }

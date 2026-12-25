@@ -39,6 +39,10 @@
 	const isLoginPassword = computed(
 		() => !!fresh.password.value && password.value === fresh.password.value
 	);
+	// Typed into the wrong field: the server must never get the master password
+	const isMaster = computed(
+		() => !!fresh.password.value && old.value === fresh.password.value
+	);
 	const valid = computed(
 		() =>
 			!isCutOff.value &&
@@ -46,6 +50,7 @@
 			password.value.length >= 8 &&
 			password.value === repeat.value &&
 			!isLoginPassword.value &&
+			!isMaster.value &&
 			fresh.isFilled()
 	);
 	// Only a vault in this browser has no other devices
@@ -122,7 +127,10 @@
 					<PasswordInput v-model="repeat" autocomplete="off" />
 				</Field>
 				<p class="text-muted text-pretty">{{ text }}</p>
-				<FreshFields :fresh="fresh" />
+				<FreshFields
+					:fresh="fresh"
+					:error="isMaster ? t('fresh.isMaster') : undefined"
+				/>
 				<Alert v-if="isCutOff" status="warn">
 					{{ t('server.needed') }}
 				</Alert>

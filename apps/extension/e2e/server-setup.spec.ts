@@ -494,7 +494,25 @@ test('signs out first if the copy here is of another account', async () => {
 	await expect(alertOf(page)).toContainText(
 		'Vielleicht wurde das Konto gelöscht'
 	);
+	await expect(alertOf(page)).toContainText(
+		'werden die Einträge auf diesem Gerät gelöscht'
+	);
+	// The copy goes only after a question of its own
+	const dialog = page.getByRole('dialog');
 	await button('Auf diesem Gerät abmelden').click();
+	await expect(dialog).toContainText('Der Server hat andere Einträge');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(button('Auf diesem Gerät abmelden')).toBeFocused();
+	expect(
+		await page.evaluate(async () =>
+			Object.keys(await chrome.storage.local.get(null)).some((key) =>
+				key.startsWith('srv:wl1:')
+			)
+		)
+	).toBe(true);
+	await button('Auf diesem Gerät abmelden').click();
+	await dialog.getByRole('button', { name: 'Trotzdem abmelden' }).click();
 	await expect(text('Du bist auf diesem Gerät abgemeldet.')).toBeVisible();
 	await button('Weiter').click();
 	await expect(field('Login-Passwort')).toBeVisible();

@@ -21,6 +21,7 @@ import { copyAccountId, readPending, removeCopy } from '../utils/serverArea';
 import { endSession } from '../utils/session';
 import {
 	askForSync,
+	runSync,
 	statusItem,
 	updateStatus,
 	withSyncLock,
@@ -150,10 +151,13 @@ async function enter(origin: string, email: string, token: string) {
 	// Nobody waits for it, and the server forgets the session after 30 days
 	if (old) void endToken(origin, old).catch(report);
 	// What failed before counts no more
-	await updateStatus(({ owner, toConfirm, lostVaults }) => ({
+	await updateStatus(({ owner, toConfirm, lostVaults, keys }) => ({
 		owner,
 		toConfirm,
 		lostVaults,
+		// Until the next sync has an answer, which may never come. The account
+		// is the right one, as just checked.
+		keys: keys === 'other' ? undefined : keys,
 	}));
 	await askForSync(true);
 }
@@ -244,32 +248,83 @@ async function confirmFresh(
 	return result;
 }
 
-// What signing out would lose, the worst first
-export type Loss = 'keysMissing' | 'unsent' | 'keysOlder';
-const LOSSES: Loss[] = ['keysMissing', 'unsent', 'keysOlder'];
-export const lossIn = (error: unknown): Loss | undefined =>
-	error instanceof StorageError
-		? LOSSES.find((loss) => loss === error.code)
-		: undefined;
-async function lossOf(): Promise<Loss | undefined> {
-	if (!(await copyAccountId())) return undefined;
-	const { keys } = await statusItem.getValue();
-	if (keys === 'missing') return 'keysMissing';
-	if (Object.keys(await readPending()).length > 0) return 'unsent';
-	return keys === 'older' ? 'keysOlder' : undefined;
+// What signing out would lose. `unchecked`: nobody knows what the server has.
+export type Loss =
+	| 'unchecked'
+	| 'otherAccount'
+	| 'keysMissing'
+	| 'unsent'
+	| 'unmerged'
+	| 'keysOlder';
+// With the `wl1:` keys of `unsent` and `unmerged`
+export type Losses = ReadonlyMap<Loss, string[]>;
+export class LossError extends Error {
+	constructor(readonly losses: Losses) {
+		super([...losses.keys()].join());
+	}
 }
 
-// Removes the copy, the login and the permission. If something would be lost,
-// the code of the `StorageError` says what. `accepted`: the user was asked about
-// that, but not about something worse. `signal`: the user does not wait any
-// longer, and nothing is removed.
-async function signOut(accepted?: Loss, signal?: AbortSignal): Promise<void> {
+// As far as this device can tell. Empty without a copy.
+export async function knownLosses(): Promise<Map<Loss, string[]>> {
+	const losses = new Map<Loss, string[]>();
+	if (!(await copyAccountId())) return losses;
+	const { keys } = await statusItem.getValue();
+	if (keys === 'other') losses.set('otherAccount', []);
+	if (keys === 'missing') losses.set('keysMissing', []);
+	for (const [key, { theirs }] of Object.entries(await readPending())) {
+		const loss = theirs ? 'unmerged' : 'unsent';
+		losses.set(loss, [...(losses.get(loss) ?? []), key]);
+	}
+	if (keys === 'older' || keys === 'waiting') losses.set('keysOlder', []);
+	return losses;
+}
+
+const covers = (accepted: Losses, found: Losses): boolean =>
+	[...found].every(
+		([loss, keys]) =>
+			accepted.has(loss) &&
+			keys.every((key) => accepted.get(loss)!.includes(key))
+	);
+
+// A last sync. False: the server cannot tell what it has. Rejects once the user
+// does not wait any longer.
+async function syncBefore(signal?: AbortSignal): Promise<boolean> {
+	signal?.throwIfAborted();
+	const stopped = new Promise<never>((_, reject) =>
+		signal?.addEventListener('abort', () => reject(new Error('stopped')))
+	);
+	try {
+		return (await Promise.race([runSync(), stopped])) !== null;
+	} catch (error) {
+		signal?.throwIfAborted();
+		report(error);
+		return false;
+	}
+}
+
+// Syncs, then removes the copy, the login and the permission. If something would
+// be lost, it throws `LossError` with all of it instead. `accepted`: what the
+// user was shown and gives up; anything else asks again. `signal`: the user does
+// not wait any longer, and nothing is removed.
+async function signOut(
+	accepted: Losses = new Map(),
+	signal?: AbortSignal
+): Promise<void> {
+	// With these a sync would tell nothing new
+	const before = (['unchecked', 'otherAccount'] as const).filter((loss) =>
+		accepted.has(loss)
+	);
+	if (before.length === 0 && (await copyAccountId()))
+		if (!(await syncBefore(signal))) before.push('unchecked');
 	const login = await withSyncLock(async () => {
 		const login = await loginItem.getValue();
 		await withVaultLock(() =>
 			withItemsLock(async () => {
-				const loss = await lossOf();
-				if (loss && loss !== accepted) throw new StorageError(loss);
+				const losses: Losses = new Map<Loss, string[]>([
+					...before.map((loss): [Loss, string[]] => [loss, []]),
+					...(await knownLosses()),
+				]);
+				if (!covers(accepted, losses)) throw new LossError(losses);
 				signal?.throwIfAborted();
 				// The session may belong to a vault which lies elsewhere
 				if ((await storedMethod()) === 'server') await endSession();

@@ -64,14 +64,28 @@ it.each([
 	);
 });
 
-it('uses the password which the dialog has asked for', async () => {
+it('runs the task again with the password of the dialog', async () => {
 	const { page, fresh } = await open();
+	const task = vi.fn(page.auth.createRecoveryKey);
+	const record = () => server.data.data.keys!.record.recovery;
+	const before = record();
 	server.age();
-	const { createRecoveryKey } = page.auth;
-	await expect(fresh.run(createRecoveryKey, 'wrong')).resolves.toBe(false);
-	await expect(fresh.run(createRecoveryKey, LOGIN.password)).resolves.toBe(
-		true
-	);
+	await expect(fresh.run(task, 'wrong')).resolves.toBe(false);
+	expect(task).toHaveBeenCalledTimes(1);
+	expect(record()).toEqual(before);
+	await expect(fresh.run(task, LOGIN.password)).resolves.toBe(true);
+	// Still too old, so once more after the login
+	expect(task).toHaveBeenCalledTimes(3);
+	expect(record()).not.toEqual(before);
+	expect(page.app.state.value).toBe('recoveryKey');
+});
+
+it('forgets what was typed when it asks anew', async () => {
+	const { fresh } = await open();
+	fresh.password.value = 'typed before';
+	fresh.code.value = '123';
+	fresh.ask();
+	expect([fresh.password.value, fresh.code.value]).toEqual(['', '']);
 });
 
 it('sends the password to no other server than the one shown', async () => {
