@@ -1,0 +1,67 @@
+import { ref, type Ref } from 'vue';
+import type { Folder, Item, ReadableItem, Vault } from '../types/items';
+
+// The dialogs of the full page for entries, folders and vaults, shown by
+// `PageDialogs.vue`
+export function usePageDialogs(
+	drawer: Ref<boolean>,
+	focus: (selector: string) => Promise<void>
+) {
+	const newDialog = ref(false);
+	const newDirty = ref(false);
+
+	const folderDialog = ref(false);
+	const editedFolder = ref<Folder>();
+	async function leaveDrawer() {
+		if (!drawer.value) return;
+		drawer.value = false;
+		// The dialog returns the focus to where it was opened from
+		await focus('[data-menu]');
+	}
+	async function editFolder(target?: Folder) {
+		editedFolder.value = target;
+		await leaveDrawer();
+		folderDialog.value = true;
+	}
+
+	const vaultDialog = ref(false);
+	const deleteVaultDialog = ref(false);
+	const editedVault = ref<Vault>();
+	async function editVault(target?: Vault) {
+		editedVault.value = target;
+		await leaveDrawer();
+		vaultDialog.value = true;
+	}
+	function askDeleteVault(target?: Vault) {
+		editedVault.value = target;
+		deleteVaultDialog.value = true;
+	}
+
+	const moveDialog = ref(false);
+	const moving = ref<ReadableItem>();
+	function askMove(item: ReadableItem) {
+		moving.value = item;
+		moveDialog.value = true;
+	}
+
+	const deleteDialog = ref(false);
+	const deleting = ref<Item>();
+
+	return {
+		newDialog,
+		newDirty,
+		folderDialog,
+		editedFolder,
+		editFolder,
+		vaultDialog,
+		deleteVaultDialog,
+		editedVault,
+		editVault,
+		askDeleteVault,
+		moveDialog,
+		moving,
+		askMove,
+		deleteDialog,
+		deleting,
+	};
+}
