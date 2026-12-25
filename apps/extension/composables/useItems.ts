@@ -11,6 +11,7 @@ import {
 	descendantIds,
 	readable,
 } from '../utils/items';
+import { onlyChanged } from '../utils/changes';
 import { isElsewhere, openContent, openItems } from '../utils/open';
 import {
 	ITEM,
@@ -150,11 +151,13 @@ const tagIds = (item: ReadableItem) =>
 
 // With `newTags` the tags of the stored entry are changed, not those of `item`,
 // which another page may have changed since. A new one whose name is taken by
-// now is that tag. `removedTags` are names.
+// now is that tag. `removedTags` are names. `known`: the entry as the form began
+// with it; what it did not change stays as stored.
 async function save(
 	item: ReadableItem,
 	newTags?: NewTag[],
-	removedTags?: string[]
+	removedTags?: string[],
+	known?: ReadableItem
 ): Promise<ReadableItem> {
 	const { id, vaultId, ...fields } = item;
 	const [written, account] = await withItemsLock(async () => {
@@ -162,6 +165,8 @@ async function save(
 		const { opened, records, vaults } = state;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
+		if (known && before?.type === fields.type)
+			Object.assign(fields, onlyChanged(fields, known, before));
 		if (
 			newTags &&
 			fields.type !== 'folder' &&
@@ -370,12 +375,15 @@ async function remove(id: string): Promise<void> {
 }
 
 // Creates a tag or changes the one with `id`, also if it is gone by now. The
-// name must be free in its vault, unless it is the one the tag has.
-async function saveTag(input: NewTag & Pick<Tag, 'vaultId'> & { id?: string }) {
+// name must be free in its vault, unless it is the one the tag has. `known` as in
+// `save`.
+async function saveTag(
+	input: NewTag & Pick<Tag, 'vaultId'> & { id?: string },
+	known?: NewTag
+) {
 	const [tag, account] = await withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
-		const { vaultId, color } = input;
-		const name = checkedName(input.name, MAX_TAG_NAME);
+		const { vaultId } = input;
 		const vault = vaults.get(vaultId);
 		if (!vault) throw new StorageError('noVault');
 		const id = input.id ?? randomId();
@@ -383,6 +391,12 @@ async function saveTag(input: NewTag & Pick<Tag, 'vaultId'> & { id?: string }) {
 		const before = stored && (await openContent(id, stored, vaults));
 		if (stored && (before?.type !== 'tag' || stored.v !== vaultId))
 			throw new Error('No such tag');
+		const typed = {
+			name: checkedName(input.name, MAX_TAG_NAME),
+			color: input.color,
+		};
+		const { name, color } =
+			known && before ? onlyChanged(typed, known, before) : typed;
 		const key = tagKey(name);
 		if (before?.type !== 'tag' || tagKey(before.name) !== key) {
 			const { tags } = await openItems(records, vaults, opened);
@@ -443,10 +457,17 @@ function createVault(input: string): Promise<Vault> {
 	});
 }
 
-function renameVault(id: string, input: string): Promise<void> {
+// `known`: the name which the form began with
+function renameVault(id: string, input: string, known?: string): Promise<void> {
 	return changeVaults(async (state) => {
-		const name = checkedName(input, MAX_VAULT_NAME);
+		const typed = checkedName(input, MAX_VAULT_NAME);
 		const { record, key } = ownVault(state, id);
+		const now = state.vaults.get(id)?.name ?? '';
+		const { name } =
+			known === undefined
+				? { name: typed }
+				: onlyChanged({ name: typed }, { name: known }, { name: now });
+		if (name === now) return;
 		await writeRecords(state.method, {
 			[VAULT + id]: await withVaultName(id, record, key, name),
 		});

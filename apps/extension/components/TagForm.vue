@@ -7,10 +7,12 @@
 		Field,
 		Input,
 	} from '@wirecore/wirelayer-vue';
+	import OtherValue from '@@/components/OtherValue.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import TagChip from '@@/components/TagChip.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { vFocus } from '@@/utils/focus';
+	import { ChangedError } from '@@/utils/changes';
 	import { StorageError } from '@@/utils/records';
 	import {
 		MAX_TAG_NAME,
@@ -18,7 +20,7 @@
 		rarestColor,
 		tagCss,
 	} from '@@/utils/tags';
-	import type { Tag } from '@@/types/items';
+	import type { NewTag, Tag } from '@@/types/items';
 
 	const props = defineProps<{
 		vaultId: string;
@@ -41,9 +43,14 @@
 	const stored = computed(
 		() => tags.value.find((tag) => tag.id === props.tag?.id) ?? props.tag
 	);
+	// What was stored when a field was first changed here, and what it has
+	// become elsewhere since
+	const start: Partial<NewTag> = {};
+	const others = ref<Partial<NewTag>>({});
 	const name = computed({
 		get: () => typed.value ?? stored.value?.name ?? props.name ?? '',
 		set: (value: string) => {
+			start.name ??= stored.value?.name;
 			typed.value = value;
 			exists.value = false;
 		},
@@ -62,10 +69,12 @@
 			label: t(`tagColor.${name}`),
 		}))
 	);
-	const pick = (css: string | null) =>
-		(picked.value = TAG_COLORS.find(
+	function pick(css: string | null) {
+		start.color ??= stored.value?.color;
+		picked.value = TAG_COLORS.find(
 			({ name }) => tagCss(name) === css
-		)?.name);
+		)?.name;
+	}
 
 	const exists = ref(false);
 	const failed = shallowRef<unknown>(null);
@@ -75,14 +84,21 @@
 		if (busy.value || !name.value.trim()) return;
 		exists.value = false;
 		failed.value = null;
+		others.value = {};
 		busy.value = true;
 		try {
-			const tag = await saveTag({
-				id: props.tag?.id,
-				vaultId: props.vaultId,
-				name: name.value,
-				color: color.value,
-			});
+			const tag = await saveTag(
+				{
+					id: props.tag?.id,
+					vaultId: props.vaultId,
+					name: name.value,
+					color: color.value,
+				},
+				stored.value && {
+					name: start.name ?? stored.value.name,
+					color: start.color ?? stored.value.color,
+				}
+			);
 			if (props.layout === 'row') {
 				typed.value = picked.value = undefined;
 				await nextTick();
@@ -92,7 +108,10 @@
 		} catch (error) {
 			if (error instanceof StorageError && error.code === 'tagExists')
 				exists.value = true;
-			else {
+			else if (error instanceof ChangedError) {
+				Object.assign(start, error.theirs);
+				others.value = error.theirs;
+			} else {
 				failed.value = error;
 				// This page may not know yet that the vault is gone
 				if (error instanceof StorageError && error.code === 'noVault')
@@ -139,6 +158,11 @@
 					:maxlength="MAX_TAG_NAME"
 				/>
 			</Field>
+			<OtherValue
+				v-if="others.name !== undefined"
+				:value="others.name"
+				@take="((typed = others.name), (others.name = undefined))"
+			/>
 			<slot />
 			<ColorSwatchPicker
 				:items="swatches"
@@ -147,6 +171,13 @@
 				:classes="{ items: 'grid w-fit grid-cols-5 gap-3 p-1' }"
 				@update:model-value="pick"
 			/>
+			<OtherValue
+				v-if="others.color !== undefined"
+				:value="others.color"
+				@take="((picked = others.color), (others.color = undefined))"
+			>
+				<TagChip :name="name.trim()" :color="others.color" />
+			</OtherValue>
 			<div class="flex min-w-0 flex-col items-start gap-1.5">
 				<span class="text-[13px] font-medium">
 					{{ t('tags.preview') }}

@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	alertOf,
 	createVault,
 	launchExtension,
 	openApp,
@@ -74,7 +75,8 @@ const row = (title: string, root: Page = page) =>
 	list(root)
 		.locator('li button[data-row]')
 		.filter({ has: root.getByText(title, { exact: true }) });
-const detail = () => page.getByRole('complementary', { name: 'Eintrag' });
+const detail = (root: Page = page) =>
+	root.getByRole('complementary', { name: 'Eintrag' });
 const heading = (name: string, root: Page | Locator = page) =>
 	root.getByRole('heading', { name, exact: true });
 const dialog = (root: Page = page) =>
@@ -477,6 +479,97 @@ test('selects the first entry when another window deletes the chosen one', async
 		.click();
 
 	await expect(heading('First', detail())).toBeVisible();
+});
+
+test('shows what another window has changed in the same field', async () => {
+	await addBookmark('Example', 'example.com');
+	const other = await openPage();
+	for (const window of [page, other]) {
+		await row('Example', window).click();
+		await button('Bearbeiten', detail(window)).click();
+	}
+	const save = (window: Page) => button('Speichern', detail(window)).click();
+
+	// Another field: both stay
+	await field('Notiz', detail(other)).fill('From the other window');
+	await save(other);
+	await expect(button('Bearbeiten', detail(other))).toBeVisible();
+	await field('Titel', detail()).fill('Mine');
+	await save(page);
+	await expect(heading('Mine', detail())).toBeVisible();
+	await expect(detail().getByText('From the other window')).toBeVisible();
+
+	// The same field: nothing is saved before the user knows
+	await button('Bearbeiten', detail()).click();
+	await button('Bearbeiten', detail(other)).click();
+	await field('Titel', detail(other)).fill('Theirs');
+	await save(other);
+	await expect(row('Theirs')).toBeVisible();
+	await field('Titel', detail()).fill('Mine again');
+	await field('Adresse', detail()).fill('example.org');
+	await save(page);
+	const notice = alertOf(page).filter({
+		hasText: 'Inzwischen woanders geändert',
+	});
+	await expect(notice).toContainText('Theirs');
+	await expect(field('Titel', detail())).toHaveValue('Mine again');
+	await expect(row('Theirs')).toBeVisible();
+
+	// One click takes the other value, the rest stays as typed
+	await button('Anderen Stand übernehmen', notice).click();
+	await expect(notice).toBeHidden();
+	await expect(field('Titel', detail())).toHaveValue('Theirs');
+	await expect(field('Adresse', detail())).toHaveValue('example.org');
+	await save(page);
+	await expect(heading('Theirs', detail())).toBeVisible();
+	await expect(detail().getByText('example.org').first()).toBeVisible();
+
+	// Saving once more keeps what was typed
+	await button('Bearbeiten', detail(other)).click();
+	await button('Bearbeiten', detail()).click();
+	await field('Titel', detail()).fill('Third');
+	await save(page);
+	await expect(row('Third', other)).toBeVisible();
+	await field('Titel', detail(other)).fill('Fourth');
+	await save(other);
+	await expect(alertOf(other).filter({ hasText: 'Third' })).toBeVisible();
+	await save(other);
+	await expect(row('Fourth')).toBeVisible();
+});
+
+test('shows what another window has named a folder or a vault', async () => {
+	await addFolder('Docs');
+	const other = await openPage();
+	for (const window of [page, other]) await side('Docs', window).click();
+	const rename = async (window: Page, menu: string, from: string) => {
+		await button(menu, window).click();
+		await button('Umbenennen', dialog(window)).click();
+		await expect(field('Name', window)).toHaveValue(from);
+	};
+	const notice = alertOf(page).filter({
+		hasText: 'Inzwischen woanders geändert',
+	});
+	for (const [menu, start, theirs] of [
+		['Ordner-Aktionen', 'Docs', 'Papers'],
+		['Tresor-Aktionen', 'Privat', 'Home'],
+	]) {
+		for (const window of [page, other]) {
+			await side(start, window).click();
+			await rename(window, menu, start);
+		}
+		await field('Name', other).fill(theirs);
+		await button('Speichern', dialog(other)).click();
+		await expect(dialog(other)).toBeHidden();
+		await field('Name').fill('Mine');
+		await button('Speichern', dialog()).click();
+		await expect(notice).toContainText(theirs);
+		await expect(field('Name')).toHaveValue('Mine');
+		await button('Anderen Stand übernehmen', notice).click();
+		await expect(field('Name')).toHaveValue(theirs);
+		await button('Speichern', dialog()).click();
+		await expect(dialog()).toBeHidden();
+		await expect(side(theirs)).toBeVisible();
+	}
 });
 
 test('keeps an open form when another window deletes its entry', async () => {

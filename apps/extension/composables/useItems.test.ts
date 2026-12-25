@@ -28,7 +28,7 @@ import {
 	type NewItem,
 	type Page,
 } from '../test/pages';
-import type { Bookmark } from '../types/items';
+import type { Bookmark, Folder } from '../types/items';
 import { readable, tagsOf, unreadableOf } from '../utils/items';
 import { SYNC_ITEM_QUOTA, SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 import { MAX_TAG_NAME } from '../utils/tags';
@@ -425,6 +425,119 @@ describe('useItems', () => {
 		expect(await local().get(['wl1:item:tag', 'wl1:item:gone'])).toEqual(
 			before
 		);
+	});
+
+	describe('an open form while something else is stored', () => {
+		const known = {
+			...bookmark(),
+			note: 'n',
+			vaultId: '',
+		} as Bookmark;
+		// The entry as another page or device has changed it since
+		async function changedTo(fields: Partial<Bookmark>) {
+			const page = await openVault();
+			await page.add(known);
+			const vaultId = page.store.vaults.value[0].id;
+			await page.add({ ...known, ...fields });
+			const stored = async () => (await page.list())[0];
+			const save = (mine: Partial<Bookmark>, from = known) =>
+				page.store.save(
+					{ ...from, ...mine, vaultId },
+					undefined,
+					undefined,
+					from
+				);
+			return { page, vaultId, save, stored };
+		}
+
+		it('writes only what was changed there', async () => {
+			const { save, stored } = await changedTo({
+				note: 'long',
+				url: 'https://example.org',
+			});
+
+			await save({ title: 'Mine' });
+
+			expect(await stored()).toMatchObject({
+				title: 'Mine',
+				note: 'long',
+				url: 'https://example.org',
+			});
+		});
+
+		it('saves nothing if the same field was changed, and names the other value', async () => {
+			const { save, stored } = await changedTo({
+				title: 'Theirs',
+				note: undefined,
+			});
+			const before = await stored();
+
+			await expect(
+				save({ title: 'Mine', note: 'mine', url: 'https://mine.org' })
+			).rejects.toMatchObject({
+				code: 'changed',
+				theirs: { title: 'Theirs', note: '' },
+			});
+			expect(await stored()).toEqual(before);
+
+			// Knowing it now
+			const from = { ...known, title: 'Theirs', note: '' };
+			await save({ title: 'Mine', note: 'mine' }, from);
+			expect(await stored()).toMatchObject({
+				title: 'Mine',
+				note: 'mine',
+			});
+		});
+
+		it('takes the same change for none, and saves a deleted entry whole', async () => {
+			const { page, save, stored } = await changedTo({ title: 'Same' });
+			await save({ title: 'Same', note: 'mine' });
+			expect(await stored()).toMatchObject({
+				title: 'Same',
+				note: 'mine',
+			});
+
+			await page.store.remove('b1');
+			await save({ title: 'Mine' });
+			expect(await stored()).toMatchObject({ title: 'Mine', note: 'n' });
+		});
+
+		it('does the same for folders, tags and vaults', async () => {
+			const { page, vaultId } = await changedTo({});
+			const { store } = page;
+			const from = { ...folder('f'), vaultId } as Folder;
+			await store.save({ ...from, name: 'Theirs' });
+			const saveFolder = (name: string) =>
+				store.save({ ...from, name }, undefined, undefined, from);
+			await expect(saveFolder('Mine')).rejects.toMatchObject({
+				theirs: { name: 'Theirs' },
+			});
+			expect(await saveFolder('f')).toMatchObject({ name: 'Theirs' });
+
+			const tag = await store.saveTag({
+				vaultId,
+				name: 'a',
+				color: 'red',
+			});
+			await store.saveTag({ ...tag, name: 'b' });
+			expect(
+				await store.saveTag({ ...tag, color: 'blue' }, tag)
+			).toMatchObject({ name: 'b', color: 'blue' });
+			await expect(
+				store.saveTag({ ...tag, name: 'c', color: 'green' }, tag)
+			).rejects.toMatchObject({ theirs: { name: 'b', color: 'blue' } });
+
+			await store.renameVault(vaultId, 'Theirs');
+			await expect(
+				store.renameVault(vaultId, 'Mine', 'Private')
+			).rejects.toMatchObject({ theirs: { name: 'Theirs' } });
+			await store.renameVault(vaultId, 'Private', 'Private');
+			await store.load();
+			expect(store.vaults.value[0].name).toBe('Theirs');
+			await store.renameVault(vaultId, 'Mine', 'Theirs');
+			await store.load();
+			expect(store.vaults.value[0].name).toBe('Mine');
+		});
 	});
 
 	describe('the trash', () => {

@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	alertOf,
 	contents,
 	createVault,
 	launchExtension,
@@ -513,6 +514,40 @@ test('asks before it drops a tag which is only typed', async () => {
 	await expect(text('Änderungen verwerfen?')).toBeVisible();
 	await button('Weiter bearbeiten').click();
 	await expect(tagInput(dialog())).toHaveValue('Node');
+});
+
+test('shows what another window has made of the same tag', async () => {
+	await setUp();
+	await seed(page, [tag('t', 'Doku')]);
+	await button('Verwalten', nav()).click();
+	await button('Tag Doku umbenennen').click();
+	await field('Name', dialog()).fill('Mine');
+	await seed(page, [tag('t', 'Theirs', 'blue')]);
+	await expect(swatch('Blau', dialog())).toBeChecked();
+	await button('Speichern', dialog()).click();
+
+	const notice = alertOf(page).filter({
+		hasText: 'Inzwischen woanders geändert',
+	});
+	await expect(notice).toHaveCount(1);
+	await expect(notice).toContainText('Theirs');
+	await expect(field('Name', dialog())).toHaveValue('Mine');
+	// The color which was picked next is meant so
+	await swatch('Rot', dialog()).press('Space');
+	await button('Speichern', dialog()).click();
+	await expect(dialog()).toHaveCount(0);
+	await expect(button('Farbe von Mine ändern, jetzt Rot')).toBeVisible();
+
+	// The color alone
+	await button('Farbe von Mine ändern, jetzt Rot').click();
+	await swatch('Pink', dialog()).press('Space');
+	await seed(page, [tag('t', 'Mine', 'green')]);
+	await button('Speichern', dialog()).click();
+	await expect(notice).toHaveCount(1);
+	await button('Anderen Stand übernehmen', notice).click();
+	await expect(swatch('Grün', dialog())).toBeChecked();
+	await button('Speichern', dialog()).click();
+	await expect(button('Farbe von Mine ändern, jetzt Grün')).toBeVisible();
 });
 
 test('keeps the input when a tag cannot be saved', async () => {

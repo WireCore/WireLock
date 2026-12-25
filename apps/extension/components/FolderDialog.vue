@@ -16,10 +16,12 @@
 		Input,
 	} from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import OtherValue from '@@/components/OtherValue.vue';
 	import PlaceFields from '@@/components/PlaceFields.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
+	import { ChangedError } from '@@/utils/changes';
 	import type { Folder, Place } from '@@/types/items';
 
 	// `place`: where a new folder goes
@@ -31,6 +33,9 @@
 
 	let id = '';
 	const name = ref('');
+	// The name which the dialog began with, and what it has become elsewhere
+	const start = ref('');
+	const other = ref<string>();
 	const {
 		place: target,
 		changed: moved,
@@ -46,16 +51,19 @@
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 
-	const dirty = computed(
-		() => name.value !== (props.folder?.name ?? '') || moved.value
-	);
+	const dirty = computed(() => name.value !== start.value || moved.value);
+	function take() {
+		name.value = start.value;
+		other.value = undefined;
+	}
 
 	watch(
 		open,
 		(value) => {
 			if (!value) return;
 			id = props.folder?.id ?? randomId();
-			name.value = props.folder?.name ?? '';
+			name.value = start.value = props.folder?.name ?? '';
+			other.value = undefined;
 			begin(id, props.folder ?? props.place);
 			failed.value = null;
 			load().then(
@@ -70,6 +78,7 @@
 	async function submit() {
 		if (busy.value || !name.value.trim()) return;
 		failed.value = null;
+		other.value = undefined;
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
@@ -81,15 +90,29 @@
 					return placeFields.value?.focusVault();
 				}
 			}
-			await save({
-				id,
-				...chosen(),
-				type: 'folder',
-				name: name.value.trim(),
-				createdAt: props.folder?.createdAt ?? Date.now(),
-			});
+			const { folder } = props;
+			await save(
+				{
+					id,
+					...chosen(),
+					type: 'folder',
+					// What was not changed goes back as it came
+					name:
+						name.value === start.value
+							? start.value
+							: name.value.trim(),
+					createdAt: folder?.createdAt ?? Date.now(),
+				},
+				undefined,
+				undefined,
+				folder && { ...folder, name: start.value }
+			);
 			open.value = false;
 		} catch (error) {
+			if (error instanceof ChangedError) {
+				other.value = start.value = error.theirs.name;
+				return;
+			}
 			await refused(error);
 			failed.value = error;
 		} finally {
@@ -114,6 +137,11 @@
 				<Field :label="t('folder.name')">
 					<Input v-model="name" data-autofocus autocomplete="off" />
 				</Field>
+				<OtherValue
+					v-if="other !== undefined"
+					:value="other"
+					@take="take"
+				/>
 				<PlaceFields
 					ref="placeFields"
 					v-model="target"

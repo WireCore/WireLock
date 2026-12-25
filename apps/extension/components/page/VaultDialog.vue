@@ -8,8 +8,10 @@
 		Field,
 		Input,
 	} from '@wirecore/wirelayer-vue';
+	import OtherValue from '@@/components/OtherValue.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
+	import { ChangedError } from '@@/utils/changes';
 	import { MAX_VAULT_NAME } from '@@/utils/items';
 	import type { Vault } from '@@/types/items';
 
@@ -21,15 +23,23 @@
 	const { createVault, renameVault } = useItems();
 
 	const name = ref('');
+	// The name which the dialog began with, and what it has become elsewhere
+	const start = ref('');
+	const other = ref<string>();
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
-	const dirty = computed(() => name.value !== (props.vault?.name ?? ''));
+	const dirty = computed(() => name.value !== start.value);
+	function take() {
+		name.value = start.value;
+		other.value = undefined;
+	}
 
 	watch(
 		open,
 		(value) => {
 			if (!value) return;
-			name.value = props.vault?.name ?? '';
+			name.value = start.value = props.vault?.name ?? '';
+			other.value = undefined;
 			failed.value = null;
 		},
 		{ immediate: true }
@@ -38,13 +48,17 @@
 	async function submit() {
 		if (busy.value || !name.value.trim()) return;
 		failed.value = null;
+		other.value = undefined;
 		busy.value = true;
 		try {
-			if (props.vault) await renameVault(props.vault.id, name.value);
+			if (props.vault)
+				await renameVault(props.vault.id, name.value, start.value);
 			else await createVault(name.value);
 			open.value = false;
 		} catch (error) {
-			failed.value = error;
+			if (error instanceof ChangedError)
+				other.value = start.value = error.theirs.name;
+			else failed.value = error;
 		} finally {
 			busy.value = false;
 		}
@@ -72,6 +86,11 @@
 						:maxlength="MAX_VAULT_NAME"
 					/>
 				</Field>
+				<OtherValue
+					v-if="other !== undefined"
+					:value="other"
+					@take="take"
+				/>
 				<p v-if="!vault" class="text-muted text-[13px]">
 					{{ t('vault.ownKey') }}
 				</p>

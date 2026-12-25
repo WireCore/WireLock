@@ -124,6 +124,37 @@ test('brings a change to another browser, and keeps an open form', async () => {
 	await expect(field(dialog(one), 'Titel')).toHaveValue('Half written');
 });
 
+test('an open form does not undo a change of another browser', async () => {
+	const one = await connected();
+	await addBookmark(one, 'Shared');
+	await sent(one);
+	const two = await connected();
+	await row(one, 'Shared').click();
+	await button(detail(one), 'Bearbeiten').click();
+	await field(detail(one), 'Titel').fill('Fixed');
+
+	const entries = (page: Page) =>
+		page.evaluate(async () =>
+			JSON.stringify(
+				Object.entries(await chrome.storage.local.get(null)).filter(
+					([key]) => key.startsWith('srv:wl1:item:')
+				)
+			)
+		);
+	const before = await entries(one);
+	await change(two, 'Shared', 'Notiz', 'A long note');
+	await sent(two);
+	await askForSync(one);
+	await expect.poll(() => entries(one)).not.toBe(before);
+	await button(detail(one), 'Speichern').click();
+	await expect(row(one, 'Fixed')).toBeVisible();
+	await sent(one);
+	await askForSync(two);
+
+	await expect(row(two, 'Fixed')).toBeVisible();
+	await expect(detail(two).getByText('A long note')).toBeVisible();
+});
+
 test('sends offline changes later, and merges them', async () => {
 	await account.add([
 		{

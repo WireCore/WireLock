@@ -167,6 +167,13 @@
 		"emptyNote": "Schreib etwas in die Notiz.",
 		"copyLinkOf": "Link zu „{title}“ kopieren"
 	},
+	"changed": {
+		"title": "Inzwischen woanders geändert",
+		"other": "Der andere Stand",
+		"empty": "(leer)",
+		"text": "Es wurde noch nichts gespeichert. Speichere noch einmal, um deine Eingabe zu behalten.",
+		"take": "Anderen Stand übernehmen"
+	},
 	"folder": {
 		"new": "Neuer Ordner",
 		"name": "Name",

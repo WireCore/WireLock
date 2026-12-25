@@ -167,6 +167,13 @@
 		"emptyNote": "Write something in the note.",
 		"copyLinkOf": "Copy link of “{title}”"
 	},
+	"changed": {
+		"title": "Changed elsewhere in the meantime",
+		"other": "The other version",
+		"empty": "(empty)",
+		"text": "Nothing has been saved yet. Save again to keep what you entered.",
+		"take": "Use the other version"
+	},
 	"folder": {
 		"new": "New folder",
 		"name": "Name",

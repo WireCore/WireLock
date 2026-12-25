@@ -3,6 +3,7 @@
 		computed,
 		nextTick,
 		onMounted,
+		reactive,
 		ref,
 		shallowRef,
 		useTemplateRef,
@@ -11,11 +12,13 @@
 	import { useI18n } from 'vue-i18n';
 	import { Button, Field, Input, Textarea } from '@wirecore/wirelayer-vue';
 	import { randomId } from '@wirelock/core';
+	import OtherValue from '@@/components/OtherValue.vue';
 	import PlaceFields from '@@/components/PlaceFields.vue';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import TagField from '@@/components/TagField.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
+	import { ChangedError } from '@@/utils/changes';
 	import { normalizeUrl, shortUrl, tagsOf } from '@@/utils/items';
 	import { vFocus } from '@@/utils/focus';
 	import { tagKey, uniqueNames, withColors } from '@@/utils/tags';
@@ -95,12 +98,16 @@
 		}
 	);
 
-	const start = {
+	const start = reactive({
 		title: title.value,
 		url: url.value,
 		content: content.value,
 		note: note.value,
-	};
+	});
+	// The entry which `start` stands for
+	let known = props.item;
+	// What the same fields have become elsewhere
+	const others = ref<Partial<typeof start>>({});
 	// True while there is input which leaving the form would lose
 	const dirty = defineModel<boolean>('dirty', { default: false });
 	watch(
@@ -122,6 +129,7 @@
 	// The views block their way out while this is true
 	const busy = defineModel<boolean>('busy', { default: false });
 
+	// What was not changed goes back as it came
 	function entry(): Bookmark | Note | null {
 		const base = {
 			id,
@@ -130,15 +138,26 @@
 			createdAt: props.item?.createdAt ?? Date.now(),
 		};
 		if (props.type === 'note') {
-			const text = content.value.trim();
-			const own = title.value.trim() || undefined;
+			const before = known?.type === 'note' ? known : undefined;
+			const text =
+				before && content.value === start.content
+					? before.content
+					: content.value.trim();
+			const own =
+				before && title.value === start.title
+					? before.title
+					: title.value.trim() || undefined;
 			if (!text && !own) {
 				invalid.value = 'entry.emptyNote';
 				return null;
 			}
 			return { ...base, type: 'note', title: own, content: text };
 		}
-		const href = normalizeUrl(url.value);
+		const before = known?.type === 'bookmark' ? known : undefined;
+		const href =
+			before && url.value === start.url
+				? before.url
+				: normalizeUrl(url.value);
 		if (!href) {
 			invalid.value = 'entry.badAddress';
 			return null;
@@ -146,9 +165,15 @@
 		return {
 			...base,
 			type: 'bookmark',
-			title: title.value.trim() || shortUrl(href),
+			title:
+				before && title.value === start.title
+					? before.title
+					: title.value.trim() || shortUrl(href),
 			url: href,
-			note: note.value.trim() || undefined,
+			note:
+				before && note.value === start.note
+					? before.note
+					: note.value.trim() || undefined,
 		};
 	}
 
@@ -176,6 +201,7 @@
 		if (busy.value) return;
 		invalid.value = '';
 		failed.value = null;
+		others.value = {};
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
@@ -190,8 +216,15 @@
 			const item = entry();
 			if (!item) return;
 			const { added, removed } = tagChanges(item.vaultId);
-			emit('saved', await save(item, added, removed));
+			emit('saved', await save(item, added, removed, known));
 		} catch (error) {
+			if (error instanceof ChangedError && known) {
+				const { theirs } = error;
+				Object.assign(start, theirs);
+				known = { ...known, ...theirs };
+				others.value = theirs;
+				return;
+			}
 			await refused(error);
 			failed.value = error;
 		} finally {
@@ -215,17 +248,32 @@
 						autocomplete="off"
 					/>
 				</Field>
+				<OtherValue
+					v-if="others.title !== undefined"
+					:value="others.title"
+					@take="((title = start.title), (others.title = undefined))"
+				/>
 				<Field
 					:label="t('entry.address')"
 					:error="invalid ? t(invalid) : undefined"
 				>
 					<Input v-model="url" autocomplete="off" />
 				</Field>
+				<OtherValue
+					v-if="others.url !== undefined"
+					:value="others.url"
+					@take="((url = start.url), (others.url = undefined))"
+				/>
 			</template>
 			<template v-else>
 				<Field :label="t('entry.title')">
 					<Input v-model="title" autocomplete="off" />
 				</Field>
+				<OtherValue
+					v-if="others.title !== undefined"
+					:value="others.title"
+					@take="((title = start.title), (others.title = undefined))"
+				/>
 				<Field
 					:label="t('entry.note')"
 					:error="invalid ? t(invalid) : undefined"
@@ -237,6 +285,14 @@
 						:rows="bare ? 8 : 12"
 					/>
 				</Field>
+				<OtherValue
+					v-if="others.content !== undefined"
+					:value="others.content"
+					@take="
+						((content = start.content),
+						(others.content = undefined))
+					"
+				/>
 			</template>
 			<PlaceFields
 				ref="placeFields"
@@ -247,6 +303,11 @@
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
 				<Textarea v-model="note" :rows="3" />
 			</Field>
+			<OtherValue
+				v-if="others.note !== undefined"
+				:value="others.note"
+				@take="((note = start.note), (others.note = undefined))"
+			/>
 			<StorageAlert
 				v-if="failed"
 				:error="failed"
