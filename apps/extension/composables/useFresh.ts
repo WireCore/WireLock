@@ -1,6 +1,7 @@
 import { ref, shallowRef } from 'vue';
 import { ApiError } from '@wirelock/client';
 import { failureOf, type Failure } from '../utils/serverErrors';
+import { useAuth } from './useAuth';
 import { useServer } from './useServer';
 
 // The session is too old, or over
@@ -9,8 +10,10 @@ export const needsLogin = (error: unknown): boolean =>
 
 // For a dialog whose request may want the login password once more: it asks in
 // the same dialog (`FreshFields.vue`) and then goes on with `task`. One per
-// opened dialog.
-export function useFresh() {
+// opened dialog. `isMaster`: what to say to the master password of the open
+// account, which then never leaves this device.
+export function useFresh(isMaster?: string) {
+	const { checkPassword } = useAuth();
 	const { login, confirmFresh } = useServer();
 
 	// As shown, and the only one which gets what is typed here
@@ -40,6 +43,10 @@ export function useFresh() {
 		const typed = asks.value === 'code' ? code.value.trim() : '';
 		failure.value = undefined;
 		try {
+			if (isMaster && (await checkPassword(sent))) {
+				failure.value = { text: isMaster, field: 'password' };
+				return false;
+			}
 			const result = await check(origin.value, sent, typed || undefined);
 			code.value = '';
 			asks.value = result === 'code' ? 'code' : undefined;

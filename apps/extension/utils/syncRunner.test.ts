@@ -14,7 +14,7 @@ import { LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import { loginItem } from './server';
 import { readPending } from './serverArea';
-import { runSync, startSyncing, statusItem } from './syncRunner';
+import { runSync, startSyncing, statusItem, syncInUse } from './syncRunner';
 import { areaOf, savingMethodItem } from './vault';
 
 let server: TestServer;
@@ -391,6 +391,19 @@ describe('the background', () => {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect([syncs(), most]).toEqual([2, 1]);
 	});
+});
+
+it('fetches nothing once the vaults are elsewhere', async () => {
+	await openVault('server');
+	server.calls.length = 0;
+	let waiting!: Promise<unknown>;
+	// A move away holds the lock
+	await navigator.locks.request('wirelock-sync', async () => {
+		waiting = syncInUse();
+		await savingMethodItem.setValue('local');
+	});
+	await expect(waiting).resolves.toBeNull();
+	expect(server.calls).toEqual([]);
 });
 
 it('brings a second page what the sync has fetched', async () => {

@@ -25,6 +25,7 @@
 		useServer,
 		type Losses,
 	} from '@@/composables/useServer';
+	import { useAuth } from '@@/composables/useAuth';
 	import { report } from '@@/utils/report';
 	import {
 		hostOf,
@@ -44,7 +45,13 @@
 
 	// `useServer().start()` has to be done. `notice`: why it is shown.
 	// `again`: in a dialog, for the vault which is here.
-	const props = defineProps<{ notice?: string; again?: boolean }>();
+	// `notMaster`: its master password must not get to this server, which has never
+	// had it.
+	const props = defineProps<{
+		notice?: string;
+		again?: boolean;
+		notMaster?: boolean;
+	}>();
 	const emit = defineEmits<{
 		// With the login password, for the comparison with the master password
 		signedIn: [password: string];
@@ -52,6 +59,7 @@
 	}>();
 
 	const { t } = useI18n();
+	const { checkPassword } = useAuth();
 	const {
 		login,
 		connect,
@@ -260,6 +268,17 @@
 		});
 	};
 
+	// The same for a login password which was typed just now
+	const runWithPassword = (task: (sent: Sent) => Promise<void>) =>
+		runWith(async (sent) => {
+			if (props.notMaster && (await checkPassword(sent.password)))
+				failure.value = {
+					text: 'serverMove.isMaster',
+					field: 'password',
+				};
+			else await task(sent);
+		});
+
 	async function enter(sent: Sent) {
 		try {
 			const result = await signIn(sent.origin, sent.email, sent.password);
@@ -289,7 +308,7 @@
 	}
 
 	const submitSignUp = (inviteCode?: string) =>
-		runWith(async (sent) => {
+		runWithPassword(async (sent) => {
 			try {
 				const result = await signUp(
 					sent.origin,
@@ -351,7 +370,7 @@
 		});
 	const savePassword = (code: string, next: string) => {
 		password.value = next;
-		return runWith(async (sent) => {
+		return runWithPassword(async (sent) => {
 			try {
 				await resetPassword(sent.origin, sent.email, code, next);
 			} catch (error) {
@@ -440,7 +459,7 @@
 			:busy="busy"
 			:errors="errors"
 			:invited="registration === 'invite'"
-			@submit="runWith(enter)"
+			@submit="runWithPassword(enter)"
 			@sign-up="go('signUp')"
 			@forgot="go('reset')"
 		/>

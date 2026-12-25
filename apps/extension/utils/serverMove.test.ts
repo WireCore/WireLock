@@ -86,7 +86,7 @@ const unlockOnOther = async () => {
 async function filled(method: 'local' | 'browsercloud' = 'local') {
 	const page = await openVault(method);
 	const [parent, trashed] = [randomId(), randomId()];
-	await page.add(folder(parent));
+	await page.add({ ...folder(parent), name: 'Folder' } as NewItem);
 	await page.add({ ...named('Inside'), parentId: parent });
 	await page.add(named('One'));
 	await page.add(named('Gone', trashed));
@@ -96,6 +96,72 @@ async function filled(method: 'local' | 'browsercloud' = 'local') {
 	await signIn(server);
 	return page;
 }
+
+const isCheck = ({ path, body }: { path: string; body: unknown }) =>
+	path.endsWith('/sync') &&
+	Object.keys((body as { vaults: object }).vaults).length === 0 &&
+	live().length > 0;
+// While the last look at the server is under way, once
+const whileChecking = (task: () => unknown) => {
+	let isFirst = true;
+	server.after = (call) => {
+		if (!isFirst || !isCheck(call)) return;
+		isFirst = false;
+		return task();
+	};
+};
+const find = async (page: Page, title: string) => {
+	const item = (await page.list()).find(
+		(i) => 'title' in i && i.title === title
+	)!;
+	const record = Object.entries({
+		...(await vaultData('local')),
+		...(await vaultData('sync')),
+	}).find(([key]) => key.endsWith(item.id))![1] as { v: string };
+	return { ...item, vaultId: record.v } as never as {
+		id: string;
+		vaultId: string;
+	};
+};
+const edit = async (page: Page, title: string, to: object) =>
+	page.store.save({ ...(await find(page, title)), ...to } as never);
+const erase = async (page: Page, title: string) => {
+	const { id } = await find(page, title);
+	await page.store.moveToTrash(id);
+	await page.store.emptyTrash([id]);
+};
+// Everything has arrived, and then it was stopped
+async function interrupted(from: 'local' | 'browsercloud' = 'local') {
+	const page = await filled(from);
+	await interrupt(page);
+	expect(live().length).toBeGreaterThan(0);
+	return page;
+}
+async function interrupt(page: Page) {
+	const stop = new AbortController();
+	server.after = ({ path }) => {
+		if (path.endsWith('/changes')) stop.abort();
+	};
+	await expect(go(page, stop.signal)).rejects.toMatchObject({
+		name: 'AbortError',
+	});
+	server.after = () => {};
+}
+// The other device shares the browser cloud, and moves to the same account
+const moveOnOther = () =>
+	onOtherDevice(async () => {
+		await browser.storage.local.set({ savingMethod: 'browsercloud' });
+		const other = await openPage();
+		await other.auth.unlock(PASSWORD);
+		await signIn(server);
+		await go(other);
+		expect(await place()).toBe('server');
+	});
+// Of a removal in the browser cloud only a part has arrived here
+const withoutEntries = (data: Record<string, unknown>) =>
+	Object.fromEntries(
+		Object.entries(data).filter(([key]) => !key.startsWith('wl1:item:'))
+	);
 
 describe('the plan', () => {
 	const A = { v: 'v', k: 'k', d: 'a' };
@@ -110,7 +176,7 @@ describe('the plan', () => {
 	});
 	// Taken before in this version
 	const after = (record: object) =>
-		plan(copyOf(null), new Map([[X, record]]), new Map()).taken;
+		plan(copyOf(null), new Map([[X, record]]), new Map(), true).taken;
 
 	it.each([
 		['new', null, A, undefined, A, { revision: 0, base: null }],
@@ -141,7 +207,8 @@ describe('the plan', () => {
 		const { patch, isDone } = plan(
 			copyOf(there),
 			new Map(here ? [[X, here]] : []),
-			before ? after(before) : new Map<string, never>()
+			before ? after(before) : new Map<string, never>(),
+			true
 		);
 		expect(patch.records!.get(X)).toEqual(record);
 		expect(patch.marks!.get(X)).toEqual(mark);
@@ -152,7 +219,8 @@ describe('the plan', () => {
 		const { patch, isDone } = plan(
 			copyOf(A, { revision: 0, base: null }),
 			new Map(),
-			after(A)
+			after(A),
+			false
 		);
 		expect([...patch.records!]).toEqual([[X, undefined]]);
 		expect([...patch.marks!]).toEqual([[X, undefined]]);
@@ -163,10 +231,43 @@ describe('the plan', () => {
 		const { patch, isDone } = plan(
 			copyOf(C, { revision: 7, base: B }),
 			new Map([[X, B]]),
-			after(A)
+			after(A),
+			true
 		);
 		expect(patch.records!.size).toBe(0);
 		expect(isDone).toBe(false);
+	});
+
+	it.each([
+		['not sent', { revision: 7, base: A }, A, undefined],
+		['sent', { revision: 7, base: A, sent: null }, A, undefined],
+		[
+			'of what may not have arrived',
+			{ revision: 0, base: null, sent: B },
+			B,
+			{ revision: 0, base: null, sent: B },
+		],
+	])(
+		'takes back a removal (%s) once another device is there',
+		(_, mark, record, left) => {
+			const { patch, isDone } = plan(
+				{
+					...copyOf(null, mark),
+					records: new Map([[X, null]]),
+				},
+				new Map(),
+				after(A),
+				false
+			);
+			expect(patch.records!.get(X)).toEqual(record);
+			expect(patch.marks!.get(X)).toEqual(left);
+			expect(isDone).toBe(false);
+		}
+	);
+
+	it('removes nothing while another device may be there', () => {
+		const { patch, isDone } = plan(copyOf(A), new Map(), after(A), false);
+		expect([patch.records!.size, isDone]).toEqual([0, true]);
 	});
 });
 
@@ -345,11 +446,175 @@ describe('to the server', () => {
 		expect(await place()).toBe('local');
 		expect(await copy()).toEqual([]);
 		expect(await moveItem.getValue()).toBeNull();
+		await loginItem.setValue({
+			...(await loginItem.getValue())!,
+			token: null,
+		});
+		// Nobody is signed in with an address
+		await expect(page.move.vaultElsewhere()).resolves.toEqual({
+			method: 'server',
+			copy: false,
+			signedOut: true,
+		});
+		await signIn(server);
 		// The login which is left can be removed
 		await expect(page.move.vaultElsewhere()).resolves.toEqual({
 			method: 'server',
 			copy: false,
 		});
+	});
+
+	it('refuses the same account with another key', async () => {
+		const page = await interrupted();
+		await page.move.leaveThere();
+		await signIn(server);
+		const { keys } = server.data.data;
+		const publicKey = `CQ${'A'.repeat(41)}`;
+		keys!.record = { ...keys!.record, publicKey };
+		const before = server.data.snapshot();
+		await expect(go(page)).rejects.toMatchObject({ code: 'otherVault' });
+		expect(server.data.data).toEqual(before);
+		expect(await place()).toBe('local');
+		expect(await copy()).toEqual([]);
+		expect(await moveItem.getValue()).toBeNull();
+	});
+
+	it('does not begin over a copy which belongs to no move', async () => {
+		const page = await interrupted();
+		await moveItem.removeValue();
+		const before = await copy();
+		await expect(go(page)).rejects.toMatchObject({ code: 'leftover' });
+		expect(await copy()).toEqual(before);
+	});
+
+	it('does not begin before the last one is cancelled', async () => {
+		const page = await interrupted();
+		server.isDown = true;
+		await expect(page.move.cancel()).rejects.toThrow('unreachable');
+		server.isDown = false;
+		await expect(go(page)).rejects.toMatchObject({ code: 'running' });
+		expect(await moveItem.getValue()).toMatchObject({ step: 'undo' });
+		await expect(page.move.cancel()).resolves.toBe('removed');
+		expect(live()).toEqual([]);
+	});
+
+	it('sends nothing with another login', async () => {
+		const page = await filled();
+		let count = 0;
+		server.after = async ({ path }) => {
+			if (!path.endsWith('/changes')) return;
+			const login = (await loginItem.getValue())!;
+			await loginItem.setValue({ ...login, email: 'b@example.com' });
+			count = server.calls.length;
+		};
+		await expect(go(page)).rejects.toMatchObject({ code: 'otherLogin' });
+		expect(server.calls).toHaveLength(count);
+		expect(await place()).toBe('local');
+	});
+
+	it('leaves a recovery key alone which nobody has written down', async () => {
+		const page = await interrupted();
+		const { data } = server.data;
+		const pending = vaults()[0].key!;
+		data.keys = {
+			...data.keys!,
+			record: { ...data.keys!.record, pending },
+			revision: data.keys!.revision + 1,
+		};
+		await go(page);
+		expect(data.keys.record.pending).toBe(pending);
+	});
+
+	it('keeps a vault deleted here in which another device writes', async () => {
+		const page = await interrupted();
+		const { id, vaultId } = await find(page, 'Two');
+		await page.store.deleteVault(vaultId);
+		const { epoch } = server.data.data.vaults.get(vaultId)!;
+		const { k, d } = items().get(id)!;
+		const added = randomId();
+		server.data.handle('changes', {
+			epochs: { [vaultId]: epoch },
+			changes: [
+				{
+					kind: 'item',
+					id: added,
+					revision: 0,
+					v: vaultId,
+					k,
+					d,
+					t: null,
+				},
+			],
+		});
+		await go(page);
+		expect(await place()).toBe('server');
+		expect(vaults()).toHaveLength(2);
+		expect(items().get(added)!.k).toBe(k);
+	});
+
+	describe('goes on after an old backup of the server', () => {
+		// Its keys are older than those known here
+		const restore = (data: ReturnType<typeof server.data.snapshot>) => {
+			server.data.restore(data);
+			server.data.data.keys!.revision -= 10;
+		};
+		beforeEach(() => {
+			server.data.seconds = 100;
+		});
+
+		it('with everything', async () => {
+			const page = await interrupted();
+			const before = await titles(page);
+			restore(server.data.snapshot());
+			await go(page);
+			expect(await titles(page)).toEqual(before);
+			expect(live()).toHaveLength(5);
+		});
+
+		it('and does not take its older versions silently', async () => {
+			const page = await interrupted();
+			const old = server.data.snapshot();
+			await edit(page, 'One', { title: 'Edited' });
+			await interrupt(page);
+			restore(old);
+			await go(page);
+			expect(await titles(page)).toContain('Edited');
+			expect(await titles(page)).not.toContain('One');
+		});
+
+		it('and does not say that nothing is left', async () => {
+			const page = await interrupted();
+			restore(server.data.snapshot());
+			await interruptAtCheck(page);
+			await expect(page.move.cancel()).resolves.toBe('kept');
+			expect(live()).toHaveLength(5);
+		});
+		it('nor right after it has dropped its copy', async () => {
+			const page = await interrupted();
+			// The account was there before
+			const { created, alone, ...move } = (await moveItem.getValue()) as {
+				created?: true;
+				alone?: true;
+			};
+			expect([created, alone]).toEqual([true, true]);
+			await moveItem.setValue(move as never);
+			restore(server.data.snapshot());
+			server.intercept = ({ method, path }) => {
+				if (method === 'GET' && path.endsWith('/keys/me'))
+					throw new TypeError('lost');
+			};
+			await expect(go(page)).rejects.toThrow('unreachable');
+			server.intercept = () => {};
+			await expect(page.move.cancel()).resolves.toBe('kept');
+		});
+		const interruptAtCheck = async (page: Page) => {
+			const stop = new AbortController();
+			whileChecking(() => stop.abort());
+			await expect(go(page, stop.signal)).rejects.toMatchObject({
+				name: 'AbortError',
+			});
+			server.after = () => {};
+		};
 	});
 
 	it('brings back an account which was deleted on the server', async () => {
@@ -423,6 +688,53 @@ describe('to the server', () => {
 				);
 				expect(await titles(page)).not.toContain('Here');
 				expect(await vaultData('sync')).toEqual({});
+			});
+		});
+
+		it('keeps what was not in conflict, whatever is chosen', async () => {
+			const { one, old } = await twoDevices();
+			const first = await reopen();
+			await first.store.load();
+			const vaultId = first.store.vaults.value.find(
+				({ name }) => name === 'Private'
+			)!.id;
+			const tag = (name: string) => [{ name, color: 'red' as never }];
+			await first.store.save(
+				{ ...one, title: 'There', vaultId } as never,
+				tag('there')
+			);
+			await runSync();
+			await browser.storage.sync.set(old);
+			await onOtherDevice(async () => {
+				await browser.storage.local.set({
+					savingMethod: 'browsercloud',
+				});
+				const page = await openPage();
+				await page.auth.unlock(PASSWORD);
+				await page.store.load();
+				await page.store.save(
+					{ ...one, title: 'Here', vaultId } as never,
+					tag('here')
+				);
+				await signIn(server);
+				await expect(go(page)).rejects.toMatchObject({
+					code: 'conflicts',
+				});
+				const [merge] = await page.move.conflicts();
+				await page.move.settle(merge, 'theirs');
+				await go(page);
+				await page.store.load();
+				const names = new Map(
+					page.store.tags.value.map(({ id, name }) => [id, name])
+				);
+				const after = page.store.items.value.find(
+					({ id }) => id === one.id
+				) as { title: string; tags: string[] };
+				expect(after.title).toBe('There');
+				expect(after.tags.map((id) => names.get(id)).sort()).toEqual([
+					'here',
+					'there',
+				]);
 			});
 		});
 
@@ -657,11 +969,7 @@ describe('to the server', () => {
 		await go(page);
 		expect(vaults()).toHaveLength(1);
 		expect(live()).toHaveLength(4);
-		expect(await titles(page)).toEqual([
-			'Inside',
-			'One',
-			expect.any(String),
-		]);
+		expect(await titles(page)).toEqual(['Folder', 'Inside', 'One']);
 	});
 
 	it('ends if another window resets the vaults', async () => {
@@ -689,21 +997,289 @@ describe('to the server', () => {
 	});
 });
 
-describe('cancelled', () => {
-	const interrupted = async (from: 'local' | 'browsercloud' = 'local') => {
-		const page = await filled(from);
-		const stop = new AbortController();
+// Several devices with one browser cloud
+describe('a removal at the source', () => {
+	it('is not passed on if another device has moved everything', async () => {
+		const page = await interrupted('browsercloud');
+		const before = await titles(page);
+		const old = await vaultData('sync');
+		await moveOnOther();
+		expect(live()).toHaveLength(5);
+		await browser.storage.sync.set(withoutEntries(old));
+		await go(page);
+		expect(live()).toHaveLength(5);
+		expect(vaults()).toHaveLength(2);
+		expect(await place()).toBe('server');
+		expect(await titles(page)).toEqual(before);
+	});
+
+	it('nor if that one was there first', async () => {
+		const page = await filled('browsercloud');
+		const old = await vaultData('sync');
+		await moveOnOther();
+		await browser.storage.sync.set(old);
 		server.after = ({ path }) => {
-			if (path.endsWith('/changes')) stop.abort();
+			if (path.endsWith('/pending')) throw new TypeError('lost');
 		};
+		await expect(go(page)).rejects.toThrow('unreachable');
+		server.after = () => {};
+		// The answer had arrived in another run
+		await moveItem.setValue({
+			...(await moveItem.getValue())!,
+			revision: server.data.data.keys!.revision,
+		} as never);
+		await browser.storage.sync.clear();
+		await browser.storage.sync.set(withoutEntries(old));
+		await go(page);
+		expect(live()).toHaveLength(5);
+	});
+
+	it('nor if that one comes between the plan and the request', async () => {
+		const page = await interrupted();
+		await erase(page, 'One');
+		let asked = 0;
+		server.intercept = ({ path, body }) => {
+			const { changes } = (body ?? {}) as {
+				changes?: { kind: string }[];
+			};
+			if (!path.endsWith('/changes')) return;
+			if (!changes!.some(({ kind }) => kind === 'deleteItem')) return;
+			if (++asked === 1) server.data.data.keys!.revision++;
+		};
+		await go(page);
+		expect(asked).toBeGreaterThan(0);
+		// Rather back than gone
+		expect(live()).toHaveLength(5);
+		expect(await titles(page)).toContain('One');
+	});
+
+	it('is passed on as long as nobody else is there', async () => {
+		const page = await interrupted('browsercloud');
+		await erase(page, 'One');
+		await go(page);
+		expect(live()).toHaveLength(4);
+		expect(await titles(page)).not.toContain('One');
+	});
+
+	it('takes the account first, so that no part looks complete', async () => {
+		const page = await filled('browsercloud');
+		const remove = vi.spyOn(browser.storage.sync, 'remove');
+		await go(page);
+		const [[first], [rest]] = remove.mock.calls as unknown as string[][][];
+		expect([first].flat()).toEqual([
+			expect.stringMatching(/^wl1:account:/),
+		]);
+		expect(rest).toHaveLength(7);
+	});
+
+	it('shows what stays behind if it ends after the account', async () => {
+		const page = await filled('browsercloud');
+		const before = await titles(page);
+		const { sync } = browser.storage;
+		const real = sync.remove.bind(sync);
+		const remove = vi.spyOn(sync, 'remove');
+		remove
+			.mockImplementationOnce(real)
+			.mockRejectedValueOnce(new Error('the browser has ended'));
+		await go(page);
+		expect(await titles(page)).toEqual(before);
+		expect(Object.keys(await vaultData('sync'))).toHaveLength(7);
+		await expect(page.move.vaultElsewhere()).resolves.toEqual({
+			method: 'browsercloud',
+			copy: true,
+		});
+	});
+
+	it('leaves what another device has changed since', async () => {
+		const page = await filled('browsercloud');
+		const [key, record] = Object.entries(await vaultData('sync')).find(
+			([key]) => key.startsWith('wl1:item:')
+		)!;
+		const real = set.getMockImplementation()!;
+		set.mockImplementation(async (values) => {
+			if ('savingMethod' in values)
+				await browser.storage.sync.set({
+					[key]: { ...(record as object), d: 'newer' },
+				});
+			return real(values);
+		});
+		await go(page);
+		expect(Object.keys(await vaultData('sync'))).toEqual([key]);
+	});
+
+	it('leaves everything if the account has changed since', async () => {
+		const page = await filled('browsercloud');
+		const [key, record] = Object.entries(await vaultData('sync')).find(
+			([key]) => key.startsWith('wl1:account:')
+		)!;
+		const real = set.getMockImplementation()!;
+		set.mockImplementation(async (values) => {
+			if ('savingMethod' in values)
+				await browser.storage.sync.set({
+					[key]: { ...(record as object), pending: 'newer' },
+				});
+			return real(values);
+		});
+		await go(page);
+		expect(Object.keys(await vaultData('sync'))).toHaveLength(8);
+	});
+});
+
+describe('entries without a readable vault', () => {
+	const stray = { 'wl1:item:stray': { v: 'missing', k: 'k', d: 'd' } };
+	const refused = { code: 'strays', keys: ['wl1:item:stray'] };
+
+	it('are found before anything is sent', async () => {
+		const page = await filled('browsercloud');
+		await browser.storage.sync.set(stray);
+		await expect(go(page)).rejects.toMatchObject(refused);
+		expect(server.calls).toEqual([]);
+		expect(await place()).toBe('browsercloud');
+		expect(await moveItem.getValue()).toBeNull();
+		await page.store.remove('stray');
+		await go(page);
+		expect(live()).toHaveLength(5);
+	});
+
+	it('and again before the place changes', async () => {
+		const page = await filled('browsercloud');
+		whileChecking(() => browser.storage.sync.set(stray));
+		await expect(go(page)).rejects.toMatchObject(refused);
+		expect(await place()).toBe('browsercloud');
+		expect(await vaultData('sync')).toMatchObject(stray);
+		// Its vault has arrived
+		await browser.storage.sync.remove('wl1:item:stray');
+		await go(page);
+		expect(await place()).toBe('server');
+	});
+
+	it.each([
+		['is damaged', { account: 5 }],
+		['has lost its key', { key: 'k' }],
+	])('also those whose vault %s', async (_, damage) => {
+		const page = await interrupted();
+		const { id, vaultId } = await find(page, 'Two');
+		const key = `wl1:vault:${vaultId}`;
+		const { [key]: record } = await vaultData('local');
+		await browser.storage.local.set({
+			[key]: { ...(record as object), ...damage },
+		});
+		await expect(go(page)).rejects.toMatchObject({
+			code: 'strays',
+			keys: [`wl1:item:${id}`],
+		});
+		// Neither is it taken for a removal
+		expect(vaults()).toHaveLength(2);
+		expect(live()).toHaveLength(5);
+		await browser.storage.local.set({ [key]: record });
+		await go(page);
+		expect(live()).toHaveLength(5);
+	});
+
+	it('but not those of another account', async () => {
+		const page = await filled();
+		await browser.storage.local.set({
+			'wl1:vault:other': { account: 'other', key: 'k', name: 'n' },
+			'wl1:item:other': { v: 'other', k: 'k', d: 'd' },
+		});
+		await go(page);
+		expect(Object.keys(await vaultData('local'))).toHaveLength(2);
+	});
+});
+
+describe('the last look', () => {
+	it('takes an edit made during it', async () => {
+		const page = await filled();
+		const other = await openPage();
+		whileChecking(() => edit(other, 'One', { title: 'Edited' }));
+		await go(page);
+		expect(await titles(page)).toContain('Edited');
+		expect(await titles(page)).not.toContain('One');
+	});
+
+	it('needs the copy to have what the server has', async () => {
+		const page = await filled();
+		const id = randomId();
+		let isFirst = true;
+		server.intercept = (call) => {
+			if (!isFirst || !isCheck(call)) return;
+			isFirst = false;
+			const [{ v, k, d }] = live();
+			const { epoch } = server.data.data.vaults.get(v)!;
+			const change = { kind: 'item', id, revision: 0, v, k, d, t: null };
+			server.data.handle('changes', {
+				epochs: { [v]: epoch },
+				changes: [change],
+			});
+		};
+		await go(page);
+		expect(isFirst).toBe(false);
+		expect((await copy()).map(([key]) => key)).toContain(
+			`srv:wl1:item:${id}`
+		);
+	});
+
+	it('does not end with something in the queue', async () => {
+		const page = await filled();
+		whileChecking(async () => {
+			const [key, record] = (await copy()).find(([key]) =>
+				key.startsWith('srv:wl1:item:')
+			)!;
+			await browser.storage.local.set({
+				[key.replace('srv:', 'srv:mark:')]: {
+					revision: 0,
+					base: null,
+					sent: record,
+				},
+				'srv:stamp': 'other',
+			});
+		});
+		await go(page);
+		expect(await readPending()).toEqual({});
+	});
+
+	it('stops right before the change of the place', async () => {
+		const page = await filled();
+		const stop = new AbortController();
+		let isChecked = false;
+		whileChecking(() => void (isChecked = true));
+		const { local } = browser.storage;
+		const get = (local.get as unknown as Mock).getMockImplementation()!;
+		vi.spyOn(local, 'get').mockImplementation((async (keys: string) => {
+			// What it has taken is read under the locks only
+			if (isChecked && keys === 'srv:moved') stop.abort();
+			return get(keys) as unknown;
+		}) as never);
 		await expect(go(page, stop.signal)).rejects.toMatchObject({
 			name: 'AbortError',
 		});
-		server.after = () => {};
-		expect(live().length).toBeGreaterThan(0);
-		return page;
-	};
+		expect(await place()).toBe('local');
+		await expect(page.move.cancel()).resolves.toBe('removed');
+		expect(live()).toEqual([]);
+		expect(await page.list()).toHaveLength(4);
+	});
 
+	it('says so if it was too late to cancel', async () => {
+		const page = await filled();
+		const stop = new AbortController();
+		const real = set.getMockImplementation()!;
+		let cancelled: Promise<string> | undefined;
+		set.mockImplementation(async (values) => {
+			if ('savingMethod' in values) {
+				stop.abort();
+				cancelled = page.move.cancel();
+			}
+			return real(values);
+		});
+		await go(page, stop.signal);
+		await expect(cancelled).resolves.toBe('done');
+		expect(await place()).toBe('server');
+		expect(await loginItem.getValue()).not.toBeNull();
+		expect(live()).toHaveLength(5);
+	});
+});
+
+describe('cancelled', () => {
 	it('removes everything it has brought, and the login', async () => {
 		const page = await interrupted();
 		await expect(page.move.cancel()).resolves.toBe('removed');
@@ -761,6 +1337,63 @@ describe('cancelled', () => {
 		// The browser cloud is late: nothing is missing here yet
 		await browser.storage.sync.set(old);
 		await expect(page.move.cancel()).resolves.toBe('kept');
+		expect(live()).toHaveLength(5);
+	});
+
+	it('nor after the answer to its own account was lost', async () => {
+		const page = await filled('browsercloud');
+		const old = await vaultData('sync');
+		server.after = ({ method, path }) => {
+			if (method === 'POST' && path.endsWith('/keys/me'))
+				throw new TypeError('lost');
+		};
+		await expect(go(page)).rejects.toThrow('unreachable');
+		server.after = () => {};
+		await moveOnOther();
+		await browser.storage.sync.set(old);
+		server.intercept = ({ path }) => {
+			if (path.endsWith('/pending')) throw new TypeError('lost');
+		};
+		await expect(go(page)).rejects.toThrow('unreachable');
+		server.intercept = () => {};
+		await expect(page.move.cancel()).resolves.toBe('kept');
+		expect(live()).toHaveLength(5);
+	});
+
+	it('nor what one relies on from the middle of it on', async () => {
+		const page = await interrupted();
+		// Not everything is its own, so it goes entry by entry
+		const [{ v, k, d }] = live();
+		const { epoch } = server.data.data.vaults.get(v)!;
+		const id = randomId();
+		server.data.handle('changes', {
+			epochs: { [v]: epoch },
+			changes: [{ kind: 'item', id, revision: 0, v, k, d, t: null }],
+		});
+		server.intercept = ({ path }) => {
+			// Claimed between the look and the request
+			if (path.endsWith('/changes')) server.data.data.keys!.revision++;
+		};
+		await expect(page.move.cancel()).resolves.toBe('kept');
+		expect(live()).toHaveLength(6);
+	});
+
+	it('removes nothing if the vaults are gone here', async () => {
+		const page = await interrupted('browsercloud');
+		await browser.storage.sync.clear();
+		await expect(page.move.cancel()).resolves.toBe('kept');
+		expect(live()).toHaveLength(5);
+	});
+
+	it('removes nothing with another login', async () => {
+		const page = await interrupted();
+		const login = (await loginItem.getValue())!;
+		await loginItem.setValue({ ...login, email: 'b@example.com' });
+		server.calls.length = 0;
+		await expect(page.move.cancel()).rejects.toMatchObject({
+			code: 'otherLogin',
+		});
+		expect(server.calls).toEqual([]);
 		expect(live()).toHaveLength(5);
 	});
 
@@ -1110,6 +1743,24 @@ describe('away from the server', () => {
 		await page.move.erase();
 		expect(server.data.data.keys).toEqual(other);
 		expect(await moveItem.getValue()).toBeNull();
+	});
+
+	it('deletes nothing with another login, and forgets nothing', async () => {
+		const page = await onServer();
+		server.intercept = ({ method }) => {
+			if (method === 'DELETE') throw new TypeError('lost');
+		};
+		await expect(page.move.fromServer('local')).resolves.toBe('kept');
+		server.intercept = () => {};
+		const login = (await loginItem.getValue())!;
+		await loginItem.setValue({ ...login, email: 'b@example.com' });
+		server.calls.length = 0;
+		const other = { code: 'otherLogin' };
+		await expect(page.move.erase()).rejects.toMatchObject(other);
+		// Nor does a move to another account take its place
+		await expect(go(page)).rejects.toMatchObject({ code: 'notErased' });
+		expect(server.calls).toEqual([]);
+		expect(await moveItem.getValue()).toMatchObject({ step: 'erase' });
 	});
 
 	it('waits until a new password has opened here once', async () => {

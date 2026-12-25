@@ -15,6 +15,7 @@ import {
 	type SyncResult,
 } from '@wirelock/client';
 import {
+	isEnvelope,
 	openItem,
 	openVault,
 	type AccountRecord,
@@ -33,6 +34,7 @@ import {
 	readTaken,
 	same,
 	type Taken,
+	type TakenMap,
 } from './movePlan';
 import {
 	ACCOUNT,
@@ -85,8 +87,11 @@ export type ServerMove = {
 			// `undo`: the user has cancelled it, and what arrived has to go
 			step: 'send' | 'undo';
 			from: Source;
-			// The server had no account before
+			// It has tried to make the account: the server had none
 			created?: true;
+			// It has made it, and nobody else has used it before. As long as
+			// `revision` holds, what is missing here was deleted by the user.
+			alone?: true;
 			// The account as this move has sent it last, sealed
 			account?: string;
 			// Of the keys, as this move has left them: another one means that
@@ -103,12 +108,16 @@ export const moveItem = storage.defineItem<ServerMove>('local:srv:move');
 export type MoveCode =
 	// Another window is at it
 	| 'running'
+	// The data of the last move away is still on another server
+	| 'notErased'
 	// A copy of the server lies here which belongs to no move
 	| 'leftover'
 	// More than an account may have
 	| 'tooManyEntries'
 	| 'tooManyVaults'
 	| 'tooLarge'
+	// `keys`: entries whose vault is missing or damaged
+	| 'strays'
 	// The login has the vault of another account
 	| 'otherVault'
 	// A vault with this id belongs to somebody else on the server
@@ -159,7 +168,13 @@ interface Own {
 	account: AccountRecord;
 	// Vaults and entries
 	data: Map<string, StoredRecord>;
+	// Entries of no vault which can be read: nobody knows whose they are
+	strays: string[];
 }
+
+// The server takes no other one
+const isVault = ({ key, name }: VaultRecord) =>
+	isEnvelope(key, 'x25519a-hkdf-a256gcm') && isEnvelope(name, 'a256gcm');
 
 // Call inside the items lock to rely on it
 export async function readSource({
@@ -171,18 +186,26 @@ export async function readSource({
 	const records = parseRecords(all);
 	const account = records.accounts.get(accountId);
 	if (!account) throw new MoveError('gone');
+	for (const [id, vault] of records.vaults)
+		if (vault.account === accountId && !isVault(vault))
+			records.vaults.delete(id);
+	const strays = [...records.items]
+		.filter(([, { v }]) => !records.vaults.has(v))
+		.map(([id]) => ITEM + id);
 	const data = new Map(
 		keysOf(records, accountId)
 			.filter((key) => !key.startsWith(ACCOUNT))
 			.map((key) => [key, Reflect.get(all, key) as StoredRecord])
 	);
-	return { records, account, data };
+	return { records, account, data, strays };
 }
 
 const entriesOf = (data: Iterable<string>) =>
 	[...data].filter((key) => key.startsWith(ITEM));
 
-function checkLimits({ data }: Own): void {
+// Whether all of it can go, and nothing would stay behind
+function checkSource({ data, strays }: Own): void {
+	if (strays.length > 0) throw new MoveError('strays', strays);
 	const entries = entriesOf(data.keys());
 	if (entries.length > MAX_ENTRIES) throw new MoveError('tooManyEntries');
 	if (data.size - entries.length > MAX_VAULTS)
@@ -234,7 +257,15 @@ export async function patiently<T>(
 // An answer which is still under way when the user cancels may take this long
 const GRACE_MS = 5_000;
 
-// For one login: if another one comes, it ends
+// If another one comes, the move ends
+export async function loginOf(
+	owner: string
+): Promise<Login & { token: string }> {
+	const login = await currentLogin();
+	if (ownerOf(login) !== owner) throw new MoveError('otherLogin');
+	return login;
+}
+
 export function connect(login: Login, signal?: AbortSignal) {
 	const owner = ownerOf(login);
 	let used = '';
@@ -244,11 +275,7 @@ export function connect(login: Login, signal?: AbortSignal) {
 	);
 	const api = createApi(
 		login.origin,
-		async () => {
-			const now = await currentLogin();
-			if (ownerOf(now) !== owner) throw new MoveError('otherLogin');
-			return (used = now.token);
-		},
+		async () => (used = (await loginOf(owner)).token),
 		(url, init) =>
 			fetch(url, {
 				...init,
@@ -351,21 +378,22 @@ export async function readProgress(
 	return { done: done.length, total: entries.length };
 }
 
-// The account on the server, made by this move if there is none. True: there may
-// have been one before.
+// The account on the server, made by this move if there is none
 async function ensureKeys(
 	move: Sending,
-	login: Login & { token: string },
 	{ publicKey }: Opened['userKey'],
 	signal?: AbortSignal
 ): Promise<Sending> {
-	const { accountId } = move;
+	const { accountId, owner } = move;
 	const save = async (next: Sending) => {
 		await moveItem.setValue(next);
 		return next;
 	};
 	for (let attempt = 1; ; attempt++) {
-		const there = await patiently(() => readKeys(login), signal);
+		const there = await patiently(
+			async () => readKeys(await loginOf(owner)),
+			signal
+		);
 		if (there) {
 			if (
 				there.accountId !== accountId ||
@@ -374,7 +402,13 @@ async function ensureKeys(
 				await forgetMove();
 				throw new MoveError('otherVault');
 			}
-			return save({ ...move, revision: there.revision });
+			// Known before: an older state of the server keeps differing
+			const { revision = there.revision, alone, ...rest } = move;
+			return save({
+				...rest,
+				revision,
+				...(alone && revision === there.revision && { alone }),
+			});
 		}
 		if (attempt > 2) throw new MoveError('restless');
 		const { account, records } = await readSource(move);
@@ -391,17 +425,29 @@ async function ensureKeys(
 			[MOVE]: move,
 			[TAKEN]: Object.fromEntries(taken) as Record<string, Taken>,
 		});
-		await patiently(
-			() => createKeys(accountId, account, vaults, login, true),
-			signal
-		).catch(async (error: unknown) => {
+		try {
+			const revision = await patiently(
+				async () =>
+					createKeys(
+						accountId,
+						account,
+						vaults,
+						await loginOf(owner),
+						true
+					),
+				signal
+			);
+			// Another device may have used one which the server has lost since
+			if (move.revision !== undefined) return save(move);
+			return save({ ...move, revision, alone: true });
+		} catch (error) {
 			const code = error instanceof ApiError ? error.code : '';
 			// Another device was faster, which the next look tells
-			if (code === 'K-EX') return;
+			if (code === 'K-EX') continue;
 			if (code !== 'V-IP') throw error;
 			await forgetMove();
 			throw new MoveError('taken');
-		});
+		}
 	}
 }
 
@@ -424,7 +470,8 @@ async function sendAccount(
 	const { password, recovery, pending } = account;
 	const change = { password, recovery, pending };
 	const known = await accountRevision(accountId);
-	const revision = await changeKeys(userKey, known, change);
+	const login = await loginOf(move.owner);
+	const revision = await changeKeys(userKey, known, change, login);
 	await withItemsLock(() => storeAccount(accountId, there, change, revision));
 	const next = {
 		...move,
@@ -446,7 +493,8 @@ async function claim(move: Sending): Promise<boolean> {
 	if (there.pending !== undefined) return true;
 	try {
 		const known = await accountRevision(accountId);
-		const revision = await clearPending(known);
+		const login = await loginOf(move.owner);
+		const revision = await clearPending(known, login);
 		await withItemsLock(() => storeAccount(accountId, there, {}, revision));
 		await moveItem.setValue({
 			...move,
@@ -508,21 +556,31 @@ async function opensToo(
 	);
 }
 
+// Whether what is missing at the source goes on the server too
+const mayRemove = (
+	{ alone, revision, accountId }: Sending,
+	{ revisions }: Replica
+) => !!alone && revisions.get(ACCOUNT + accountId) === revision;
+
 // The last look, under the locks: only if nothing has changed at the source and
 // the server has exactly what the copy has, the place changes. False: it goes
 // round once more.
 async function finish(
 	move: Sending,
 	there: Replica,
-	opened: Opened
+	opened: Opened,
+	signal: AbortSignal
 ): Promise<{ otherSecret: boolean } | null> {
 	const { accountId, from, owner } = move;
 	return withVaultLock(() =>
 		withItemsLock(async () => {
 			const own = await readSource(move);
+			checkSource(own);
 			const now = await createReplicaStore().read();
 			if (now.marks.size > 0) return null;
-			if (!plan(now, own.data, await readTaken()).isDone) return null;
+			const taken = await readTaken();
+			if (!plan(now, own.data, taken, mayRemove(move, now)).isDone)
+				return null;
 			const isSame =
 				[...now.records.values()].filter(Boolean).length ===
 					there.records.size &&
@@ -547,6 +605,7 @@ async function finish(
 			const otherSecret =
 				accountPrint(account as never) !== accountPrint(own.account);
 			const status: SyncStatus = { owner, syncedAt: Date.now() };
+			signal.throwIfAborted();
 			// All in one write: there is no moment with half of it
 			await browser.storage.local.set({
 				savingMethod: 'server',
@@ -571,27 +630,27 @@ async function finish(
 	);
 }
 
-// Only what is still as it was moved: anything else came from another device
+// Only what is still as it was moved: anything else came from another device. The
+// account first: in the browser cloud a part of a removal can arrive before the
+// rest, and without an account nobody takes what is missing for deleted.
 async function removeSource(
 	from: Source,
 	accountId: string,
 	{ data, account }: Own
 ): Promise<void> {
 	const area: StorageArea = areaOf(from);
-	const now = new Map(
-		Object.entries(await area.get([ACCOUNT + accountId, ...data.keys()]))
-	);
+	const key = ACCOUNT + accountId;
+	const now = new Map(Object.entries(await area.get([key, ...data.keys()])));
+	const stored = now.get(key) as AccountRecord | undefined;
+	if (stored) {
+		if (accountPrint(stored) !== accountPrint(account)) return;
+		await area.remove([key]);
+	}
 	const isSame = ([key, record]: [string, StoredRecord]) => {
 		const stored = now.get(key) as StoredRecord | undefined;
 		return !!stored && same(stored, record);
 	};
-	const stored = now.get(ACCOUNT + accountId) as AccountRecord | undefined;
-	await area.remove([
-		...[...data].filter(isSame).map(([key]) => key),
-		...(stored && accountPrint(stored) === accountPrint(account)
-			? [ACCOUNT + accountId]
-			: []),
-	]);
+	await area.remove([...data].filter(isSame).map(([key]) => key));
 }
 
 // Moves the open account to the server of the login, or goes on with it.
@@ -613,36 +672,71 @@ export async function moveToServer(
 	);
 }
 
-async function begin(
-	{ accountId, userKey }: Opened,
-	login: Login & { token: string },
-	signal: AbortSignal
-): Promise<Sending> {
+async function begin({ accountId }: Opened, login: Login): Promise<Sending> {
 	const owner = ownerOf(login);
 	const known = await moveItem.getValue();
 	if (known?.step === 'undo') throw new MoveError('running');
 	if (known?.step === 'send') {
 		if (known.accountId !== accountId) throw new MoveError('gone');
 		if (known.owner !== owner) throw new MoveError('otherLogin');
-		checkLimits(await readSource(known));
+		checkSource(await readSource(known));
 		return known;
 	}
+	if (known && known.owner !== owner) throw new MoveError('notErased');
 	const from = await storedMethod();
 	if (from === 'server') throw new MoveError('gone');
 	const { origin } = login;
 	const move: Sending = { step: 'send', accountId, owner, origin, from };
-	checkLimits(await readSource(move));
+	checkSource(await readSource(move));
 	const { records } = await createReplicaStore().read();
 	if (records.size > 0) throw new MoveError('leftover');
-	const there = await patiently(() => readKeys(login), signal);
-	if (
-		there &&
-		(there.accountId !== accountId ||
-			there.record.publicKey !== userKey.publicKey)
-	)
-		throw new MoveError('otherVault');
 	await moveItem.setValue(move);
 	return move;
+}
+
+// Makes the prints of these differ from what is there. They still tell what this
+// move has brought.
+const withPrint = (taken: TakenMap, print: string, keys?: string[]) =>
+	Object.fromEntries(
+		[...taken].map(([key, value]) => [
+			key,
+			(keys?.includes(key) ?? true)
+				? { ...value, by: [...value.by, print] }
+				: value,
+		])
+	);
+
+// Brings the copy to what is at the source now. `kept`: ids of vaults deleted
+// here in which another device has changed something, so they stay.
+async function fill(
+	store: ReturnType<typeof createReplicaStore>,
+	move: Sending,
+	kept: string[],
+	isAlone = true
+): Promise<{ own: Own; isDone: boolean }> {
+	let own!: Own;
+	let isDone = false;
+	await store.update(async (now) => {
+		own = await readSource(move);
+		checkSource(own);
+		const taken = withPrint(
+			await readTaken(),
+			'kept',
+			kept.map((id) => VAULT + id)
+		);
+		const next = plan(
+			now,
+			own.data,
+			new Map(Object.entries(taken)),
+			isAlone && mayRemove(move, now)
+		);
+		({ isDone } = next);
+		return {
+			patch: next.patch,
+			extra: { [TAKEN]: Object.fromEntries(next.taken) },
+		};
+	});
+	return { own, isDone };
 }
 
 async function moveLocked(
@@ -656,12 +750,19 @@ async function moveLocked(
 		onProgress(Object.assign(progress, next));
 	show({});
 	const login = await currentLogin();
-	let move = await begin(opened, login, signal);
+	let move = await begin(opened, login);
 	const server = connect(login, signal);
 	const sending = {
 		...server,
 		changes: async (request: Parameters<Server['changes']>[0]) => {
-			const results = await server.changes(request);
+			const isRemoval = request.changes.some(({ kind }) =>
+				['deleteItem', 'deleteVault'].includes(kind)
+			);
+			const results = await server.changes({
+				...request,
+				// Not once another device uses the account
+				...(isRemoval && { keys: move.revision }),
+			});
 			const taken = results.filter(
 				({ ok }, i) => ok && request.changes.at(i)!.kind === 'item'
 			);
@@ -676,9 +777,20 @@ async function moveLocked(
 		signal.throwIfAborted();
 		const store = createReplicaStore();
 		if (!(await store.read()).records.has(ACCOUNT + accountId))
-			move = await ensureKeys(move, login, opened.userKey, signal);
+			move = await ensureKeys(move, opened.userKey, signal);
 		show({ step: 'send', ...(await readProgress(move)) });
-		const result = await syncOnce(sending, store);
+		const result = await syncOnce(sending, store).catch(
+			(error: unknown) => {
+				if (error instanceof ApiError && error.code === 'S-CF')
+					return null;
+				throw error;
+			}
+		);
+		if (!result) {
+			// Another device has come between, and nothing was removed
+			await fill(store, move, [], false);
+			continue;
+		}
 		if (result.reset) {
 			await forgetMove();
 			throw new MoveError('reset');
@@ -690,37 +802,20 @@ async function moveLocked(
 		if (result.keys) {
 			// An older state of the server. The source has everything, so it
 			// begins anew with what is there now.
-			await withVaultLock(() => withItemsLock(removeCopy));
+			await withVaultLock(() =>
+				withItemsLock(async () => {
+					await browser.storage.local.set({
+						[TAKEN]: withPrint(await readTaken(), 'older'),
+					});
+					await removeCopy([TAKEN]);
+				})
+			);
 			continue;
 		}
 		await mergeAll(store, opened);
 
-		let own!: Own;
-		let isDone = false;
-		await store.update(async (now) => {
-			own = await readSource(move);
-			const taken = await readTaken();
-			// Deleted here, but another device has changed something in it: it
-			// stays
-			for (const id of result.toConfirm) {
-				const vault = taken.get(VAULT + id);
-				if (vault)
-					taken.set(VAULT + id, {
-						...vault,
-						by: [...vault.by, 'kept'],
-					});
-			}
-			const next = plan(now, own.data, taken);
-			({ isDone } = next);
-			return {
-				patch: next.patch,
-				extra: { [TAKEN]: Object.fromEntries(next.taken) },
-			};
-		});
-		if (!isDone) {
-			checkLimits(own);
-			continue;
-		}
+		const { own, isDone } = await fill(store, move, result.toConfirm);
+		if (!isDone) continue;
 		checkResult(result, own);
 		const { marks } = await store.read();
 		const open = [...marks].filter(([, { theirs }]) => theirs);
@@ -744,7 +839,7 @@ async function moveLocked(
 		);
 		signal.throwIfAborted();
 		show({ step: 'finish', done: progress.total });
-		const done = await finish(move, there, opened);
+		const done = await finish(move, there, opened, signal);
 		if (done) return done;
 	}
 	throw new MoveError('restless');
@@ -788,8 +883,7 @@ export async function eraseServer(): Promise<void> {
 	await withSyncLock(async () => {
 		const move = await moveItem.getValue();
 		if (move?.step !== 'erase') return;
-		const login = await currentLogin();
-		if (ownerOf(login) !== move.owner) throw new MoveError('otherLogin');
+		const login = await loginOf(move.owner);
 		const { accountId, revision, vaults } = move;
 		const there = await readKeys(login);
 		// Else it is gone already, and whatever is there is not ours

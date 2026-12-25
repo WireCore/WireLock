@@ -102,7 +102,11 @@
 			case 'cancelling':
 				return t('serverMove.title');
 			case 'stopped':
-				return t(openMove.value ? 'serverMove.stopped' : 'move.title');
+				return t(
+					openMove.value && openMove.value.step !== 'erase'
+						? 'serverMove.stopped'
+						: 'move.title'
+				);
 			case 'conflicts':
 				return t('serverMove.conflicts');
 			default:
@@ -115,7 +119,7 @@
 		.catch(report);
 
 	// The server deletes the account at the end, so it asks for the password
-	const fresh = useFresh();
+	const fresh = useFresh('fresh.isMaster');
 	if (isFromServer) fresh.ask();
 
 	// `deleting`: the separate step which removes the vault at the target

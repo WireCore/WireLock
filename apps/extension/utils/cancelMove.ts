@@ -7,29 +7,31 @@ import {
 } from '@wirelock/client';
 import { accountPrint, printOf, readTaken, type TakenMap } from './movePlan';
 import { ACCOUNT, ITEM, VAULT } from './records';
-import { currentLogin, deleteKeys, readKeys } from './server';
+import { deleteKeys, readKeys } from './server';
 import {
-	MoveError,
 	connect,
 	fetchAll,
 	forgetMove,
+	loginOf,
 	moveItem,
 	patiently,
 	readSource,
 	seenAccount,
 	type Sending,
 } from './serverMove';
-import { ownerOf, withSyncLock } from './syncRunner';
+import { withSyncLock } from './syncRunner';
+import { storedMethod } from './vault';
 
 const MAX_CHANGES = 200;
 
 // Takes back what this move has brought to the server, and nothing else. `kept`:
 // something of it stays there, because another device has changed it or uses the
 // account by now. It can be repeated after any error. The source is in use all
-// the time.
-export async function cancelMove(): Promise<'removed' | 'kept'> {
+// the time. `done`: it was too late, the vaults have moved.
+export async function cancelMove(): Promise<'removed' | 'kept' | 'done'> {
 	return withSyncLock(async () => {
 		const move = await moveItem.getValue();
+		if (!move && (await storedMethod()) === 'server') return 'done';
 		if (!move || move.step === 'erase') return 'removed';
 		const taken = await readTaken();
 		// Nothing was sent
@@ -47,25 +49,25 @@ async function undo(
 	taken: TakenMap
 ): Promise<'removed' | 'kept'> {
 	await moveItem.setValue(move);
-	const { accountId, created } = move;
-	const login = await currentLogin();
-	if (ownerOf(login) !== move.owner) throw new MoveError('otherLogin');
+	const { accountId, created, alone, revision } = move;
+	const login = await loginOf(move.owner);
 	const server = connect(login);
+	// Without a revision, the answer to its creation was lost before anything else
+	// was sent. Found later, another device may have come first.
+	const isMade = created && (alone || revision === undefined);
 	const isOurs = (key: string, record: StoredRecord | null) => {
 		const { by = [], isNew } = taken.get(key) ?? {};
-		return !!record && (created || !!isNew) && by.includes(printOf(record));
+		return !!record && (isMade || !!isNew) && by.includes(printOf(record));
 	};
 	const isBrought = (key: string, record: StoredRecord | null) =>
 		key.startsWith(ACCOUNT)
-			? created && accountPrint(record as never) === move.account
+			? isMade && accountPrint(record as never) === move.account
 			: isOurs(key, record);
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		const keys = await patiently(() => readKeys(login));
 		// Deleted meanwhile, or it never arrived
 		if (keys?.accountId !== accountId) return 'removed';
-		// Without a revision the answer to its creation was lost
-		if (move.revision !== undefined && keys.revision !== move.revision)
-			return 'kept';
+		if (revision !== undefined && keys.revision !== revision) return 'kept';
 		// If the vaults are gone here, what is there may be all there is
 		const isHere = await readSource(move).then(
 			() => true,
@@ -74,7 +76,7 @@ async function undo(
 		if (!isHere) return 'kept';
 		const there = await fetchAll(server);
 		const records = [...there.records];
-		if (created && isAllBrought(records)) {
+		if (isMade && isAllBrought(records)) {
 			try {
 				await deleteKeys(seenAccount(accountId, there));
 				return 'removed';
@@ -89,11 +91,19 @@ async function undo(
 		const epochs = Object.fromEntries(
 			[...there.vaults].map(([id, { epoch }]) => [id, epoch])
 		);
-		for (let i = 0; i < changes.length; i += MAX_CHANGES)
-			await server.changes({
-				epochs,
-				changes: changes.slice(i, i + MAX_CHANGES),
-			});
+		try {
+			for (let i = 0; i < changes.length; i += MAX_CHANGES)
+				await server.changes({
+					epochs,
+					changes: changes.slice(i, i + MAX_CHANGES),
+					keys: keys.revision,
+				});
+		} catch (error) {
+			// Another device uses the account since that look
+			if (error instanceof ApiError && error.code === 'S-CF')
+				return 'kept';
+			throw error;
+		}
 	}
 	return 'kept';
 

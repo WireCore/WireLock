@@ -741,8 +741,6 @@
 		"goOn": "Fortsetzen",
 		"devices": "Deine anderen Geräte verlieren die Tresore in der Browsercloud, sobald der Umzug fertig ist. Melde dich dort danach am selben Server an.",
 		"onlyOpen": "Es ziehen nur die geöffneten Tresore um. Die anderen bleiben am bisherigen Ort.",
-		"sameSecret": "Login- und Master-Passwort sind gleich",
-		"sameSecretText": "Der Server darf dein Master-Passwort nie kennen. Ändere es in den Einstellungen und zieh dann um. Es wurde noch nichts übertragen.",
 		"erased": "Danach löscht WireLock deine Daten auf {host}. Andere Geräte, die dort angemeldet sind, entfernen dann ihre Kopie. Dein Konto auf dem Server bleibt bestehen.",
 		"onlyHere": "Deine Tresore gibt es dann nur noch in diesem Browser.",
 		"open": "Der Umzug ist noch nicht abgeschlossen",
@@ -803,6 +801,18 @@
 		"keepTheirs": "Fassung vom Server behalten",
 		"empty": "leer",
 		"closed": "Lässt sich nicht öffnen",
-		"chooseError": "Das hat sich gerade geändert. Sieh es dir noch einmal an."
+		"chooseError": "Das hat sich gerade geändert. Sieh es dir noch einmal an.",
+		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen, darum wurde nichts gesendet. Nimm ein anderes Login-Passwort. Benutzt du dort schon dasselbe, ändere zuerst dein Master-Passwort in den Einstellungen.",
+		"strays": "Hier liegen Einträge ohne lesbaren Tresor",
+		"straysText": "{n} Eintrag bliebe beim Umzug zurück, weil sein Tresor fehlt oder beschädigt ist. Speicherst du in der Browsercloud, warte kurz: Vielleicht ist sie noch nicht fertig abgeglichen. Hilft das nicht, lösche ihn. Er heißt in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Oder bleib am bisherigen Ort. | {n} Einträge blieben beim Umzug zurück, weil ihr Tresor fehlt oder beschädigt ist. Speicherst du in der Browsercloud, warte kurz: Vielleicht ist sie noch nicht fertig abgeglichen. Hilft das nicht, lösche sie. Sie heißen in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Oder bleib am bisherigen Ort.",
+		"notErased": "Vom letzten Umzug liegen noch Daten auf einem Server",
+		"notErasedText": "Schließe diesen Dialog und räume dort zuerst auf, oder entscheide, dass sie dort bleiben. Danach kannst du umziehen.",
+		"conflictsLater": "WireLock kann die beiden Fassungen gerade nicht nebeneinander zeigen. Setz den Umzug fort, um es noch einmal zu versuchen, oder brich ihn ab.",
+		"other": "Weitere Angaben",
+		"otherText": "Hier unterscheiden sich Angaben, die diese Version von WireLock nicht kennt.",
+		"tagsMerged": "Die Tags führt WireLock zusammen, egal welche Fassung du behältst.",
+		"leftAddress": "Die Adresse eines Servers ist noch gespeichert",
+		"leftAddressText": "Du bist bei {host} nicht angemeldet, und WireLock speichert dort nichts.",
+		"forget": "Adresse entfernen"
 	}
 }

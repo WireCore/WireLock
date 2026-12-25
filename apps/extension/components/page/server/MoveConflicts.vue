@@ -1,10 +1,16 @@
 <script lang="ts" setup>
 	// What the server has in another version than this device: the user decides,
 	// one after the other, before the move goes on
-	import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue';
+	import {
+		computed,
+		nextTick,
+		ref,
+		shallowRef,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
-	import { useItems } from '@@/composables/useItems';
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import type { OpenMerge } from '@@/utils/afterSync';
 	import { vFocus } from '@@/utils/focus';
@@ -14,13 +20,22 @@
 	const emit = defineEmits<{ settled: []; cancel: []; later: [] }>();
 
 	const { t } = useI18n();
-	const { items, vaults } = useItems();
-	const { settle, conflicts } = useStorageMove();
+	const { settle, conflicts, namesIn } = useStorageMove();
 
 	const left = shallowRef(props.merges);
 	const merge = computed(() => left.value.at(0));
 	const failed = ref(false);
 	const busy = ref(false);
+
+	const names = shallowRef(new Map<string, string>());
+	watch(
+		left,
+		(merges) =>
+			void namesIn(merges)
+				.then((found) => (names.value = found))
+				.catch(report),
+		{ immediate: true }
+	);
 
 	const FIELDS: Record<string, string> = {
 		title: 'entry.title',
@@ -29,16 +44,40 @@
 		note: 'entry.note',
 		content: 'entry.note',
 		color: 'tags.color',
-		parentId: 'entry.folder',
 		vault: 'vault.vault',
+		parentId: 'entry.folder',
+		tags: 'tags.title',
+		other: 'serverMove.other',
 	};
+	const nameOf = (id: string) => names.value.get(id) ?? t('unreadable.title');
 	const valueOf = (name: string, value: unknown): string => {
-		if (name === 'vault')
-			return vaults.value.find(({ id }) => id === value)?.name ?? '';
-		if (name !== 'parentId') return typeof value === 'string' ? value : '';
-		const folder = items.value.find(({ id }) => id === value);
-		return folder && 'name' in folder ? folder.name : t('entry.noFolder');
+		if (name === 'other') return t('serverMove.otherText');
+		if (name === 'tags')
+			return ((value ?? []) as string[]).map(nameOf).join(', ');
+		if (name === 'parentId' && !value) return t('entry.noFolder');
+		if (['vault', 'parentId'].includes(name)) return nameOf(String(value));
+		return typeof value === 'string' ? value : '';
 	};
+	const tagsOf = (side: 'mine' | 'theirs') => {
+		const now = merge.value;
+		// eslint-disable-next-line security/detect-object-injection -- one of two names
+		const entry = now?.kind === 'item' ? now[side] : null;
+		const { tags = [] } = (entry?.content ?? {}) as { tags?: string[] };
+		return [...tags].sort().join();
+	};
+	const isMoved = computed(
+		() =>
+			merge.value?.kind === 'item' &&
+			!!merge.value.conflicts?.includes('vault')
+	);
+	// Shown, but not up to the user: they are merged
+	const mergesTags = computed(
+		() =>
+			merge.value?.kind === 'item' &&
+			!!merge.value.merged &&
+			!isMoved.value &&
+			tagsOf('mine') !== tagsOf('theirs')
+	);
 	// The name first, then what is different
 	const sides = computed(() => {
 		const now = merge.value;
@@ -63,14 +102,17 @@
 				Object.entries(entry?.content ?? {})
 			);
 			content.set('vault', entry?.v);
-			const names = new Set([
+			const shown = new Set([
 				content.has('name') ? 'name' : 'title',
 				...(now.conflicts ?? []),
+				// They come with the vault
+				...(isMoved.value ? ['parentId', 'tags'] : []),
+				...(mergesTags.value ? ['tags'] : []),
 			]);
 			return {
 				side,
 				title,
-				fields: [...names]
+				fields: [...shown]
 					.filter((name) => name in FIELDS)
 					.map((name) => ({
 						// eslint-disable-next-line security/detect-object-injection -- filtered above
@@ -148,6 +190,9 @@
 				}}
 			</Button>
 		</section>
+		<p v-if="mergesTags" class="text-muted">
+			{{ t('serverMove.tagsMerged') }}
+		</p>
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="text" :disabled="busy" @click="emit('cancel')">
 				{{ t('serverMove.cancel') }}

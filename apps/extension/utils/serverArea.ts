@@ -361,12 +361,14 @@ export const copyAccountId = async (): Promise<string | undefined> =>
 		?.slice(ACCOUNT.length);
 
 // Call inside the items lock. Everything but the login, the status and a move
-// which is not finished, with what was not sent
-export async function removeCopy(): Promise<void> {
+// which is not finished, with what was not sent. `kept`: more which stays.
+export async function removeCopy(kept: string[] = []): Promise<void> {
 	const all = await local().get(null);
 	await local().remove(
 		Object.keys(all).filter(
-			(k) => k.startsWith(COPY) && ![LOGIN, STATUS, MOVE].includes(k)
+			(k) =>
+				k.startsWith(COPY) &&
+				![LOGIN, STATUS, MOVE, ...kept].includes(k)
 		)
 	);
 }

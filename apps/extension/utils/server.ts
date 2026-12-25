@@ -312,21 +312,22 @@ export async function readKeys(
 }
 
 // A new account, or one which the server has lost, with its vaults. `again` only
-// for a move which the user has started: it undoes a deletion.
+// for a move which the user has started: it undoes a deletion. Returns the
+// revision.
 export async function createKeys(
 	accountId: string,
 	record: AccountRecord,
 	vaults: Map<string, VaultRecord>,
 	login?: Login & { token: string },
 	again = false
-): Promise<void> {
+): Promise<number> {
 	const body = {
 		accountId,
 		record,
 		vaults: [...vaults].map(([id, { key, name }]) => ({ id, key, name })),
 		...(again && { again }),
 	};
-	await request('POST', KEYS, body, undefined, login);
+	return (await request('POST', KEYS, body, isRevision, login)).revision;
 }
 
 const isRevision = (value: unknown): value is { revision: number } =>
@@ -348,23 +349,30 @@ export type KeyChange = Partial<
 export async function changeKeys(
 	userKey: UserKey,
 	revision: number,
-	change: KeyChange
+	change: KeyChange,
+	login?: Login & { token: string }
 ): Promise<number> {
 	const { id, serverPublicKey, nonce } = await request(
 		'POST',
 		`${KEYS}/proof/challenge`,
 		undefined,
-		isChallenge
+		isChallenge,
+		login
 	);
 	const tag = await proofTag(userKey, serverPublicKey, nonce);
-	await request('POST', `${KEYS}/proof`, { id, tag });
-	const answer = await request('PUT', KEYS, { revision, change }, isRevision);
+	await request('POST', `${KEYS}/proof`, { id, tag }, undefined, login);
+	const body = { revision, change };
+	const answer = await request('PUT', KEYS, body, isRevision, login);
 	return answer.revision;
 }
 
-export async function clearPending(revision: number): Promise<number> {
+export async function clearPending(
+	revision: number,
+	login?: Login & { token: string }
+): Promise<number> {
 	const body = { revision, pending: null };
-	return (await request('PUT', `${KEYS}/pending`, body, isRevision)).revision;
+	const path = `${KEYS}/pending`;
+	return (await request('PUT', path, body, isRevision, login)).revision;
 }
 
 // What a device has of the account, as the last sync has left it

@@ -7,11 +7,16 @@ import { StorageError } from './records';
 
 // The views of a move to the server
 export type MovePhase =
-	'login' | 'sameSecret' | 'running' | 'cancelling' | 'stopped' | 'conflicts';
+	'login' | 'running' | 'cancelling' | 'stopped' | 'conflicts';
 
 const FAILURES: Record<MoveCode, Failure> = {
 	running: { text: 'serverMove.running' },
 	leftover: { text: 'serverMove.leftover' },
+	notErased: {
+		title: 'serverMove.notErased',
+		text: 'serverMove.notErasedText',
+	},
+	strays: { title: 'serverMove.strays', text: 'serverMove.straysText' },
 	tooManyEntries: {
 		title: 'serverMove.tooMuch',
 		text: 'serverMove.tooManyEntries',
@@ -32,7 +37,10 @@ const FAILURES: Record<MoveCode, Failure> = {
 	},
 	reset: { title: 'serverMove.reset', text: 'serverMove.resetText' },
 	gone: { text: 'serverMove.gone' },
-	conflicts: { text: 'serverMove.conflictsText' },
+	conflicts: {
+		title: 'serverMove.conflicts',
+		text: 'serverMove.conflictsLater',
+	},
 	deletedVaults: {
 		title: 'serverMove.deletedVaults',
 		text: 'serverMove.deletedVaultsText',
@@ -45,7 +53,8 @@ const FAILURES: Record<MoveCode, Failure> = {
 };
 
 export function moveFailureOf(error: unknown): Failure {
-	if (error instanceof MoveError) return FAILURES[error.code];
+	if (error instanceof MoveError)
+		return { ...FAILURES[error.code], n: error.keys.length || undefined };
 	if (error instanceof LossError) return { text: 'serverMove.notSynced' };
 	if (error instanceof StorageError) {
 		if (error.code === 'notOpened') return { text: 'serverMove.notOpened' };

@@ -31,7 +31,7 @@
 	}>();
 
 	const { t } = useI18n();
-	const { vaultElsewhere, accountsBeside, openMove, isMoving } =
+	const { vaultElsewhere, accountsBeside, openMove, isMoving, forgetServer } =
 		useStorageMove();
 	const { accountId } = useAuth();
 	const { login } = useServer();
@@ -112,6 +112,7 @@
 	const resumeOpen = ref(false);
 	const tidyOpen = ref(false);
 	const signOutOpen = ref(false);
+	const forget = () => void forgetServer().catch(report);
 	function tidy() {
 		moveOpen.value = resumeOpen.value = false;
 		tidyOpen.value = true;
@@ -196,7 +197,24 @@
 		<Alert v-if="isBehind" status="warn" :title="t('serverMove.before')">
 			{{ t('serverMove.beforeText') }}
 		</Alert>
-		<Alert v-if="leftover?.method === 'server'" status="warn">
+		<Alert v-if="leftover?.signedOut" status="info">
+			<div class="flex flex-col items-start gap-2">
+				<span class="font-semibold">
+					{{ t('serverMove.leftAddress') }}
+				</span>
+				<span class="wrap-anywhere">
+					{{
+						t('serverMove.leftAddressText', {
+							host: hostOf(login?.origin ?? ''),
+						})
+					}}
+				</span>
+				<Button variant="link" @click="forget">
+					{{ t('serverMove.forget') }}
+				</Button>
+			</div>
+		</Alert>
+		<Alert v-else-if="leftover?.method === 'server'" status="warn">
 			<div class="flex flex-col items-start gap-2">
 				<span class="font-semibold">
 					{{

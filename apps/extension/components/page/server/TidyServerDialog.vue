@@ -27,7 +27,7 @@
 	const { t } = useI18n();
 	const { login } = useServer();
 	const { openMove, cancel, erase, leaveThere } = useStorageMove();
-	const fresh = useFresh();
+	const fresh = useFresh('serverMove.isMaster');
 
 	const failure = shallowRef<Failure>();
 	const busy = ref(false);
@@ -54,21 +54,23 @@
 	}
 	const remove = () =>
 		run(async () => {
-			let isKept = false as boolean;
+			let result = 'removed' as Awaited<ReturnType<typeof cancel>>;
 			const isDone = await fresh.run(async () => {
 				if (isErase.value) await erase();
-				else isKept = (await cancel()) === 'kept';
+				else result = await cancel();
 			});
 			if (!isDone) return;
 			open.value = false;
 			notify(
-				isKept
-					? {
-							title: t('serverMove.cancelled'),
-							description: t('serverMove.kept'),
-							type: 'info',
-						}
-					: { title: t('serverMove.erasedNow'), type: 'success' }
+				result === 'done'
+					? { title: t('serverMove.done'), type: 'success' }
+					: result === 'kept'
+						? {
+								title: t('serverMove.cancelled'),
+								description: t('serverMove.kept'),
+								type: 'info',
+							}
+						: { title: t('serverMove.erasedNow'), type: 'success' }
 			);
 		});
 	const leave = () =>
@@ -139,7 +141,7 @@
 				</div>
 			</form>
 			<!-- With its own forms -->
-			<ServerLogin v-if="!isOwn" again class="mt-6" />
+			<ServerLogin v-if="!isOwn" again not-master class="mt-6" />
 		</DialogContent>
 	</Dialog>
 </template>

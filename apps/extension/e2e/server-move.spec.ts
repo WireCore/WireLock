@@ -339,14 +339,139 @@ test.describe('to the server', () => {
 		expect(await onServer()).toEqual({ entries: 5 });
 	});
 
-	test('does not begin with the master password as login', async () => {
+	test('never sends the master password as login', async () => {
 		await createVault(page);
+		await seed(page, bookmarks(1));
+		const sent = () =>
+			line.paths.filter((path) => !path.endsWith('/instance'));
+		const refused = async () => {
+			await expect(
+				dialog().getByText(/^Das ist dein Master-Passwort/)
+			).toBeVisible();
+			expect(sent()).toEqual([]);
+		};
 		await moveToServer('sign-up', PASSWORD);
+		await refused();
+		await inDialog('Konto anlegen').click();
+		await refused();
+		// With the login of an account which is there
+		await inDialog('Ich habe schon ein Konto').click();
+		await field('E-Mail').fill(email);
+		await field('Login-Passwort').fill(PASSWORD);
+		await inDialog('Anmelden').click();
+		await refused();
+		await dialog().getByRole('button', { name: 'Schließen' }).click();
+		// Only an address is left
 		await expect(
-			dialog().getByText('Login- und Master-Passwort sind gleich')
+			page.getByText('Du bist noch an einem Server angemeldet')
+		).toBeHidden();
+		await expect(
+			page.getByText('Die Adresse eines Servers ist noch gespeichert')
 		).toBeVisible();
-		expect(line.paths.filter((path) => path.includes('/keys'))).toEqual([]);
+
+		await context.close();
+		await launch();
+		await unlock();
+		await openSettings();
+		await button('Umziehen').click();
+		await field('Ziel').selectOption('WireLock-Server');
+		await inDialog('Umziehen').click();
+		// The address is known
+		await inDialog('Konto anlegen').click();
+		await field('E-Mail').fill(email);
+		await field('Login-Passwort').fill(PASSWORD);
+		await inDialog('Konto anlegen').click();
+		await refused();
+		await field('Login-Passwort').fill(LOGIN_PASSWORD);
+		await inDialog('Konto anlegen').click();
+		await moved();
+
+		// Nor on the way back
+		line.paths.length = 0;
+		await moveAway('Nur in diesem Browser', PASSWORD);
+		await expect(
+			dialog().getByText(/^Das ist dein Master-Passwort/)
+		).toBeVisible();
+		expect(line.paths.filter((path) => path.includes('/auth/'))).toEqual(
+			[]
+		);
+		expect(await place()).toBe('server');
+	});
+
+	test('forgets an address without a login', async () => {
+		await createVault(page);
+		await openSettings();
+		await button('Umziehen').click();
+		await field('Ziel').selectOption('WireLock-Server');
+		await inDialog('Umziehen').click();
+		await field('Server-Adresse').fill(line.origin);
+		await inDialog('Weiter').click();
+		await expect(field('E-Mail')).toBeVisible();
+		await dialog().getByRole('button', { name: 'Schließen' }).click();
+		await button('Adresse entfernen').click();
+		await expect(
+			page.getByText('Die Adresse eines Servers ist noch gespeichert')
+		).toBeHidden();
+	});
+
+	test('leaves no entry without a vault behind', async () => {
+		await createVault(page);
+		await seed(page, bookmarks(2));
+		const vault = await page.evaluate(async () => {
+			const all = await chrome.storage.local.get(null);
+			const [id, item] = Object.entries(all).find(([key]) =>
+				key.startsWith('wl1:item:')
+			)!;
+			await chrome.storage.local.set({
+				[id]: { ...(item as object), v: 'missing' },
+			});
+			return { id, item };
+		});
+		await moveToServer();
+		await expect(
+			dialog().getByText('Hier liegen Einträge ohne lesbaren Tresor')
+		).toBeVisible();
+		await expect(
+			dialog().getByText(/^1 Eintrag bliebe beim Umzug zurück/)
+		).toBeVisible();
+		expect(await onServer()).toBeNull();
 		expect(await place()).toBe('local');
+		// The browser cloud has brought the rest
+		await page.evaluate(
+			({ id, item }) => chrome.storage.local.set({ [id]: item }),
+			vault
+		);
+		await inDialog('Noch einmal versuchen').click();
+		await moved();
+		expect(await onServer()).toEqual({ entries: 2 });
+	});
+
+	test('says so if it is too late to cancel', async () => {
+		await createVault(page);
+		await seed(page, bookmarks(2));
+		// The write which changes the place waits
+		await page.evaluate(() => {
+			const { local } = chrome.storage;
+			const set = local.set.bind(local) as (v: object) => Promise<void>;
+			local.set = (async (values: object) => {
+				if ('savingMethod' in values)
+					await new Promise((go) =>
+						Object.assign(window, { goOn: go })
+					);
+				return set(values);
+			}) as never;
+		});
+		await moveToServer();
+		await page.waitForFunction(() => 'goOn' in window);
+		await inDialog('Umzug abbrechen').click();
+		await page.evaluate(() =>
+			(window as unknown as { goOn(): void }).goOn()
+		);
+		await moved();
+		await expect(page.getByText('Umzug abgebrochen')).toBeHidden();
+		await expect(dialog()).toBeHidden();
+		expect(await place()).toBe('server');
+		expect(await onServer()).toEqual({ entries: 2 });
 	});
 
 	test('refuses an account with another vault', async () => {

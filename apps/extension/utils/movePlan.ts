@@ -52,11 +52,13 @@ const NEW: Mark = { revision: 0, base: null };
 // What has to be written to the copy so that it holds what is at the source, by
 // the rules of a sync: nothing that both sides have changed is overwritten. An
 // entry which is gone on one side only by the server stays, as it does here.
-// `isDone`: nothing.
+// `mayRemove`: what is missing at the source was removed by the user. Else another
+// device may have moved it, and nothing goes on the server. `isDone`: nothing.
 export function plan(
 	{ records, marks, revisions }: Replica,
 	source: Map<string, StoredRecord>,
-	taken: TakenMap
+	taken: TakenMap,
+	mayRemove: boolean
 ): { patch: ReplicaPatch; taken: TakenMap; isDone: boolean } {
 	const patch = {
 		records: new Map<string, StoredRecord | null | undefined>(),
@@ -106,6 +108,15 @@ export function plan(
 			take();
 		}
 	}
+	if (!mayRemove)
+		for (const [key, mark] of marks) {
+			if (records.get(key) !== null || source.has(key) || mark.theirs)
+				continue;
+			// What was sent may have arrived, a removal has not
+			patch.records.set(key, mark.sent ?? mark.base ?? undefined);
+			patch.marks.set(key, mark.sent ? mark : undefined);
+			isDone = false;
+		}
 	// Deleted at the source since
 	for (const [key, { by }] of taken) {
 		const there = records.get(key);
@@ -113,6 +124,7 @@ export function plan(
 		if (source.has(key) || !there || mark?.theirs) continue;
 		if (printOf(there) !== by.at(-1)) continue;
 		const wasSent = !mark || mark.base !== null || mark.sent !== undefined;
+		if (wasSent && !mayRemove) continue;
 		patch.records.set(key, wasSent ? null : undefined);
 		patch.marks.set(
 			key,

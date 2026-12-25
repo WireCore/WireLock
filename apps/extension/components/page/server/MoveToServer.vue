@@ -8,7 +8,6 @@
 	import FreshFields from '@@/components/FreshFields.vue';
 	import MoveConflicts from './MoveConflicts.vue';
 	import ServerLogin from './ServerLogin.vue';
-	import { useAuth } from '@@/composables/useAuth';
 	import { needsLogin, useFresh } from '@@/composables/useFresh';
 	import { useItems } from '@@/composables/useItems';
 	import { useServer } from '@@/composables/useServer';
@@ -42,10 +41,14 @@
 
 	const { t } = useI18n();
 	const { login } = useServer();
-	const { checkPassword } = useAuth();
 	const { items, trash, tags, vaults } = useItems();
 	const { openMove, toServer, cancel, conflicts } = useStorageMove();
-	const fresh = useFresh();
+	const fresh = useFresh('serverMove.isMaster');
+
+	// The data of an earlier move away is another matter
+	const isOpen = computed(
+		() => !!openMove.value && openMove.value.step !== 'erase'
+	);
 
 	const progress = ref<MoveProgress>({ step: 'connect', done: 0, total: 0 });
 	const failure = shallowRef<Failure>();
@@ -126,7 +129,11 @@
 			if (!login.value?.email) return void (phase.value = 'login');
 			fresh.ask();
 		}
-		affected.value = error instanceof MoveError ? namesOf(error.keys) : [];
+		// Of strays nobody knows the name
+		affected.value =
+			error instanceof MoveError && error.code !== 'strays'
+				? namesOf(error.keys)
+				: [];
 		failure.value = needsLogin(error) ? undefined : moveFailureOf(error);
 		phase.value = 'stopped';
 	}
@@ -139,6 +146,7 @@
 		phase.value = 'running';
 		try {
 			await toServer(signal, (now) => (progress.value = { ...now }));
+			// Also if the user has cancelled too late: `leave` finds nothing
 			notify({ title: t('serverMove.done'), type: 'success' });
 			emit('close');
 		} catch (error) {
@@ -147,8 +155,8 @@
 			if (error instanceof MoveError && error.code === 'conflicts')
 				try {
 					merges.value = await conflicts();
-					phase.value = 'conflicts';
-					return;
+					if (merges.value.length > 0)
+						return void (phase.value = 'conflicts');
 				} catch (failed) {
 					report(failed);
 				}
@@ -159,10 +167,19 @@
 	onUnmounted(() => stop.abort());
 
 	async function leave() {
+		const isRunning = phase.value === 'running';
 		stop.abort();
 		phase.value = 'cancelling';
 		try {
 			const result = await cancel();
+			if (result === 'done') {
+				// The move of another window
+				if (!isRunning) {
+					notify({ title: t('serverMove.done'), type: 'success' });
+					emit('close');
+				}
+				return;
+			}
 			notify({
 				title: t('serverMove.cancelled'),
 				description: t(
@@ -191,12 +208,6 @@
 		await run();
 	}
 
-	async function signedIn(password: string) {
-		if (await checkPassword(password).catch(() => false))
-			phase.value = 'sameSecret';
-		else await run();
-	}
-
 	if (props.resume) {
 		phase.value = 'stopped';
 		const move = openMove.value;
@@ -212,23 +223,13 @@
 	<ServerLogin
 		v-if="phase === 'login'"
 		again
-		@signed-in="signedIn"
+		not-master
+		@signed-in="run"
 		@leave="emit('close')"
 	/>
 	<div v-else class="flex flex-col gap-5">
 		<p role="status" class="sr-only">{{ announced }}</p>
-		<template v-if="phase === 'sameSecret'">
-			<Alert status="danger" :title="t('serverMove.sameSecret')">
-				{{ t('serverMove.sameSecretText') }}
-			</Alert>
-			<div class="flex justify-end">
-				<Button v-focus @click="emit('close')">
-					{{ t('common.close') }}
-				</Button>
-			</div>
-		</template>
-
-		<template v-else-if="phase === 'running'">
+		<template v-if="phase === 'running'">
 			<Progress
 				:value="percent"
 				:label="t('serverMove.progress')"
@@ -319,7 +320,7 @@
 							})
 						}}
 					</p>
-					<p v-if="openMove || !failure">
+					<p v-if="isOpen || !failure">
 						<template v-if="progress.total > 0">
 							{{
 								t('serverMove.arrived', {
@@ -338,13 +339,13 @@
 					</p>
 				</div>
 			</Alert>
-			<p v-if="openMove" class="text-muted">
+			<p v-if="isOpen" class="text-muted">
 				{{ t('serverMove.onlyMissing') }}
 			</p>
 			<FreshFields :fresh="fresh" />
 			<div class="flex flex-wrap justify-end gap-2">
 				<Button
-					v-if="openMove"
+					v-if="isOpen"
 					variant="text"
 					:disabled="busy"
 					@click="leave"
@@ -352,7 +353,7 @@
 					{{ t('serverMove.cancel') }}
 				</Button>
 				<Button variant="text" :disabled="busy" @click="emit('close')">
-					{{ t(openMove ? 'serverMove.later' : 'common.close') }}
+					{{ t(isOpen ? 'serverMove.later' : 'common.close') }}
 				</Button>
 				<Button
 					v-if="
@@ -369,7 +370,7 @@
 					:loading="busy"
 					:disabled="!fresh.isFilled()"
 				>
-					{{ t(openMove ? 'serverMove.goOn' : 'server.retry') }}
+					{{ t(isOpen ? 'serverMove.goOn' : 'server.retry') }}
 				</Button>
 			</div>
 		</form>

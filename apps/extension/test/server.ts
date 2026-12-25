@@ -160,7 +160,7 @@ export class TestServer {
 					epochs: {},
 					changes: [{ kind: 'vault', id, revision: 0, key, name }],
 				});
-			return answer(201);
+			return answer(201, { revision });
 		}
 		if (!data.keys) return answer(404, { code: 'K-NF' });
 		if (method === 'GET') return answer(200, data.keys);

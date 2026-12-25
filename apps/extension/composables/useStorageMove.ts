@@ -1,8 +1,9 @@
 import { ref, shallowRef } from 'vue';
-import { ApiError } from '@wirelock/client';
+import { ApiError, chooseSide } from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
 import { closeMerge, type OpenMerge } from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
+import { openContent, openVaults } from '../utils/open';
 import {
 	ACCOUNT,
 	ITEM,
@@ -231,7 +232,8 @@ export function useStorageMove() {
 		if (!isUsed && !(await copyAccountId())) await signOut().catch(report);
 	}
 
-	async function cancel(): Promise<'removed' | 'kept'> {
+	// As `cancelMove`
+	async function cancel(): ReturnType<typeof cancelMove> {
 		const result = await cancelMove();
 		await endLogin();
 		return result;
@@ -332,10 +334,12 @@ export function useStorageMove() {
 
 	// An area not in use, if it holds a vault, one at a time. `copy`: there are
 	// records of the open account, maybe only entries which arrived after a move.
-	// Of the server also a login without a copy. Waits for a running move.
+	// Of the server also a login without a copy; `signedOut`: only its address.
+	// Waits for a running move.
 	function vaultElsewhere(): Promise<{
 		method: SavingMethod;
 		copy: boolean;
+		signedOut?: true;
 	} | null> {
 		return withVaultLock(async () => {
 			const current = await storedMethod();
@@ -351,9 +355,10 @@ export function useStorageMove() {
 			if (current === 'server' || (await moveItem.getValue()))
 				return null;
 			const copy = !!(await copyAccountId());
-			return copy || (await loginItem.getValue())
-				? { method: 'server', copy }
-				: null;
+			const login = await loginItem.getValue();
+			if (!copy && !login) return null;
+			const signedOut = !copy && !login?.token;
+			return { method: 'server', copy, ...(signedOut && { signedOut }) };
 		});
 	}
 
@@ -368,6 +373,52 @@ export function useStorageMove() {
 		});
 	}
 
+	// By id, what the versions name: a folder, a tag or a vault may be on the
+	// server only
+	async function namesIn(merges: OpenMerge[]): Promise<Map<string, string>> {
+		const records = await readRecords(areaOf('server'));
+		const vaults = await openVaults(records, opened());
+		const ids = merges.flatMap((merge) =>
+			merge.kind === 'vault'
+				? []
+				: [merge.mine, merge.theirs].flatMap((entry) => {
+						const { parentId, tags = [] } = (entry?.content ??
+							{}) as {
+							parentId?: string | null;
+							tags?: string[];
+						};
+						return parentId ? [parentId, ...tags] : tags;
+					})
+		);
+		const names = new Map([...vaults].map(([id, { name }]) => [id, name]));
+		for (const id of new Set(ids)) {
+			const record = records.items.get(id);
+			const content = record && (await openContent(id, record, vaults));
+			if (content && 'name' in content) names.set(id, content.name);
+		}
+		return names;
+	}
+
+	// The side for what is in conflict, the rest as it was merged. False: it has
+	// changed meanwhile.
+	function settle(
+		merge: OpenMerge,
+		side: 'mine' | 'theirs'
+	): Promise<boolean> {
+		let choice: Parameters<typeof closeMerge>[2] = side;
+		if (merge.kind === 'item') {
+			const { mine, theirs, merged, conflicts = [], others } = merge;
+			if (mine && theirs && merged) {
+				const chosen = chooseSide(
+					{ merged, conflicts, others },
+					{ mine, theirs, side }
+				);
+				choice = chosen.from ?? chosen.entry;
+			}
+		}
+		return closeMerge(createReplicaStore(), merge, choice, opened());
+	}
+
 	return {
 		openMove: _open as Readonly<typeof _open>,
 		isMoving: _isMoving as Readonly<typeof _isMoving>,
@@ -377,10 +428,11 @@ export function useStorageMove() {
 		leaveThere,
 		fromServer: (method: Source) => whileMoving(() => fromServer(method)),
 		erase,
+		// Without a copy nothing is lost
+		forgetServer: () => signOut(),
 		conflicts: () => openConflicts(opened()),
-		// False: it has changed meanwhile
-		settle: (merge: OpenMerge, choice: 'mine' | 'theirs') =>
-			closeMerge(createReplicaStore(), merge, choice, opened()),
+		namesIn,
+		settle,
 		deleteVaultAt,
 		hasCopyAt,
 		vaultElsewhere,
