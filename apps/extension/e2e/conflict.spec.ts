@@ -602,15 +602,11 @@ for (const isReadable of [true, false])
 
 test('says that a vault can be deleted once everything is on the server', async () => {
 	const one = await connected();
+	account.line.cut();
 	await newVault(one, 'Arbeit');
-	await sent(one);
-	await one.evaluate(async () => {
-		const name = 'srv:session';
-		const { [name]: login } = await chrome.storage.local.get(name);
-		await chrome.storage.local.set({
-			[name]: { ...(login as object), token: null },
-		});
-	});
+	account.line.mend();
+	// With the first one the account is full: the new one waits
+	await account.addVaults(199);
 	await openDelete(one, 'Arbeit');
 	const dialog = one.getByRole('alertdialog');
 	await dialog.getByRole('textbox').fill('Arbeit');
@@ -618,6 +614,40 @@ test('says that a vault can be deleted once everything is on the server', async 
 	await expect(dialog).toContainText(
 		'Sobald sie dort sind, kannst du den Tresor löschen.'
 	);
+	expect(await pending(one)).toBe(1);
+});
+
+test('says that deleting a vault needs the server', async () => {
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	await openDelete(one, 'Arbeit');
+	const dialog = one.getByRole('alertdialog');
+	await dialog.getByRole('textbox').fill('Arbeit');
+	const needed = dialog.getByText(
+		'Das geht nur mit Verbindung zu deinem Server.'
+	);
+	account.line.cut();
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(needed).toBeVisible();
+	account.line.mend();
+	await button(dialog, 'Abbrechen').click();
+
+	// Signed out, and nothing waits
+	await one.evaluate(async () => {
+		const name = 'srv:session';
+		const { [name]: login } = await chrome.storage.local.get(name);
+		await chrome.storage.local.set({
+			[name]: { ...(login as object), token: null },
+		});
+	});
+	expect(await pending(one)).toBe(0);
+	await openDelete(one, 'Arbeit');
+	await dialog.getByRole('textbox').fill('Arbeit');
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(needed).toBeVisible();
+	await button(dialog, 'Abbrechen').click();
+	await expect(vaultOf(one, 'Arbeit')).toBeVisible();
 });
 
 test('asks to look again at a vault which has changed meanwhile', async () => {

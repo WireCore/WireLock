@@ -477,7 +477,7 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 async function deleteVault(id: string): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
-	if (isOnServer && !(await syncInUse())) throw new StorageError('unsent');
+	if (isOnServer && !(await syncInUse())) throw new StorageError('noServer');
 	return changeVaults(async (state) => {
 		const { lostVaults = [] } = await statusItem.getValue();
 		const isLost = isOnServer && lostVaults.includes(id);

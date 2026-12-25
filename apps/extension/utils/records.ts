@@ -28,6 +28,8 @@ type StorageErrorCode =
 	| 'tagExists'
 	| 'differs'
 	| 'changed'
+	// This needs the server, but nobody is signed in there
+	| 'noServer'
 	// Of a vault with something in it which the server lacks
 	| 'unsent'
 	// Of a vault which the server has no more: an entry in it could not go back

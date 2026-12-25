@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 	import { computed, inject, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { ApiError, Unreachable } from '@wirelock/client';
 	import {
 		Alert,
 		Button,
@@ -98,6 +99,9 @@
 	const isCode = (error: unknown, code: string) =>
 		error instanceof StorageError && error.code === code;
 	const FAILURES = new Map([
+		['noServer', 'server.needed'],
+		// The session has ended meanwhile
+		['A-UA', 'server.needed'],
 		['inUse', 'vault.last'],
 		['unmerged', 'conflict.inVault'],
 		['unsent', 'vault.unsent'],
@@ -116,7 +120,12 @@
 			});
 			await finish();
 		} catch (error) {
-			const code = error instanceof StorageError ? error.code : '';
+			const code =
+				error instanceof Unreachable
+					? 'noServer'
+					: error instanceof StorageError || error instanceof ApiError
+						? error.code
+						: '';
 			failed.value = FAILURES.get(code) ?? 'delete.failed';
 		} finally {
 			busy.value = false;

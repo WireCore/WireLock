@@ -217,6 +217,15 @@ describe('a vault', () => {
 		server.isDown = true;
 		await expect(page.store.deleteVault(id)).rejects.toThrow('unreachable');
 		server.isDown = false;
+		// Nothing waits, but nobody is signed in
+		await runSync();
+		const { loginItem } = await import('./server');
+		const login = await loginItem.getValue();
+		await loginItem.setValue({ ...login!, token: null });
+		await expect(page.store.deleteVault(id)).rejects.toMatchObject({
+			code: 'noServer',
+		});
+		await loginItem.setValue(login);
 		server.data.maxItems = 0;
 		const entry = { ...bookmark(randomId()), vaultId: id };
 		await page.store.save(entry);

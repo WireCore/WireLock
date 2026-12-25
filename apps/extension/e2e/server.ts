@@ -191,6 +191,24 @@ export class ServerAccount {
 		);
 	}
 
+	// Makes empty vaults as another device
+	async addVaults(count: number): Promise<void> {
+		const api = createApi(this.line.origin, async () => this.token);
+		const changes = await Promise.all(
+			Array.from({ length: count }, async (_, n) => {
+				const { id, record } = await createVault(
+					this.accountId,
+					this.userKey,
+					`Tresor ${n}`
+				);
+				const { key, name } = record;
+				return { kind: 'vault' as const, id, revision: 0, key, name };
+			})
+		);
+		const results = await api.changes({ epochs: {}, changes });
+		expect(results.every(({ ok }) => ok)).toBe(true);
+	}
+
 	// Writes new entries as another device
 	async add(contents: ItemContent[]): Promise<void> {
 		const api = createApi(this.line.origin, async () => this.token);
@@ -264,6 +282,29 @@ const post = async (
 	return answer;
 };
 
+// Runs in the place of the server, with its database and secret
+async function runServer(
+	args: string[],
+	more: Record<string, string> = {}
+): Promise<string> {
+	const { stdout } = await promisify(execFile)('npx', ['tsx', ...args], {
+		cwd: resolve(import.meta.dirname, '../../server'),
+		env: {
+			...process.env,
+			PUBLIC_URL: 'http://localhost:8100',
+			BETTER_AUTH_SECRET: 'e2e-only-secret-0123456789abcdef0123456789',
+			...more,
+		},
+	});
+	return stdout;
+}
+
+// The code which the admin gets from the script, as printed
+export async function codeOfAdmin(email: string): Promise<string> {
+	const printed = await runServer(['src/scripts/reset-password.ts', email]);
+	return /^(\d{6}) \(valid for 10 minutes\)$/m.exec(printed)![1];
+}
+
 // In the database of the tests, for what no test can wait for
 export async function sql(statement: string): Promise<void> {
 	const script = `Promise.all([import('./src/database.ts'), import('./test/helpers/testDb.ts')]).then(async ([db, { testDatabase }]) => {
@@ -271,15 +312,7 @@ export async function sql(statement: string): Promise<void> {
 		await db.default.$executeRawUnsafe(process.env.STATEMENT);
 		process.exit();
 	})`;
-	await promisify(execFile)('npx', ['tsx', '-e', script], {
-		cwd: resolve(import.meta.dirname, '../../server'),
-		env: {
-			...process.env,
-			PUBLIC_URL: 'http://localhost:8100',
-			BETTER_AUTH_SECRET: 'e2e-only-secret-0123456789abcdef0123456789',
-			STATEMENT: statement,
-		},
-	});
+	await runServer(['-e', script], { STATEMENT: statement });
 }
 
 // The server then wants the login password before a change of the account
