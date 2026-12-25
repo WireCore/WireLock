@@ -189,7 +189,8 @@ interface KeysDto {
   or nothing at all. A vault ID which is taken is `V-IP`.
 - `change` is `{ password }`, `{ recovery, pending? }` or both together, in the
   form of the account record. `recovery` without `pending` removes a stored
-  `pending`. It needs a session younger than 10 minutes and a proof.
+  `pending`. Only the named parts change: a new master password does not send the
+  recovery key along. It needs a session younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
 - `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
   answer means that it was done.
@@ -379,29 +380,37 @@ Without these rules, entries can be lost or come back.
 - Within one `epoch` the entry of the server counts, even with a lower
   `revision` than the one the device has.
 - What the server lacks is known only after `more: false`, and by entry across all
-  vaults, not per vault. Store `seq` and `epoch` of a `full` vault only once the
+  vaults, not per vault. Entries whose vault is in `deletedVaults` are not missing:
+  do not upload them because of the comparison. Store `seq` and `epoch` of a `full` vault only once the
   pass is complete; start an interrupted one again.
 - After a new `epoch`, an equal `revision` proves nothing: compare the content.
   Newer content on the device is uploaded again, and an entry the device still has
   is not dropped without a word because of a tombstone.
 - If the keys of the server are older than those of the device, or missing, the
-  device keeps its own. Missing ones it creates again, without `again`.
+  device keeps its own. Missing ones it creates again, without `again`. Older ones
+  it leaves and tells the user: change the master password once more, and if the
+  recovery key was newer too, create a new one as well.
 
 **Writing**
 
 - Sync before sending what has waited, and send nothing while a `full` comparison
-  is open.
+  is open. Judge a waiting edit by the content it was based on, not only by its
+  `revision`.
 - Name each ID only once per request. If two versions of an entry were sent and
   the answer got lost, `S-CF` with the client's own later version in `current` is
   no conflict.
 - After creating a vault, sync it with `seq: 0` and the `epoch` from the result.
   `changes` does not name the new `seq`; own changes come back with the next sync.
+- After `EX` for a new vault, sync and name its ID. If it comes in
+  `deletedVaults`, the user deleted it on another device: do not create it again
+  without asking.
 - `NF` for `deleteItem` means done. `NF` for a changed entry: sync, and send it
   with revision 0 only if it is not known as deleted. Entries of `unknownVaults`
   go up with revision 0, after their vault.
 - Send `deleteVault` in a request of its own, after every move out of the vault
   is confirmed, with a `seq` from a finished sync. Ask the user again if that sync
-  brought entries they have not seen.
+  brought entries or changes of another device. The client's own changes and
+  tombstones are no reason to ask.
 - Entries of a deleted vault which were never sent must not vanish.
 - Keep everything that was refused. After `RL`, wait for `retry-after` and send
   again; after `S-FL`, tell the user that the account is full. Check the size of

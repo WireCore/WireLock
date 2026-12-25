@@ -3,12 +3,20 @@
 # 127.0.0.1 is published: put a reverse proxy with TLS in front.
 name: wirelock-server
 
+# Docker's default keeps logs without a limit.
+x-logging: &logging
+    driver: json-file
+    options:
+        max-size: 10m
+        max-file: '3'
+
 services:
     wirelock:
         build:
             context: .
             dockerfile: .docker/prod/Dockerfile
         restart: unless-stopped
+        logging: *logging
         depends_on:
             mariadb:
                 condition: service_healthy
@@ -30,12 +38,15 @@ services:
     mariadb:
         image: mariadb:11.8
         restart: unless-stopped
+        logging: *logging
         # No `ports`: only the server reaches the database.
         environment:
             MARIADB_DATABASE: wirelock
             MARIADB_USER: wirelock
             MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
-            MARIADB_RANDOM_ROOT_PASSWORD: '1'
+            # Only from inside the container. A random one would be in the log.
+            MARIADB_ROOT_HOST: localhost
+            MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
         volumes:
             - mariadb-data:/var/lib/mysql
         healthcheck:

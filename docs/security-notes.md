@@ -26,7 +26,9 @@ In the database, and so in every backup:
 - **how many** vaults and entries an account has, **how large** each one is, which
   entry is in which vault and whether it was ever moved,
 - **when** an entry went to the trash and when it was deleted for good, and how
-  often each one was changed. IDs of deleted entries and vaults stay,
+  often each one was changed. The time in the trash comes from the clock of the
+  device and is the same for a folder and what was in it, so it shows **which
+  entries were deleted together** and how wrong that clock is. IDs of deleted entries and vaults stay,
 - the encrypted account record: the public key, and the user key wrapped with the
   master password and with the recovery key. Whoever has it can try master
   passwords offline, slowed down by Argon2id. A long master password is the
@@ -38,8 +40,9 @@ master password.
 
 **In the log** is every request with method, path, time, status and the **IP
 address** of the client. Never there are bodies, tokens, codes, passwords and
-e-mail addresses. The path of a withdrawn invitation has its internal ID. Docker
-keeps the log until the container is removed, unless you configure it otherwise.
+e-mail addresses. The path of a withdrawn invitation has its internal ID. With
+`docker-compose.prod.yml`, Docker keeps the last 30 MB of the log, until the
+container is removed.
 Your reverse proxy may keep a log of its own, and your mail server knows who gets
 a mail.
 
@@ -60,7 +63,9 @@ a mail.
   and knows the login password can use it too.
 - Codes by e-mail: three tries each and 5 per minute and address. A stranger who
   knows an address can use up these tries, and can request mails to it, at most 5
-  per hour. The owner asks for a new code.
+  per hour. The owner asks for a new code. **Done again and again, this blocks
+  confirming the address and resetting the login password** for as long as it goes
+  on. Signing in with a confirmed address still works.
 - The limits are counted in the memory of the server and start again with it.
 
 ## What others can find out
@@ -69,6 +74,10 @@ a mail.
   mail. **A server without e-mail reveals it when someone signs up**, because it
   has to say that the address is taken. With `REGISTRATION=invite` only someone
   with a valid invitation gets that far; with `open`, anyone.
+- **With e-mail, someone with an invitation that is not bound to an address can
+  find it out too:** the answer is the same, but the invitation is used up only if
+  an account was created. If the code still works afterwards, the address was
+  taken. Bind invitations to an address to avoid that.
 - With `open` and e-mail, someone can sign up with an address of another person.
   They cannot use the account before the owner confirms the address. An owner who
   confirms an account they did not create should reset its password.

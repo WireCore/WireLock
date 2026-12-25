@@ -13,9 +13,10 @@ proxy on the same machine adds TLS.
 
 ## What you need
 
-- Linux with Docker Engine 25 or newer and the Compose plugin 2.20.2 or newer.
-  There is no ready-made image: Docker builds it from the source, which needs
-  internet access and about 3 GB of disk space.
+- Linux with Docker Engine 28 or newer and its Compose plugin. Older versions let
+  machines in the same network segment reach a port published on `127.0.0.1`.
+- About 3 GB of disk space and internet access. There is no ready-made image: Docker
+  builds it from the source.
 - A domain which points to the machine, and a reverse proxy with TLS. The
   extension accepts only `https` addresses, except `http://localhost` and
   `http://127.0.0.1`.
@@ -233,6 +234,11 @@ A code is valid for 10 minutes and three tries, and there is one per account.
 Anyone can use up the tries, and with e-mail on, a request for a new code
 replaces yours. If a code does not work, just make a new one.
 
+A stranger can do this again and again, and use up the limits for an address (5
+tries per minute, 5 mails per hour). As long as that goes on, the owner can
+neither confirm the address nor reset the login password. Signing in with a confirmed address still works.
+Look for the sender in the log and block it in your proxy.
+
 A lost **authenticator app** without backup codes: switch two-factor sign-in off.
 This also ends all sessions of the account.
 
@@ -251,9 +257,10 @@ while the server runs:
 
 ```bash
 mkdir -p ~/wirelock-backup && chmod 700 ~/wirelock-backup
-docker compose exec -T mariadb sh -c 'mariadb-dump --single-transaction -uwirelock -p"$MARIADB_PASSWORD" wirelock' > ~/wirelock-backup/wirelock-$(date +%F).sql
+dump=~/wirelock-backup/wirelock-$(date +%F-%H%M%S).sql
+docker compose exec -T mariadb sh -c 'mariadb-dump --single-transaction -uwirelock -p"$MARIADB_PASSWORD" wirelock' > "$dump"
 cp .env ~/wirelock-backup/env
-tail -n 1 ~/wirelock-backup/wirelock-$(date +%F).sql
+tail -n 1 "$dump"
 ```
 
 The last line has to be `-- Dump completed on …`, else the dump is not complete.
@@ -263,18 +270,23 @@ and everything in [security-notes.md](security-notes.md), `.env` the secrets.
 ## Restore
 
 On a new machine, put the source there as for the first start and copy the saved
-`.env` into its top folder. Then, on a new or the same machine:
+`.env` into its top folder. To go back to an older version of the server, first
+follow [Going back](#going-back). Then, on a new or the same machine:
 
 ```bash
+dump=~/wirelock-backup/wirelock-2027-01-31-030000.sql
 docker compose stop wirelock
 docker compose up -d --wait mariadb
-docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" -e "DROP DATABASE wirelock; CREATE DATABASE wirelock"'
-docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" wirelock' < ~/wirelock-backup/wirelock-2027-01-31.sql
-docker compose run --rm wirelock node dist/scripts/after-restore.js
-docker compose up -d --wait
+tail -n 1 "$dump" | grep 'Dump completed' &&
+  docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" -e "DROP DATABASE wirelock; CREATE DATABASE wirelock"' &&
+  docker compose exec -T mariadb sh -c 'mariadb -uwirelock -p"$MARIADB_PASSWORD" wirelock' < "$dump" &&
+  docker compose run --rm wirelock node dist/scripts/after-restore.js &&
+  docker compose up -d --wait
 ```
 
-The third command deletes everything the server has at that moment.
+The last command is one chain: if the dump is not complete, nothing is deleted,
+and if a step fails, the server does not start. Otherwise it deletes everything
+the server has at that moment.
 
 **Never leave out `after-restore`, and run it before the server starts.**
 Otherwise a device can take the older data for what it knows already, and
@@ -286,9 +298,14 @@ A restored server is as old as the backup:
 
 - Accounts, login passwords, invitations and sessions are those of that day. Ask
   users who changed their login password since then to change it again.
-- If someone has changed their **master password or recovery key** since the
-  backup, the server has the old one again. They should change the master
-  password once more, on a device which knows the new one.
+- **What was deleted since then is back:** accounts, vaults and entries. Users
+  have to delete it again.
+- If someone has changed their **master password** since the backup, the server
+  has the old one again. They should change the master password once more, on a
+  device which knows the new one.
+- That does not bring back a newer **recovery key**. Whoever created one since the
+  backup should also create a new one again; the one they noted down does not
+  work with the server.
 
 ## Updates
 
@@ -297,12 +314,32 @@ Make a [backup](#backup) first. Then get the new source, in a clone with
 
 ```bash
 git pull
-docker compose up -d --build --wait
+docker compose pull mariadb
+docker compose build --pull
+docker compose up -d --wait
 ```
 
+The second and third command also fetch the current MariaDB, Node and Debian. Run
+all but the first from time to time even if there is no new source: security fixes
+of these come only this way.
+
 The server brings the database up to date when it starts, and does not start if
-that fails. There is no way back to an older version except the backup: get the
-old source and [restore](#restore) it.
+that fails.
+
+### Going back
+
+An older version is not made for a database which a newer one has changed. The only way
+back is the backup made before the update. Get the old source, in a clone with
+its commit or tag, and **build it before you restore**:
+
+```bash
+git checkout <commit>
+docker compose build
+```
+
+Then [restore](#restore) the backup. Without the build, Docker would start the
+newer server again, which changes the restored database at once. `git checkout`
+with the name of the branch leads back to the newest source.
 
 ## Scripts
 

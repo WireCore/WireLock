@@ -196,7 +196,13 @@ vault there surviving that.
 
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
-`apps/extension/.output/chrome-mv3-dev` instead. `docker compose up` also
+`apps/extension/.output/chrome-mv3-dev` instead.
+
+Do not copy `.env.example` to `.env` in a folder you develop in: it switches every
+`docker compose` command there to the production server
+(`docker-compose.prod.yml`).
+
+`docker compose up` also
 starts MariaDB, phpMyAdmin and a mail catcher for the server. Create its tables
 once, then start it with reloading:
 
