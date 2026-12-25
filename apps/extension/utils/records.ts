@@ -41,6 +41,8 @@ type StorageErrorCode =
 	| 'unmerged'
 	// More than the server takes for one entry
 	| 'tooLarge'
+	// The vaults were deleted on the server: `keepHere`
+	| 'stopped'
 	// A move to or from the server has to end first
 	| 'moving'
 	// The password was changed on another device, and has not opened here yet

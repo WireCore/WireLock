@@ -54,7 +54,19 @@
 		},
 		{ immediate: true }
 	);
+	// The vaults are deleted on the server, so nothing can be sent any more
+	const isStopped = computed(() => !!status.value.stopped);
 	function textOf(loss: Loss, n: number) {
+		if (isStopped.value && loss === 'unsent')
+			return {
+				title: t('stopped.unsent', { n }, n),
+				text: t('stopped.unsentText', n),
+			};
+		if (isStopped.value && loss === 'unmerged')
+			return {
+				title: t('signOut.unmerged', { n }, n),
+				text: t('stopped.unmergedText'),
+			};
 		switch (loss) {
 			case 'unchecked':
 				return {
@@ -146,7 +158,7 @@
 		@update:open="!$event && cancel()"
 	>
 		<DialogContent
-			:title="t('signOut.title')"
+			:title="t(isStopped ? 'stopped.deleteTitle' : 'signOut.title')"
 			:close-label="t('common.close')"
 			size="md"
 		>
@@ -168,11 +180,21 @@
 						{{ t('conflict.compare') }}
 					</Button>
 				</Alert>
-				<Alert v-if="!losses && state === 'signedOut'" status="warn">
+				<Alert
+					v-if="!losses && state === 'signedOut' && !isStopped"
+					status="warn"
+				>
 					{{ t('signOut.cannotTell') }}
 				</Alert>
-				<p class="text-pretty">{{ t('signOut.copy') }}</p>
-				<p class="text-muted text-pretty">{{ t('signOut.after') }}</p>
+				<p v-if="isStopped" class="text-pretty">
+					{{ t('stopped.deleteText') }}
+				</p>
+				<template v-else>
+					<p class="text-pretty">{{ t('signOut.copy') }}</p>
+					<p class="text-muted text-pretty">
+						{{ t('signOut.after') }}
+					</p>
+				</template>
 				<p
 					role="status"
 					class="text-muted"
@@ -203,7 +225,15 @@
 						:loading="!!running"
 						@click="submit"
 					>
-						{{ t(losses ? 'signOut.anyway' : 'signOut.name') }}
+						{{
+							t(
+								isStopped
+									? 'stopped.delete'
+									: losses
+										? 'signOut.anyway'
+										: 'signOut.name'
+							)
+						}}
 					</Button>
 				</div>
 			</div>

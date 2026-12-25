@@ -13,7 +13,7 @@ import {
 import { LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import { loginItem } from './server';
-import { readPending } from './serverArea';
+import { readPending, removeCopy } from './serverArea';
 import { runSync, startSyncing, statusItem, syncInUse } from './syncRunner';
 import { areaOf, savingMethodItem } from './vault';
 
@@ -158,6 +158,7 @@ describe('a sync', () => {
 	it('locks and removes the copy after a reset, but not the login', async () => {
 		const page = await openVault('server');
 		await page.add(bookmark(randomId()));
+		await runSync();
 		const { keys, resets } = server.data.data;
 		resets.add(keys!.accountId);
 		server.data.data.keys = null;
@@ -170,6 +171,41 @@ describe('a sync', () => {
 		// Until there is an account again
 		await runSync();
 		expect((await statusItem.getValue()).reset).toBe(true);
+	});
+
+	it('keeps a copy with something unsent after a reset, and asks no more', async () => {
+		const page = await openVault('server');
+		await page.add(bookmark(randomId()));
+		await runSync();
+		await page.add(bookmark(randomId()));
+		const before = await copy();
+		const { keys, resets } = server.data.data;
+		resets.add(keys!.accountId);
+		server.data.data.keys = null;
+
+		await expect(runSync()).resolves.toMatchObject({ reset: true });
+		expect(await copy()).toEqual(before);
+		expect(page.app.state.value).toBe('open');
+		expect((await statusItem.getValue()).stopped).toBe(true);
+
+		// A second one, also after the unsent one is gone
+		const { length } = server.calls;
+		await expect(runSync()).resolves.toMatchObject({ reset: true });
+		await page.store.load();
+		for (const { id } of page.store.items.value)
+			await page.store.remove(id);
+		await expect(runSync()).resolves.toMatchObject({ reset: true });
+		expect(server.calls).toHaveLength(length);
+		expect(page.app.state.value).toBe('open');
+	});
+
+	it('forgets that it has stopped once there is no copy', async () => {
+		await openVault('server');
+		await removeCopy();
+		await statusItem.setValue({ stopped: true });
+		await expect(runSync()).resolves.toMatchObject({ reset: false });
+		expect((await statusItem.getValue()).stopped).toBeUndefined();
+		expect(await copy()).not.toEqual([]);
 	});
 
 	it('says why the copy is gone, also if the removal was cut off', async () => {

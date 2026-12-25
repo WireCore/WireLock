@@ -124,8 +124,10 @@ interface is available in English and German.
   same one, it asks which version stays, or keeps both. The settings lead to the
   login password, two-factor sign-in, invitation codes for the admin, and
   signing out, which removes the copy from the device and says beforehand what
-  would be lost. An account holds 50,000 entries and 200 vaults, and a single
-  entry about 750 KB.
+  would be lost. If another device deletes the vaults on the server, the copies
+  go too; a device with changes which were never sent keeps its copy and asks.
+  An account holds 50,000 entries and 200 vaults, and a single entry about
+  750 KB.
 - **Browser cloud** – the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
   for self-built installs: do not rely on it or treat it as a backup. To use

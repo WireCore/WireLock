@@ -6,7 +6,7 @@ import {
 	type StoredRecord,
 } from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
-import { decided, openMerge, resolve } from '../utils/afterSync';
+import { decided, mergeAll, openMerge, resolve } from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
 import {
 	ACCOUNT,
@@ -21,7 +21,14 @@ import {
 } from '../utils/records';
 import { report } from '../utils/report';
 import { loginItem } from '../utils/server';
-import { copyAccountId, readBefore, removeCopy } from '../utils/serverArea';
+import {
+	copyAccountId,
+	createReplicaStore,
+	markKey,
+	readBefore,
+	readPending,
+	removeCopy,
+} from '../utils/serverArea';
 import {
 	eraseLater,
 	eraseServer,
@@ -435,7 +442,10 @@ export function useStorageMove() {
 		await withSyncLock(async () => {
 			const result = await syncLocked(true);
 			if (!result) throw new ApiError('A-UA', 401);
-			if (result.reset) throw new StorageError('locked');
+			if (result.reset) {
+				const { stopped } = await statusItem.getValue();
+				throw new StorageError(stopped ? 'stopped' : 'locked');
+			}
 			await withVaultLock(() =>
 				withItemsLock(async () => {
 					if ((await storedMethod()) !== 'server')
@@ -461,6 +471,58 @@ export function useStorageMove() {
 			report(error);
 			return 'kept';
 		}
+	}
+
+	// The vaults were deleted on the server, and this device still has something
+	// which was never sent: all of it becomes the vaults of this browser, in one
+	// write. Asks no server. As long as the user has to choose between two
+	// versions, `LossError`: only this device may still have the other one.
+	async function keepHere(source?: CopySource): Promise<void> {
+		const own = opened();
+		await withSyncLock(async () => {
+			const store = createReplicaStore();
+			await mergeAll(store, own);
+			// Removed here, but changed on another device: no sync decides it now
+			await store.apply(({ records, marks }) => {
+				const back = [...marks].filter(
+					([key, { theirs }]) => theirs?.record && !records.get(key)
+				);
+				return {
+					records: new Map(
+						back.map(([key, { theirs }]) => [key, theirs!.record])
+					),
+					marks: new Map(
+						back.map(([key]) => [key, { revision: 0, base: null }])
+					),
+				};
+			});
+			const now = await store.read();
+			const open: string[] = [];
+			for (const [key, { theirs }] of now.marks)
+				if (theirs && (await openMerge(now, key, own))) open.push(key);
+			if (open.length > 0)
+				throw new LossError(new Map([['unmerged', open]]));
+			await withVaultLock(() =>
+				withItemsLock(async () => {
+					if (!(await statusItem.getValue()).stopped)
+						throw new StorageError('changed');
+					if (await readBefore(own.accountId))
+						throw new StorageError('notOpened');
+					// Without a queue, a copy which stays behind loses nothing
+					const sent = Object.keys(await readPending()).map((key) => [
+						markKey(key),
+						null,
+					]);
+					await move(
+						'local',
+						source?.settled,
+						Object.fromEntries(sent) as Data
+					);
+				})
+			);
+		});
+		await follow('local');
+		await endLogin();
 	}
 
 	// The keys of the open account in `data`, of an area not in use: also of
@@ -560,6 +622,7 @@ export function useStorageMove() {
 		copyConflicts,
 		fromServer: (method: Source, source?: CopySource) =>
 			whileMoving(() => fromServer(method, source)),
+		keepHere: (source?: CopySource) => whileMoving(() => keepHere(source)),
 		erase,
 		// Without a copy nothing is lost
 		forgetServer: () => signOut(),

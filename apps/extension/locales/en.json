@@ -120,6 +120,7 @@
 		"elsewhere": "What is in the other storage location is not deleted by this.",
 		"everything": "All vaults stored here are deleted immediately, with their entries and keys. Nobody can undo this.",
 		"everyDevice": "This includes the vaults of other devices, on all devices.",
+		"unsent": "Other devices keep only what they have not sent yet.",
 		"login": "Your account on the server stays."
 	},
 	"common": {
@@ -726,6 +727,20 @@
 		"lostVault": "The server no longer has the vault “{name}”.",
 		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here."
 	},
+	"stopped": {
+		"title": "Your vaults were deleted on the server",
+		"text": "This happened on another device. There are still changes here which were never sent. So everything is still on this device, but it no longer syncs.",
+		"decide": "Some entries have two versions. First choose which one to keep. After that you can keep everything in this browser.",
+		"keep": "Keep in this browser",
+		"keepTitle": "Keep in this browser?",
+		"keepText": "All entries of this device stay, including what was never sent. WireLock then stores them only in this browser and signs you out of the server.",
+		"delete": "Delete on this device",
+		"deleteTitle": "Delete the vaults on this device?",
+		"deleteText": "They no longer exist on the server. Along with the changes, everything else of them on this device goes too.",
+		"unsent": "{n} change exists only on this device | {n} changes exist only on this device",
+		"unsentText": "It will be lost for good. | They will be lost for good.",
+		"unmergedText": "Both versions on this device will be lost for good."
+	},
 	"older": {
 		"title": "The server has older keys",
 		"short": "An earlier master password still works there. The settings say how to change that.",
@@ -756,6 +771,7 @@
 		"finishText": "only when everything is right",
 		"percent": "{step}, {n} percent",
 		"cancel": "Cancel the move",
+		"cancelText": "If you cancel, WireLock deletes again what is already on the server. Other devices which have signed in there then keep only what they have not sent yet.",
 		"cancelling": "WireLock is removing what the move has brought to the server…",
 		"cancelled": "Move cancelled",
 		"removed": "Nothing of it is left on the server.",
@@ -772,7 +788,7 @@
 		"goOn": "Continue",
 		"devices": "Your other devices lose the vaults in the browser cloud once the move is done. Then sign in to the same server there.",
 		"onlyOpen": "Only the open vaults move. The others stay at the previous location.",
-		"erased": "WireLock then deletes your data on {host}. Other devices which are signed in there then remove their copy. Your account on the server remains.",
+		"erased": "WireLock then deletes your data on {host}. Other devices which are signed in there then keep only what they have not sent yet. Your account on the server remains.",
 		"onlyHere": "Your vaults then exist only in this browser.",
 		"open": "The move is not finished yet",
 		"inSettings": "You can continue in the settings.",
@@ -782,8 +798,8 @@
 		"goOnOrCancel": "Continue or cancel",
 		"tidy": "Clean up on the server",
 		"tidyTitle": "Delete the data on the server?",
-		"undoText": "Only what the cancelled move has brought to {host} is deleted. Your vaults here stay as they are.",
-		"eraseText": "Your vaults have moved and are deleted on {host}. Other devices which are signed in there then remove their copy. Your account on the server remains.",
+		"undoText": "Only what the cancelled move has brought to {host} is deleted. Your vaults here stay as they are. Other devices which have signed in there then keep only what they have not sent yet.",
+		"eraseText": "Your vaults have moved and are deleted on {host}. Other devices which are signed in there then keep only what they have not sent yet. Your account on the server remains.",
 		"leaveText": "You can also leave the data there. It is encrypted, and WireLock then no longer looks after it.",
 		"leave": "Leave it there",
 		"erase": "Delete on the server",

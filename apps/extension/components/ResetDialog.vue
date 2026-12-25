@@ -49,6 +49,7 @@
 			return [
 				t('reset.text'),
 				t('reset.allDevices'),
+				t('reset.unsent'),
 				t('reset.login'),
 			].join(' ');
 		const cloud = savingMethod.value === 'browsercloud';

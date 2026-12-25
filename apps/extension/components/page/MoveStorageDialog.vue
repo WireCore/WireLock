@@ -16,7 +16,7 @@
 	import MoveToServer from './server/MoveToServer.vue';
 	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
-	import { useServer } from '@@/composables/useServer';
+	import { LossError, useServer } from '@@/composables/useServer';
 	import {
 		useStorageMove,
 		type CopySource,
@@ -48,12 +48,13 @@
 		changeMethod,
 		copyConflicts,
 		fromServer,
+		keepHere,
 		deleteVaultAt,
 		hasCopyAt,
 		accountsBeside,
 		openMove,
 	} = useStorageMove();
-	const { login } = useServer();
+	const { login, status } = useServer();
 
 	const PLACES = {
 		server: { icon: Server, label: 'setup.server' },
@@ -61,10 +62,15 @@
 		browsercloud: { icon: Cloud, label: 'setup.browsercloud' },
 	};
 	const isFromServer = props.savingMethod === 'server';
+	// Deleted on the server: what is here can only stay in this browser
+	const isStopped = computed(() => isFromServer && !!status.value.stopped);
 	const target = ref<SavingMethod>(
 		props.deleteOnly ??
-			(props.savingMethod === 'browsercloud' ? 'local' : 'browsercloud')
+			(props.savingMethod === 'browsercloud' || isStopped.value
+				? 'local'
+				: 'browsercloud')
 	);
+	watch(isStopped, (value) => value && (target.value = 'local'));
 	const targets = computed(() =>
 		(['server', 'local', 'browsercloud'] as const)
 			.filter((method) => method !== props.savingMethod)
@@ -100,7 +106,10 @@
 	const title = computed(() => {
 		switch (phase.value) {
 			case undefined:
-				if (!deleting.value) return t('move.title');
+				if (!deleting.value)
+					return t(
+						isStopped.value ? 'stopped.keepTitle' : 'move.title'
+					);
 				return t(
 					copy.value ? 'move.deleteCopyTitle' : 'move.deleteTitle'
 				);
@@ -167,6 +176,11 @@
 			await changeMethod(method, source.value);
 			return true;
 		}
+		if (isStopped.value) {
+			await keepHere(source.value);
+			notify({ title: t('serverMove.done'), type: 'success' });
+			return true;
+		}
 		let result: 'done' | 'kept' = 'done';
 		const isDone = await fresh.run(
 			async () => (result = await fromServer(method, source.value))
@@ -206,7 +220,13 @@
 			if (code === 'occupied' || code === 'differs')
 				occupied.value = true;
 			else {
-				if (isFromServer || code === 'full' || code === 'itemTooLarge')
+				if (isStopped.value && error instanceof LossError)
+					reason.value = { text: 'stopped.decide' };
+				else if (
+					isFromServer ||
+					code === 'full' ||
+					code === 'itemTooLarge'
+				)
 					reason.value = moveFailureOf(error);
 				failed.value = true;
 			}
@@ -383,14 +403,17 @@
 						</span>
 					</template>
 				</div>
-				<Field :label="t('move.target')">
+				<Field v-if="!isStopped" :label="t('move.target')">
 					<NativeSelect
 						v-model="target"
 						:items="targets"
 						:disabled="busy"
 					/>
 				</Field>
-				<p class="text-muted text-pretty">
+				<p v-if="isStopped" class="text-pretty">
+					{{ t('stopped.keepText') }}
+				</p>
+				<p v-else class="text-muted text-pretty">
 					{{ t('move.text', { n: entries }, entries) }}
 					<template v-if="target === 'browsercloud'">
 						{{ t('settings.itemLimit') }}
@@ -421,7 +444,7 @@
 						</Button>
 					</p>
 				</template>
-				<template v-if="isFromServer">
+				<template v-if="isFromServer && !isStopped">
 					<Alert status="warn">
 						{{ t('serverMove.erased', { host }) }}
 						<template v-if="target === 'local'">
@@ -493,9 +516,11 @@
 						v-focus="returned"
 						type="submit"
 						:loading="busy"
-						:disabled="isFromServer && !fresh.isFilled()"
+						:disabled="
+							isFromServer && !isStopped && !fresh.isFilled()
+						"
 					>
-						{{ t('settings.move') }}
+						{{ t(isStopped ? 'stopped.keep' : 'settings.move') }}
 					</Button>
 				</div>
 			</form>

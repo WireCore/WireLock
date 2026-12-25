@@ -259,6 +259,9 @@
 					</span>
 				</li>
 			</ol>
+			<p class="text-muted text-[13px]">
+				{{ t('serverMove.cancelText') }}
+			</p>
 			<div class="flex justify-end">
 				<Button v-focus variant="text" @click="leave">
 					{{ t('serverMove.cancel') }}
@@ -350,6 +353,7 @@
 			</Alert>
 			<p v-if="isOpen" class="text-muted">
 				{{ t('serverMove.onlyMissing') }}
+				{{ t('serverMove.cancelText') }}
 			</p>
 			<FreshFields :fresh="fresh" />
 			<div class="flex flex-wrap justify-end gap-2">

@@ -120,6 +120,7 @@
 		"elsewhere": "Was am anderen Speicherort liegt, wird dabei nicht gelöscht.",
 		"everything": "Alle Tresore, die hier gespeichert sind, werden sofort gelöscht, mit ihren Einträgen und Schlüsseln. Niemand kann das rückgängig machen.",
 		"everyDevice": "Das gilt auch für die Tresore anderer Geräte, auf allen Geräten.",
+		"unsent": "Andere Geräte behalten nur, was sie noch nicht gesendet haben.",
 		"login": "Dein Konto auf dem Server bleibt bestehen."
 	},
 	"common": {
@@ -726,6 +727,20 @@
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
 		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier."
 	},
+	"stopped": {
+		"title": "Deine Tresore wurden auf dem Server gelöscht",
+		"text": "Das ist auf einem anderen Gerät passiert. Hier gibt es noch Änderungen, die nie gesendet wurden. Darum ist auf diesem Gerät alles noch da, es wird aber nicht mehr abgeglichen.",
+		"decide": "Zu manchen Einträgen gibt es zwei Fassungen. Wähle zuerst, welche bleiben soll. Danach kannst du alles in diesem Browser behalten.",
+		"keep": "In diesem Browser behalten",
+		"keepTitle": "In diesem Browser behalten?",
+		"keepText": "Alle Einträge von diesem Gerät bleiben, auch was nie gesendet wurde. WireLock speichert sie dann nur in diesem Browser und meldet dich vom Server ab.",
+		"delete": "Auf diesem Gerät löschen",
+		"deleteTitle": "Tresore auf diesem Gerät löschen?",
+		"deleteText": "Auf dem Server gibt es sie nicht mehr. Mit den Änderungen verschwindet auch alles andere, was auf diesem Gerät davon liegt.",
+		"unsent": "{n} Änderung gibt es nur auf diesem Gerät | {n} Änderungen gibt es nur auf diesem Gerät",
+		"unsentText": "Sie geht endgültig verloren. | Sie gehen endgültig verloren.",
+		"unmergedText": "Beide Fassungen gehen auf diesem Gerät endgültig verloren."
+	},
 	"older": {
 		"title": "Der Server hat ältere Schlüssel",
 		"short": "Dort gilt noch ein früheres Master-Passwort. In den Einstellungen steht, wie du das änderst.",
@@ -756,6 +771,7 @@
 		"finishText": "erst wenn alles stimmt",
 		"percent": "{step}, {n} Prozent",
 		"cancel": "Umzug abbrechen",
+		"cancelText": "Brichst du ab, löscht WireLock wieder, was schon auf dem Server liegt. Andere Geräte, die sich dort angemeldet haben, behalten dann nur, was sie noch nicht gesendet haben.",
 		"cancelling": "WireLock entfernt wieder, was der Umzug auf den Server gebracht hat…",
 		"cancelled": "Umzug abgebrochen",
 		"removed": "Auf dem Server liegt nichts mehr davon.",
@@ -772,7 +788,7 @@
 		"goOn": "Fortsetzen",
 		"devices": "Deine anderen Geräte verlieren die Tresore in der Browsercloud, sobald der Umzug fertig ist. Melde dich dort danach am selben Server an.",
 		"onlyOpen": "Es ziehen nur die geöffneten Tresore um. Die anderen bleiben am bisherigen Ort.",
-		"erased": "Danach löscht WireLock deine Daten auf {host}. Andere Geräte, die dort angemeldet sind, entfernen dann ihre Kopie. Dein Konto auf dem Server bleibt bestehen.",
+		"erased": "Danach löscht WireLock deine Daten auf {host}. Andere Geräte, die dort angemeldet sind, behalten dann nur, was sie noch nicht gesendet haben. Dein Konto auf dem Server bleibt bestehen.",
 		"onlyHere": "Deine Tresore gibt es dann nur noch in diesem Browser.",
 		"open": "Der Umzug ist noch nicht abgeschlossen",
 		"inSettings": "In den Einstellungen geht es weiter.",
@@ -782,8 +798,8 @@
 		"goOnOrCancel": "Fortsetzen oder abbrechen",
 		"tidy": "Auf dem Server aufräumen",
 		"tidyTitle": "Daten auf dem Server löschen?",
-		"undoText": "Gelöscht wird nur, was der abgebrochene Umzug auf {host} gebracht hat. Deine Tresore hier bleiben, wie sie sind.",
-		"eraseText": "Deine Tresore sind umgezogen und werden auf {host} gelöscht. Andere Geräte, die dort angemeldet sind, entfernen dann ihre Kopie. Dein Konto auf dem Server bleibt bestehen.",
+		"undoText": "Gelöscht wird nur, was der abgebrochene Umzug auf {host} gebracht hat. Deine Tresore hier bleiben, wie sie sind. Andere Geräte, die sich dort angemeldet haben, behalten dann nur, was sie noch nicht gesendet haben.",
+		"eraseText": "Deine Tresore sind umgezogen und werden auf {host} gelöscht. Andere Geräte, die dort angemeldet sind, behalten dann nur, was sie noch nicht gesendet haben. Dein Konto auf dem Server bleibt bestehen.",
 		"leaveText": "Du kannst die Daten auch dort lassen. Sie sind verschlüsselt, und WireLock kümmert sich dann nicht mehr darum.",
 		"leave": "Dort lassen",
 		"erase": "Auf dem Server löschen",

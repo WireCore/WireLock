@@ -990,6 +990,80 @@ test.describe('notices', () => {
 		await endToken(account.line.origin, mine);
 	});
 
+	test.describe('about vaults which were deleted on the server', () => {
+		test.beforeEach(async () => {
+			await addNote('First');
+			await expect.poll(pending, { timeout: 15_000 }).toBe(0);
+			account.line.cut();
+			await addNote('Never sent');
+			account.line.mend();
+			await account.erase();
+			await askForSync();
+			await expect(notice()).toContainText(
+				'Deine Tresore wurden auf dem Server gelöscht'
+			);
+		});
+
+		test('keep all of it in this browser', async () => {
+			await expect(
+				page.getByText('Synchron', { exact: true })
+			).toBeHidden();
+			const popup = await openPopup(context, extensionId);
+			await expect(notice(popup)).toContainText(
+				'Deine Tresore wurden auf dem Server gelöscht'
+			);
+			await expect(
+				notice(popup).getByRole('button', { name: 'Vollseite öffnen' })
+			).toBeVisible();
+			await popup.close();
+
+			await page.reload();
+			await notice()
+				.getByRole('button', { name: 'In diesem Browser behalten' })
+				.click();
+			await expect(dialog()).toContainText('auch was nie gesendet wurde');
+			await expect(dialog().getByLabel('Login-Passwort')).toHaveCount(0);
+			await inDialog('In diesem Browser behalten').click();
+			await expect(dialog()).toBeHidden();
+			await expect(notice()).toBeHidden();
+			await expect(page.getByText('Nur in diesem Browser')).toBeVisible();
+			for (const title of ['First', 'Never sent'])
+				await expect(
+					page
+						.locator('li button[data-row]')
+						.filter({ hasText: title })
+				).toBeVisible();
+			expect(await stored('srv:session')).toBeFalsy();
+			expect(await stored('savingMethod')).toBe('local');
+		});
+
+		test('stay in the settings too', async () => {
+			await openSettings();
+			await button('Umziehen').click();
+			await expect(dialog()).toContainText('In diesem Browser behalten?');
+			await inDialog('In diesem Browser behalten').click();
+			await expect(dialog()).toBeHidden();
+			await expect.poll(() => stored('savingMethod')).toBe('local');
+		});
+
+		test('or delete it after the question', async () => {
+			const drop = notice().getByRole('button', {
+				name: 'Auf diesem Gerät löschen',
+			});
+			await drop.click();
+			await expect(dialog()).toContainText(
+				'1 Änderung gibt es nur auf diesem Gerät'
+			);
+			await inDialog('Abbrechen').click();
+			await expect(drop).toBeVisible();
+			await drop.click();
+			await inDialog('Auf diesem Gerät löschen').click();
+			await expect(
+				page.getByRole('radio', { name: 'Nur in diesem Browser' })
+			).toBeVisible();
+		});
+	});
+
 	test('say that the account is full, without blocking', async () => {
 		await pretend({ refused: { 'wl1:item:x': 'S-FL' } });
 		await expect(notice()).toContainText(

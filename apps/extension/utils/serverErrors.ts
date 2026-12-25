@@ -51,6 +51,7 @@ const FAILURES = new Map<string, Failure>([
 	['A-UA', { text: 'server.expired' }],
 	// Of `StorageError`
 	['otherAccount', { text: 'server.otherAccount' }],
+	['stopped', { title: 'stopped.title', text: 'stopped.text' }],
 	['deviceFull', { text: 'storage.deviceFull' }],
 ]);
 

@@ -723,6 +723,47 @@ describe('signing out', () => {
 		expect(await statusItem.getValue()).toEqual({ reset: true });
 	});
 
+	it('names what was never sent before a copy goes which a reset has left', async () => {
+		const page = await openVault('server');
+		const { signOut } = await useServer();
+		const id = randomId();
+		await page.add(bookmark(id));
+		const { data } = server.data;
+		data.resets.add(data.keys!.accountId);
+		data.keys = null;
+		const losses = await refusal(signOut());
+		expect([...losses]).toEqual([['unsent', [`wl1:item:${id}`]]]);
+		expect(await copy()).not.toEqual([]);
+		// It is known, whatever the server says
+		server.isDown = true;
+		await signOut(losses);
+		expect(await copy()).toEqual([]);
+		expect(await all()).not.toHaveProperty('srv:status');
+	});
+
+	it('uploads nothing after signing in again to the emptied account', async () => {
+		const page = await openVault('server');
+		await page.add(bookmark(randomId()));
+		const { data } = server.data;
+		data.resets.add(data.keys!.accountId);
+		data.keys = null;
+		data.vaults.clear();
+		await runSync();
+		const before = await copy();
+		const { signIn: enter } = await useServer();
+		await enter(ORIGIN, LOGIN.email, LOGIN.password);
+		await runSync();
+		// Also once the other device has moved there again
+		data.resets.clear();
+		await runSync();
+		const { finish } = (await import('./useSync')).useSync();
+		await finish();
+		expect(data.keys).toBeNull();
+		expect(data.items.size).toBe(0);
+		expect(await copy()).toEqual(before);
+		expect((await statusItem.getValue()).stopped).toBe(true);
+	});
+
 	it('does not call keys lost which only wait for a merge', async () => {
 		const page = await openVault('server');
 		const { knownLosses } = await import('./useServer');

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, watch } from 'vue';
+	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Lock, Menu, Plus } from '@lucide/vue';
 	import {
@@ -8,9 +8,13 @@
 		DrawerContent,
 		IconButton,
 	} from '@wirecore/wirelayer-vue';
+	import MoveStorageDialog from './MoveStorageDialog.vue';
+	import SignOutDialog from './server/SignOutDialog.vue';
 	import SyncBanner from '@@/components/SyncBanner.vue';
+	import { knownLosses, type Losses } from '@@/composables/useServer';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { useMedia } from '@@/utils/media';
+	import { report } from '@@/utils/report';
 	import type { SavingMethod, Vault } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
@@ -59,6 +63,20 @@
 			default:
 				return { color: 'bg-warn', text: t('sync.problem') };
 		}
+	});
+	// What becomes of a copy which the server has no more
+	const keeping = ref(false);
+	const dropping = ref(false);
+	const losses = shallowRef<Losses>();
+	async function askToDrop() {
+		losses.value = await knownLosses();
+		dropping.value = true;
+	}
+	watch(keeping, async (value) => {
+		if (value || notice.value === 'stopped') return;
+		// The button which has opened it is gone
+		await nextTick();
+		emit('left');
 	});
 	const small = useMedia('(max-width: 760px)');
 	// Else it opens by itself when the window shrinks again
@@ -145,7 +163,20 @@
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"
 				@delete-vault="emit('deleteVault', $event)"
+				@keep="keeping = true"
+				@drop="askToDrop().catch(report)"
 				@left="emit('left')"
+			/>
+			<MoveStorageDialog
+				v-if="keeping"
+				v-model:open="keeping"
+				:saving-method="savingMethod"
+				:entries="0"
+			/>
+			<SignOutDialog
+				v-if="dropping"
+				v-model:open="dropping"
+				:losses="losses"
 			/>
 			<div class="flex min-h-0 flex-1">
 				<main class="min-w-0 flex-1 overflow-y-auto">

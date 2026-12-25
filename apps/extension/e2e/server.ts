@@ -191,6 +191,15 @@ export class ServerAccount {
 		);
 	}
 
+	// Another device deletes the vaults there
+	async erase(): Promise<void> {
+		const answer = await fetch(`${this.line.origin}/api/v1/keys/me`, {
+			method: 'DELETE',
+			headers: { authorization: `Bearer ${this.token}` },
+		});
+		expect(answer.ok).toBe(true);
+	}
+
 	// Makes empty vaults as another device
 	async addVaults(count: number): Promise<void> {
 		const api = createApi(this.line.origin, async () => this.token);

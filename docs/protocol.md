@@ -308,6 +308,12 @@ purpose (`DELETE /api/v1/keys/me`). It is the only sign that a device may remove
 its copy. Its vaults are then in `unknownVaults` too, and `keys` can be `null`:
 look at `reset` first.
 
+A device removes its copy by itself only if nothing in it waits to be sent and no
+merge is open. Otherwise the copy may have what exists nowhere else: the device
+keeps all of it, stops syncing and asks the user, who keeps it without this server
+or deletes it. Until then it sends nothing, also not after a new sign-in or if the
+account has keys again.
+
 Creating keys for such an account is `K-RS`, unless the body has `again: true`.
 Send that only when the user has asked to move the account to the server, never
 when a device creates missing keys by itself. Otherwise a device which has not
@@ -398,7 +404,8 @@ Without these rules, entries can be lost or come back.
 
 - One sync at a time per device. Name every vault the device has, also one whose
   creation was never confirmed: `deletedVaults` has only what was named.
-- Look at `reset` before anything else.
+- Look at `reset` before anything else. It removes a copy only if nothing in it is
+  unsent, see [`reset`](#reset).
 - Apply entries and tombstones by `id`, whatever vault the device has them in. An
   entry is deleted if `k` is `null`.
 - Within one `epoch` the entry of the server counts, even with a lower

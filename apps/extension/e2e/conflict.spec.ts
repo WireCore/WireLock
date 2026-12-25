@@ -192,6 +192,23 @@ test('lets the user choose for each field', async () => {
 	await expect(detail(two)).toContainText('Notiz dort');
 });
 
+test('comes first if the vaults were deleted on the server', async () => {
+	const { one } = await changedOnBoth(['Plan']);
+	const notice = one.locator('[data-notice]');
+	await expect(notice).toContainText('in zwei Fassungen');
+	await account.erase();
+	await askForSync(one);
+	await expect(notice).toContainText('wurden auf dem Server gelöscht');
+	await expect(button(notice, 'In diesem Browser behalten')).toHaveCount(0);
+	await button(notice, 'Lösen').click();
+	await button(one, 'Beide als eigene Einträge behalten').click();
+	await button(notice, 'In diesem Browser behalten').click();
+	await button(one.getByRole('dialog'), 'In diesem Browser behalten').click();
+	await expect(notice).toHaveCount(0);
+	await expect(row(one, 'Plan hier')).toBeVisible();
+	await expect(row(one, 'Plan dort')).toBeVisible();
+});
+
 test('keeps both, and makes no third one if the answer is lost', async () => {
 	const { one, two } = await changedOnBoth(['Plan']);
 	await button(one.locator('[data-notice]'), 'Lösen').click();

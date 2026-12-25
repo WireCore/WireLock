@@ -84,6 +84,7 @@ describe('offline', () => {
 
 it.each([
 	['otherAccount', { keys: 'other' }],
+	['stopped', { stopped: true, error: 'other', failures: 2 }],
 	['deviceFull', { keys: 'older', error: 'deviceFull', failures: 1 }],
 	['accountFull', { keys: 'older', refused: { a: 'V-IP', b: 'S-FL' } }],
 	['failing', { keys: 'older', error: 'other', failures: 2 }],

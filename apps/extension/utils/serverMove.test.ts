@@ -11,6 +11,7 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { randomId } from '@wirelock/core';
 import {
 	NEW_PASSWORD,
+	OTHER,
 	PASSWORD,
 	bookmark,
 	closePages,
@@ -30,7 +31,7 @@ import { plan } from './movePlan';
 import { loginItem } from './server';
 import { createReplicaStore, readPending } from './serverArea';
 import { moveItem, type MoveProgress } from './serverMove';
-import { runSync, startSyncing } from './syncRunner';
+import { runSync, startSyncing, statusItem } from './syncRunner';
 
 let server: TestServer;
 let set: ReturnType<typeof keepNull>['set'];
@@ -1486,62 +1487,59 @@ describe('cancelled', () => {
 	});
 });
 
+type Way = 'write' | 'lost request' | 'lost answer';
+
+// From the event number `n` on nothing works any more. False: it was over
+// before.
+async function breakAt(way: Way, n: number, task: () => Promise<unknown>) {
+	let count = 0;
+	let isBroken = false;
+	const hit = () => {
+		count++;
+		if (count >= n) isBroken = true;
+		return count > n;
+	};
+	const areas = [browser.storage.local, browser.storage.sync];
+	const spies = areas.flatMap((area) =>
+		(['set', 'remove'] as const).map((name) => {
+			// Bound: of the cloud it is the real one
+			const now = (area as never)[name] as Mock;
+			const real = now.bind(area) as (value: unknown) => unknown;
+			const before = vi.isMockFunction(now)
+				? now.getMockImplementation()!
+				: real;
+			const spy = vi.isMockFunction(now)
+				? now
+				: vi.spyOn(area as { set(v: unknown): unknown }, name as 'set');
+			if (way === 'write')
+				spy.mockImplementation(async (value: unknown) => {
+					// This one still arrives, the next one does not
+					if (hit()) throw new Error('the browser has ended');
+					return before(value) as Promise<void>;
+				});
+			return () => void spy.mockImplementation(before as never);
+		})
+	);
+	if (way === 'lost request')
+		server.intercept = () => {
+			hit();
+			if (isBroken) throw new TypeError('lost');
+		};
+	if (way === 'lost answer')
+		server.after = () => {
+			hit();
+			if (isBroken) throw new TypeError('lost');
+		};
+	await task().catch(() => {});
+	// Nothing of that window does anything any more
+	closePages();
+	spies.forEach((restore) => restore());
+	server.intercept = server.after = () => {};
+	return isBroken;
+}
+
 // The browser ends, or the connection, at every single point
 describe('interrupted anywhere', () => {
-	type Way = 'write' | 'lost request' | 'lost answer';
-
-	// From the event number `n` on nothing works any more. False: it was over
-	// before.
-	async function breakAt(way: Way, n: number, task: () => Promise<unknown>) {
-		let count = 0;
-		let isBroken = false;
-		const hit = () => {
-			count++;
-			if (count >= n) isBroken = true;
-			return count > n;
-		};
-		const areas = [browser.storage.local, browser.storage.sync];
-		const spies = areas.flatMap((area) =>
-			(['set', 'remove'] as const).map((name) => {
-				// Bound: of the cloud it is the real one
-				const now = (area as never)[name] as Mock;
-				const real = now.bind(area) as (value: unknown) => unknown;
-				const before = vi.isMockFunction(now)
-					? now.getMockImplementation()!
-					: real;
-				const spy = vi.isMockFunction(now)
-					? now
-					: vi.spyOn(
-							area as { set(v: unknown): unknown },
-							name as 'set'
-						);
-				if (way === 'write')
-					spy.mockImplementation(async (value: unknown) => {
-						// This one still arrives, the next one does not
-						if (hit()) throw new Error('the browser has ended');
-						return before(value) as Promise<void>;
-					});
-				return () => void spy.mockImplementation(before as never);
-			})
-		);
-		if (way === 'lost request')
-			server.intercept = () => {
-				hit();
-				if (isBroken) throw new TypeError('lost');
-			};
-		if (way === 'lost answer')
-			server.after = () => {
-				hit();
-				if (isBroken) throw new TypeError('lost');
-			};
-		await task().catch(() => {});
-		// Nothing of that window does anything any more
-		closePages();
-		spies.forEach((restore) => restore());
-		server.intercept = server.after = () => {};
-		return isBroken;
-	}
-
 	// The place in use has everything, whatever has happened
 	async function complete(page: Page, before: string[]) {
 		expect(page.app.state.value).toBe('open');
@@ -1678,6 +1676,198 @@ describe('interrupted anywhere', () => {
 		},
 		120_000
 	);
+});
+
+// Another device has deleted the account, and this one was offline since
+function emptied() {
+	const { data } = server.data;
+	data.resets.add(data.keys!.accountId);
+	data.keys = null;
+	data.vaults.clear();
+	data.items.clear();
+}
+
+describe('what was never sent when the server was emptied', () => {
+	async function stopped() {
+		const page = await filled();
+		await go(page);
+		await page.add(named('Unsent'));
+		emptied();
+		await runSync();
+		return page;
+	}
+
+	const rename = async (page: Page, title: string, to: string) => {
+		await page.store.load();
+		const item = page.store.items.value.find(
+			(i) => i.type === 'bookmark' && i.title === title
+		)!;
+		await page.store.save({ ...item, title: to } as never);
+	};
+
+	it('stays with all the rest in this browser, without the server', async () => {
+		const page = await stopped();
+		const before = await titles(page);
+		expect(before).toContain('Unsent');
+		await expect(page.move.fromServer('local')).rejects.toMatchObject({
+			code: 'stopped',
+		});
+		server.calls.length = 0;
+		await page.move.keepHere();
+		expect(await place()).toBe('local');
+		expect(page.app.state.value).toBe('open');
+		expect(await titles(page)).toEqual(before);
+		expect(await copy()).toEqual([]);
+		expect(await loginItem.getValue()).toBeNull();
+		expect(await statusItem.getValue()).toEqual({});
+		expect(server.calls.map(({ path }) => path)).toEqual([
+			'/api/auth/sign-out',
+		]);
+		const next = await reopen();
+		expect(await titles(next)).toEqual(before);
+
+		// The user can move there again, and the next reset asks again
+		await signIn(server);
+		await go(next);
+		expect(live().length).toBeGreaterThan(before.length);
+		await next.add(named('Unsent again'));
+		emptied();
+		await runSync();
+		await next.move.keepHere();
+		expect(await titles(next)).toEqual([...before, 'Unsent again'].sort());
+	});
+
+	it('stays if the browser ends at any point of it', async () => {
+		for (let n = 1; ; n++) {
+			closePages();
+			vi.restoreAllMocks();
+			fakeBrowser.reset();
+			({ set } = keepNull());
+			server = new TestServer();
+			const page = await stopped();
+			const before = await titles(page);
+			const isBroken = await breakAt('write', n, () =>
+				page.move.keepHere()
+			);
+			const next = await reopen();
+			expect(await titles(next)).toEqual(before);
+			if ((await place()) === 'server') await next.move.keepHere();
+			expect(await place()).toBe('local');
+			expect(await titles(next)).toEqual(before);
+			// What is left of the copy is known, holds nothing more, and is
+			// never sent
+			if ((await copy()).length > 0) {
+				const { knownLosses } =
+					await import('../composables/useServer');
+				expect([...(await knownLosses())]).toEqual([]);
+				await next.move.forgetServer();
+			}
+			expect(await copy()).toEqual([]);
+			expect(live()).toEqual([]);
+			if (!isBroken) {
+				expect(n).toBeGreaterThan(3);
+				break;
+			}
+		}
+	}, 120_000);
+
+	it('leaves other vaults in this browser alone', async () => {
+		const page = await stopped();
+		const before = await titles(page);
+		await browser.storage.local.set(OTHER);
+		await page.move.keepHere();
+		expect(await titles(page)).toEqual(before);
+		expect(await vaultData('local')).toMatchObject(OTHER);
+	});
+
+	it('lets the user choose where this browser has another version', async () => {
+		const page = await filled();
+		const old = await vaultData('local');
+		await go(page);
+		await rename(page, 'One', 'Unsent');
+		emptied();
+		await runSync();
+		await browser.storage.local.set(old);
+		await expect(page.move.keepHere()).rejects.toMatchObject({
+			code: 'conflicts',
+		});
+		expect(await place()).toBe('server');
+		const { useConflicts } = await import('../composables/useConflicts');
+		const source = page.move.copyConflicts('local');
+		const view = useConflicts(source);
+		await view.refresh();
+		await view.settle(view.merges.value![0], { title: 'mine' });
+		await page.move.keepHere(source);
+		expect(await titles(page)).toContain('Unsent');
+		expect(await titles(page)).not.toContain('One');
+	});
+
+	it('waits until the user has chosen between two versions', async () => {
+		const id = randomId();
+		const page = await filled();
+		await page.add(named('Both', id));
+		await go(page);
+		await onOtherDevice(async () => {
+			const other = await unlockOnOther();
+			await rename(other, 'Both', 'Theirs');
+			await runSync();
+		});
+		const next = await reopen();
+		await rename(next, 'Both', 'Mine');
+		await runSync();
+		const view = await openConflicts();
+		await vi.waitFor(() => expect(view.merges.value).toHaveLength(1));
+		emptied();
+		await runSync();
+
+		const { LossError } = await import('../composables/useServer');
+		const refused = await next.move
+			.keepHere()
+			.catch((error: unknown) => error);
+		expect(refused).toBeInstanceOf(LossError);
+		expect(await place()).toBe('server');
+		await view.refresh();
+		await view.keepBoth(view.merges.value![0]);
+		await next.move.keepHere();
+		expect(await titles(next)).toEqual(
+			expect.arrayContaining(['Mine', 'Theirs'])
+		);
+	});
+
+	it('is kept from a move which another device has cancelled', async () => {
+		const swap = async (data: object) => {
+			closePages();
+			const own = await all();
+			await browser.storage.session.clear();
+			await browser.storage.local.clear();
+			await browser.storage.local.set(data);
+			return own;
+		};
+		await interrupted();
+		const first = await swap({});
+		const second = await unlockOnOther();
+		const before = await titles(second);
+		await second.add(named('Unsent'));
+		const own = await swap(first);
+		await expect((await reopen()).move.cancel()).resolves.toBe('removed');
+		await swap(own);
+
+		const page = await reopen();
+		await expect(runSync()).resolves.toMatchObject({ reset: true });
+		await page.move.keepHere();
+		expect(await titles(page)).toEqual([...before, 'Unsent'].sort());
+		expect(live()).toEqual([]);
+	});
+
+	it('is nothing: then the copy goes as before', async () => {
+		const page = await filled();
+		await go(page);
+		await runSync();
+		emptied();
+		await runSync();
+		expect(await copy()).toEqual([]);
+		await vi.waitFor(() => expect(page.app.state.value).toBe('setup'));
+	});
 });
 
 describe('away from the server', () => {

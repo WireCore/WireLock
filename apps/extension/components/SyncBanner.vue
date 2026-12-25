@@ -25,6 +25,9 @@
 		conflicts: [];
 		page: [];
 		deleteVault: [vault: Vault];
+		// What was deleted on the server: keep it in this browser, or not
+		keep: [];
+		drop: [];
 		// The button with the focus is gone
 		left: [];
 	}>();
@@ -103,6 +106,15 @@
 		switch (notice.value) {
 			case undefined:
 				return undefined;
+			case 'stopped':
+				return {
+					title: t('stopped.title'),
+					text: t(
+						conflicts.value.size > 0
+							? 'stopped.decide'
+							: 'stopped.text'
+					),
+				};
 			case 'signedOut':
 				return isWithoutLogin.value || props.popup
 					? undefined
@@ -222,6 +234,7 @@
 		<template
 			v-if="
 				notice === 'signedOut' ||
+				notice === 'stopped' ||
 				notice === 'conflict' ||
 				notice === 'noVaults' ||
 				isVault ||
@@ -238,13 +251,37 @@
 				</Button>
 			</template>
 			<Button
-				v-else-if="(isVault || notice === 'noVaults') && popup"
+				v-else-if="
+					popup &&
+					(isVault || notice === 'noVaults' || notice === 'stopped')
+				"
 				size="sm"
 				variant="soft"
 				@click="emit('page')"
 			>
 				{{ t('page.open') }}
 			</Button>
+			<template v-else-if="notice === 'stopped'">
+				<Button
+					v-if="conflicts.size === 0"
+					size="sm"
+					variant="soft"
+					@click="emit('keep')"
+				>
+					{{ t('stopped.keep') }}
+				</Button>
+				<Button
+					v-else-if="!choosing"
+					size="sm"
+					variant="soft"
+					@click="emit('conflicts')"
+				>
+					{{ t('conflict.solve') }}
+				</Button>
+				<Button size="sm" variant="text" @click="emit('drop')">
+					{{ t('stopped.delete') }}
+				</Button>
+			</template>
 			<Button
 				v-else-if="notice === 'noVaults'"
 				size="sm"

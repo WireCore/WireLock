@@ -152,8 +152,9 @@ async function enter(origin: string, email: string, token: string) {
 	// Nobody waits for it, and the server forgets the session after 30 days
 	if (old) void endToken(origin, old).catch(report);
 	// What failed before counts no more
-	await updateStatus(({ owner, toConfirm, lostVaults, keys }) => ({
+	await updateStatus(({ owner, toConfirm, lostVaults, keys, stopped }) => ({
 		owner,
+		stopped,
 		toConfirm,
 		lostVaults,
 		// Until the next sync has an answer, which may never come. The account
@@ -319,8 +320,9 @@ async function signOut(
 	if (before.length === 0 && (await copyAccountId())) {
 		const result = await syncBefore(signal);
 		if (!result) before.push('unchecked');
-		// The user has to learn that the server has nothing any more
-		wasDeleted = !!result?.reset;
+		// The user has to learn that the server has nothing any more. With a
+		// copy which stayed, the question says so.
+		wasDeleted = !!result?.reset && !(await copyAccountId());
 	}
 	const login = await withSyncLock(async () => {
 		const login = await loginItem.getValue();

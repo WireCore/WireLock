@@ -7,6 +7,8 @@ import { useStorageMove } from './useStorageMove';
 import { useSync } from './useSync';
 
 export type Notice =
+	// Deleted on the server, with something here which was never sent
+	| 'stopped'
 	| 'signedOut'
 	| 'offline'
 	| 'otherAccount'
@@ -96,6 +98,7 @@ function create() {
 	const notice = computed<Notice | undefined>(() => {
 		if (savingMethod.value !== 'server')
 			return openMove.value && !isMoving.value ? 'move' : undefined;
+		if (status.value.stopped) return 'stopped';
 		if (state.value === 'signedOut') return 'signedOut';
 		if (isOffline.value) return 'offline';
 		const { keys, error, failures = 0, refused = {} } = status.value;

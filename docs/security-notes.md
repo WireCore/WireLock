@@ -118,7 +118,8 @@ It **can**:
   once. But once the master password has opened the new one, nobody notices that
   the recovery key opens nothing any more,
 - delete entries and vaults, move them to the trash or out of it, or claim that
-  the account was deleted, whereupon devices remove their copies,
+  the account was deleted, whereupon devices remove their copies, except those
+  with changes which were never sent: they ask first,
 - try master passwords offline against the wrapped key,
 - send answers so large that the extension runs out of memory and stops: it reads
   them without a limit. What is stored on the device stays,

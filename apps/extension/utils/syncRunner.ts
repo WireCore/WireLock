@@ -15,6 +15,7 @@ import { report } from './report';
 import { currentLogin, expireToken, loginItem } from './server';
 import {
 	changedRecords,
+	copyAccountId,
 	createReplicaStore,
 	readPending,
 	removeCopy,
@@ -48,6 +49,10 @@ export interface SyncStatus {
 	toConfirm?: string[];
 	// The account was deleted on another device, and so the copy here
 	reset?: true;
+	// The same, but the copy has something which was never sent. It stays, and
+	// nothing is synced, until the user has said what becomes of it: `keepHere`
+	// or signing out.
+	stopped?: true;
 }
 
 export const statusItem = storage.defineItem<SyncStatus>('local:srv:status', {
@@ -158,11 +163,27 @@ export const syncInUse = (): Promise<SyncResult | null> =>
 		(await storedMethod()) === 'server' ? syncLocked(true) : null
 	);
 
+const STOPPED: SyncResult = {
+	pulled: 0,
+	pushed: 0,
+	toMerge: [],
+	reset: true,
+	refused: new Map(),
+	toReseal: [],
+	lostVaults: [],
+	toConfirm: [],
+};
+
 // Call inside the sync lock
 export async function syncLocked(force: boolean): Promise<SyncResult | null> {
+	const status = await statusItem.getValue();
+	if (status.stopped) {
+		if (await copyAccountId()) return STOPPED;
+		// The browser has ended right after the copy went
+		await statusItem.removeValue();
+	}
 	const start = await loginItem.getValue();
 	if (!start?.token) return null;
-	const status = await statusItem.getValue();
 	const pause = pauseOf(status);
 	if (pause > 0 && status.error === 'RL') {
 		if (!force) return null;
@@ -186,6 +207,8 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 		if (result.reset)
 			await withVaultLock(() =>
 				withItemsLock(async () => {
+					if (Object.keys(await readPending()).length > 0)
+						return statusItem.setValue({ owner, stopped: true });
 					await endSession();
 					// First: it says why the copy is gone
 					await statusItem.setValue({ reset: true });
