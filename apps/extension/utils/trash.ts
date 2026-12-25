@@ -72,10 +72,11 @@ export async function trashBytes(except?: string): Promise<number> {
 	);
 }
 
-// Also while locked
+// Also while locked. The server counts the days of its entries itself.
 export async function purgeExpired(): Promise<void> {
 	await withItemsLock(async () => {
 		const { method, own } = await ownRecords();
+		if (method === 'server') return;
 		const expired = own.filter(([, { t }]) => isExpired(t));
 		await writeRecords(
 			method,

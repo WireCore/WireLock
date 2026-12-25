@@ -89,14 +89,14 @@ export function parseRecords(data: Record<string, unknown>): Records {
 }
 
 export async function readRecords(area: StorageArea): Promise<Records> {
-	return parseRecords(await area.get<Record<string, unknown>>(null));
+	return parseRecords(await area.get(null));
 }
 
 export async function readAccount(
 	area: StorageArea,
 	id: string
 ): Promise<AccountRecord | undefined> {
-	const data = await area.get<Record<string, unknown>>(ACCOUNT + id);
+	const data = await area.get(ACCOUNT + id);
 	return parseRecords(data).accounts.get(id);
 }
 
@@ -160,18 +160,21 @@ function translate(method: SavingMethod, error: unknown): unknown {
 	return new StorageError(/PER_?ITEM/i.test(text) ? 'itemTooLarge' : 'full');
 }
 
-// Writes all of `set` or nothing, and only then removes
+// Call inside the items lock. Writes all of `set` or nothing, and only then
+// removes
 export async function writeRecords(
 	method: SavingMethod,
 	set: Record<string, unknown>,
 	remove: string[] = []
 ): Promise<void> {
 	const area = areaOf(method);
+	const refused = (error: unknown) => {
+		throw translate(method, error);
+	};
 	if (Object.keys(set).length > 0) {
 		if (method === 'browsercloud') await checkQuota(set);
-		await area.set(set).catch((error: unknown) => {
-			throw translate(method, error);
-		});
+		await area.set(set).catch(refused);
 	}
-	if (remove.length > 0) await area.remove(remove);
+	// The server area keeps what is removed until the sync, which takes room
+	if (remove.length > 0) await area.remove(remove).catch(refused);
 }

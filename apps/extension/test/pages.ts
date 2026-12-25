@@ -1,6 +1,6 @@
 import { expect, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import type { ReadableItem } from '../types/items';
+import type { ReadableItem, SavingMethod } from '../types/items';
 
 export const PASSWORD = 'correct horse';
 export const NEW_PASSWORD = 'battery staple';
@@ -64,7 +64,7 @@ export type Page = Awaited<ReturnType<typeof openPage>>;
 
 // A page with a fresh, open vault (recovery key acknowledged)
 export async function openVault(
-	method: 'local' | 'browsercloud' = 'local',
+	method: SavingMethod = 'local',
 	password = PASSWORD
 ) {
 	const page = await openPage();

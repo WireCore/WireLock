@@ -1,0 +1,267 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import {
+	NEW_PASSWORD,
+	PASSWORD,
+	bookmark,
+	closePages,
+	folder,
+	openPage,
+	openVault,
+} from '../test/pages';
+import { keepNull } from '../test/storage';
+import type { SavingMethod } from '../types/items';
+import { writeRecords } from './records';
+import { PENDING, revisionKey, type Pending } from './serverArea';
+import { purgeExpired } from './trash';
+import {
+	accountIdItem,
+	areaOf,
+	savingMethodItem,
+	watchArea,
+	withItemsLock,
+} from './vault';
+
+const X = 'wl1:item:x';
+const [A, B, C] = ['a', 'b', 'c'].map((d) => ({ v: 'v', k: 'k', d }));
+const area = areaOf('server');
+const local = () => browser.storage.local;
+const all = () => local().get<Record<string, unknown>>(null);
+const pending = async () => ((await all())[PENDING] ?? {}) as Pending;
+// As a finished sync leaves it
+const synced = (key: string, record: unknown, revision: number) =>
+	local().set({ [`srv:${key}`]: record, [revisionKey(key)]: revision });
+
+let set: ReturnType<typeof keepNull>['set'];
+beforeEach(() => {
+	fakeBrowser.reset();
+	({ set } = keepNull());
+});
+afterEach(() => {
+	closePages();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+describe('the server area', () => {
+	it('writes a new record and its mark in one step', async () => {
+		await area.set({ [X]: A });
+		expect(set).toHaveBeenCalledOnce();
+		expect(await all()).toEqual({
+			[`srv:${X}`]: A,
+			[PENDING]: { [X]: { revision: 0, base: null } },
+		});
+	});
+
+	it('keeps what was synced last as the base, however often it changes', async () => {
+		await synced(X, A, 7);
+		set.mockClear();
+		await area.set({ [X]: B });
+		expect(set).toHaveBeenCalledOnce();
+		expect(await pending()).toEqual({ [X]: { revision: 7, base: A } });
+		await area.set({ [X]: C });
+		await area.remove([X]);
+		await area.set({ [X]: B });
+		expect(await pending()).toEqual({ [X]: { revision: 7, base: A } });
+		expect(await area.get(X)).toEqual({ [X]: B });
+	});
+
+	it('removes in one step and keeps the key until the sync', async () => {
+		await synced(X, A, 7);
+		await synced('wl1:item:y', B, 8);
+		set.mockClear();
+		await area.remove([X]);
+		expect(set).toHaveBeenCalledOnce();
+		expect(await all()).toMatchObject({
+			[`srv:${X}`]: null,
+			[PENDING]: { [X]: { revision: 7, base: A } },
+		});
+		expect(await area.get(X)).toEqual({});
+		expect(await area.get([X, 'wl1:item:y'])).toEqual({ 'wl1:item:y': B });
+		expect(await area.get(null)).toEqual({ 'wl1:item:y': B });
+	});
+
+	it('leaves nothing of what was never sent', async () => {
+		await area.set({ [X]: A, 'wl1:item:y': B });
+		await area.set({ [X]: C });
+		await area.remove([X]);
+		expect(await all()).toEqual({
+			'srv:wl1:item:y': B,
+			[PENDING]: { 'wl1:item:y': { revision: 0, base: null } },
+		});
+	});
+
+	it('marks the removal of a new one which may have been sent', async () => {
+		await area.set({ [X]: A });
+		// As the sync does before it sends it
+		const mark = { revision: 0, base: A };
+		await local().set({ [PENDING]: { [X]: mark } });
+		await area.remove([X]);
+		expect(await all()).toEqual({
+			[`srv:${X}`]: null,
+			[PENDING]: { [X]: mark },
+		});
+	});
+
+	it('writes nothing for what is not there', async () => {
+		await synced(X, A, 7);
+		await area.remove([X]);
+		const before = await all();
+		set.mockClear();
+		await area.remove([X, 'wl1:item:gone']);
+		await area.remove([]);
+		expect(set).not.toHaveBeenCalled();
+		expect(await all()).toEqual(before);
+	});
+
+	it('changes neither record nor mark if there is no room', async () => {
+		await synced(X, A, 7);
+		const before = await all();
+		set.mockRejectedValue(new Error('QUOTA_BYTES quota exceeded'));
+		const full = { code: 'deviceFull' };
+		await expect(writeRecords('server', { [X]: B })).rejects.toMatchObject(
+			full
+		);
+		await expect(writeRecords('server', {}, [X])).rejects.toMatchObject(
+			full
+		);
+		expect(await all()).toEqual(before);
+	});
+
+	it('shows nothing but the records of the copy', async () => {
+		await local().set({
+			savingMethod: 'server',
+			[X]: C,
+			'srv:token': 'secret',
+			'srv:wl1:item:y': B,
+			[revisionKey('wl1:item:y')]: 3,
+		});
+		expect(await area.get(null)).toEqual({ 'wl1:item:y': B });
+		expect(await area.get(X)).toEqual({});
+	});
+});
+
+describe('watchArea', () => {
+	const seen = vi.fn();
+	let method: SavingMethod | null;
+	beforeEach(() => {
+		seen.mockClear();
+		method = 'server';
+		watchArea(() => method, seen);
+	});
+
+	it('tells the keys of the records, not of the queue', async () => {
+		await synced(X, A, 7);
+		expect(seen.mock.calls).toEqual([[[X]]]);
+		await area.remove([X]);
+		expect(seen.mock.calls).toEqual([[[X]], [[X]]]);
+		// What only the sync changes: the queue, and what is gone already
+		await local().set({ [PENDING]: {}, [revisionKey(X)]: 8 });
+		await local().remove(`srv:${X}`);
+		await local().set({ [X]: A, savingMethod: 'server' });
+		await browser.storage.sync.set({ [X]: A });
+		expect(seen).toHaveBeenCalledTimes(2);
+	});
+
+	it('tells once of a new record which goes before it was sent', async () => {
+		await area.set({ [X]: A });
+		seen.mockClear();
+		await area.remove([X]);
+		expect(seen.mock.calls).toEqual([[[X]]]);
+	});
+
+	it('follows the method, and has the local area without one', async () => {
+		for (const [now, key] of [
+			['local', 'a'],
+			[null, 'b'],
+			['browsercloud', 'c'],
+		] as const) {
+			method = now;
+			seen.mockClear();
+			await browser.storage.sync.set({ [`${key}sync`]: 1 });
+			await local().set({ [`${key}local`]: 1 });
+			expect(seen.mock.calls).toEqual([
+				[[key + (now === 'browsercloud' ? 'sync' : 'local')]],
+			]);
+		}
+	});
+});
+
+describe('pages with a copy of the server', () => {
+	const marked = async () => Object.keys(await pending()).sort();
+
+	it('work as with the vault on this device', async () => {
+		const first = await openVault('server');
+		const second = await openPage();
+		expect(second.app.state.value).toBe('open');
+		await first.add(folder('F'));
+		await first.add(bookmark('a', 'F'));
+		await vi.waitFor(() =>
+			expect(second.store.items.value).toHaveLength(2)
+		);
+		await second.store.moveToTrash('F');
+		await vi.waitFor(() => expect(first.store.trash.value).toHaveLength(2));
+		await first.store.restore('F');
+		await first.store.remove('F');
+		await vi.waitFor(() => expect(second.store.items.value).toEqual([]));
+		// The account and its vault
+		expect(await marked()).toHaveLength(2);
+		const keys = Object.keys(await all());
+		expect(keys.filter((key) => key.startsWith('wl1:'))).toEqual([]);
+
+		await first.auth.lock();
+		await expect(second.auth.unlock(PASSWORD)).resolves.toBe(true);
+	});
+
+	it('write an account only once the items lock is free', async () => {
+		const page = await openPage();
+		const writes = [
+			() => page.app.completeSetup('server', PASSWORD, 'Private'),
+			() => page.auth.changePassword(PASSWORD, NEW_PASSWORD),
+		];
+		for (const write of writes) {
+			let release = () => {};
+			const held = withItemsLock(
+				() => new Promise<void>((resolve) => (release = resolve))
+			);
+			set.mockClear();
+			const written = write();
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(set).not.toHaveBeenCalled();
+			release();
+			await Promise.all([held, written]);
+			expect(set).toHaveBeenCalled();
+		}
+	});
+
+	it('lose no mark when they write at the same time', async () => {
+		const first = await openVault('server');
+		const second = await openPage();
+		// Nothing is waiting to be sent
+		await local().set({ [PENDING]: {} });
+		await Promise.all([
+			first.add(bookmark('a')),
+			second.auth.changePassword(PASSWORD, NEW_PASSWORD),
+			second.add(bookmark('b')),
+			first.store.createVault('Work'),
+			first.add(bookmark('c')),
+		]);
+		expect(await marked()).toEqual([
+			expect.stringMatching(/^wl1:account:/),
+			'wl1:item:a',
+			'wl1:item:b',
+			'wl1:item:c',
+			expect.stringMatching(/^wl1:vault:/),
+		]);
+	});
+});
+
+it('leaves what has expired to the server', async () => {
+	await savingMethodItem.setValue('server');
+	await accountIdItem.setValue('me');
+	await synced('wl1:vault:v', { account: 'me', key: 'k', name: 'n' }, 1);
+	await synced(X, { ...A, t: 5 }, 1);
+	await purgeExpired();
+	expect(await area.get(X)).toEqual({ [X]: { ...A, t: 5 } });
+	expect(await pending()).toEqual({});
+});

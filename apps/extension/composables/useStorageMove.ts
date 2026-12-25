@@ -25,7 +25,7 @@ import { useAuth } from './useAuth';
 type Data = Record<string, unknown>;
 
 async function vaultData(method: SavingMethod): Promise<Data> {
-	const all = await areaOf(method).get<Data>(null);
+	const all = await areaOf(method).get(null);
 	return Object.fromEntries(
 		Object.entries(all).filter(([key]) => isVaultData(key))
 	);
@@ -44,7 +44,7 @@ const canonical = (value: unknown) =>
 // The keys which the area still holds exactly as `data` has them
 async function asWritten(method: SavingMethod, data: Data): Promise<string[]> {
 	const keys = Object.keys(data);
-	const now = new Map(Object.entries(await areaOf(method).get<Data>(keys)));
+	const now = new Map(Object.entries(await areaOf(method).get(keys)));
 	return Object.entries(data)
 		.filter(([key, value]) => canonical(now.get(key)) === canonical(value))
 		.map(([key]) => key);
@@ -176,7 +176,9 @@ export function useStorageMove() {
 			const own = await copyIn(data);
 			// A copy has arrived since: everything is not what goes then
 			if (!copy && own.length > 0) throw new StorageError('differs');
-			await areaOf(method).remove(copy ? own : Object.keys(data));
+			await withItemsLock(() =>
+				areaOf(method).remove(copy ? own : Object.keys(data))
+			);
 		});
 	}
 

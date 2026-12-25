@@ -1,6 +1,6 @@
 import type { ItemContent } from '@wirelock/core';
 
-export type SavingMethod = 'browsercloud' | 'local' | 'custom';
+export type SavingMethod = 'browsercloud' | 'local' | 'server';
 
 interface Stored {
 	id: string;

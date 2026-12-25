@@ -136,10 +136,13 @@ async function updateAccount(
 	method: SavingMethod,
 	change: Partial<AccountRecord>
 ): Promise<void> {
-	const now = await readAccount(areaOf(method), accountId);
-	if (now?.publicKey !== userKey.publicKey) throw new StorageError('locked');
-	await writeRecords(method, {
-		[ACCOUNT + accountId]: { ...now, ...change },
+	await withItemsLock(async () => {
+		const now = await readAccount(areaOf(method), accountId);
+		if (now?.publicKey !== userKey.publicKey)
+			throw new StorageError('locked');
+		await writeRecords(method, {
+			[ACCOUNT + accountId]: { ...now, ...change },
+		});
 	});
 }
 
@@ -276,10 +279,12 @@ export function useAuth() {
 		const { id, record, userKey } = await createAccount(password);
 		const vault = await createVault(id, userKey, vaultName);
 		if (!beside && (await hasVault(area))) return 'exists';
-		await writeRecords(method, {
-			[ACCOUNT + id]: record,
-			[VAULT + vault.id]: vault.record,
-		});
+		await withItemsLock(() =>
+			writeRecords(method, {
+				[ACCOUNT + id]: record,
+				[VAULT + vault.id]: vault.record,
+			})
+		);
 		await beforeUnlock?.();
 		await activate({ accountId: id, userKey }, area, true);
 		return 'created';
@@ -396,7 +401,7 @@ export function useAuth() {
 		await withVaultLock(() =>
 			withItemsLock(async () => {
 				const area = areaOf(await storedMethod());
-				const all = await area.get<Record<string, unknown>>(null);
+				const all = await area.get(null);
 				const keys = accountId
 					? keysOf(parseRecords(all), accountId)
 					: Object.keys(all).filter(isVaultData);

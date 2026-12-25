@@ -23,7 +23,7 @@ import { report } from '../utils/report';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
-import { areaName, areaOf, storedMethod, withItemsLock } from '../utils/vault';
+import { areaOf, storedMethod, watchArea, withItemsLock } from '../utils/vault';
 import {
 	_items,
 	_tags,
@@ -453,7 +453,7 @@ function renameVault(id: string, input: string): Promise<void> {
 // Also one which does not open or is damaged
 async function hasVaultRecord(id: string): Promise<boolean> {
 	const area = areaOf(await storedMethod());
-	const data = await area.get<Record<string, unknown>>(VAULT + id);
+	const data = await area.get(VAULT + id);
 	return Reflect.get(data, VAULT + id) !== undefined;
 }
 
@@ -472,16 +472,19 @@ function deleteVault(id: string): Promise<void> {
 // Writes of other pages
 function listen() {
 	const { savingMethod } = useApp();
-	browser.storage.onChanged.addListener((changes, changed) => {
-		if (changed !== areaName(savingMethod.value) || !userKey.value) return;
-		if (
-			Object.keys(changes).some(
-				(key) => key.startsWith(ITEM) || key.startsWith(VAULT)
+	watchArea(
+		() => savingMethod.value,
+		(keys) => {
+			if (!userKey.value) return;
+			if (
+				keys.some(
+					(key) => key.startsWith(ITEM) || key.startsWith(VAULT)
+				)
 			)
-		)
-			// The list keeps its last state
-			void load().catch(report);
-	});
+				// The list keeps its last state
+				void load().catch(report);
+		}
+	);
 }
 
 export function useItems() {

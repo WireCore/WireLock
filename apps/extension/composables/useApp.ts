@@ -5,9 +5,9 @@ import { report } from '../utils/report';
 import { SESSION_KEY } from '../utils/session';
 import {
 	savingMethodItem,
-	areaName,
 	areaOf,
 	storedMethod,
+	watchArea,
 	withVaultLock,
 } from '../utils/vault';
 import { useAuth } from './useAuth';
@@ -63,21 +63,23 @@ export function useApp() {
 
 	function listen() {
 		browser.storage.onChanged.addListener((changes, changedArea) => {
-			if (changedArea === 'session') {
-				// eslint-disable-next-line security/detect-object-injection -- a constant key
-				const session = changes[SESSION_KEY];
-				if (!session) return;
-				if (session.newValue == null) auth.forget();
-				else void restore();
-				return;
-			}
-			if (settingUp || changedArea !== areaName(_method.value)) return;
-			if (!Object.keys(changes).some((key) => key.startsWith(ACCOUNT)))
-				return;
-			void auth.followRecoveryKey().catch(report);
-			// Another page may have opened a new account instead
-			void checkVault().then(restore).catch(report);
+			if (changedArea !== 'session') return;
+			// eslint-disable-next-line security/detect-object-injection -- a constant key
+			const session = changes[SESSION_KEY];
+			if (!session) return;
+			if (session.newValue == null) auth.forget();
+			else void restore();
 		});
+		watchArea(
+			() => _method.value,
+			(keys) => {
+				if (settingUp || !keys.some((key) => key.startsWith(ACCOUNT)))
+					return;
+				void auth.followRecoveryKey().catch(report);
+				// Another page may have opened a new account instead
+				void checkVault().then(restore).catch(report);
+			}
+		);
 		savingMethodItem.watch((method) => void follow(method).catch(report));
 		// The first input counts at once: a popup rarely lives until the tick,
 		// which takes care of the input after it

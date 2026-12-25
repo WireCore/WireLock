@@ -1,9 +1,15 @@
 // Where the vaults live in storage and who may write them
 import { storage } from 'wxt/utils/storage';
 import type { SavingMethod } from '../types/items';
+import { changedRecords, serverArea } from './serverArea';
 
-export type StorageArea =
-	typeof browser.storage.sync | typeof browser.storage.local;
+// What all places have in common. Write only inside the items lock: the server
+// area keeps its queue by it.
+export interface StorageArea {
+	get(keys: string | string[] | null): Promise<Record<string, unknown>>;
+	set(data: Record<string, unknown>): Promise<void>;
+	remove(keys: string[]): Promise<void>;
+}
 
 // Chosen per device: another one may keep its vaults elsewhere
 export const savingMethodItem =
@@ -17,10 +23,27 @@ export async function storedMethod(): Promise<SavingMethod> {
 	return (await savingMethodItem.getValue()) ?? 'local';
 }
 
-export const areaName = (method: SavingMethod | null) =>
-	method === 'browsercloud' ? 'sync' : 'local';
-export const areaOf = (method: SavingMethod | null): StorageArea =>
-	method === 'browsercloud' ? browser.storage.sync : browser.storage.local;
+export function areaOf(method: SavingMethod): StorageArea {
+	if (method === 'server') return serverArea;
+	return method === 'browsercloud'
+		? browser.storage.sync
+		: browser.storage.local;
+}
+
+// Tells the keys which have changed in the area of `method`, for as long as the
+// page lives. Without a method it is the local one.
+export function watchArea(
+	method: () => SavingMethod | null,
+	onChange: (keys: string[]) => void
+): void {
+	browser.storage.onChanged.addListener((changes, changed) => {
+		const now = method();
+		if (changed !== (now === 'browsercloud' ? 'sync' : 'local')) return;
+		const keys =
+			now === 'server' ? changedRecords(changes) : Object.keys(changes);
+		if (keys.length > 0) onChange(keys);
+	});
+}
 
 // Data of versions before `wl1` is none
 export const isVaultData = (key: string) => key.startsWith('wl1:');
