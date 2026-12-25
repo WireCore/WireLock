@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 	import {
 		computed,
+		inject,
 		nextTick,
 		ref,
 		shallowRef,
@@ -22,6 +23,7 @@
 		type Losses,
 	} from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { report } from '@@/utils/report';
 
 	// `losses`: known before, so this one starts with the second step
@@ -32,6 +34,9 @@
 	const { t } = useI18n();
 	const { signOut, state, status, login } = useServer();
 	const { pendingCount } = useSync();
+	const { conflicts } = useSyncNotice();
+	// Not while setting up, where there is no such view
+	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 
 	// Shown in the second step, and exactly that is given up with it
 	const losses = shallowRef(props.losses);
@@ -128,6 +133,10 @@
 		running.value?.abort();
 		open.value = false;
 	}
+	function choose() {
+		cancel();
+		toPage?.('conflicts');
+	}
 </script>
 
 <template>
@@ -149,6 +158,15 @@
 					:title="title"
 				>
 					{{ text }}
+					<Button
+						v-if="
+							loss === 'unmerged' && toPage && conflicts.size > 0
+						"
+						variant="link"
+						@click="choose"
+					>
+						{{ t('conflict.compare') }}
+					</Button>
 				</Alert>
 				<Alert v-if="!losses && state === 'signedOut'" status="warn">
 					{{ t('signOut.cannotTell') }}

@@ -2,6 +2,7 @@ import type { BookmarkContent, ItemContent } from '@wirelock/core';
 import { describe, expect, it } from 'vitest';
 import {
 	chooseSide,
+	compareEntries,
 	mergeContent,
 	mergeEntry,
 	type Entry,
@@ -358,5 +359,74 @@ describe('chooseSide', () => {
 			entry: mine,
 			from: 'mine',
 		});
+	});
+
+	it('takes each conflict from the side chosen for it', () => {
+		const mine = entry({ title: 'mine', url: 'https://mine.example' });
+		const theirs = entry({ title: 'theirs', url: 'https://t.example' });
+		const merge = mergeEntry(entry(), undefined, mine, theirs);
+		const by = (title: 'mine' | 'theirs', url: 'mine' | 'theirs') =>
+			chooseSide(merge, {
+				mine,
+				theirs,
+				side: (name) => (name === 'title' ? title : url),
+			});
+		expect(by('mine', 'theirs')).toEqual({
+			entry: entry({ title: 'mine', url: 'https://t.example' }),
+		});
+		expect(by('theirs', 'theirs').from).toBe('theirs');
+	});
+});
+
+// Two copies which no sync has ever connected
+describe('compareEntries', () => {
+	const entry = (by: Record<string, unknown>, t?: number): Entry => ({
+		v: 'one',
+		...(t !== undefined && { t }),
+		content: changed(by),
+	});
+
+	it('leaves the tags and the trash to the user too', () => {
+		const mine = entry({ tags: ['here'] });
+		const theirs = entry({ tags: ['there'] }, 5);
+		const merge = compareEntries(mine, theirs);
+		expect(merge.conflicts).toEqual(['tags', 'trash']);
+		expect(chooseSide(merge, { mine, theirs, side: 'mine' })).toEqual({
+			entry: mine,
+			from: 'mine',
+		});
+		expect(chooseSide(merge, { mine, theirs, side: 'theirs' })).toEqual({
+			entry: theirs,
+			from: 'theirs',
+		});
+		expect(
+			chooseSide(merge, {
+				mine,
+				theirs,
+				side: (name) => (name === 'tags' ? 'mine' : 'theirs'),
+			})
+		).toEqual({ entry: entry({ tags: ['here'] }, 5) });
+	});
+
+	it('names the side which has the entry in the trash, or not', () => {
+		const mine = entry({});
+		const theirs = entry({}, 5);
+		const merge = compareEntries(mine, theirs);
+		for (const side of ['mine', 'theirs'] as const)
+			expect(chooseSide(merge, { mine, theirs, side })).toEqual({
+				entry: side === 'mine' ? mine : theirs,
+				from: side,
+			});
+	});
+
+	it('does not ask for the order of the tags, nor beside the vault', () => {
+		expect(
+			compareEntries(
+				entry({ tags: ['a', 'b'] }),
+				entry({ tags: ['b', 'a'] })
+			).conflicts
+		).toEqual([]);
+		const moved = { ...entry({ tags: ['x'] }), v: 'two' };
+		expect(compareEntries(entry({}), moved).conflicts).toEqual(['vault']);
 	});
 });

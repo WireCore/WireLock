@@ -1,5 +1,6 @@
 // What a sync leaves to a page which is unlocked: it needs the keys
 import {
+	compareEntries,
 	mergeEntry,
 	writeMerge,
 	type Entry,
@@ -8,6 +9,7 @@ import {
 	type Replica,
 	type ReplicaPatch,
 	type ReplicaStore,
+	type Side,
 	type StoredRecord,
 } from '@wirelock/client';
 import {
@@ -46,6 +48,9 @@ export type OpenMerge = { key: string; seen: Seen } & (
 	| { kind: 'vault'; mine: string | null; theirs: string | null }
 );
 
+// `both`: as two entries
+export type Decision = Side | 'both' | Entry;
+
 type Vaults = (id?: string) => Promise<CryptoKey | null>;
 
 // Also of a vault which was removed here
@@ -76,11 +81,13 @@ async function openEntry(
 }
 
 // `null`: there is nothing to merge, or not before the next sync, which brings
-// back a vault that is missing
+// back a vault that is missing. `isCopy`: "theirs" is no later version, but
+// another copy, so every difference counts.
 export async function openMerge(
 	now: Replica,
 	key: string,
-	opened: Opened
+	opened: Opened,
+	isCopy = false
 ): Promise<OpenMerge | null> {
 	const record = now.records.get(key);
 	const mark = now.marks.get(key);
@@ -108,6 +115,7 @@ export async function openMerge(
 	const [mine, theirs] = [await open(record), await open(other)];
 	const both = { key, seen, kind: 'item' as const, mine, theirs };
 	if (!mine || !theirs) return both;
+	if (isCopy) return { ...both, ...compareEntries(mine, theirs) };
 	const base = await open(mark.base);
 	const sent = await open(mark.sent);
 	// One which does not open any more leaves nothing to compare with
@@ -118,32 +126,100 @@ export async function openMerge(
 	return { ...both, ...merged };
 }
 
-// Writes the version of one side as it is, or what `mergeEntry` and the user
-// made of both. False: it has changed meanwhile, or the vault is gone.
+// What needs no user. Undefined: they have to choose.
+export function decided(merge: OpenMerge): Decision | undefined {
+	if (merge.kind === 'vault')
+		return merge.mine !== null && merge.mine === merge.theirs
+			? 'theirs'
+			: undefined;
+	return merge.conflicts?.length === 0
+		? (merge.from ?? merge.merged)
+		: undefined;
+}
+
+// Two of the same folder, tag or vault would tear apart what is in them. One in
+// the trash would come back, and one whose vault is gone could not stay.
+export function canKeepBoth(now: Replica, merge: OpenMerge): boolean {
+	if (merge.kind === 'vault') return false;
+	const { mine, theirs } = merge;
+	const isEntry = (entry: Entry | null) =>
+		['bookmark', 'note'].includes(entry?.content.type ?? '') &&
+		!Number.isFinite(entry?.t);
+	const vault = VAULT + mine?.v;
+	return (
+		isEntry(mine) &&
+		isEntry(theirs) &&
+		(now.vaults.has(mine!.v) || now.marks.has(vault))
+	);
+}
+
+// What to write for a decision, and for `both` what comes in addition. Null: the
+// vault is gone.
+export async function resolve(
+	now: Replica,
+	{ key, seen, ...merge }: OpenMerge,
+	choice: Decision,
+	opened: Opened
+): Promise<{ record: StoredRecord; added: Map<string, StoredRecord> } | null> {
+	const added = new Map<string, StoredRecord>();
+	const theirs = seen.mark.theirs!.record!;
+	const seal = async ({ v, t, content }: Entry, id: string) => {
+		const vault = await vaultKeys(now, opened)(v);
+		return (
+			vault && {
+				...(await sealItem(v, vault, id, content)),
+				...(Number.isFinite(t) && { t: t! }),
+			}
+		);
+	};
+	const id = key.slice(ITEM.length);
+	if (choice === 'both') {
+		// The version of the server keeps the id, as other devices know it. Here
+		// nobody else has seen the other one, so nothing changes for them.
+		const entry = 'merged' in merge ? merge.mine : null;
+		if (!entry) throw new Error('Nothing to keep');
+		const { records, marks } = now;
+		const next = freeId(
+			id,
+			(other) =>
+				records.has(ITEM + other) ||
+				records.has(VAULT + other) ||
+				marks.has(ITEM + other)
+		);
+		const copy = await seal(entry, next);
+		if (!copy) return null;
+		added.set(ITEM + next, copy);
+		return { record: theirs, added };
+	}
+	if (typeof choice === 'string') {
+		const { t, ...rest } = choice === 'mine' ? seen.record : theirs;
+		const time =
+			'merged' in merge &&
+			merge.merged &&
+			!merge.conflicts?.includes('trash')
+				? merge.merged.t
+				: t;
+		return {
+			record: { ...rest, ...(Number.isFinite(time) && { t: time }) },
+			added,
+		};
+	}
+	const record = await seal(choice, id);
+	return record && { record, added };
+}
+
+// Writes what `resolve` returns. False: it has changed meanwhile, or the vault is
+// gone.
 export async function closeMerge(
 	store: ReplicaStore,
-	{ key, seen, ...merge }: OpenMerge,
-	choice: 'mine' | 'theirs' | Entry,
+	merge: OpenMerge,
+	choice: Decision,
 	opened: Opened
 ): Promise<boolean> {
-	const { record, mark } = seen;
-	if (typeof choice === 'string') {
-		const side = choice === 'mine' ? record : mark.theirs!.record!;
-		const { t, ...rest } = side;
-		const time = 'merged' in merge && merge.merged ? merge.merged.t : t;
-		return writeMerge(store, key, seen, {
-			...rest,
-			...(Number.isFinite(time) && { t: time }),
-		});
-	}
-	const { v, t, content } = choice;
-	const vault = await vaultKeys(await store.read(), opened)(v);
-	if (!vault) return false;
-	const sealed = await sealItem(v, vault, key.slice(ITEM.length), content);
-	return writeMerge(store, key, seen, {
-		...sealed,
-		...(Number.isFinite(t) && { t: t! }),
-	});
+	const result = await resolve(await store.read(), merge, choice, opened);
+	if (!result) return false;
+	const { record, added } = result;
+	return writeMerge(store, merge.key, merge.seen, record, added);
 }
 
 // Merges what fits together. The rest waits for the user, with a sign that a
@@ -156,12 +232,7 @@ async function mergeOne(
 	for (;;) {
 		const merge = await openMerge(await store.read(), key, opened);
 		if (!merge) return;
-		let choice: Parameters<typeof closeMerge>[2] | undefined;
-		if (merge.kind === 'vault') {
-			if (merge.mine !== null && merge.mine === merge.theirs)
-				choice = 'theirs';
-		} else if (merge.conflicts?.length === 0)
-			choice = merge.from ?? merge.merged;
+		const choice = decided(merge);
 		if (choice === undefined) {
 			const name = conflictKey(key);
 			if (!(name in (await browser.storage.local.get(name))))

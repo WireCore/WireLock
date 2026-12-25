@@ -126,22 +126,27 @@ function mergeTags(
 	});
 }
 
+export type Side = 'mine' | 'theirs';
+
 export interface Entry {
 	v: string;
 	t?: number | null;
 	content: ItemContent;
 }
 
+// `vault`: moved on both sides, into different vaults. `tags` and `trash` only
+// from `compareEntries`.
+export type Choice = Conflict | 'vault' | 'tags' | 'trash';
+
 export interface MergedEntry {
 	merged: Entry;
-	// `vault`: moved on both sides, into different vaults
-	conflicts: (Conflict | 'vault')[];
+	conflicts: Choice[];
 	// The names of the fields behind `other`
 	others?: string[];
 	// The side which has just this vault and content already. Its record is
 	// stored with `t` as it is: sealed again, other devices would take it for
 	// another change.
-	from?: 'mine' | 'theirs';
+	from?: Side;
 }
 
 // An entry in `toMerge`: `base` and `sent` of its mark, the stored record and
@@ -190,15 +195,31 @@ export function mergeEntry(
 	};
 }
 
+// Two copies which no sync has ever connected: every difference is up to the
+// user
+export function compareEntries(mine: Entry, theirs: Entry): MergedEntry {
+	const merge = mergeEntry(null, undefined, mine, theirs);
+	const conflicts = [...merge.conflicts];
+	const sorted = ({ content }: Entry) =>
+		[...tagsOf(fieldsOf(content))].sort();
+	if (mine.v === theirs.v && !equal(sorted(mine), sorted(theirs)))
+		conflicts.push('tags');
+	if (Number.isFinite(mine.t) !== Number.isFinite(theirs.t))
+		conflicts.push('trash');
+	return { ...merge, conflicts };
+}
+
 function sideOf(
 	merged: Entry,
 	mine: Entry,
-	theirs: Entry
-): 'mine' | 'theirs' | undefined {
-	const is = ({ v, content }: Entry) => {
+	theirs: Entry,
+	withTrash = false
+): Side | undefined {
+	const is = ({ v, t, content }: Entry) => {
 		const [a, b] = [fieldsOf(content), fieldsOf(merged.content)];
 		return (
 			v === merged.v &&
+			(!withTrash || Number.isFinite(t) === Number.isFinite(merged.t)) &&
 			[...a.keys(), ...b.keys()].every((name) =>
 				alike(a.get(name), b.get(name))
 			)
@@ -207,35 +228,47 @@ function sideOf(
 	return is(theirs) ? 'theirs' : is(mine) ? 'mine' : undefined;
 }
 
-// What the user has chosen for the conflicts, with everything else as it was
-// merged. `from` as in `mergeEntry`.
+// What the user has chosen for the conflicts, for all or for each of them, with
+// everything else as it was merged. `from` as in `mergeEntry`.
 export function chooseSide(
 	{ merged, conflicts, others = [] }: MergedEntry,
 	{
 		mine,
 		theirs,
 		side,
-	}: { mine: Entry; theirs: Entry; side: 'mine' | 'theirs' }
-): { entry: Entry; from?: 'mine' | 'theirs' } {
-	const chosen = side === 'mine' ? mine : theirs;
-	const there = fieldsOf(chosen.content);
+	}: {
+		mine: Entry;
+		theirs: Entry;
+		side: Side | ((name: Choice) => Side);
+	}
+): { entry: Entry; from?: Side } {
+	const chosen = (name: Choice) =>
+		(typeof side === 'function' ? side(name) : side) === 'mine'
+			? mine
+			: theirs;
 	const fields = fieldsOf(merged.content);
 	for (const name of conflicts) {
-		if (name === 'vault' || name === 'other') continue;
+		if (['vault', 'other', 'trash'].includes(name)) continue;
+		const there = fieldsOf(chosen(name).content);
 		if (there.has(name)) fields.set(name, there.get(name));
 		else fields.delete(name);
 	}
 	// Nobody saw what is in these, so what only the other side has stays
-	for (const name of others)
+	for (const name of others) {
+		const there = fieldsOf(chosen('other').content);
 		if (there.has(name)) fields.set(name, there.get(name));
+	}
 	const content = Object.fromEntries(fields) as unknown as ItemContent;
-	const isMoved = conflicts.includes('vault');
+	const place = conflicts.includes('vault') ? chosen('vault') : null;
 	const entry: Entry = {
 		...merged,
-		v: isMoved ? chosen.v : merged.v,
-		content: isMoved ? withPlaceOf(chosen.content, content) : content,
+		v: place?.v ?? merged.v,
+		content: place ? withPlaceOf(place.content, content) : content,
 	};
-	const from = sideOf(entry, mine, theirs);
+	const isUpToUser = conflicts.includes('trash');
+	const t = isUpToUser ? chosen('trash').t : null;
+	if (Number.isFinite(t)) entry.t = t;
+	const from = sideOf(entry, mine, theirs, isUpToUser);
 	return { entry, ...(from && { from }) };
 }
 

@@ -14,6 +14,8 @@ export type Notice =
 	| 'accountFull'
 	| 'failing'
 	| 'older'
+	// The user has to choose between two versions
+	| 'conflict'
 	| 'refused'
 	// To or from the server, not finished
 	| 'move';
@@ -26,7 +28,7 @@ const ASK_MS = 8_000;
 function create() {
 	const { savingMethod } = useApp();
 	const { state, status } = useServer();
-	const { pendingCount } = useSync();
+	const { pendingCount, conflicts: merges } = useSync();
 	const { openMove, isMoving } = useStorageMove();
 
 	const isOffline = ref(false);
@@ -57,7 +59,14 @@ function create() {
 		{ immediate: true, flush: 'sync' }
 	);
 
-	// The one which matters most
+	// By `wl1:` key. During a move there the server is not in use yet.
+	const conflicts = computed(
+		() => new Set(savingMethod.value === 'server' ? merges.value : [])
+	);
+
+	// The one which matters most: first what keeps everything from getting
+	// through, then what keeps single entries. A conflict comes before a refused
+	// one, as it can be solved at once.
 	const notice = computed<Notice | undefined>(() => {
 		if (savingMethod.value !== 'server')
 			return openMove.value && !isMoving.value ? 'move' : undefined;
@@ -72,6 +81,7 @@ function create() {
 		if (error && error !== 'RL' && error !== 'A-UA' && failures > 1)
 			return 'failing';
 		if (keys === 'older') return 'older';
+		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
 		return undefined;
 	});
@@ -88,7 +98,7 @@ function create() {
 		.then((value) => (isWithoutLogin.value = value));
 	const goOn = () => withoutLogin.setValue(true);
 
-	return { notice, pendingCount, isWithoutLogin, goOn };
+	return { notice, conflicts, pendingCount, isWithoutLogin, goOn };
 }
 
 let shared: ReturnType<typeof create> | undefined;

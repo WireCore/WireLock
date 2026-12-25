@@ -1,10 +1,13 @@
 <script lang="ts" setup>
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { GitMerge } from '@lucide/vue';
 	import EntryTile from '@@/components/EntryTile.vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { folderUrls, titleOf } from '@@/utils/items';
+	import { ITEM } from '@@/utils/records';
 	import type { Item, ReadableItem } from '@@/types/items';
 
 	const props = defineProps<{
@@ -17,6 +20,7 @@
 	const emit = defineEmits<{ pick: [] }>();
 
 	const { t } = useI18n();
+	const { conflicts } = useSyncNotice();
 	const title = computed(() =>
 		props.item.type === 'unreadable'
 			? t('unreadable.title')
@@ -64,6 +68,16 @@
 							class="text-muted truncate text-xs"
 						>
 							{{ sub }}
+						</span>
+					</span>
+					<span
+						v-if="conflicts.has(ITEM + item.id)"
+						class="text-warn flex shrink-0 items-center"
+						:title="t('conflict.heading')"
+					>
+						<GitMerge class="size-4" aria-hidden="true" />
+						<span class="sr-only">
+							{{ t('conflict.heading') }}
 						</span>
 					</span>
 					<slot name="end" />

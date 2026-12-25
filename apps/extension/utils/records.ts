@@ -21,6 +21,8 @@ type StorageErrorCode =
 	| 'locked'
 	| 'cycle'
 	| 'occupied'
+	// Of a move: entries which the user can choose between
+	| 'conflicts'
 	| 'inUse'
 	| 'noVault'
 	| 'tagExists'

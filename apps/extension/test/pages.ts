@@ -97,6 +97,14 @@ export async function onOtherDevice<T>(task: () => Promise<T>): Promise<T> {
 export const state = (page: Page, expected: string) =>
 	vi.waitFor(() => expect(page.app.state.value).toBe(expected));
 
+// What the user has to choose, of the server, on the page opened last
+export async function openConflicts() {
+	const { useConflicts } = await import('../composables/useConflicts');
+	const view = useConflicts();
+	await view.refresh();
+	return view;
+}
+
 // Lets the checks which a storage event has queued finish
 export const checked = () =>
 	navigator.locks.request('wirelock-vault', () => {});

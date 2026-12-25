@@ -14,10 +14,11 @@
 	import type { SavingMethod } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
-	// `settings`: these show
+	// `settings`, `choosing`: these, or the conflicts, show
 	const props = defineProps<{
 		savingMethod: SavingMethod;
 		settings?: boolean;
+		choosing?: boolean;
 	}>();
 	const drawer = defineModel<boolean>('drawer', { required: true });
 	const emit = defineEmits<{
@@ -25,6 +26,7 @@
 		new: [];
 		signIn: [];
 		settings: [];
+		conflicts: [];
 	}>();
 
 	const { t } = useI18n();
@@ -45,6 +47,9 @@
 					color: 'bg-info',
 					text: t('sync.waiting', { n }, n),
 				};
+			// The sync itself works
+			case 'conflict':
+				return { color: 'bg-warn', text: t('conflict.heading') };
 			default:
 				return { color: 'bg-warn', text: t('sync.problem') };
 		}
@@ -129,8 +134,10 @@
 			</div>
 			<SyncBanner
 				:settings="settings"
+				:choosing="choosing"
 				@sign-in="emit('signIn')"
 				@settings="emit('settings')"
+				@conflicts="emit('conflicts')"
 			/>
 			<div class="flex min-h-0 flex-1">
 				<main class="min-w-0 flex-1 overflow-y-auto">

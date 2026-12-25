@@ -3,16 +3,44 @@
 	import { useI18n } from 'vue-i18n';
 	import { LogOut, WifiOff } from '@lucide/vue';
 	import { Banner, Button } from '@wirecore/wirelayer-vue';
+	import { useItems } from '@@/composables/useItems';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
+	import { titleOf } from '@@/utils/items';
 	import { report } from '@@/utils/report';
 
 	// `popup`: little room, and being signed out has a view of its own there.
-	// `settings`: this is the way there, not shown in them.
-	const props = defineProps<{ popup?: boolean; settings?: boolean }>();
-	const emit = defineEmits<{ signIn: []; settings: [] }>();
+	// `settings`, `choosing`: this is the way there, not shown in them.
+	const props = defineProps<{
+		popup?: boolean;
+		settings?: boolean;
+		choosing?: boolean;
+	}>();
+	const emit = defineEmits<{ signIn: []; settings: []; conflicts: [] }>();
 
 	const { t } = useI18n();
-	const { notice, pendingCount, isWithoutLogin, goOn } = useSyncNotice();
+	const { notice, conflicts, pendingCount, isWithoutLogin, goOn } =
+		useSyncNotice();
+	const { items, trash, tags, vaults } = useItems();
+
+	const conflictTitle = computed(() => {
+		const [key, ...more] = conflicts.value;
+		if (more.length > 0)
+			return t('conflict.noticeMany', { n: more.length + 1 });
+		const id = key?.split(':').at(-1);
+		const found = [
+			...items.value,
+			...trash.value,
+			...tags.value,
+			...vaults.value,
+		].find((i) => i.id === id);
+		const name =
+			found && 'name' in found
+				? found.name
+				: found && 'createdAt' in found
+					? titleOf(found)
+					: t('unreadable.title');
+		return t('conflict.notice', { name });
+	});
 
 	const shown = computed(() => {
 		const n = pendingCount.value;
@@ -53,6 +81,13 @@
 					title: t('sync.refused'),
 					text: t('sync.refusedText'),
 				};
+			case 'conflict':
+				return props.choosing
+					? undefined
+					: {
+							title: conflictTitle.value,
+							text: t('conflict.noticeText'),
+						};
 			// The settings show it themselves
 			case 'move':
 				return props.settings
@@ -102,7 +137,11 @@
 			</template>
 		</span>
 		<template
-			v-if="notice === 'signedOut' || (!isPlain && !settings)"
+			v-if="
+				notice === 'signedOut' ||
+				notice === 'conflict' ||
+				(!isPlain && !settings)
+			"
 			#actions
 		>
 			<template v-if="notice === 'signedOut'">
@@ -113,6 +152,14 @@
 					{{ t('sync.goOn') }}
 				</Button>
 			</template>
+			<Button
+				v-else-if="notice === 'conflict'"
+				size="sm"
+				variant="soft"
+				@click="emit('conflicts')"
+			>
+				{{ t('conflict.solve') }}
+			</Button>
 			<Button
 				v-else
 				size="sm"

@@ -1,14 +1,16 @@
 <script lang="ts" setup>
-	import { nextTick, useTemplateRef, watch } from 'vue';
+	import { inject, nextTick, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ExternalLink } from '@lucide/vue';
-	import { Button } from '@wirecore/wirelayer-vue';
+	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
 	import TagChip from '@@/components/TagChip.vue';
 	import UnreadableEntry from '@@/components/UnreadableEntry.vue';
 	import { useItems } from '@@/composables/useItems';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { copyText } from '@@/utils/clipboard';
 	import { longDate, shortUrl, tagsOf, titleOf } from '@@/utils/items';
+	import { ITEM } from '@@/utils/records';
 	import type {
 		Bookmark,
 		ReadableItem,
@@ -34,6 +36,8 @@
 
 	const { t, locale } = useI18n();
 	const { tags } = useItems();
+	const { conflicts } = useSyncNotice();
+	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 
 	// Where editing started
 	const root = useTemplateRef<HTMLElement>('root');
@@ -59,6 +63,18 @@
 
 <template>
 	<div ref="root" class="flex flex-col gap-5 wrap-anywhere">
+		<Alert
+			v-if="!editing && conflicts.has(ITEM + item.id)"
+			status="warn"
+			:title="t('conflict.heading')"
+		>
+			<div class="flex flex-col items-start gap-2">
+				{{ t('conflict.here') }}
+				<Button variant="link" @click="toPage?.('conflicts')">
+					{{ t('conflict.solve') }}
+				</Button>
+			</div>
+		</Alert>
 		<template v-if="item.type === 'unreadable'">
 			<h2 class="text-xl font-semibold tracking-tight">
 				{{ t('unreadable.title') }}

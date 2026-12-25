@@ -671,7 +671,11 @@
 				/>
 			</header>
 
-			<SyncBanner popup @settings="openPage('settings')" />
+			<SyncBanner
+				popup
+				@settings="openPage('settings')"
+				@conflicts="openPage('conflicts')"
+			/>
 			<SignedOutView v-if="isSignedOut" />
 			<template v-else>
 				<div

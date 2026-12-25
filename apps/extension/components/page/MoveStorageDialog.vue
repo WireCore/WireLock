@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref, watch } from 'vue';
+	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ChevronRight, Cloud, Monitor, Server } from '@lucide/vue';
 	import {
@@ -12,10 +12,15 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import FreshFields from '@@/components/FreshFields.vue';
+	import ConflictView from './ConflictView.vue';
 	import MoveToServer from './server/MoveToServer.vue';
+	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
 	import { useServer } from '@@/composables/useServer';
-	import { useStorageMove } from '@@/composables/useStorageMove';
+	import {
+		useStorageMove,
+		type CopySource,
+	} from '@@/composables/useStorageMove';
 	import { vFocus } from '@@/utils/focus';
 	import { moveFailureOf, type MovePhase } from '@@/utils/moveFailures';
 	import { StorageError } from '@@/utils/records';
@@ -41,6 +46,7 @@
 	const { t } = useI18n();
 	const {
 		changeMethod,
+		copyConflicts,
 		fromServer,
 		deleteVaultAt,
 		hasCopyAt,
@@ -107,8 +113,6 @@
 						? 'serverMove.stopped'
 						: 'move.title'
 				);
-			case 'conflicts':
-				return t('serverMove.conflicts');
 			default:
 				return t('move.title');
 		}
@@ -127,6 +131,10 @@
 	// Back from that step: its buttons are gone, so this one takes the focus
 	const returned = ref(false);
 	const occupied = ref(false);
+	// What the target has in another version, by name, and what was chosen of it
+	const source = shallowRef<CopySource>();
+	const differing = ref<string[]>([]);
+	const comparing = ref(false);
 	const deleted = ref(false);
 	const failed = ref(false);
 	// Why the move failed, if known
@@ -134,6 +142,8 @@
 	const busy = ref(false);
 	const typed = ref('');
 	watch(target, () => {
+		source.value = undefined;
+		differing.value = [];
 		occupied.value = deleted.value = failed.value = false;
 		reason.value = undefined;
 	});
@@ -154,12 +164,12 @@
 	// False: `fresh` says what is missing
 	async function moveTo(method: Source): Promise<boolean> {
 		if (!isFromServer) {
-			await changeMethod(method);
+			await changeMethod(method, source.value);
 			return true;
 		}
 		let result: 'done' | 'kept' = 'done';
 		const isDone = await fresh.run(
-			async () => (result = await fromServer(method))
+			async () => (result = await fromServer(method, source.value))
 		);
 		// What is still on the server shows in the settings
 		if (isDone && (result as string) === 'done')
@@ -171,9 +181,26 @@
 		if (target.value === 'server') return toServer();
 		occupied.value = deleted.value = failed.value = false;
 		reason.value = undefined;
+		differing.value = [];
 		busy.value = true;
+		const isConflict = (error: unknown) =>
+			error instanceof StorageError && error.code === 'conflicts';
+		const method = target.value;
 		try {
-			if (await moveTo(target.value)) open.value = false;
+			const isDone = await moveTo(method).catch(
+				async (error: unknown) => {
+					if (!isConflict(error)) throw error;
+					source.value ??= copyConflicts(method);
+					const { merges, refresh } = useConflicts(source.value);
+					await refresh();
+					differing.value = merges.value!.map(
+						(merge) => nameOf(merge) || t('unreadable.title')
+					);
+					// Only sealed anew: nothing to ask
+					return differing.value.length === 0 && moveTo(method);
+				}
+			);
+			if (isDone) open.value = false;
 		} catch (error) {
 			const code = error instanceof StorageError ? error.code : '';
 			if (code === 'occupied' || code === 'differs')
@@ -186,6 +213,17 @@
 		} finally {
 			busy.value = false;
 		}
+	}
+
+	function stopComparing() {
+		comparing.value = false;
+		returned.value = true;
+	}
+	// `some`: at least one was settled, so the move can go on
+	async function compared(some: boolean) {
+		stopComparing();
+		differing.value = [];
+		if (some) await move();
 	}
 
 	function ask() {
@@ -208,6 +246,8 @@
 		try {
 			await deleteVaultAt(target.value as Source, copy.value);
 			occupied.value = false;
+			differing.value = [];
+			source.value = undefined;
 			deleted.value = true;
 			back();
 		} catch (error) {
@@ -227,7 +267,9 @@
 	<Dialog
 		v-model:open="open"
 		:close-on-escape="!isBusy"
-		:close-on-interact-outside="!isBusy && !deleting && !phase"
+		:close-on-interact-outside="
+			!isBusy && !deleting && !phase && !comparing
+		"
 	>
 		<DialogContent
 			:title="title"
@@ -298,6 +340,25 @@
 					</Button>
 				</div>
 			</form>
+
+			<ConflictView
+				v-else-if="comparing"
+				moving
+				:source="source"
+				:mine="places[0].label"
+				:theirs="places[1].label"
+				@settled="compared"
+			>
+				<template #actions="{ busy: isChoosing }">
+					<Button
+						variant="text"
+						:disabled="isChoosing"
+						@click="stopComparing"
+					>
+						{{ t('common.cancel') }}
+					</Button>
+				</template>
+			</ConflictView>
 
 			<form v-else class="flex flex-col gap-4" @submit.prevent="move">
 				<div
@@ -380,6 +441,36 @@
 							: ''
 					}}
 					{{ t('move.failed') }}
+				</Alert>
+				<Alert v-if="differing.length > 0" status="warn">
+					<div class="flex flex-col items-start gap-2 wrap-anywhere">
+						<p>
+							{{
+								t(
+									'move.conflicts',
+									{
+										names: differing.slice(0, 5).join(', '),
+									},
+									differing.length
+								)
+							}}
+							<template v-if="differing.length > 5">
+								{{
+									t(
+										'serverMove.more',
+										{ n: differing.length - 5 },
+										differing.length - 5
+									)
+								}}
+							</template>
+						</p>
+						<Button size="sm" @click="comparing = true">
+							{{ t('conflict.compare') }}
+						</Button>
+						<Button variant="link" @click="ask">
+							{{ t('move.deleteCopy') }}
+						</Button>
+					</div>
 				</Alert>
 				<Alert v-if="occupied" status="danger">
 					{{ t('move.occupied') }}

@@ -16,6 +16,7 @@ import {
 	closePages,
 	folder,
 	onOtherDevice,
+	openConflicts,
 	openPage,
 	openVault,
 	vaultData,
@@ -737,12 +738,13 @@ describe('to the server', () => {
 				});
 				expect(await place()).toBe('browsercloud');
 				expect(await titles(page)).toContain('Here');
-				const [merge] = await page.move.conflicts();
+				const view = await openConflicts();
+				const [merge] = view.merges.value!;
 				expect(merge).toMatchObject({
 					mine: { content: { title: 'Here' } },
 					theirs: { content: { title: 'There' } },
 				});
-				await page.move.settle(merge, 'theirs');
+				await view.settle(merge, { title: 'theirs' });
 				await go(page);
 				expect(await titles(page)).toEqual(
 					expect.arrayContaining(['There', 'Only here', 'Only there'])
@@ -781,8 +783,8 @@ describe('to the server', () => {
 				await expect(go(page)).rejects.toMatchObject({
 					code: 'conflicts',
 				});
-				const [merge] = await page.move.conflicts();
-				await page.move.settle(merge, 'theirs');
+				const view = await openConflicts();
+				await view.settle(view.merges.value![0], { title: 'theirs' });
 				await go(page);
 				await page.store.load();
 				const names = new Map(
@@ -1704,6 +1706,31 @@ describe('away from the server', () => {
 			);
 		}
 	);
+
+	it('lets the user choose where the new place has another version', async () => {
+		const page = await filled('local');
+		const old = await vaultData('local');
+		await edit(page, 'One', { title: 'Newer' });
+		await go(page);
+		await browser.storage.local.set(old);
+		await expect(page.move.fromServer('local')).rejects.toMatchObject({
+			code: 'conflicts',
+		});
+		expect(await place()).toBe('server');
+		expect(server.data.data.keys).not.toBeNull();
+
+		const { useConflicts } = await import('../composables/useConflicts');
+		const source = page.move.copyConflicts('local');
+		const view = useConflicts(source);
+		await view.refresh();
+		expect(view.merges.value).toHaveLength(1);
+		await view.settle(view.merges.value![0], { title: 'mine' });
+		await expect(page.move.fromServer('local', source)).resolves.toBe(
+			'done'
+		);
+		expect(await titles(page)).toContain('Newer');
+		expect(await titles(page)).not.toContain('One');
+	});
 
 	it('changes nothing if it does not fit into the browser cloud', async () => {
 		const page = await onServer();

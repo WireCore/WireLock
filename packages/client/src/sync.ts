@@ -112,11 +112,13 @@ export async function syncOnce(
 
 // Writes what an unlocked page made of a record in `toMerge`, if the record and
 // its mark are still the ones it has read; otherwise it has to start again.
+// `added`: new records in the same write, if nothing has taken their keys.
 export async function writeMerge(
 	store: ReplicaStore,
 	key: string,
 	seen: { record: StoredRecord; mark: Mark },
-	merged: StoredRecord
+	merged: StoredRecord,
+	added: Map<string, StoredRecord> = new Map()
 ): Promise<boolean> {
 	let done = false;
 	await store.apply((now) => {
@@ -124,9 +126,19 @@ export async function writeMerge(
 		const { record, mark } = draft.local(key);
 		done =
 			same(record, seen.record) &&
-			JSON.stringify(mark) === JSON.stringify(seen.mark);
+			JSON.stringify(mark) === JSON.stringify(seen.mark) &&
+			[...added.keys()].every(
+				(other) =>
+					!draft.local(other).record && !draft.local(other).mark
+			);
 		if (!done) return {};
 		draft.set(key, settled(merged, seen.mark.theirs!));
+		for (const [other, copy] of added)
+			draft.set(other, {
+				record: copy,
+				mark: { revision: 0, base: null },
+				revision: 0,
+			});
 		return draft.patch;
 	});
 	return done;

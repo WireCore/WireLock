@@ -370,8 +370,8 @@ test('deletes only a differing copy of the open vault, after its own confirmatio
 	});
 
 	await move();
-	await expect(dialog().getByRole('alert')).toContainText(
-		'Am neuen Ort liegt eine abweichende Kopie deiner Tresore. Sie kann neuere Einträge enthalten.'
+	await expect(dialog()).toContainText(
+		'Am neuen Ort gibt es davon eine andere Fassung: Example.'
 	);
 	await button('Kopie löschen', dialog()).click();
 

@@ -16,6 +16,7 @@
 		SearchField,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
+	import ConflictsView from '@@/components/page/ConflictsView.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import DuplicatesView from '@@/components/page/DuplicatesView.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
@@ -218,8 +219,9 @@
 	watch(
 		[section, () => props.savingMethod],
 		([now, method]) => {
-			if (now === 'invites' && method !== 'server')
-				setView('settings', false);
+			if (method === 'server') return;
+			if (now === 'invites') setView('settings', false);
+			if (now === 'conflicts') setView(null, false);
 		},
 		{ immediate: true }
 	);
@@ -460,10 +462,12 @@
 			v-model:drawer="drawer"
 			:saving-method="savingMethod"
 			:settings="section === 'settings'"
+			:choosing="section === 'conflicts'"
 			@lock="emit('lock')"
 			@new="startNew"
 			@sign-in="askToSignIn"
 			@settings="openSection('settings')"
+			@conflicts="openSection('conflicts')"
 		>
 			<template #search>
 				<SearchField
@@ -515,6 +519,10 @@
 			<InvitesView
 				v-else-if="section === 'invites'"
 				@leave="openSection('settings')"
+			/>
+			<ConflictsView
+				v-else-if="section === 'conflicts'"
+				@leave="openSection(null)"
 			/>
 			<TrashView v-else-if="section === 'trash' && loaded" />
 			<TagsView v-else-if="section === 'tags' && loaded" />

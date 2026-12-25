@@ -654,11 +654,13 @@ test.describe('away from the server', () => {
 		await expect(dialog().getByText(/Angemeldet als/)).toBeVisible();
 		await inDialog('Umziehen').click();
 		await expect(
-			page.getByRole('heading', { name: 'Zwei Fassungen gefunden' })
+			page.getByRole('heading', { name: /^Zwei Fassungen von/ })
 		).toBeVisible();
-		await expect(dialog().getByText('Hier geändert')).toBeVisible();
 		expect(await place()).toBe('local');
-		await inDialog('Fassung von diesem Gerät behalten').click();
+		await dialog()
+			.getByRole('radio', { name: 'Hier geändert' })
+			.check({ force: true });
+		await inDialog('Auswahl übernehmen').click();
 		await moved();
 		expect(await place()).toBe('server');
 		expect(await onServer()).toEqual({ entries: 4 });

@@ -3,9 +3,11 @@ import { finishSync } from '../utils/afterSync';
 import { report } from '../utils/report';
 import {
 	changedMarks,
+	changedRecords,
 	conflictKey,
 	mergingVaults,
 	readPending,
+	serverArea,
 	type Pending,
 } from '../utils/serverArea';
 import { askForSync, syncInUse, updateStatus } from '../utils/syncRunner';
@@ -37,7 +39,10 @@ async function readConflicts() {
 			.map(([key]) => [conflictKey(key), key])
 	);
 	const found = await browser.storage.local.get([...names.keys()]);
-	_conflicts.value = Object.keys(found).map((name) => names.get(name)!);
+	const open = Object.keys(found).map((name) => names.get(name)!);
+	// One which was deleted here since is no question: the next sync decides
+	const stored = await serverArea.get(open);
+	_conflicts.value = open.filter((key) => key in stored);
 }
 
 const hasWork = () =>
@@ -90,7 +95,12 @@ async function load() {
 		}
 		if (
 			marks.length > 0 ||
-			Object.keys(changes).some((key) => key.startsWith('srv:conflict:'))
+			Object.keys(changes).some((key) =>
+				key.startsWith('srv:conflict:')
+			) ||
+			changedRecords(changes).some((key) =>
+				_conflicts.value.includes(key)
+			)
 		)
 			void readConflicts().catch(report);
 	});

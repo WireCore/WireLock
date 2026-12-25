@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref, watch } from 'vue';
+	import { computed, inject, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -20,6 +20,7 @@
 
 	const { t } = useI18n();
 	const { savingMethod } = useApp();
+	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 	const { vaults, trash, tags, load, deleteVault, hasVaultRecord } =
 		useItems();
 	// As stored now: another page may have renamed or filled it
@@ -84,6 +85,11 @@
 		() => loaded.value && plain(typed.value) === plain(vault.value.name)
 	);
 
+	function choose() {
+		open.value = false;
+		toPage?.('conflicts');
+	}
+
 	const isCode = (error: unknown, code: string) =>
 		error instanceof StorageError && error.code === code;
 
@@ -100,7 +106,9 @@
 		} catch (error) {
 			failed.value = isCode(error, 'inUse')
 				? 'vault.last'
-				: 'delete.failed';
+				: isCode(error, 'unmerged')
+					? 'conflict.inVault'
+					: 'delete.failed';
 		} finally {
 			busy.value = false;
 		}
@@ -126,7 +134,16 @@
 				<Field :label="t('reset.confirm', { word: vault.name })">
 					<Input v-model="typed" data-autofocus autocomplete="off" />
 				</Field>
-				<Alert v-if="failed" status="danger">{{ t(failed) }}</Alert>
+				<Alert v-if="failed" status="danger">
+					{{ t(failed) }}
+					<Button
+						v-if="failed === 'conflict.inVault'"
+						variant="link"
+						@click="choose"
+					>
+						{{ t('conflict.compare') }}
+					</Button>
+				</Alert>
 				<div class="flex flex-wrap justify-end gap-2">
 					<Button
 						variant="text"

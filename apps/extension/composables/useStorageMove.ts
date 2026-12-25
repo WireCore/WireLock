@@ -1,9 +1,13 @@
 import { ref, shallowRef } from 'vue';
-import { ApiError, chooseSide } from '@wirelock/client';
+import {
+	ApiError,
+	type Mark,
+	type Replica,
+	type StoredRecord,
+} from '@wirelock/client';
 import type { SavingMethod } from '../types/items';
-import { closeMerge, type OpenMerge } from '../utils/afterSync';
+import { decided, openMerge, resolve } from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
-import { openContent, openVaults } from '../utils/open';
 import {
 	ACCOUNT,
 	ITEM,
@@ -17,19 +21,13 @@ import {
 } from '../utils/records';
 import { report } from '../utils/report';
 import { loginItem } from '../utils/server';
-import {
-	copyAccountId,
-	createReplicaStore,
-	readBefore,
-	removeCopy,
-} from '../utils/serverArea';
+import { copyAccountId, readBefore, removeCopy } from '../utils/serverArea';
 import {
 	eraseLater,
 	eraseServer,
 	forgetMove,
 	moveItem,
 	moveToServer,
-	openConflicts,
 	type MoveProgress,
 	type ServerMove,
 	type Source,
@@ -50,9 +48,13 @@ import {
 } from '../utils/vault';
 import { useApp } from './useApp';
 import { useAuth } from './useAuth';
+import type { ConflictSource } from './useConflicts';
 import { LossError, knownLosses, useServer } from './useServer';
 
 type Data = Record<string, unknown>;
+
+// Of a vault in an area which is not synced with the server
+const NO_STATE = { seq: 0, epoch: '' };
 
 async function vaultData(method: SavingMethod): Promise<Data> {
 	const all = await areaOf(method).get(null);
@@ -80,6 +82,58 @@ async function asWritten(method: SavingMethod, data: Data): Promise<string[]> {
 		.map(([key]) => key);
 }
 
+// What the user has chosen for a record with two versions, and what to write for
+// it. It counts as long as both are still these.
+interface Settled {
+	mine: unknown;
+	theirs: unknown;
+	writes: Map<string, StoredRecord>;
+}
+// `settled`: by key, only on this page
+export type CopySource = ConflictSource & { settled: Map<string, Settled> };
+
+const isSame = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+const isSettled = (
+	{ mine, theirs, writes }: Settled,
+	key: string,
+	here: Map<string, unknown>,
+	there: Map<string, unknown>
+) =>
+	isSame(here.get(key), mine) &&
+	isSame(there.get(key), theirs) &&
+	[...writes.keys()].every(
+		(other) => other === key || !(here.has(other) || there.has(other))
+	);
+
+// Whether the two versions of a record of `accountId` can be laid side by side.
+// Not with other secrets, another key, or a record which names somebody else.
+function canChoose(
+	key: string,
+	here: Records,
+	there: Records,
+	accountId: string
+): boolean {
+	if (key.startsWith(VAULT)) {
+		const id = key.slice(VAULT.length);
+		const [mine, theirs] = [here.vaults.get(id), there.vaults.get(id)];
+		return (
+			!!theirs &&
+			mine?.account === theirs.account &&
+			mine.key === theirs.key
+		);
+	}
+	const vault = there.items.get(key.slice(ITEM.length))?.v ?? '';
+	const owners = [here, there].map(
+		({ vaults }) => vaults.get(vault)?.account
+	);
+	return (
+		key.startsWith(ITEM) &&
+		owners.some((owner) => owner !== undefined) &&
+		owners.every((owner) => (owner ?? accountId) === accountId)
+	);
+}
+
 // Once per page: a move to or from the server which is not finished
 const _open = shallowRef<ServerMove | null>(null);
 // This page is at it
@@ -103,16 +157,20 @@ export function useStorageMove() {
 
 	// False if there is nothing to move and nothing to switch to. `also` is
 	// stored with the new place, in one write.
-	async function move(method: Source, also: Data = {}): Promise<boolean> {
+	async function move(
+		method: Source,
+		settled: CopySource['settled'] = new Map(),
+		also: Data = {}
+	): Promise<boolean> {
 		const current = await storedMethod();
 		if (method === current) return false;
 		const source = await vaultData(current);
 		const target = await vaultData(method);
 		const from = parseRecords(source);
-		const { accounts: there, vaults: thereVaults } = parseRecords(target);
+		const to = parseRecords(target);
 
 		if (from.accounts.size === 0) {
-			if (there.size === 0) return false;
+			if (to.accounts.size === 0) return false;
 			await savingMethodItem.setValue(method);
 			return true;
 		}
@@ -128,8 +186,24 @@ export function useStorageMove() {
 				canonical(Reflect.get(source, key));
 		// The same account at the target is a copy left by an interrupted move;
 		// other accounts there stay as they are. Nobody can tell which of two
-		// versions is the newer one.
-		if (own.some(differs)) throw new StorageError('occupied');
+		// versions is the newer one, so the user chooses.
+		const [here, there] = [source, target].map(
+			(data) => new Map(Object.entries(data))
+		);
+		const open: string[] = [];
+		const chosen = new Map<string, StoredRecord>();
+		for (const key of own.filter(differs)) {
+			const choice = settled.get(key);
+			if (choice && isSettled(choice, key, here, there))
+				for (const write of choice.writes) chosen.set(...write);
+			else open.push(key);
+		}
+		if (open.length > 0)
+			throw new StorageError(
+				open.every((key) => canChoose(key, from, to, accountId))
+					? 'conflicts'
+					: 'occupied'
+			);
 		// So may these. The cloud keeps them for it, this device takes a copy.
 		// One which the target has in another version stays where it is.
 		const orphans = [...from.items]
@@ -137,27 +211,40 @@ export function useStorageMove() {
 				([, item]) =>
 					!from.vaults.has(item.v) &&
 					// Not into a vault which the target knows as another's
-					(thereVaults.get(item.v)?.account ?? accountId) ===
-						accountId
+					(to.vaults.get(item.v)?.account ?? accountId) === accountId
 			)
 			.map(([id]) => ITEM + id)
 			.filter((key) => !differs(key));
 		const keys = new Set([...own, ...orphans]);
 		const moving = Object.entries(source).filter(([key]) => keys.has(key));
-		const missing = Object.fromEntries(
-			moving.filter(([key]) => !(key in target))
+		const wanted = new Map([...moving, ...chosen]);
+		const writes = Object.fromEntries(
+			[...wanted].filter(([key, value]) => !isSame(there.get(key), value))
 		);
 		try {
-			await writeRecords(method, missing);
-			const written = await asWritten(method, Object.fromEntries(moving));
-			if (written.length !== keys.size) throw new StorageError('differs');
+			await writeRecords(method, writes);
+			const written = await asWritten(method, Object.fromEntries(wanted));
+			if (written.length !== wanted.size)
+				throw new StorageError('differs');
 			// Other pages switch over before the source disappears
 			await browser.storage.local.set({ savingMethod: method, ...also });
 		} catch (error) {
 			// Only what is still as written: anything else may come from another
 			// device
-			await asWritten(method, missing)
-				.then((written) => writeRecords(method, {}, written))
+			await asWritten(method, writes)
+				.then(async (written) => {
+					const isNew = (key: string) => !there.has(key);
+					// First, as the others may need the room
+					await writeRecords(method, {}, written.filter(isNew));
+					await writeRecords(
+						method,
+						Object.fromEntries(
+							written
+								.filter((key) => !isNew(key))
+								.map((key) => [key, there.get(key)])
+						)
+					);
+				})
 				.catch(report);
 			throw error;
 		}
@@ -181,15 +268,18 @@ export function useStorageMove() {
 	}
 
 	// Between this browser and its cloud. No save may happen between reading the
-	// source and removing it.
-	async function changeMethod(method: Source): Promise<void> {
+	// source and removing it. `source`: from `copyConflicts`, with the choices.
+	async function changeMethod(
+		method: Source,
+		source?: CopySource
+	): Promise<void> {
 		const moved = await withVaultLock(() =>
 			withItemsLock(async () => {
 				const open = await moveItem.getValue();
 				const isMoving = open && open.step !== 'erase';
 				if (isMoving || (await storedMethod()) === 'server')
 					throw new StorageError('moving');
-				return move(method);
+				return move(method, source?.settled);
 			})
 		);
 		if (moved) await follow(method);
@@ -201,6 +291,85 @@ export function useStorageMove() {
 			throw new StorageError('locked');
 		return { userKey: userKey.value, accountId: accountId.value };
 	};
+
+	// For `useConflicts`: the entries of which the area `method` has another
+	// version than the one in use. No earlier version is known. Nothing is written
+	// before the move, which takes what was chosen.
+	function copyConflicts(method: Source): CopySource {
+		const settled: CopySource['settled'] = new Map();
+		async function read() {
+			const { accountId } = opened();
+			const source = await vaultData(await storedMethod());
+			const target = await vaultData(method);
+			const [here, there] = [source, target].map(
+				(data) =>
+					new Map(Object.entries(data) as [string, StoredRecord][])
+			);
+			const records = new Map([...there, ...here]);
+			const marks = new Map<string, Mark>();
+			const [from, to] = [parseRecords(source), parseRecords(target)];
+			for (const key of keysOf(from, accountId)) {
+				const theirs = there.get(key);
+				const choice = settled.get(key);
+				if (
+					theirs &&
+					!isSame(here.get(key), theirs) &&
+					!(choice && isSettled(choice, key, here, there)) &&
+					canChoose(key, from, to, accountId)
+				)
+					marks.set(key, {
+						revision: 0,
+						base: null,
+						theirs: { record: theirs, revision: 0 },
+					});
+			}
+			const vaults = new Map(
+				[...records.keys()]
+					.filter((key) => key.startsWith(VAULT))
+					.map((key) => [key.slice(VAULT.length), NO_STATE])
+			);
+			return { records, marks, vaults, revisions: new Map() };
+		}
+		async function settle(
+			now: Replica,
+			...[merge, decision, keys]: Parameters<ConflictSource['close']>
+		) {
+			const { record, mark } = merge.seen;
+			const theirs = mark.theirs!.record!;
+			const { key } = merge;
+			if (
+				!isSame(now.records.get(key), record) ||
+				!isSame(now.marks.get(key)?.theirs?.record, theirs)
+			)
+				return false;
+			const result = await resolve(now, merge, decision, keys);
+			if (!result) return false;
+			const writes = new Map([[key, result.record], ...result.added]);
+			settled.set(key, { mine: record, theirs, writes });
+			return true;
+		}
+		return {
+			isCopy: true,
+			area: method === 'browsercloud' ? 'sync' : 'local',
+			settled,
+			close: async (...choice) => settle(await read(), ...choice),
+			async read() {
+				const now = await read();
+				// Sealed anew with the same content
+				for (const key of [...now.marks.keys()]) {
+					const merge = await openMerge(now, key, opened(), true);
+					const decision = merge && decided(merge);
+					if (
+						merge &&
+						decision &&
+						(await settle(now, merge, decision, opened()))
+					)
+						now.marks.delete(key);
+				}
+				return now;
+			},
+		};
+	}
 
 	// Until it has ended, nothing is called unfinished here
 	async function whileMoving<T>(task: () => Promise<T>): Promise<T> {
@@ -258,7 +427,10 @@ export function useStorageMove() {
 	// the new place and in use there before the server deletes anything, and it
 	// deletes only what was synced. 'kept': the vaults have moved, but the data is
 	// still on the server; `erase` later.
-	async function fromServer(method: Source): Promise<'done' | 'kept'> {
+	async function fromServer(
+		method: Source,
+		source?: CopySource
+	): Promise<'done' | 'kept'> {
 		const { accountId } = opened();
 		await withSyncLock(async () => {
 			const result = await syncLocked(true);
@@ -273,7 +445,11 @@ export function useStorageMove() {
 					// Nobody could open it there
 					if (await readBefore(accountId))
 						throw new StorageError('notOpened');
-					await move(method, await eraseLater(accountId));
+					await move(
+						method,
+						source?.settled,
+						await eraseLater(accountId)
+					);
 				})
 			);
 		});
@@ -374,52 +550,6 @@ export function useStorageMove() {
 		});
 	}
 
-	// By id, what the versions name: a folder, a tag or a vault may be on the
-	// server only
-	async function namesIn(merges: OpenMerge[]): Promise<Map<string, string>> {
-		const records = await readRecords(areaOf('server'));
-		const vaults = await openVaults(records, opened());
-		const ids = merges.flatMap((merge) =>
-			merge.kind === 'vault'
-				? []
-				: [merge.mine, merge.theirs].flatMap((entry) => {
-						const { parentId, tags = [] } = (entry?.content ??
-							{}) as {
-							parentId?: string | null;
-							tags?: string[];
-						};
-						return parentId ? [parentId, ...tags] : tags;
-					})
-		);
-		const names = new Map([...vaults].map(([id, { name }]) => [id, name]));
-		for (const id of new Set(ids)) {
-			const record = records.items.get(id);
-			const content = record && (await openContent(id, record, vaults));
-			if (content && 'name' in content) names.set(id, content.name);
-		}
-		return names;
-	}
-
-	// The side for what is in conflict, the rest as it was merged. False: it has
-	// changed meanwhile.
-	function settle(
-		merge: OpenMerge,
-		side: 'mine' | 'theirs'
-	): Promise<boolean> {
-		let choice: Parameters<typeof closeMerge>[2] = side;
-		if (merge.kind === 'item') {
-			const { mine, theirs, merged, conflicts = [], others } = merge;
-			if (mine && theirs && merged) {
-				const chosen = chooseSide(
-					{ merged, conflicts, others },
-					{ mine, theirs, side }
-				);
-				choice = chosen.from ?? chosen.entry;
-			}
-		}
-		return closeMerge(createReplicaStore(), merge, choice, opened());
-	}
-
 	return {
 		openMove: _open as Readonly<typeof _open>,
 		isMoving: _isMoving as Readonly<typeof _isMoving>,
@@ -427,13 +557,12 @@ export function useStorageMove() {
 		toServer,
 		cancel,
 		leaveThere,
-		fromServer: (method: Source) => whileMoving(() => fromServer(method)),
+		copyConflicts,
+		fromServer: (method: Source, source?: CopySource) =>
+			whileMoving(() => fromServer(method, source)),
 		erase,
 		// Without a copy nothing is lost
 		forgetServer: () => signOut(),
-		conflicts: () => openConflicts(opened()),
-		namesIn,
-		settle,
 		deleteVaultAt,
 		hasCopyAt,
 		vaultElsewhere,

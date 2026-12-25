@@ -6,13 +6,12 @@
 	import { Check } from '@lucide/vue';
 	import { Alert, Button, Progress } from '@wirecore/wirelayer-vue';
 	import FreshFields from '@@/components/FreshFields.vue';
-	import MoveConflicts from './MoveConflicts.vue';
+	import ConflictView from '../ConflictView.vue';
 	import ServerLogin from './ServerLogin.vue';
 	import { needsLogin, useFresh } from '@@/composables/useFresh';
 	import { useItems } from '@@/composables/useItems';
 	import { useServer } from '@@/composables/useServer';
 	import { useStorageMove } from '@@/composables/useStorageMove';
-	import type { OpenMerge } from '@@/utils/afterSync';
 	import { vFocus } from '@@/utils/focus';
 	import { moveFailureOf, type MovePhase } from '@@/utils/moveFailures';
 	import { report } from '@@/utils/report';
@@ -42,7 +41,7 @@
 	const { t } = useI18n();
 	const { login } = useServer();
 	const { items, trash, tags, vaults } = useItems();
-	const { openMove, toServer, cancel, conflicts } = useStorageMove();
+	const { openMove, toServer, cancel } = useStorageMove();
 	const fresh = useFresh('serverMove.isMaster');
 
 	// The data of an earlier move away is another matter
@@ -53,7 +52,7 @@
 	const progress = ref<MoveProgress>({ step: 'connect', done: 0, total: 0 });
 	const failure = shallowRef<Failure>();
 	const affected = ref<string[]>([]);
-	const merges = shallowRef<OpenMerge[]>([]);
+	const conflict = shallowRef<MoveError>();
 
 	const STEPS = ['connect', 'send', 'check', 'finish'] as const;
 	const current = computed(() => STEPS.indexOf(progress.value.step));
@@ -159,15 +158,12 @@
 		} catch (error) {
 			// `leave` goes on, or nobody sees this any more
 			if (signal.aborted) return;
-			if (error instanceof MoveError && error.code === 'conflicts')
-				try {
-					merges.value = await conflicts();
-					if (merges.value.length > 0)
-						return void (phase.value = 'conflicts');
-				} catch (failed) {
-					report(failed);
-				}
-			else if (!(error instanceof MoveError)) report(error);
+			if (error instanceof MoveError && error.code === 'conflicts') {
+				conflict.value = error;
+				phase.value = 'conflicts';
+				return;
+			}
+			if (!(error instanceof MoveError)) report(error);
 			await stopWith(error);
 		}
 	}
@@ -274,13 +270,27 @@
 			{{ t('serverMove.cancelling') }}
 		</p>
 
-		<MoveConflicts
+		<!-- Without anything to show, trying again would only come back here -->
+		<ConflictView
 			v-else-if="phase === 'conflicts'"
-			:merges="merges"
-			@settled="run"
-			@cancel="leave"
-			@later="emit('close')"
-		/>
+			moving
+			:mine="t('conflict.mine')"
+			:theirs="t('conflict.theirs')"
+			@settled="$event ? run() : stopWith(conflict)"
+		>
+			<template #actions="{ busy: isChoosing }">
+				<Button variant="text" :disabled="isChoosing" @click="leave">
+					{{ t('serverMove.cancel') }}
+				</Button>
+				<Button
+					variant="text"
+					:disabled="isChoosing"
+					@click="emit('close')"
+				>
+					{{ t('serverMove.later') }}
+				</Button>
+			</template>
+		</ConflictView>
 
 		<form v-else class="flex flex-col gap-5" @submit.prevent="goOn">
 			<Alert

@@ -102,6 +102,47 @@ it.each([
 	}
 );
 
+describe('two versions of an entry', () => {
+	const key = 'wl1:item:x';
+	const record = { v: 'gone', k: 'k', d: 'd' };
+	const theirs = { record: { ...record, d: 'other' }, revision: 1 };
+	const conflict = () =>
+		browser.storage.local.set({
+			[`srv:${key}`]: record,
+			[`srv:mark:${key}`]: { revision: 1, base: null, theirs },
+			'srv:conflict:x': { key, at: 1 },
+		});
+
+	it('come after what stops everything, and before a refused entry', async () => {
+		const { notice, conflicts } = await open();
+		await conflict();
+		await setStatus({ refused: { a: 'V-IP' } });
+		expect(notice.value).toBe('conflict');
+		expect([...conflicts.value]).toEqual([key]);
+		await setStatus({ keys: 'older' });
+		expect(notice.value).toBe('older');
+		await setStatus({});
+		expect(notice.value).toBe('conflict');
+	});
+
+	it('are none once the entry was deleted here', async () => {
+		const { notice } = await open();
+		await conflict();
+		await setStatus({});
+		await browser.storage.local.set({ [`srv:${key}`]: null });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(notice.value).toBeUndefined();
+	});
+
+	it('are none while the server is not in use', async () => {
+		const { notice, conflicts } = await open('local');
+		await conflict();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(notice.value).toBeUndefined();
+		expect(conflicts.value.size).toBe(0);
+	});
+});
+
 it('tells that the login is over, until the user goes on without', async () => {
 	const { notice, goOn, isWithoutLogin } = await open();
 	const signedOut = { origin: ORIGIN, email: LOGIN.email, token: null };

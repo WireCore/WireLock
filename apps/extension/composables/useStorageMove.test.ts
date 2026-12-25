@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { copyId, randomId } from '@wirelock/core';
+import type { ReadableItem } from '../types/items';
 import {
 	NEW_PASSWORD,
 	OLD,
@@ -228,7 +230,7 @@ describe('useStorageMove', () => {
 		// Nobody can tell which one is newer: nothing is overwritten
 		await expect(
 			page.move.changeMethod('browsercloud')
-		).rejects.toMatchObject({ code: 'occupied' });
+		).rejects.toMatchObject({ code: 'conflicts' });
 		expect(await vaultData('local')).toEqual(before);
 		expect(await vaultData('sync')).toEqual({ 'wl1:item:a': newer });
 	});
@@ -584,7 +586,7 @@ describe('useStorageMove', () => {
 		});
 		await expect(
 			page.move.changeMethod('browsercloud')
-		).rejects.toMatchObject({ code: 'occupied' });
+		).rejects.toMatchObject({ code: 'conflicts' });
 
 		await page.move.deleteVaultAt('browsercloud', true);
 		expect(await sync.get(null)).toEqual(foreign);
@@ -679,12 +681,14 @@ describe('useStorageMove', () => {
 	});
 
 	it.each([
-		['password', 'wl1:account:', { password: 'newer' }],
-		['vault', 'wl1:vault:', { name: 'newer' }],
-		['entry', 'wl1:item:', { d: 'newer' }],
+		['password', 'wl1:account:', { password: 'newer' }, 'occupied'],
+		// Its entries open with another key there
+		['key', 'wl1:vault:', { key: 'newer' }, 'occupied'],
+		['vault', 'wl1:vault:', { name: 'newer' }, 'conflicts'],
+		['entry', 'wl1:item:', { d: 'newer' }, 'conflicts'],
 	])(
 		'does not overwrite a newer %s of the same account',
-		async (_, prefix, newer) => {
+		async (_, prefix, newer, code) => {
 			const page = await openVault();
 			await page.add();
 			const data = await vaultData('local');
@@ -698,7 +702,7 @@ describe('useStorageMove', () => {
 
 			await expect(
 				page.move.changeMethod('browsercloud')
-			).rejects.toMatchObject({ code: 'occupied' });
+			).rejects.toMatchObject({ code });
 
 			expect(set).not.toHaveBeenCalled();
 			expect(await vaultData('local')).toEqual(data);
@@ -803,5 +807,163 @@ describe('useStorageMove', () => {
 
 		expect(await savedMethod()).toBe('local');
 		expect(page.app.savingMethod.value).toBe('local');
+	});
+});
+
+describe('two versions of the open vault', () => {
+	beforeEach(() => fakeBrowser.reset());
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	// Entries here, and at the target another version of them, as a move leaves
+	// them behind which was not finished
+	async function copies(change: object, items = [bookmark('b1')]) {
+		const page = await openVault();
+		for (const item of items) await page.add(item);
+		const mine = await vaultData('local');
+		for (const { id } of items) {
+			const item = page.store.items.value.find((i) => i.id === id)!;
+			await page.store.save({ ...item, ...change } as ReadableItem);
+		}
+		const theirs = await vaultData('local');
+		await local.set(mine);
+		await sync.set({ ...theirs, ...OTHER });
+		await expect(
+			page.move.changeMethod('browsercloud')
+		).rejects.toMatchObject({ code: 'conflicts' });
+		const { useConflicts } = await import('./useConflicts');
+		const source = page.move.copyConflicts('browsercloud');
+		const view = useConflicts(source);
+		await view.refresh();
+		const move = () => page.move.changeMethod('browsercloud', source);
+		return { page, mine, theirs, view, move };
+	}
+
+	it('are the choice of the user, and nothing changes before', async () => {
+		const { page, mine, theirs, view, move } = await copies({
+			title: 'There',
+			note: 'There',
+			tags: ['there'],
+		});
+		const [merge] = view.merges.value!;
+		// No common version is known, so the tags are a question too
+		expect(merge).toMatchObject({ conflicts: ['title', 'note', 'tags'] });
+		await expect(
+			view.settle(merge, { title: 'mine', note: 'theirs', tags: 'mine' })
+		).resolves.toBe(true);
+		await view.refresh();
+		expect(view.merges.value).toEqual([]);
+		expect(await vaultData('local')).toEqual(mine);
+		expect(await vaultData('sync')).toEqual({ ...theirs, ...OTHER });
+
+		await move();
+		expect(await page.list()).toEqual([
+			{ ...bookmark('b1'), note: 'There' },
+		]);
+		expect(await vaultData('local')).toEqual({});
+		expect(await sync.get(Object.keys(OTHER))).toEqual(OTHER);
+	});
+
+	it.each(['mine', 'theirs'] as const)(
+		'end with the record of one side as it is: %s',
+		async (side) => {
+			const { mine, theirs, view, move } = await copies({
+				title: 'There',
+			});
+			await view.settle(view.merges.value![0], { title: side });
+			await move();
+			expect(await vaultData('sync')).toEqual({
+				...(side === 'mine' ? mine : theirs),
+				...OTHER,
+			});
+		}
+	);
+
+	it('stay both as two entries', async () => {
+		const id = randomId();
+		const { page, view, move } = await copies({ title: 'There' }, [
+			bookmark(id),
+		]);
+		await view.keepBoth(view.merges.value![0]);
+		await move();
+		expect(await page.list()).toEqual(
+			[
+				{ ...bookmark(id), title: 'There' },
+				{ ...bookmark(id), id: copyId(id, 1) },
+			].sort((a, b) => (a.id < b.id ? -1 : 1))
+		);
+	});
+
+	it('are no question if they say the same', async () => {
+		const { page, view, move } = await copies({});
+		expect(view.merges.value).toEqual([]);
+		await move();
+		expect(await page.list()).toEqual([bookmark('b1')]);
+	});
+
+	it('are asked for again if one of them has changed since', async () => {
+		const items = [bookmark('b1'), bookmark('b2')];
+		const { page, view, move } = await copies({ title: 'There' }, items);
+		for (const merge of view.merges.value!)
+			await view.settle(merge, { title: 'theirs' });
+		const item = page.store.items.value.find((i) => i.id === 'b1')!;
+		await page.store.save({ ...item, title: 'Newer' } as ReadableItem);
+		const before = await vaultData('sync');
+		await expect(move()).rejects.toMatchObject({ code: 'conflicts' });
+		expect(await vaultData('sync')).toEqual(before);
+		await view.refresh();
+		// The other one stays settled
+		expect(view.merges.value).toMatchObject([
+			{ mine: { content: { title: 'Newer' } } },
+		]);
+	});
+
+	it('are both back if the move fails', async () => {
+		const { page, mine, theirs, view, move } = await copies(
+			{ title: 'There' },
+			[bookmark('b1'), bookmark('b2')]
+		);
+		// One writes a new record at the target, the other one over an old one
+		await view.keepBoth(view.merges.value![0]);
+		await view.settle(view.merges.value![1], { title: 'mine' });
+		await page.add(bookmark('new'));
+		const source = await vaultData('local');
+		failSwitch();
+		await expect(move()).rejects.toThrow('BROKEN');
+		expect(await vaultData('local')).toEqual(source);
+		expect(await vaultData('sync')).toEqual({ ...theirs, ...OTHER });
+		expect(Object.keys(mine)).toHaveLength(4);
+		// What was chosen still counts
+		vi.restoreAllMocks();
+		await move();
+		expect(await page.list()).toHaveLength(4);
+	});
+
+	it('with one in the trash are a question too', async () => {
+		const page = await openVault();
+		await page.add(bookmark('b1'));
+		const live = await vaultData('local');
+		await page.store.moveToTrash('b1');
+		await sync.set(live);
+		const { useConflicts, fieldsOf } = await import('./useConflicts');
+		const source = page.move.copyConflicts('browsercloud');
+		const view = useConflicts(source);
+		await view.refresh();
+		const [merge] = view.merges.value!;
+		expect(fieldsOf(merge)).toEqual([
+			{
+				name: 'trash',
+				mine: expect.any(Number) as unknown,
+				theirs: undefined,
+			},
+		]);
+		await view.settle(merge, { trash: 'mine' });
+		const [trashed] = Object.entries(await vaultData('local')).filter(
+			([key]) => key.startsWith('wl1:item:')
+		);
+		await page.move.changeMethod('browsercloud', source);
+		expect((await vaultData('sync'))[trashed[0]]).toEqual(trashed[1]);
 	});
 });

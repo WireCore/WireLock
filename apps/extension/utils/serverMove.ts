@@ -25,7 +25,7 @@ import {
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
 import type { SavingMethod } from '../types/items';
-import { mergeAll, openMerge, type OpenMerge } from './afterSync';
+import { mergeAll } from './afterSync';
 import {
 	TAKEN,
 	accountPrint,
@@ -875,17 +875,6 @@ async function moveLocked(
 		if (done) return done;
 	}
 	throw new MoveError('restless');
-}
-
-// What only the user can merge, to be shown and closed with `closeMerge`
-export async function openConflicts(opened: Opened): Promise<OpenMerge[]> {
-	const now = await createReplicaStore().read();
-	const open = await Promise.all(
-		[...now.marks]
-			.filter(([, { theirs }]) => theirs)
-			.map(([key]) => openMerge(now, key, opened))
-	);
-	return open.filter((merge) => merge !== null);
 }
 
 // ---- Away from the server -------------------------------------------------

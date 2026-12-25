@@ -1880,4 +1880,32 @@ describe('writeMerge', () => {
 		expect(await writeMerge(phone, key, next, merged)).toBe(false);
 		expect(phone.mark('x')!.theirs!.record).toEqual(other.item('x'));
 	});
+
+	it('adds a record in the same write, and none under an id which is taken', async () => {
+		const { phone, other, seen } = await conflict();
+		const theirs = seen.mark.theirs!;
+		const copy = seal(id('y'), A, phone.vault(A)!, {
+			title: 'mine',
+		} as BookmarkContent);
+		const added = new Map([[ITEM + id('y'), copy]]);
+		expect(await writeMerge(phone, key, seen, theirs.record!, added)).toBe(
+			true
+		);
+		expect(phone.mark('x')).toBeUndefined();
+		expect(phone.mark('y')).toEqual({ revision: 0, base: null });
+		await phone.sync();
+		await other.sync();
+		expect(other.title('x')).toBe('theirs');
+		expect(other.title('y')).toBe('mine');
+
+		other.edit('x', 'theirs too');
+		await other.sync();
+		phone.edit('x', 'mine too');
+		await phone.sync();
+		const next = { record: phone.item('x')!, mark: phone.mark('x')! };
+		expect(await writeMerge(phone, key, next, next.record, added)).toBe(
+			false
+		);
+		expect(phone.mark('x')).toEqual(next.mark);
+	});
 });
