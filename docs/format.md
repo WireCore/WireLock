@@ -206,7 +206,8 @@ Whoever knows the password can make such a file, so its content is untrusted:
   type or a field of it does not fit, `t` or `createdAt` is no date (a number
   from -8.64e15 to 8.64e15), its address cannot be saved or the name of a folder
   or tag is blank.
-- An entry whose `t` is more than 30 days ago is left out.
+- An entry whose `t` is more than 30 days ago is left out, unless a server keeps
+  the entries: it counts the days from when it receives them.
 - Names of vaults are cut to 60 characters, those of tags to 40.
 - Unknown fields are dropped. A folder which is missing, in another vault or in
   a ring counts as none, and folders are nested at most 50 deep.

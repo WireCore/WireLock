@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { randomId } from '@wirelock/core';
 import {
 	NEW_PASSWORD,
 	PASSWORD,
@@ -94,13 +95,31 @@ describe('the server area', () => {
 	it('marks the removal of a new one which may have been sent', async () => {
 		await area.set({ [X]: A });
 		// As the sync does before it sends it
-		const mark = { revision: 0, base: A };
+		const mark = { revision: 0, base: null, sent: A };
 		await local().set({ [PENDING]: { [X]: mark } });
 		await area.remove([X]);
 		expect(await all()).toEqual({
 			[`srv:${X}`]: null,
 			[PENDING]: { [X]: mark },
 		});
+	});
+
+	it.each([
+		['a record', { ...A, t: 5 }],
+		['a removal', null],
+	])('keeps what was sent, whatever follows: %s', async (_, sent) => {
+		await synced(X, A, 7);
+		await area.set({ [X]: { ...A, t: 5 } });
+		const mark = { revision: 7, base: A, sent };
+		await local().set({ [PENDING]: { [X]: mark } });
+		// Edited, removed, and back as it was synced last
+		for (const next of [B, null, A]) {
+			await (next ? area.set({ [X]: next }) : area.remove([X]));
+			expect(await all()).toMatchObject({
+				[`srv:${X}`]: next,
+				[PENDING]: { [X]: mark },
+			});
+		}
 	});
 
 	it('writes nothing for what is not there', async () => {
@@ -256,12 +275,47 @@ describe('pages with a copy of the server', () => {
 	});
 });
 
+it('restores what looks expired: the server counts the days', async () => {
+	const page = await openVault('server');
+	await page.store.load();
+	const [{ id, name }] = page.store.vaults.value;
+	const old = randomId();
+	const content = {
+		vaults: [
+			{
+				id,
+				name,
+				items: [
+					{
+						id: old,
+						t: 5,
+						content: {
+							type: 'note' as const,
+							content: 'Old',
+							parentId: null,
+							createdAt: 1,
+						},
+					},
+				],
+			},
+		],
+	};
+	await expect(
+		page.store.restoreBackup(content, 'keep')
+	).resolves.toMatchObject({ added: 1, skipped: 0 });
+	await page.store.load();
+	expect(page.store.trash.value).toMatchObject([{ id: old, deletedAt: 5 }]);
+});
+
 it('leaves what has expired to the server', async () => {
 	await savingMethodItem.setValue('server');
 	await accountIdItem.setValue('me');
 	await synced('wl1:vault:v', { account: 'me', key: 'k', name: 'n' }, 1);
 	await synced(X, { ...A, t: 5 }, 1);
+	const get = vi.spyOn(area, 'get');
 	await purgeExpired();
+	// Not even read
+	expect(get).not.toHaveBeenCalled();
 	expect(await area.get(X)).toEqual({ [X]: { ...A, t: 5 } });
 	expect(await pending()).toEqual({});
 });

@@ -14,16 +14,21 @@ export const revisionKey = (key: string) => `srv:rev:${key}`;
 
 // By `wl1:` key. `revision` and `base` are the record as it was synced last,
 // however often it has changed since. `base` is `null` as long as the record
-// has not left this device: before the sync sends such a one for the first
-// time, it makes what it sends the base. `revision` is 0 until the server has
-// confirmed one.
-export type Pending = Record<string, { revision: number; base: unknown }>;
+// is new, `revision` 0 until the server has confirmed one. `sent` belongs to
+// the sync: what it has sent (`null`: a removal), until it knows the answer.
+// A new record without it has never left this device.
+export type Pending = Record<
+	string,
+	{ revision: number; base: unknown; sent?: unknown }
+>;
 
 const local = () => browser.storage.local;
 
 // Call inside the items lock, as every write of the queue: it is read and
 // written as a whole. Records and marks go in one write, so none is ever
 // without the other. `null` removes.
+// shortcut: every save writes the whole queue with each `base`, a key per mark
+// once thousands of unsent changes make saving slow
 async function change(data: Map<string, unknown>): Promise<void> {
 	const stored = new Map(
 		Object.entries(
@@ -49,7 +54,11 @@ async function change(data: Map<string, unknown>): Promise<void> {
 		if (!mark) {
 			const revision = (stored.get(revisionKey(key)) ?? 0) as number;
 			pending.set(key, { revision, base: before });
-		} else if (value === null && mark.base === null) {
+		} else if (
+			value === null &&
+			mark.base === null &&
+			mark.sent === undefined
+		) {
 			// The server has never heard of it
 			pending.delete(key);
 			gone.push(COPY + key);

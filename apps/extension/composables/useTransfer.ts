@@ -111,7 +111,8 @@ function restoreBackup(content: BackupContent, mode: OnDuplicate) {
 				]),
 			},
 			mode,
-			Date.now()
+			// The server counts the 30 days from when it hears of the entry
+			method === 'server' ? undefined : Date.now()
 		);
 		const keys = new Map([...vaults].map(([id, { key }]) => [id, key]));
 		const made = await Promise.all(

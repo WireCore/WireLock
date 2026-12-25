@@ -823,16 +823,21 @@ describe('planRestore', () => {
 	describe('trash', () => {
 		const t = NOW - DAY;
 
-		it('leaves out what has expired', () => {
+		it.each(MODES)('leaves out and counts what has expired: %s', (mode) => {
 			const old = NOW - 30 * DAY;
-			const plan = run(
-				one(
-					dir(F, null, old),
-					text(N, { parentId: F }, old),
-					text(id('left'), { parentId: F }, t)
-				)
+			const content = one(
+				dir(F, null, old),
+				text(N, { parentId: F }, old),
+				text(id('left'), { parentId: F }, t)
 			);
-			expect(plan).toMatchObject({ items: [], added: 1, skipped: 0 });
+			const plan = run(content, EMPTY, mode);
+			expect(plan).toMatchObject({ items: [], added: 1, skipped: 2 });
+			// Where the server counts the days
+			expect(planRestore(content, EMPTY, mode)).toMatchObject({
+				trash: [{ id: F }, { id: N }, { id: id('left') }],
+				added: 2,
+				skipped: 0,
+			});
 			expect(plan.trash).toMatchObject([
 				{ id: id('left'), parentId: null, deletedAt: t },
 			]);
@@ -1218,6 +1223,31 @@ describe('planRestore', () => {
 			const { first, second } = again(both(), holding(both(t)), mode);
 			expect(new Set(first.items.map((i) => i.id)).size).toBe(2);
 			expect(second).toMatchObject({ ...NOTHING, added: 0, kept: 2 });
+		});
+
+		it.each(TWICE)('finds a tag which was renamed since: %s', (mode) => {
+			const saved = one(label(T, 'Doc'), text(N, { tags: [T] }));
+			// Another vault has the tag
+			const current = holding({
+				vaults: [
+					{ id: V, name: 'Privat', items: [] },
+					{
+						id: id('work'),
+						name: 'Arbeit',
+						items: [label(T, 'Doc')],
+					},
+				],
+			});
+			const first = run(saved, current, mode);
+			expect(first.tags).toHaveLength(1);
+			const renamed = {
+				...first,
+				tags: first.tags.map((tag) => ({ ...tag, name: 'Renamed' })),
+			};
+			expect(run(saved, after(current, renamed), mode)).toMatchObject({
+				...NOTHING,
+				kept: 1,
+			});
 		});
 
 		it('makes copies every time with both', () => {

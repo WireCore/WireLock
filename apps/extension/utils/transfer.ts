@@ -201,7 +201,8 @@ export interface RestorePlan {
 	added: number;
 	replaced: number;
 	kept: number;
-	// Entries of any type which are damaged or which no form would take
+	// Entries of any type which are damaged, which no form would take or which
+	// have expired
 	skipped: number;
 }
 
@@ -308,7 +309,7 @@ interface Placed {
 
 // What restoring `content`, as `openBackup` gives it, changes in the store.
 // `takenIds`: of all vaults and entries there, also of other accounts and of
-// what does not open.
+// what does not open. Without `now` nothing in the trash counts as expired.
 export function planRestore(
 	content: BackupContent,
 	current: {
@@ -319,7 +320,7 @@ export function planRestore(
 		takenIds: Set<string>;
 	},
 	mode: OnDuplicate,
-	now: number
+	now?: number
 ): RestorePlan {
 	const plan: RestorePlan = {
 		vaults: [],
@@ -399,15 +400,17 @@ export function planRestore(
 				isBackupItem(item) &&
 				!seen.has(item.id) &&
 				fitting(item.content);
-			if (!fits) {
+			if (fits) seen.add(item.id);
+			if (
+				!fits ||
+				(now !== undefined &&
+					fits.type !== 'tag' &&
+					isExpired(item.t, now))
+			) {
 				plan.skipped++;
 				return [];
 			}
-			seen.add(item.id);
-			const { id, t } = item;
-			return fits.type !== 'tag' && isExpired(t, now)
-				? []
-				: [{ id, content: fits, t }];
+			return [{ id: item.id, content: fits, t: item.t }];
 		}),
 	}));
 
@@ -428,12 +431,13 @@ export function planRestore(
 		if (!finder)
 			finders.set(vaultId, (finder = tagFinder(current.tags, vaultId)));
 		found =
-			storedTags.get(id)?.vaultId === vaultId
-				? id
-				: finder.named(content, {
-						id: freeId(id),
-						createdAt: content.createdAt,
-					});
+			findStored(id, (at) =>
+				storedTags.get(at)?.vaultId === vaultId ? at : undefined
+			) ??
+			finder.named(content, {
+				id: freeId(id),
+				createdAt: content.createdAt,
+			});
 		tagIds.set(key, found);
 		return found;
 	}
