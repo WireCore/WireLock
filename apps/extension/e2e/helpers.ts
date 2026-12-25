@@ -5,7 +5,8 @@ import {
 	type Page,
 	type Worker,
 } from '@playwright/test';
-import { resolve } from 'node:path';
+import { cp, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import {
 	importUserKey,
 	openItem,
@@ -31,22 +32,43 @@ export const OTHER_VAULT = {
 	'wl1:item:other': { v: 'other', k: 'k', d: 'd' },
 };
 
+// The built extension as after the browser has asked for the permission for the
+// server: no test can answer that question
+async function withPermission(userDataDir: string): Promise<string> {
+	const path = join(userDataDir, 'extension');
+	await cp(extensionPath, path, { recursive: true });
+	const file = join(path, 'manifest.json');
+	/* eslint-disable security/detect-non-literal-fs-filename -- in the directory of the test */
+	const manifest = JSON.parse(await readFile(file, 'utf8')) as object;
+	await writeFile(
+		file,
+		JSON.stringify({
+			...manifest,
+			host_permissions: ['http://localhost/*'],
+		})
+	);
+	/* eslint-enable security/detect-non-literal-fs-filename */
+	return path;
+}
+
 // Starts the built extension in the browser profile `userDataDir`, which keeps
-// the vault across a restart.
+// the vault across a restart. `server`: it may reach the one of the tests.
 export async function launchExtension(
 	userDataDir: string,
-	locale: 'de-DE' | 'en-US' = 'de-DE'
+	locale: 'de-DE' | 'en-US' = 'de-DE',
+	server = false
 ): Promise<{ context: BrowserContext; extensionId: string; worker: Worker }> {
+	const path = server ? await withPermission(userDataDir) : extensionPath;
 	const context = await chromium.launchPersistentContext(userDataDir, {
 		// The new headless mode; the old one cannot load extensions.
 		channel: 'chromium',
 		locale,
 		args: [
-			`--disable-extensions-except=${extensionPath}`,
-			`--load-extension=${extensionPath}`,
+			`--disable-extensions-except=${path}`,
+			`--load-extension=${path}`,
 			`--lang=${locale}`,
 			// No network: bookmarks would otherwise fetch their favicons.
-			'--host-resolver-rules=MAP * ~NOTFOUND',
+			`--host-resolver-rules=MAP * ~NOTFOUND${server ? ', EXCLUDE localhost' : ''}`,
 		],
 	});
 	context.on('page', failOnPageError);
