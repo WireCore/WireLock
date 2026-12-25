@@ -19,10 +19,10 @@ import {
 import type { ReadableItem } from '../types/items';
 import { titleOf } from '../utils/items';
 import { openContent, openVaults } from '../utils/open';
-import { StorageError, parseRecords } from '../utils/records';
+import { StorageError, VAULT, parseRecords } from '../utils/records';
 import { report } from '../utils/report';
 import { createReplicaStore, isTooLarge } from '../utils/serverArea';
-import { askForSync } from '../utils/syncRunner';
+import { askForSync, statusItem } from '../utils/syncRunner';
 import { storedMethod } from '../utils/vault';
 import { useAuth, type Opened } from './useAuth';
 
@@ -99,7 +99,8 @@ export function nameOf(merge: OpenMerge): string | undefined {
 	return 'name' in content ? content.name : titleOf(content as ReadableItem);
 }
 
-// What was chosen in `before` and means the same in `after`
+// What was chosen in `before`, where neither side has changed since. Not of a
+// whole version: one which does not open looks like any other.
 export function keptChoices(
 	before: OpenMerge,
 	after: OpenMerge,
@@ -109,8 +110,8 @@ export function keptChoices(
 	const kept = fieldsOf(after).flatMap((field) => {
 		const side = Reflect.get(choices, field.name);
 		if (!side) return [];
-		const was: unknown = Reflect.get(old.get(field.name) ?? {}, side);
-		return JSON.stringify(was) === JSON.stringify(Reflect.get(field, side))
+		return field.name !== 'whole' &&
+			JSON.stringify(old.get(field.name)) === JSON.stringify(field)
 			? [[field.name, side] as const]
 			: [];
 	});
@@ -131,6 +132,18 @@ function decisionFor(merge: OpenMerge, choices: Choices): Decision {
 		{ mine: mine!, theirs: theirs!, side: sideOf }
 	);
 	return from ?? entry;
+}
+
+// The vault in which the entry lies with these choices, as far as they tell
+function vaultAfter(merge: OpenMerge, choices: Choices): string | undefined {
+	if (merge.kind === 'vault') return undefined;
+	const { record, mark } = merge.seen;
+	const isOpen = fieldsOf(merge).some(({ name }) =>
+		['vault', 'whole'].includes(name)
+	);
+	if (!isOpen) return merge.merged?.v;
+	const side = choices.vault ?? choices.whole;
+	return side && (side === 'mine' ? record : mark.theirs!.record!).v;
 }
 
 // The copy of the server on this device, with what a sync or a move has found
@@ -181,11 +194,12 @@ export function useConflicts(source = serverSource()) {
 
 	// Undefined until they are read
 	const merges = shallowRef<OpenMerge[]>();
-	// Those which nobody can look at before the next sync
-	const waiting = shallowRef(0);
+	// Keys of those which nobody can look at before the next sync
+	const waiting = shallowRef<string[]>([]);
 	// By id, of the folders, tags and vaults which the versions name
 	const names = shallowRef(new Map<string, string>());
 	let replica: Replica | undefined;
+	let lost: string[] = [];
 
 	async function read() {
 		const keys = opened();
@@ -202,8 +216,9 @@ export function useConflicts(source = serverSource()) {
 			.sort((a, b) => (nameOf(a) ?? '').localeCompare(nameOf(b) ?? ''));
 		const known = await namesIn(now, all, keys);
 		replica = now;
+		lost = (await statusItem.getValue()).lostVaults ?? [];
 		names.value = known;
-		waiting.value = found.filter((merge) => !merge).length;
+		waiting.value = open.filter((_, i) => !found.at(i));
 		merges.value = all;
 	}
 
@@ -233,6 +248,14 @@ export function useConflicts(source = serverSource()) {
 		return false;
 	}
 
+	// The server has it no more, and nothing in it is sent
+	const isLost = (vault: string): boolean => {
+		if (!replica || source.isCopy || replica.vaults.has(vault))
+			return false;
+		const { base } = replica.marks.get(VAULT + vault) ?? {};
+		return base !== null || lost.includes(vault);
+	};
+
 	const onChanged = (changes: Record<string, unknown>, area: string) => {
 		const isConcerned = Object.keys(changes).some(
 			(key) =>
@@ -259,7 +282,14 @@ export function useConflicts(source = serverSource()) {
 		names,
 		refresh,
 		canKeepBoth: (merge: OpenMerge) =>
-			!!replica && canKeepBoth(replica, merge),
+			!!replica &&
+			canKeepBoth(replica, merge) &&
+			!isLost(merge.seen.record.v!),
+		// Id of the vault in which the entry would stay on this device alone
+		lostVault: (merge: OpenMerge, choices: Choices) => {
+			const vault = vaultAfter(merge, choices);
+			return vault && isLost(vault) ? vault : undefined;
+		},
 		// False: there is a newer version, which `merges` has now
 		settle: (merge: OpenMerge, choices: Choices) =>
 			close(merge, decisionFor(merge, choices)),

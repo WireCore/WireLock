@@ -140,14 +140,17 @@ describe('the choice', () => {
 			theirs: { content: { title: 'Newer', note: 'There' } },
 		});
 
-		// What was chosen for a field stays as long as it means the same
+		// What was chosen for a field stays as long as both sides are the same
 		const { keptChoices } = await import('./useConflicts');
 		expect(
 			keptChoices(merge, next, { title: 'theirs', note: 'theirs' })
 		).toEqual({ note: 'theirs' });
 		expect(
 			keptChoices(merge, next, { title: 'mine', note: 'mine' })
-		).toEqual({ title: 'mine', note: 'mine' });
+		).toEqual({ note: 'mine' });
+		// Nobody can tell what has changed in one which does not open
+		const closed = { ...merge, theirs: null } as OpenMerge;
+		expect(keptChoices(closed, closed, { whole: 'mine' })).toEqual({});
 		expect(view.merges.value).toHaveLength(1);
 	});
 
@@ -327,6 +330,102 @@ describe('a side', () => {
 			true
 		);
 		expect(await titles(page)).toEqual(['There']);
+	});
+});
+
+describe('a vault', () => {
+	const setMark = async (vaultId: string, key: string) => {
+		const name = `srv:wl1:vault:${vaultId}`;
+		const record = (await browser.storage.local.get(name))[name] as object;
+		const theirs = { record: { ...record, key }, revision: 9 };
+		await browser.storage.local.set({
+			[`srv:mark:wl1:vault:${vaultId}`]: {
+				revision: 1,
+				base: null,
+				theirs,
+			},
+			'srv:stamp': key,
+		});
+	};
+
+	it('with another key keeps its entries waiting, not closed', async () => {
+		const { page, view } = await changedOnBoth(
+			{ title: 'Here' },
+			{ title: 'There' }
+		);
+		expect(view.waiting.value).toEqual([]);
+		// Does not open here, so it is not resealed either
+		await setMark(page.store.vaults.value[0].id, 'other');
+		await view.refresh();
+		expect(view.merges.value).toEqual([]);
+		// The vault and the entry
+		expect(view.waiting.value).toHaveLength(2);
+	});
+
+	it('which the server has no more is told, and moving the entry ends it', async () => {
+		const id = randomId();
+		const first = await openVault('server');
+		await first.add(bookmark(id));
+		const { id: B } = await first.store.createVault('B');
+		const { id: C } = await first.store.createVault('C');
+		await runSync();
+		const move = async (page: Page, vaultId: string) => {
+			await page.store.load();
+			await page.store.moveItem(id, { vaultId, parentId: null });
+		};
+		await elsewhere(async (other) => {
+			await move(other, C);
+			await other.store.deleteVault(B);
+		});
+		const page = await openPage();
+		await move(page, B);
+		await expect(runSync()).resolves.toMatchObject({ lostVaults: [B] });
+		const view = await openConflicts();
+		const [merge] = view.merges.value!;
+		expect(view.lostVault(merge, {})).toBeUndefined();
+		expect(view.lostVault(merge, { vault: 'theirs' })).toBeUndefined();
+		expect(view.lostVault(merge, { vault: 'mine' })).toBe(B);
+		expect(view.canKeepBoth(merge)).toBe(false);
+		await view.settle(merge, { vault: 'mine' });
+
+		// Never sent, and told as long as it is so
+		await runSync();
+		expect(Object.keys(await readPending())).toContain(`wl1:item:${id}`);
+		const { useSync } = await import('./useSync');
+		const { lostVaults } = useSync();
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([B]));
+
+		await move(page, C);
+		await runSync();
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([]));
+		expect(await readPending()).toEqual({});
+		await page.store.load();
+		expect(page.store.vaults.value.map((v) => v.id)).not.toContain(B);
+		expect(page.store.items.value).toMatchObject([{ id, vaultId: C }]);
+	});
+
+	it('which the server has no more is told also if it was renamed here', async () => {
+		const id = randomId();
+		const first = await openVault('server');
+		const { id: B } = await first.store.createVault('B');
+		await first.store.save({ ...bookmark(id), vaultId: B });
+		await runSync();
+		await elsewhere((other) => other.store.deleteVault(B));
+		const page = await openPage();
+		await edit(page, id, { title: 'Here' });
+		await page.store.renameVault(B, 'New');
+		await runSync();
+		await runSync();
+		const { useSync } = await import('./useSync');
+		const { lostVaults } = useSync();
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([B]));
+		// The other way out
+		await page.store.load();
+		await page.store.deleteVault(B);
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([]));
+		await runSync();
+		expect(await readPending()).toEqual({});
+		await vi.waitFor(() => expect(lostVaults.value).toEqual([]));
 	});
 });
 

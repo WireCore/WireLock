@@ -47,13 +47,22 @@
 		theirs: string;
 	}>();
 	const emit = defineEmits<{
-		// Nothing is left to choose. `some`: there was something
-		settled: [some: boolean];
+		// Nothing is left to choose. `some`: there was something. `lost`: one of
+		// them lies in a vault which the server has no more.
+		settled: [some: boolean, lost: boolean];
 	}>();
 
 	const { t, locale } = useI18n();
-	const { merges, waiting, names, refresh, canKeepBoth, settle, keepBoth } =
-		useConflicts(props.source);
+	const {
+		merges,
+		waiting,
+		names,
+		refresh,
+		canKeepBoth,
+		lostVault,
+		settle,
+		keepBoth,
+	} = useConflicts(props.source);
 
 	const merge = shallowRef<OpenMerge>();
 	const choices = ref<Choices>({});
@@ -66,6 +75,9 @@
 	const busy = ref<'choice' | 'both'>();
 
 	const fields = computed(() => (merge.value ? fieldsOf(merge.value) : []));
+	const lost = computed(
+		() => merge.value && lostVault(merge.value, choices.value)
+	);
 	const others = computed(() =>
 		(merges.value ?? []).filter(({ key }) => key !== merge.value?.key)
 	);
@@ -258,9 +270,14 @@
 	}
 	// Where the open one was in the list
 	const at = ref(0);
+	let hasSome = false;
+	let hasLost = false;
 	function end(some: boolean) {
 		merge.value = undefined;
-		if (some || props.moving || waiting.value === 0) emit('settled', some);
+		hasSome ||= some;
+		// What waits is not settled. A move looks for itself.
+		if (props.moving || waiting.value.length === 0)
+			emit('settled', hasSome, hasLost);
 	}
 	// At once: `close` looks for itself, and is done by the next tick
 	watch(
@@ -330,7 +347,12 @@
 			await focus(`[data-field="${missing.name}"] input`);
 			return;
 		}
-		await close('choice', (now) => settle(now, choices.value));
+		const isLost = !!lost.value;
+		await close('choice', async (now) => {
+			const isDone = await settle(now, choices.value);
+			hasLost ||= isDone && isLost;
+			return isDone;
+		});
 	}
 	const both = () => close('both', keepBoth);
 	const choose = (name: FieldName, side: unknown) =>
@@ -349,7 +371,12 @@
 				</Button>
 			</div>
 		</Alert>
-		<slot v-else-if="!merge && merges && waiting > 0" name="waiting" />
+		<slot
+			v-else-if="!merge && merges && waiting.length > 0"
+			name="waiting"
+			:keys="waiting"
+			:refresh="refresh"
+		/>
 		<form
 			v-else-if="merge"
 			:key="merge.key"
@@ -456,6 +483,9 @@
 				</template>
 				{{ source?.isCopy ? '' : t('conflict.rest') }}
 			</p>
+			<Alert v-if="lost" status="warn">
+				{{ t('conflict.lostVault', { name: known(lost) }) }}
+			</Alert>
 			<Alert v-if="failure" status="danger">{{ t(failure) }}</Alert>
 			<div class="flex flex-wrap gap-2">
 				<Button

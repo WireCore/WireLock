@@ -336,6 +336,177 @@ test('is the way out where a vault cannot be deleted yet', async () => {
 	await expect(heading(one, 'Plan hier')).toBeVisible();
 });
 
+async function newVault(page: Page, name: string) {
+	await button(page, 'Neuer Tresor').click();
+	await page.getByRole('dialog').getByLabel('Name').fill(name);
+	await button(page, 'Tresor anlegen').click();
+	await expect(vaultOf(page, name)).toBeVisible();
+}
+const vaultOf = (page: Page, name: string) =>
+	page
+		.getByRole('navigation')
+		.locator('li')
+		.filter({ hasText: name })
+		.getByRole('button');
+async function deleteVault(page: Page, name: string) {
+	const dialog = page.getByRole('alertdialog');
+	await dialog.getByRole('textbox').fill(name);
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(dialog).toHaveCount(0);
+}
+async function openDelete(page: Page, name: string) {
+	await vaultOf(page, name).click();
+	await button(page, 'Tresor-Aktionen').click();
+	await button(page.getByRole('dialog'), 'Tresor löschen').click();
+}
+async function moveTo(page: Page, title: string, vault: string) {
+	await row(page, title).click();
+	await button(detail(page), 'Verschieben').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Tresor').selectOption({ label: vault });
+	await button(dialog, 'Verschieben').click();
+	await expect(dialog).toHaveCount(0);
+}
+
+test('tells of a vault which another device has deleted, and how it goes on', async () => {
+	await account.add([bookmark('Plan')]);
+	const one = await connected();
+	for (const name of ['Arbeit', 'Zuhause']) await newVault(one, name);
+	await sent(one);
+	const two = await connected();
+	await moveTo(two, 'Plan', 'Zuhause');
+	await openDelete(two, 'Arbeit');
+	await deleteVault(two, 'Arbeit');
+	await sent(two);
+	account.line.cut();
+	await moveTo(one, 'Plan', 'Arbeit');
+	account.line.mend();
+	await askForSync(one);
+
+	const notice = one.locator('[data-notice]');
+	const gone = 'Den Tresor „Arbeit“ gibt es auf dem Server nicht mehr.';
+	await expect(notice).toContainText(gone);
+	await row(one, 'Plan').click();
+	await button(detail(one), 'Lösen').click();
+	const warning = view(one).getByText(gone);
+	await expect(warning).toHaveCount(0);
+	await option(view(one), 'Tresor', 'Server').check({ force: true });
+	await expect(warning).toHaveCount(0);
+	await option(view(one), 'Tresor', 'Dieses Gerät').check({ force: true });
+	await expect(warning).toBeVisible();
+	await button(one, 'Auswahl übernehmen').click();
+	await expect(row(one, 'Plan')).toBeVisible();
+	await expect(one.getByText('Alle Fassungen sind geklärt')).toHaveCount(0);
+	await expect(notice).toContainText(gone);
+
+	const popup = await openPopup(devices[0].context, devices[0].extensionId);
+	await expect(popup.locator('[data-notice]')).toContainText(gone);
+	await expect(
+		button(popup.locator('[data-notice]'), 'Vollseite öffnen')
+	).toBeVisible();
+	await popup.close();
+
+	// As it says
+	await moveTo(one, 'Plan', 'Zuhause');
+	await sent(one);
+	await expect(notice).toHaveCount(0);
+	await expect(vaultOf(one, 'Arbeit')).toHaveCount(0);
+	await expect(row(one, 'Plan')).toBeVisible();
+});
+
+test('tells that a deleted vault is back, to keep or to delete', async () => {
+	test.slow();
+	const one = await connected();
+	await newVault(one, 'Arbeit');
+	await sent(one);
+	const two = await connected();
+	const notice = one.locator('[data-notice]');
+	for (const [before, after] of [
+		['Arbeit', 'Neu'],
+		['Neu', 'Neuer'],
+	]) {
+		await openDelete(one, before);
+		// It does not arrive before the change of the other one
+		account.line.cutsAt = { path: /\/changes$/, count: 1 };
+		await deleteVault(one, before);
+		await expect
+			.poll(() => account.line.cutsAt?.count, { timeout: 15_000 })
+			.toBeLessThan(1);
+		account.line.mend();
+		await vaultOf(two, before).click();
+		await button(two, 'Tresor-Aktionen').click();
+		await button(two.getByRole('dialog'), 'Umbenennen').click();
+		await two.getByRole('dialog').getByLabel('Name').fill(after);
+		await two.keyboard.press('Enter');
+		await expect(vaultOf(two, after)).toBeVisible();
+		await sent(two);
+		await askForSync(one);
+		await expect(notice).toContainText(
+			`Der Tresor „${after}“ ist wieder da.`
+		);
+		if (after === 'Neuer') break;
+		await button(notice, 'Behalten').click();
+		await expect(notice).toHaveCount(0);
+		await expect(vaultOf(one, after)).toBeVisible();
+	}
+	await button(notice, 'Tresor löschen').click();
+	await deleteVault(one, 'Neuer');
+	await expect(notice).toHaveCount(0);
+	await sent(one);
+	await askForSync(two);
+	await expect(vaultOf(two, 'Neuer')).toHaveCount(0);
+});
+
+test('goes on waiting for what does not open, and says so after a sync', async () => {
+	const { one } = await changedOnBoth(['Plan']);
+	await newVault(one, 'Arbeit');
+	await expect.poll(() => pending(one), { timeout: 15_000 }).toBe(1);
+	// The next one tells what the server has made of it
+	const syncedAt = () =>
+		one.evaluate(async () => {
+			const { 'srv:status': status } =
+				await chrome.storage.local.get('srv:status');
+			return (status as { syncedAt: number }).syncedAt;
+		});
+	const before = await syncedAt();
+	await askForSync(one);
+	await expect.poll(syncedAt).toBeGreaterThan(before);
+	// The server has it with a key which does not open here
+	await one.evaluate(async () => {
+		const all = await chrome.storage.local.get(null);
+		const vaults = Object.keys(all).filter((key) =>
+			key.startsWith('srv:wl1:vault:')
+		);
+		const plan = Object.entries(all).find(([key]) =>
+			key.startsWith('srv:wl1:item:')
+		)![1] as { v: string };
+		const name = vaults.find((key) => !key.endsWith(plan.v))!;
+		const known = new Map(Object.entries(all)).get(name) as object;
+		const record = { ...known, key: 'other' };
+		await chrome.storage.local.set({
+			[name.replace('srv:', 'srv:mark:')]: {
+				revision: 1,
+				base: null,
+				theirs: { record, revision: 1 },
+			},
+			'srv:stamp': 'test',
+		});
+	});
+	await button(one.locator('[data-notice]'), 'Lösen').click();
+	await option(view(one), 'Titel', 'Server').check({ force: true });
+	await option(view(one), 'Notiz', 'Server').check({ force: true });
+	await button(one, 'Auswahl übernehmen').click();
+	const title = (name: string) => one.getByRole('heading', { name });
+	await expect(title('Noch nicht alles ist da')).toBeFocused();
+	await expect(one.getByText('Alle Fassungen sind geklärt')).toHaveCount(0);
+	await button(one, 'Jetzt abgleichen').click();
+	await expect(
+		title('Die Fassung vom Server lässt sich hier nicht öffnen')
+	).toBeVisible();
+	await button(view(one), 'Import und Export').click();
+	await expect(button(one, 'Backup erstellen')).toBeVisible();
+});
+
 test('is the same choice between this browser and its cloud', async () => {
 	const { page } = await startDevice();
 	await createVault(page);

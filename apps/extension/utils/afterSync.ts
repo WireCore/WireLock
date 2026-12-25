@@ -80,6 +80,15 @@ async function openEntry(
 	);
 }
 
+// Not while the server has the vault with another key: until the entries here are
+// resealed, one of the two would look as if it did not open
+function hasItsKey({ records, marks }: Replica, vault: string): boolean {
+	const record = records.get(VAULT + vault);
+	const { theirs } = marks.get(VAULT + vault) ?? {};
+	const there = (theirs?.server ?? theirs)?.record;
+	return !!record && (!there || there.key === record.key);
+}
+
 // `null`: there is nothing to merge, or not before the next sync, which brings
 // back a vault that is missing. `isCopy`: "theirs" is no later version, but
 // another copy, so every difference counts.
@@ -107,8 +116,7 @@ export async function openMerge(
 		const [mine, theirs] = [await nameOf(record), await nameOf(other)];
 		return { key, seen, kind: 'vault', mine, theirs };
 	}
-	if ([record, other].some(({ v }) => !now.records.get(VAULT + v)))
-		return null;
+	if ([record, other].some(({ v }) => !hasItsKey(now, v!))) return null;
 	const vaults = vaultKeys(now, opened);
 	const open = (stored?: StoredRecord | null) =>
 		openEntry(key, stored, vaults);
