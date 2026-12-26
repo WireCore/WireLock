@@ -3,10 +3,11 @@ import { isDeepStrictEqual } from 'node:util';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Member, Prisma } from '../generated/prisma/client.js';
 import { record } from '../services/AuditService.js';
-import { inTurn } from '../services/KeyService.js';
-import { endMembers, setRole } from '../services/OrgService.js';
+import { suspendedOf } from '../services/access.js';
+import { inTurn, transaction } from '../services/KeyService.js';
+import { cancelEnds, endMembers, setRole } from '../services/OrgService.js';
 import { dropTeam, leaveTeam } from '../services/TeamService.js';
 import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
 import {
@@ -42,6 +43,15 @@ export const EVENTS = [
 const KEEP_MS = 90 * 24 * 60 * 60_000;
 /// How many people one statement changes.
 const CHUNK = 1000;
+/// When WireCloud takes the access, the keys stay for a while: at the end of a booking it
+/// takes that of each person first and suspends the company after it. A server or a
+/// network that is down for a night may lie in between.
+const END_MS = 24 * 60 * 60_000;
+/// How many memberships end in one transaction.
+const END_CHUNK = 100;
+/// WireCloud dates a snapshot when it is ready. Whoever signed in while it was made, person
+/// by person, may be missing: about 10 ms each, so this is enough for 90,000.
+const SNAPSHOT_MS = 15 * 60_000;
 
 const about = <const T extends string[], F extends z.ZodRawShape>(
 	types: T,
@@ -51,6 +61,12 @@ const about = <const T extends string[], F extends z.ZodRawShape>(
 		id: externalId,
 		sequence: z.int().nonnegative(),
 		type: z.literal(types),
+		/// When it happened, by the clock of WireCloud
+		at: z.iso
+			.datetime()
+			.transform((text) => new Date(text))
+			.optional()
+			.catch(undefined),
 		...fields,
 	});
 const company = externalId;
@@ -183,12 +199,14 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 		case 'membership.revoked': {
 			if (!organizationId || !userId) return;
 			const member = await memberHere();
-			if (member) await endMembers(tx, [member], null, false);
+			if (member && isConfirmed(member, event.at)) return;
+			await endLater(tx, organizationId, [userId]);
 			return accessTaken(tx, [userId]);
 		}
 		case 'membership.role_changed': {
 			const member = await memberHere();
 			if (!member || member.role === event.role) return;
+			if (isConfirmed(member, event.at)) return;
 			await setRole(tx, member, event.role, null, false);
 			return accessTaken(tx, [member.userId]);
 		}
@@ -223,7 +241,7 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 		case 'org.suspended':
 		case 'org.resumed': {
 			const suspended = event.type === 'org.suspended';
-			// The members of a company stay: WireCloud revokes them one by one.
+			// WireCloud has revoked the members of a company before: they stay after all.
 			if (organizationId) {
 				await lockOrg(tx, organizationId);
 				return setSuspended(tx, organizationId, suspended);
@@ -296,10 +314,63 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 	}
 }
 
-const chunks = <T>(all: T[]): T[][] =>
-	Array.from({ length: Math.ceil(all.length / CHUNK) }, (_, i) =>
-		all.slice(i * CHUNK, (i + 1) * CHUNK)
+const chunks = <T>(all: T[], size = CHUNK): T[][] =>
+	Array.from({ length: Math.ceil(all.length / size) }, (_, i) =>
+		all.slice(i * size, (i + 1) * size)
 	);
+
+/// Whether a sign-in has confirmed the membership after `at`, which then tells nothing new
+/// of it. `margin`: how long before `at` it may have been found out.
+const isConfirmed = (
+	{ confirmedAt }: Member,
+	at: Date | undefined,
+	margin = 0
+) => Boolean(at && confirmedAt && +confirmedAt > +at - margin);
+
+/// Takes the access at once: the memberships rest. They end by `endDue`, unless a sign-in,
+/// a snapshot or the suspension of the company comes before (`cancelEnds`). Lock the people
+/// and the organisation first.
+async function endLater(
+	tx: Tx,
+	organizationId: string,
+	userIds: string[]
+): Promise<void> {
+	const now = Date.now();
+	const where = { organizationId, userId: { in: userIds } };
+	await tx.member.updateMany({
+		where: { ...where, restingAt: null },
+		data: { restingAt: new Date(now) },
+	});
+	await tx.member.updateMany({
+		where: { ...where, endsAt: null },
+		data: { endsAt: new Date(now + END_MS) },
+	});
+}
+
+/// Ends the memberships that are due, with their keys and grants, in small transactions: if
+/// one fails, the others go on. Those of a suspended company wait.
+export async function endDue(log: FastifyBaseLogger): Promise<void> {
+	const due = { endsAt: { lte: new Date() } };
+	const found = await prisma.member.findMany({ where: due });
+	for (const organizationId of new Set(found.map((m) => m.organizationId))) {
+		const here = found.filter((m) => m.organizationId === organizationId);
+		for (const some of chunks(here, END_CHUNK)) {
+			const userIds = some.map((m) => m.userId);
+			const work = async (tx: Tx) => {
+				await lockUser(tx, ...userIds);
+				await lockOrg(tx, organizationId);
+				if ((await suspendedOf(tx, [organizationId])).size) return;
+				const members = await tx.member.findMany({
+					where: { ...due, organizationId, userId: { in: userIds } },
+				});
+				await endMembers(tx, members, null, false);
+			};
+			await transaction(work).catch((error: unknown) =>
+				log.error({ err: error }, 'memberships not ended')
+			);
+		}
+	}
+}
 
 /// Any number of people, always in the same order.
 async function lockUsers(tx: Tx, userIds: string[]): Promise<void> {
@@ -315,15 +386,18 @@ async function setSuspended(
 	const ownerKey = `o:${organizationId}`;
 	const { count } = await tx.suspension.deleteMany({ where: { ownerKey } });
 	if (suspended) await tx.suspension.create({ data: { ownerKey } });
+	// The booking has ended, not the membership of everybody. Nor does it when the company
+	// comes back, before they could sign in.
+	if (suspended || count) await cancelEnds(tx, organizationId);
 	if (suspended === count > 0) return;
 	const action = suspended ? 'org.suspend' : 'org.resume';
 	await record(tx, organizationId, null, action);
 }
 
-/// All memberships in the companies it names, as they should be. A membership
-/// that is not listed ends, a missing one comes with the next sign-in. One that rests
-/// goes on resting. Companies it does not name stay as they are. Locks only people and
-/// companies for whom something changes.
+/// All memberships in the companies it names, as they should be. A membership that is not
+/// listed ends later (`endLater`), a missing one comes with the next sign-in. One that
+/// rests goes on resting, but does not end if it is listed. Companies it does not name stay
+/// as they are. Locks only people and companies for whom something changes.
 async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	const refs = await tx.externalRef.findMany({
 		where: { issuer: settings().WIRECLOUD_ISSUER, kind: { not: 'team' } },
@@ -352,8 +426,12 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	const changesNow = async () =>
 		(await tx.member.findMany()).flatMap((member) => {
 			const roles = wanted.get(member.organizationId);
-			const role = roles?.get(member.userId);
-			return !roles || role === member.role ? [] : [{ member, role }];
+			if (!roles || isConfirmed(member, event.at, SNAPSHOT_MS)) return [];
+			const role = roles.get(member.userId);
+			const isSame = role
+				? role === member.role && !member.endsAt
+				: member.endsAt;
+			return isSame ? [] : [{ member, role }];
 		});
 	const planned = await changesNow();
 
@@ -394,16 +472,20 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	);
 	for (const id of orgs) {
 		const here = changes.filter((c) => c.member.organizationId === id);
+		const usersOf = (some: typeof here) => some.map((c) => c.member.userId);
+		const listed = here.filter(({ role }) => role !== undefined);
+		if (listed.length) await cancelEnds(tx, id, usersOf(listed));
 		const gone = here.filter(({ role }) => role === undefined);
-		for (const some of chunks(gone.map(({ member }) => member)))
-			await endMembers(tx, some, null, false);
+		for (const some of chunks(usersOf(gone))) await endLater(tx, id, some);
 		for (const { member, role } of here)
-			if (role !== undefined)
+			if (role !== undefined && role !== member.role)
 				await setRole(tx, member, role, null, false);
 	}
 	// Only spared: the list does not regard bans and subscriptions.
 	const spared = new Set(event.private_accounts.map((a) => userIds.get(a)));
-	for (const some of chunks([...people])) await accessTaken(tx, some, spared);
+	const taken = changes.filter(({ member, role }) => role !== member.role);
+	const lost = new Set(taken.map(({ member }) => member.userId));
+	for (const some of chunks([...lost])) await accessTaken(tx, some, spared);
 
 	for (const { id } of resumed) await setSuspended(tx, id, false);
 	for (const { ownerKey, plan } of replanned)

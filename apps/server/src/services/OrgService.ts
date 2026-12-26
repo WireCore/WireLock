@@ -7,6 +7,7 @@ import {
 	changeAccess,
 	dropGrants,
 	suspendedOf,
+	touch,
 	WITH_KEYS,
 	type MemberWithKeys,
 } from './access.js';
@@ -136,6 +137,7 @@ export async function members(userId: string, organizationId: string) {
 		...user,
 		role,
 		resting: member.restingAt !== null,
+		ending: member.endsAt !== null,
 		key: member.membershipKey,
 	}));
 }
@@ -258,6 +260,33 @@ export async function endMembers(
 		})
 	);
 	await managersGone(tx, members, actorId);
+}
+
+/// The membership goes on after all, for these people or for all in the organisation. A
+/// vault that got a new key meanwhile asks for another one, so that they get it too. They
+/// wait for the other keys already. Lock the organisation first.
+export async function cancelEnds(
+	tx: Tx,
+	organizationId: string,
+	userIds?: string[]
+): Promise<void> {
+	const where = {
+		organizationId,
+		userId: { in: userIds },
+		endsAt: { not: null },
+	};
+	const members = await tx.member.findMany({ where });
+	if (!members.length) return;
+	await tx.member.updateMany({ where, data: { endsAt: null } });
+	const grants = await tx.vaultGrant.findMany({
+		where: {
+			granteeType: 'member',
+			granteeId: { in: members.map(({ id }) => id) },
+		},
+		include: { vault: { select: { keyVersion: true } } },
+	});
+	const outdated = grants.filter((g) => g.keyVersion !== g.vault.keyVersion);
+	await touch(tx, [...new Set(outdated.map((g) => g.vaultId))], 'stale');
 }
 
 const find = (

@@ -1,8 +1,9 @@
 import { cloud } from './helpers/cloudEnv.js';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 import prisma from '../src/database.js';
 import type { SyncAnswer } from '../src/services/SyncService.js';
+import { endDue } from '../src/wirecloud/events.js';
 import { bearerOf, userOf } from './helpers/auth.js';
 import {
 	deliver,
@@ -61,6 +62,7 @@ import {
 
 beforeEach(async () => {
 	resetEvents();
+	failed.mockClear();
 	await resetDb();
 });
 afterAll(() => cloud.stop());
@@ -154,7 +156,7 @@ async function newOwnVault(by: Member, name: string) {
 /// Everything about keys and access, to see that nothing of it changes.
 const stored = async () => ({
 	members: await prisma.member.findMany({
-		omit: { restingAt: true },
+		omit: { restingAt: true, endsAt: true, confirmedAt: true },
 		orderBy: { id: 'asc' },
 	}),
 	teams: await prisma.team.findMany({
@@ -178,6 +180,18 @@ const stored = async () => ({
 const membership = (id: string) => prisma.member.findUnique({ where: { id } });
 const rests = async (who: Member) =>
 	(await membership(who.id))!.restingAt !== null;
+const endOf = async (who: Member) => (await membership(who.id))!.endsAt;
+const failed = vi.fn();
+const endNow = () => endDue({ error: failed } as never);
+/// What the job does when more than 24 hours have passed.
+async function dayLater() {
+	await prisma.member.updateMany({
+		where: { endsAt: { not: null } },
+		data: { endsAt: new Date(Date.now() - 1000) },
+	});
+	await endNow();
+	expect(failed).not.toHaveBeenCalled();
+}
 const orgKeyOf = async (org: string) => {
 	const { stale } = await prisma.orgKey.findUniqueOrThrow({
 		where: { organizationId: org },
@@ -253,6 +267,19 @@ const setUp = async () => {
 	await addOrgKey(olga, adam);
 	await keyForTeam(olga, t1, [adam, mia], true);
 };
+
+/// `olga` gives the org key to who waits for it.
+async function giveKeyTo(to: Member) {
+	const { id: request } = await prisma.keyRequest.findFirstOrThrow({
+		where: { kind: 'org_key', memberId: to.id },
+	});
+	const { keyId } = await prisma.membershipKey.findUniqueOrThrow({
+		where: { memberId: to.id },
+	});
+	const path = `key-requests/${request}/fulfill`;
+	const body = { keyId, from: olga.key, wrap: wrap() };
+	return () => result(call('POST', path, olga.headers, body));
+}
 
 describe('a sign-in that does not name the company', () => {
 	beforeEach(setUp);
@@ -404,8 +431,10 @@ describe('a sign-in that does not name the company', () => {
 			)
 		).toBe('409 R-ORD');
 
-		// Once WireCloud ends the membership, another manager may
+		// Nor in the day after WireCloud took the access. Then another manager may.
 		await apply(event('membership.revoked', one('olga')));
+		expect(await result(putOrgKey(adam, next))).toBe('409 O-KE');
+		await dayLater();
 		const vouches = await vouchesOf(adam);
 		expect(await result(putOrgKey(adam, { keyId: 2, vouches }))).toBe(204);
 		expect(await orgKeyOf(org)).toEqual({
@@ -519,7 +548,17 @@ describe('the end of a membership', () => {
 				['o', 't', 'a', 'z'].map(async (v) => (await vaultOf(v)).seq)
 			);
 		const before = await seqs();
+		const unchanged = await stored();
 		await apply(make());
+		expect(await userOf(adam.headers)).toBeFalsy();
+		if (await membership(adam.id)) {
+			expect(await rests(adam)).toBe(true);
+			expect(await stored()).toEqual(unchanged);
+			// Not before its time
+			await endNow();
+			expect(await stored()).toEqual(unchanged);
+			await dayLater();
+		}
 		expect(await membership(adam.id)).toBeNull();
 		expect(await orgKeyOf(org)).toEqual({
 			stale: true,
@@ -582,6 +621,7 @@ describe('the end of a membership', () => {
 			event('membership.revoked', one('adam')),
 			event('membership.revoked', one('olga'))
 		);
+		await dayLater();
 		expect(await orgKeyOf(org)).toEqual({ stale: true, holders: [] });
 		expect(await markOf('z')).toBe('exposed');
 		expect(await markOf('m')).toBeNull();
@@ -594,6 +634,7 @@ describe('the end of a membership', () => {
 	it('takes who rests, too', async () => {
 		await signIn('adam', [at('c2')]);
 		await apply(snapshot(others));
+		await dayLater();
 		expect(await membership(adam.id)).toBeNull();
 		expect(await orgKeyOf(org)).toMatchObject({ holders: [olga.id] });
 		expect(await markOf('o')).toBe('exposed');
@@ -601,6 +642,7 @@ describe('the end of a membership', () => {
 
 	it('gives another membership to who comes back', async () => {
 		await apply(event('membership.revoked', one('mia')));
+		await dayLater();
 		mia.headers = await signIn('mia', [at('c1', 'member', 't1')]);
 		const again = await prisma.member.findFirstOrThrow({
 			where: { userId: mia.userId },
@@ -624,6 +666,353 @@ describe('the end of a membership', () => {
 		expect(
 			await prisma.vaultGrant.count({ where: { granteeType: 'member' } })
 		).toBe(0);
+	});
+});
+
+/// The ids and wraps that a renewal takes now, as a client sends them back.
+async function renew(by: Member, path: string, over: object = {}) {
+	const res = await call('GET', path, by.headers);
+	expect(res.statusCode).toBe(200);
+	const { keyId, version, ...sets } = res.json<{
+		keyId?: number;
+		version?: number;
+		[set: string]: unknown;
+	}>();
+	const ids =
+		'memberId granteeType granteeId teamId vaultId keyId keyVersion'.split(
+			' '
+		);
+	const long = { from: by.key, wrap: wrap() };
+	const short = { from: by.key, wrap: wrap(48) };
+	const again = (name: string, sent: object) =>
+		name in sets && {
+			[name]: (sets[name] as object[]).map((one) => ({
+				...Object.fromEntries(
+					Object.entries(one).filter(([key]) => ids.includes(key))
+				),
+				...sent,
+			})),
+		};
+	return () =>
+		result(
+			call('POST', path, by.headers, {
+				...(version ? { version } : { keyId, publicKey: base64(32) }),
+				...again('grants', version ? short : long),
+				...again('teams', long),
+				...again('vaults', short),
+				...again('vouches', { wrap: wrap(48) }),
+				...again('recoveries', { wrap: wrap() }),
+				...over,
+			})
+		);
+}
+async function renewVault(by: Member, name: string) {
+	const { epoch, seq } = await vaultOf(name);
+	const over = { epoch, seq, name: sealed('renewed'), items: [] };
+	return (await renew(by, `vaults/${id(name)}/renew`, over))();
+}
+const suspend = () => event('org.suspended', { company: 'c1' });
+const resume = () => event('org.resumed', { company: 'c1' });
+const revoked = (account: string, fields: object = {}) =>
+	event('membership.revoked', one(account, fields));
+
+describe('the day before the end', () => {
+	beforeEach(async () => {
+		await setUp();
+		await newVault(olga, 'v', true);
+		await give(olga, 'v', mia, 'write');
+		await shareTeam(olga, 'v', t1, 'read');
+	});
+	const all = () =>
+		snapshot([
+			['c1', 'olga', 'owner'],
+			['c1', 'adam', 'admin'],
+			['c1', 'mia'],
+		]);
+	const backAgain = async () => {
+		for (const [who, role] of [
+			[olga, 'owner'],
+			[adam, 'admin'],
+			[mia, 'member'],
+		] as const)
+			who.headers = await signIn(who.name, [at('c1', role, 't1')]);
+	};
+
+	it.each([
+		['at once', false],
+		['after hours without this server', true],
+	])('keeps all keys when a booking ends, %s', async (_, isLate) => {
+		const before = await stored();
+		const grants = (await syncOf(mia)).vaults;
+		for (const who of [mia, adam, olga]) await apply(revoked(who.name));
+		for (const who of [mia, adam, olga]) {
+			expect(await userOf(who.headers)).toBeFalsy();
+			expect(await rests(who)).toBe(true);
+		}
+		if (isLate)
+			// Due by now, and the event comes before the job.
+			await prisma.member.updateMany({
+				data: { endsAt: new Date(Date.now() - 1000) },
+			});
+		await apply(suspend());
+		expect(await prisma.member.count({ where: { endsAt: null } })).toBe(3);
+		await dayLater();
+		await apply(resume());
+		await dayLater();
+		await backAgain();
+		const { log, ...others } = await stored();
+		const { log: logBefore, ...othersBefore } = before;
+		expect(others).toEqual(othersBefore);
+		expect(log).toHaveLength(logBefore.length + 2);
+		expect((await syncOf(mia)).vaults).toEqual(grants);
+		// As if nothing had been
+		expect(await result(putOrgKey(olga, { keyId: 2, vouches: [] }))).toBe(
+			'409 O-KE'
+		);
+		const [written] = await send(mia, item('x', 'v'));
+		expect(written).toMatchObject({ ok: true });
+	});
+
+	it('spares a suspended company, also what is taken in it', async () => {
+		await apply(suspend(), revoked('mia'));
+		await dayLater();
+		expect(await membership(mia.id)).not.toBeNull();
+		// Nor before anybody could sign in again
+		await apply(resume());
+		await endNow();
+		expect(await rests(mia)).toBe(true);
+		expect(await endOf(mia)).toBeNull();
+		await apply(snapshot([['c1', 'olga', 'owner']]));
+		await dayLater();
+		expect(await membership(mia.id)).toBeNull();
+	});
+
+	it('starts with the first event and is not put off', async () => {
+		const from = Date.now();
+		await apply(revoked('mia'));
+		const end = await endOf(mia);
+		const day = 24 * 60 * 60_000;
+		expect(+end!).toBeGreaterThanOrEqual(from + day);
+		expect(+end!).toBeLessThanOrEqual(Date.now() + day);
+		await apply(
+			revoked('mia'),
+			snapshot([
+				['c1', 'olga', 'owner'],
+				['c1', 'adam', 'admin'],
+			])
+		);
+		expect(await endOf(mia)).toEqual(end);
+		expect(await logOf(org, 'member.remove')).toEqual([]);
+		const path = `orgs/${org}/members`;
+		const listed = (await call('GET', path, olga.headers)).json<object[]>();
+		expect(listed).toContainEqual(
+			expect.objectContaining({ id: mia.id, resting: true, ending: true })
+		);
+	});
+
+	it('is over with a sign-in, and all is as before', async () => {
+		const before = await stored();
+		await apply(revoked('mia'));
+		mia.headers = await signIn('mia', [at('c1', 'member', 't1')]);
+		expect([await rests(mia), await endOf(mia)]).toEqual([false, null]);
+		await dayLater();
+		expect(await stored()).toEqual(before);
+		expect(await sharedOf(mia)).toMatchObject([
+			{ id: id('v'), shared: { right: 'write' } },
+		]);
+	});
+
+	it('is over with a snapshot, but gives no access', async () => {
+		await apply(revoked('mia'), all());
+		expect([await rests(mia), await endOf(mia)]).toEqual([true, null]);
+		await dayLater();
+		expect(await membership(mia.id)).not.toBeNull();
+	});
+
+	it('goes on for other companies if one fails', async () => {
+		const zoe = await newPerson('zoe', at('c1'), at('c2'));
+		const c2 = await localId('company', 'c2');
+		await apply(
+			event('membership.revoked', { ...one('zoe'), company: 'c2' })
+		);
+		await apply(revoked('zoe'));
+		await prisma.member.updateMany({
+			where: { userId: zoe.userId },
+			data: { endsAt: new Date(Date.now() - 1000) },
+		});
+		const spy = vi
+			.spyOn(prisma, '$transaction')
+			.mockRejectedValueOnce(new Error('broken'));
+		await endNow();
+		spy.mockRestore();
+		expect(failed).toHaveBeenCalledOnce();
+		const left = { where: { userId: zoe.userId } };
+		const [rest, ...none] = await prisma.member.findMany(left);
+		expect(none).toEqual([]);
+		expect([org, c2]).toContain(rest!.organizationId);
+		await endNow();
+		expect(await prisma.member.count(left)).toBe(0);
+	});
+
+	it('gives no new key', async () => {
+		const eve = await newPerson('eve', at('c1', 'admin', 't1'));
+		await apply(revoked('eve'), revoked('mia'));
+		const path = `orgs/${org}/key-requests`;
+		expect((await call('GET', path, olga.headers)).json()).toEqual([]);
+		const requests = await prisma.keyRequest.findMany({
+			where: { memberId: eve.id },
+		});
+		expect(requests.map(({ kind }) => kind).sort()).toEqual([
+			'org_key',
+			'team_key',
+		]);
+		const sent = { keyId: 1, from: olga.key, wrap: wrap() };
+		for (const { id: request, kind } of requests) {
+			const path = `key-requests/${request}/fulfill`;
+			const body = {
+				...sent,
+				...(kind === 'team_key' && { teamKeyId: 1 }),
+			};
+			expect(await result(call('POST', path, olga.headers, body))).toBe(
+				'404 NF'
+			);
+		}
+		expect(await share(olga, 'v', eve, 'read')).toBe('404 NF');
+		// They wait as before once it goes on.
+		await signIn('eve', [at('c1', 'admin', 't1')]);
+		expect(
+			(await call('GET', path, olga.headers)).json<object[]>()
+		).toHaveLength(2);
+	});
+
+	describe('with renewals', () => {
+		const setOf = async (path: string) =>
+			(await call('GET', path, olga.headers))
+				.json<{
+					grants: { memberId?: string; granteeId?: string }[];
+				}>()
+				.grants.map((g) => g.memberId ?? g.granteeId);
+		/// All three new keys, by `olga`
+		async function renewAll() {
+			await prisma.orgKey.updateMany({ data: { stale: true } });
+			const o = `orgs/${org}/keys/renew`;
+			const t = `teams/${t1}/keys/renew`;
+			expect(await setOf(o)).toEqual([olga.id]);
+			expect(await (await renew(olga, o))()).toBe(204);
+			expect((await setOf(t)).sort()).toEqual([olga.id, org].sort());
+			expect(await (await renew(olga, t))()).toBe(204);
+			const v = await setOf(`vaults/${id('v')}/renew`);
+			expect(v).not.toContain(mia.id);
+			expect(await renewVault(olga, 'v')).toBe(204);
+			// Again, so that the wrap is two versions behind
+			expect(await renewVault(olga, 'v')).toBe(204);
+		}
+		beforeEach(async () => {
+			await apply(revoked('adam'), revoked('mia'));
+			await renewAll();
+		});
+
+		it('lets them wait for the new keys when they are back', async () => {
+			expect(await markOf('v')).toBe('exposed only');
+			adam.headers = await signIn('adam', [at('c1', 'admin', 't1')]);
+			mia.headers = await signIn('mia', [at('c1', 'member', 't1')]);
+			expect(await waiting('org_key')).toEqual([adam.id]);
+			expect(await waiting('team_key')).toEqual([adam.id, mia.id].sort());
+			// The old wrap opens nothing, and is not given out.
+			expect(await sharedOf(mia)).toEqual([]);
+			expect(await markOf('v')).toBe('exposed');
+			expect(await setOf(`vaults/${id('v')}/renew`)).toContain(mia.id);
+			expect(await renewVault(olga, 'v')).toBe(204);
+			expect(await sharedOf(mia)).toMatchObject([
+				{ id: id('v'), shared: { via: 'member', right: 'write' } },
+			]);
+			expect(await (await giveKeyTo(adam))()).toBe(204);
+			expect(await sharedOf(adam)).toMatchObject([
+				{ id: id('v'), shared: { via: 'org', right: 'manage' } },
+			]);
+		});
+
+		it('ends with nothing left of them', async () => {
+			await dayLater();
+			const memberId = { in: [adam.id, mia.id] };
+			expect(await prisma.member.count({ where: { id: memberId } })).toBe(
+				0
+			);
+			expect(await prisma.keyRequest.count({ where: { memberId } })).toBe(
+				0
+			);
+			const granteeId = memberId;
+			expect(
+				await prisma.vaultGrant.count({ where: { granteeId } })
+			).toBe(0);
+			// They never had the new ones.
+			expect(await orgKeyOf(org)).toEqual({
+				stale: false,
+				holders: [olga.id],
+			});
+			expect(await isStale(t1)).toBe(false);
+		});
+	});
+});
+
+/// WireCloud's clock, hours or seconds from now
+const clock = (ms: number) => new Date(Date.now() + ms).toISOString();
+const HOUR = 60 * 60_000;
+
+describe('what is older than the last sign-in', () => {
+	beforeEach(setUp);
+	const without = (ms: number, role?: string) =>
+		snapshot(
+			[
+				['c1', 'olga', 'owner'],
+				['c1', 'mia'],
+				...(role
+					? [['c1', 'adam', role] as [string, string, string]]
+					: []),
+			],
+			{ at: clock(ms) }
+		);
+
+	it.each<[string, () => object]>([
+		['membership.revoked', () => revoked('adam', { at: clock(-HOUR) })],
+		[
+			'membership.role_changed',
+			() =>
+				event(
+					'membership.role_changed',
+					one('adam', { role: 'member', at: clock(-HOUR) })
+				),
+		],
+		['a snapshot without the person', () => without(-HOUR)],
+		['a snapshot with another role', () => without(-HOUR, 'member')],
+		// Made while the person signed in
+		['a snapshot that took minutes', () => without(10 * 60_000)],
+	])('changes nothing: %s', async (_, make) => {
+		const before = await stored();
+		await apply(make());
+		expect(await stored()).toEqual(before);
+		expect([await rests(adam), await endOf(adam)]).toEqual([false, null]);
+		expect(await userOf(adam.headers)).toBeTruthy();
+	});
+
+	it.each<[string, () => object]>([
+		['membership.revoked', () => revoked('adam', { at: clock(1000) })],
+		['a snapshot', () => without(HOUR)],
+		['an event without a time', () => revoked('adam', { at: undefined })],
+		['an event with a broken time', () => revoked('adam', { at: 'soon' })],
+	])('does not hold up what is newer: %s', async (_, make) => {
+		await apply(make());
+		expect(await rests(adam)).toBe(true);
+		expect(await endOf(adam)).not.toBeNull();
+		expect(await userOf(adam.headers)).toBeFalsy();
+	});
+
+	it('nor a newer role', async () => {
+		const role = { role: 'member', at: clock(1000) };
+		await apply(event('membership.role_changed', one('adam', role)));
+		expect(await membership(adam.id)).toMatchObject({ role: 'member' });
+		await apply(without(HOUR, 'admin'));
+		expect(await membership(adam.id)).toMatchObject({ role: 'admin' });
 	});
 });
 
@@ -1169,30 +1558,90 @@ describe('at the same moment', () => {
 		return async () =>
 			(await comeBack(url, cookieOf(opened))).error ?? 'in';
 	}
-	const giveKey = async (by: Member, to: Member) => {
-		const { id: request } = await prisma.keyRequest.findFirstOrThrow({
-			where: { kind: 'org_key', memberId: to.id },
-		});
-		return () =>
-			result(
-				call('POST', `key-requests/${request}/fulfill`, by.headers, {
-					keyId: 1,
-					from: by.key,
-					wrap: wrap(),
-				})
-			);
-	};
 	const write = (by: Member) => async () => {
 		const [answer] = await send(by, item('x', 'v'));
 		return answer!.ok ? 'ok' : answer!.code;
 	};
 
+	const due = () =>
+		prisma.member.updateMany({
+			where: { endsAt: { not: null } },
+			data: { endsAt: new Date(Date.now() - 1000) },
+		});
+	const job = () => endNow().then(() => 'job');
+
+	it('the end and a sign-in', async () => {
+		await apply(revoked('mia'), revoked('adam'));
+		await due();
+		const before = await deadlocks();
+		const miaBack = await returning('mia', [at('c1', 'member', 't1')]);
+		expect(await queued({ id: org }, miaBack, job)).toEqual(['in', 'job']);
+		expect(await endOf(mia)).toBeNull();
+		expect(await rests(mia)).toBe(false);
+		expect(await membership(adam.id)).toBeNull();
+
+		await apply(revoked('mia'));
+		await due();
+		const again = await returning('mia', [at('c1', 'member', 't1')]);
+		expect(await queued({ id: org }, job, again)).toEqual(['job', 'in']);
+		expect(await membership(mia.id)).toBeNull();
+		expect(await prisma.member.count()).toBe(2);
+		expect(failed).not.toHaveBeenCalled();
+		expect(await deadlocks()).toBe(before);
+	});
+
+	it('the end and the suspension of the company', async () => {
+		await apply(revoked('mia'), revoked('adam'));
+		await due();
+		const before = await deadlocks();
+		expect(
+			await queued<string | number>(
+				{ id: org },
+				() => send1(suspend),
+				job
+			)
+		).toEqual([200, 'job']);
+		expect(await prisma.member.count({ where: { endsAt: null } })).toBe(3);
+
+		await apply(resume(), revoked('mia'), revoked('adam'));
+		await due();
+		expect(
+			await queued<string | number>({ id: org }, job, () =>
+				send1(suspend)
+			)
+		).toEqual(['job', 200]);
+		expect(await prisma.member.count()).toBe(1);
+		expect(failed).not.toHaveBeenCalled();
+		expect(await deadlocks()).toBe(before);
+	});
+
+	it.each([
+		['after', 204],
+		['before', '409 R-SET'],
+	])('the end %s a new org key', async (when, answer) => {
+		await apply(revoked('adam'));
+		await due();
+		await prisma.orgKey.updateMany({ data: { stale: true } });
+		const make = await renew(olga, `orgs/${org}/keys/renew`);
+		const before = await deadlocks();
+		const both = when === 'after' ? [make, job] : [job, make];
+		const answers = await queued<string | number>({ id: org }, ...both);
+		expect(new Set(answers)).toEqual(new Set(['job', answer]));
+		expect(await membership(adam.id)).toBeNull();
+		expect(await orgKeyOf(org)).toEqual({
+			stale: answer !== 204,
+			holders: [olga.id],
+		});
+		expect(failed).not.toHaveBeenCalled();
+		expect(await deadlocks()).toBe(before);
+	});
+
 	it('somebody gets the org key and leaves', async () => {
 		const max = await newPerson('max', at('c1', 'admin'));
 		const eve = await newPerson('eve', at('c1', 'admin'));
 		const before = await deadlocks();
-		const toMax = await giveKey(olga, max);
-		const toEve = await giveKey(olga, eve);
+		const toMax = await giveKeyTo(max);
+		const toEve = await giveKeyTo(eve);
 		expect(
 			await queued<string | number>({ id: org }, toMax, () =>
 				revoke('max')
@@ -1206,9 +1655,13 @@ describe('at the same moment', () => {
 				toEve
 			)
 		).toEqual([200, '404 NF']);
+		// `max` has it until the end.
+		const both = [olga.id, adam.id];
 		expect((await orgKeyOf(org)).holders.sort()).toEqual(
-			[olga.id, adam.id].sort()
+			[...both, max.id].sort()
 		);
+		await dayLater();
+		expect((await orgKeyOf(org)).holders.sort()).toEqual(both.sort());
 		expect(await deadlocks()).toBe(before);
 	});
 

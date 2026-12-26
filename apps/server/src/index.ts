@@ -6,7 +6,7 @@ import { clearAudit } from './services/AuditService.js';
 import { purgeTrash } from './services/ChangeService.js';
 import { clearRecoveries } from './services/RecoveryService.js';
 import { clearSignIns } from './services/WireCloudAuthService.js';
-import { clearEvents } from './wirecloud/events.js';
+import { clearEvents, endDue } from './wirecloud/events.js';
 
 const app = await buildApp({ log: process.stdout });
 try {
@@ -33,6 +33,16 @@ if (env.AUTH_MODE === 'wirecloud') {
 	startEvery(10 * 60_000, clearSignIns, (error) =>
 		app.log.error({ err: error }, 'sign-ins not cleared')
 	);
+	// Not at once: after a time without this server, WireCloud first has to deliver what
+	// may still keep a membership. It tries that every five minutes.
+	const often = 15 * 60_000;
+	setTimeout(() => {
+		startEvery(
+			often,
+			() => endDue(app.log),
+			(error) => app.log.error({ err: error }, 'memberships not ended')
+		);
+	}, often).unref();
 	startDaily(clearEvents, (error) =>
 		app.log.error({ err: error }, 'events not cleared')
 	);

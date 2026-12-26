@@ -201,6 +201,7 @@ export async function reach(
 				},
 			],
 		},
+		include: { vault: { select: { keyVersion: true } } },
 		// Of two teams with the same right always the same one
 		orderBy: { granteeId: 'asc' },
 	});
@@ -212,6 +213,8 @@ export async function reach(
 	])
 		people.set(grantee, [...(people.get(grantee) ?? []), id]);
 	for (const grant of grants) {
+		// The vault got a new key while the membership was about to end.
+		if (grant.keyVersion !== grant.vault.keyVersion) continue;
 		const access = {
 			right: grant.right as Right,
 			via: grant.granteeType as Access['via'],
@@ -379,8 +382,10 @@ export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 		able.add(granteeOf('org', organizationId));
 	const left = vaults.filter(
 		(vault) =>
-			!vault.grants.some((g) =>
-				able.has(granteeOf(g.granteeType, g.granteeId))
+			!vault.grants.some(
+				(g) =>
+					g.keyVersion === vault.keyVersion &&
+					able.has(granteeOf(g.granteeType, g.granteeId))
 			)
 	);
 	if (left.length)

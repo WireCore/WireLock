@@ -1,10 +1,11 @@
 import prisma from '../database.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Member, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { nextRevision } from '../lib/revision.js';
 import { MANAGERS, shareOrgs } from '../wirecloud/access.js';
 import {
 	accessible,
+	changeAccess,
 	granteeOf,
 	heldKey,
 	orgWraps,
@@ -20,6 +21,10 @@ import { lockVaults } from './ChangeService.js';
 import { withProof } from './KeyProofService.js';
 import {
 	askForOrg,
+	askOrgKey,
+	askTeamKeys,
+	dropOrgKey,
+	dropTeamKeys,
 	markOrgKey,
 	markSentBy,
 	markTeams,
@@ -169,6 +174,26 @@ const look = <T>(
 		return work(tx, await requireMember(tx, userId, organizationId, roles));
 	});
 
+/// Those whose membership is about to end. They get no new key, but wait for it in case
+/// the membership goes on.
+const endingIn = (tx: Tx, organizationId: string) =>
+	tx.member.findMany({ where: { organizationId, endsAt: { not: null } } });
+
+/// Before a key gets a successor that they do not get: they lose it like somebody who
+/// goes, so that all they could open with it is marked.
+async function dropEnding(
+	tx: Tx,
+	organizationId: string,
+	drop: (member: Member) => Promise<unknown>
+): Promise<void> {
+	const ending = await endingIn(tx, organizationId);
+	const work = async () => {
+		for (const member of ending) await drop(member);
+	};
+	const ids = ending.map(({ id }) => id);
+	if (ids.length) await changeAccess(tx, ids, work, { refuse: false });
+}
+
 // What each renewal takes, or why it takes nothing now. The same functions answer who asks
 // for it and check what is sent. The wraps are the old ones, which the caller has to open.
 
@@ -231,7 +256,13 @@ async function orgSet(tx: Tx, member: MemberWithKeys) {
 	return {
 		keyId: held.keyId + 1,
 		grants: await tx.membershipKey.findMany({
-			where: { member: { organizationId, role: { in: MANAGERS } } },
+			where: {
+				member: {
+					organizationId,
+					role: { in: MANAGERS },
+					endsAt: null,
+				},
+			},
 			select: { memberId: true, keyId: true, publicKey: true },
 		}),
 		teams: wraps.map((one) =>
@@ -263,6 +294,7 @@ async function teamSet(tx: Tx, member: MemberWithKeys, teamId: string) {
 		where: {
 			member: {
 				organizationId,
+				endsAt: null,
 				user: { teamMembers: { some: { teamId } } },
 			},
 		},
@@ -296,7 +328,10 @@ async function vaultSet(tx: Tx, member: MemberWithKeys, vaultId: string) {
 	});
 	const ids = vault.grants.map(({ granteeId }) => granteeId);
 	const members = await tx.membershipKey.findMany({
-		where: { memberId: { in: ids }, member: { organizationId } },
+		where: {
+			memberId: { in: ids },
+			member: { organizationId, endsAt: null },
+		},
 	});
 	const teams = await tx.teamKey.findMany({
 		where: { teamId: { in: ids }, team: { organizationId } },
@@ -476,6 +511,9 @@ export const renewOrgKey = (
 			memberKeyOf
 		);
 
+		await dropEnding(tx, organizationId, (one) =>
+			dropOrgKey(tx, one, null)
+		);
 		const where = { organizationId };
 		const data = { keyId, publicKey, stale: false };
 		await tx.orgKey.update({ where, data });
@@ -518,6 +556,7 @@ export const renewOrgKey = (
 		await tx.keyRequest.deleteMany({
 			where: { ...where, kind: { in: ORG_KINDS } },
 		});
+		await askOrgKey(tx, organizationId);
 		await askForOrg(tx, organizationId);
 		const { userId } = caller;
 		await record(tx, organizationId, userId, 'orgkey.renew', { keyId });
@@ -544,6 +583,9 @@ export async function renewTeamKey(
 		requireFrom(from, [...grants, ...vaults]);
 		requireSet(grants, set.grants, granteeKeyOf);
 
+		await dropEnding(tx, organizationId, (one) =>
+			dropTeamKeys(tx, one, null, teamId)
+		);
 		const where = { teamId };
 		const data = { keyId, publicKey, stale: false };
 		await tx.teamKey.update({ where, data });
@@ -551,8 +593,9 @@ export async function renewTeamKey(
 		await tx.teamKeyGrant.createMany({
 			data: grants.map((one) => ({ ...one, teamId, keyId })),
 		});
-		// Everybody who waited has it now.
+		// Everybody who waited has it now, except for `endingIn`.
 		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
+		await askTeamKeys(tx, organizationId, { teamId });
 		const grantee = { granteeType: 'team', granteeId: teamId } as const;
 		await rewrapGrants(tx, grantee, set.vaults, vaults);
 		await touch(
@@ -613,7 +656,23 @@ export const renewVault = (
 				one.right,
 			])
 		);
-		await tx.vaultGrant.deleteMany({ where: { vaultId } });
+		// Those whose membership is about to end keep theirs, which opens nothing now.
+		const ending = await tx.vaultGrant.findMany({
+			where: {
+				vaultId,
+				granteeType: 'member',
+				granteeId: {
+					in: (await endingIn(tx, organizationId)).map((m) => m.id),
+				},
+			},
+		});
+		const kept = ending.map(({ granteeId }) => granteeId);
+		await tx.vaultGrant.deleteMany({
+			where: {
+				vaultId,
+				NOT: { granteeType: 'member', granteeId: { in: kept } },
+			},
+		});
 		await tx.vaultGrant.createMany({
 			data: grants.map(({ granteeType, granteeId, from, wrap }) => ({
 				vaultId,
@@ -645,6 +704,9 @@ export const renewVault = (
 				name,
 				keyVersion: version,
 				keyStale: false,
+				...(ending.some((g) => g.keyVersion === vault.keyVersion) && {
+					exposedAt: new Date(),
+				}),
 				revision: nextRevision(vault.revision),
 				seq: vault.seq + items.length + 1,
 			},

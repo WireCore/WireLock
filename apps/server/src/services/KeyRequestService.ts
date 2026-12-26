@@ -129,14 +129,18 @@ export async function askTeamKeys(
 	});
 }
 
-/// Who may still get the org key: managers with a membership key.
+/// Who may still get the org key: managers with a membership key, unless it is about to
+/// end. Their requests stay, for the case that it does not.
 export const canReceive = {
+	endsAt: null,
 	role: { in: MANAGERS },
 	membershipKey: { isNot: null },
 };
 
-/// Who may still get the key of a team: those in it with a membership key.
+/// Who may still get the key of a team: those in it with a membership key, unless the
+/// membership is about to end.
 export const canJoin = (teamId: string) => ({
+	endsAt: null,
 	membershipKey: { isNot: null },
 	user: { teamMembers: { some: { teamId } } },
 });
@@ -199,6 +203,7 @@ export async function openRequests(
 	});
 	const waiting = await tx.member.findMany({
 		where: {
+			endsAt: null,
 			membershipKey: { isNot: null },
 			id: { in: found.map((r) => r.memberId) },
 		},

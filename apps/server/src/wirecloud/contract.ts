@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Prisma, type Member } from '../generated/prisma/client.js';
 import { record } from '../services/AuditService.js';
 import { transaction } from '../services/KeyService.js';
-import { setRole } from '../services/OrgService.js';
+import { cancelEnds, setRole } from '../services/OrgService.js';
 import { enterTeam, leaveTeam } from '../services/TeamService.js';
 import { lockOrg } from './access.js';
 import { externalId, settings } from './oidc.js';
@@ -188,14 +188,16 @@ export async function setPlan(
 }
 
 /// Makes companies, role, teams, private access and plans of this one person
-/// what the contract says, for which WireCloud was asked at `askedAt`. A membership that
-/// it does not name rests with all its keys: only an event ends it. Fails if a
-/// company or team in it was deleted since. Lock the person first.
+/// what the contract says, for which WireCloud was asked at `askedAt` and which it issued
+/// at `issuedAt`, by its own clock. A membership that it does not name rests with all its
+/// keys: only an event ends it. Fails if a company or team in it was deleted since. Lock
+/// the person first.
 export async function applyContract(
 	tx: Tx,
 	userId: string,
 	contract: Contract,
-	askedAt: Date
+	askedAt: Date,
+	issuedAt = askedAt
 ): Promise<void> {
 	// In the order of the ids, so that two sign-ins do not wait for each other.
 	const sorted = contract.memberships.toSorted((a, b) =>
@@ -220,6 +222,7 @@ export async function applyContract(
 			...membership,
 			teamsTruncated,
 			askedAt,
+			issuedAt,
 		});
 	await tx.member.updateMany({
 		where: {
@@ -250,9 +253,11 @@ async function applyMembership(
 		teams,
 		teamsTruncated,
 		askedAt,
+		issuedAt,
 	}: Contract['memberships'][number] & {
 		teamsTruncated: boolean;
 		askedAt: Date;
+		issuedAt: Date;
 	}
 ): Promise<void> {
 	const { deletedAt } = await tx.organization.upsert({
@@ -265,13 +270,15 @@ async function applyMembership(
 	const where = { organizationId_userId: { organizationId, userId } };
 	let member = await tx.member.findUnique({ where });
 	if (!member) {
-		const data = { organizationId, userId, role };
+		const confirmedAt = issuedAt;
+		const data = { organizationId, userId, role, confirmedAt };
 		member = await tx.member.create({ data });
 		const joined = { memberId: member.id, userId, role };
 		await record(tx, organizationId, null, 'member.join', joined);
 	} else {
-		if (member.restingAt)
-			await tx.member.update({ where, data: { restingAt: null } });
+		const data = { restingAt: null, confirmedAt: issuedAt };
+		await tx.member.update({ where, data });
+		await cancelEnds(tx, organizationId, [userId]);
 		if (member.role !== role) await setRole(tx, member, role, null, false);
 	}
 	await setPlan(tx, `o:${organizationId}`, plan);

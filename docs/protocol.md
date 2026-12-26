@@ -315,8 +315,8 @@ above, and when WireCloud suspends the account (`account.suspended`). The reason
 second factor that is missing, so nothing is lost: role, teams, keys and grants stay, the
 vaults of the company get no mark, and the next sign-in that names it brings all back.
 Until then the membership gives no access, see [keys](#keys-of-an-organisation), and keeps
-no session. Only an event ends it: `membership.revoked`, `account.deleted`, `org.deleted`
-or a snapshot without the person.
+no session. Only an event ends it: `account.deleted` and `org.deleted` at once,
+`membership.revoked` and a snapshot without the person [a day later](#the-day-before-the-end).
 
 A person is known by the issuer and the `sub` of WireCloud only, never by the
 e-mail address. Name and address follow WireCloud at each sign-in. If an address has
@@ -337,6 +337,7 @@ interface Event {
 	id: string;
 	type: string;
 	sequence: number; // rises within a company, a person or the snapshots
+	at?: string; // when it happened, ISO 8601 in UTC, by the clock of WireCloud
 	// and the fields below; others are ignored
 }
 
@@ -361,19 +362,19 @@ Events are applied in the order of the list, each as a whole or not at all. If o
 fails, the answer is 500 `IE`; those before it stay applied, and WireCloud sends the
 request again.
 
-| `type`                    | Fields                                    | Effect                                                        |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
-| `membership.revoked`      | `company`, `account`                      | the membership ends, also one that rests                      |
-| `membership.role_changed` | `company`, `account`, `role`              | sets the role of a member                                     |
-| `org.deleted`             | `company`                                 | all memberships in the company end                            |
-| `org.suspended`           | `company` or `account`                    | company: marked as suspended; person: private access ends too |
-| `org.resumed`             | `company` or `account`                    | the mark goes; person: private access begins                  |
-| `account.suspended`       | `account`                                 | all memberships rest, private access ends                     |
-| `account.deleted`         | `account`                                 | all memberships and private access end                        |
-| `team.deleted`            | `company`, `team`                         | the team goes, also while vaults are shared with it           |
-| `team.member_added`       | `company`, `account`, `team`, `team_name` | a member of the company joins the team, which can be new      |
-| `team.member_removed`     | `company`, `account`, `team`              | the person leaves the team                                    |
-| `membership.snapshot`     | see below                                 | all memberships as they should be                             |
+| `type`                    | Fields                                    | Effect                                                                  |
+| ------------------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| `membership.revoked`      | `company`, `account`                      | takes the access; the membership ends 24 hours later                    |
+| `membership.role_changed` | `company`, `account`, `role`              | sets the role of a member                                               |
+| `org.deleted`             | `company`                                 | all memberships in the company end                                      |
+| `org.suspended`           | `company` or `account`                    | company: suspended, no membership ends; person: private access ends too |
+| `org.resumed`             | `company` or `account`                    | the mark goes; person: private access begins                            |
+| `account.suspended`       | `account`                                 | all memberships rest, private access ends                               |
+| `account.deleted`         | `account`                                 | all memberships and private access end                                  |
+| `team.deleted`            | `company`, `team`                         | the team goes, also while vaults are shared with it                     |
+| `team.member_added`       | `company`, `account`, `team`, `team_name` | a member of the company joins the team, which can be new                |
+| `team.member_removed`     | `company`, `account`, `team`              | the person leaves the team                                              |
+| `membership.snapshot`     | see below                                 | all memberships as they should be                                       |
 
 `company`, `account` and `team` are the ids of WireCloud, `account` is the `sub` of the
 person. A snapshot has
@@ -387,14 +388,15 @@ person. A snapshot has
 }
 ```
 
-In the companies that it names, in either list, memberships that are not listed end
-and roles are set; it adds no membership. Other companies stay as they are. Each of
-`companies` gets its plan (`null`: none, so no limits) and is no longer suspended. Of the
-`limits` only `vaults` counts, see [Vaults of an organisation](#vaults-of-an-organisation).
-Whoever is in `private_accounts` keeps the sessions when this snapshot ends the last
-membership. A snapshot neither gives nor takes private access, and a membership that rests
-goes on resting. A suspended company that is only in `memberships` stays suspended. One
-invalid entry makes the whole snapshot `rejected`.
+In the companies that it names, in either list, memberships that are not listed end like
+after `membership.revoked`, and roles are set; it adds no membership. Other companies stay
+as they are. Each of `companies` gets its plan (`null`: none, so no limits) and is no
+longer suspended. Of the `limits` only `vaults` counts, see [Vaults of an
+organisation](#vaults-of-an-organisation). Whoever is in `private_accounts` keeps the
+sessions when this snapshot ends the last membership. A snapshot neither gives nor takes
+private access, and a membership that rests goes on resting; if it was about to end and is
+listed, it no longer ends. A suspended company that is only in `memberships` stays
+suspended. One invalid entry makes the whole snapshot `rejected`.
 
 Events take access, never data: vaults, entries, the account and its keys stay.
 `account.suspended` and `account.deleted` end all sessions of the person and codes not
@@ -403,9 +405,41 @@ suspended company still counts as one, a membership that rests does not. The sus
 a person also ends with a sign-in that has private access, that of a company only by an
 event.
 
+#### The day before the end
+
+`membership.revoked`, or a snapshot without the person, takes the access and the sessions at
+once: the membership rests. With its keys, places in teams and grants it ends 24 hours later,
+because at the end of a booking WireCloud takes the access of each person first and only then
+reports `org.suspended`. The server looks for memberships that are due every 15 minutes, the
+first time 15 minutes after it has started. Another such event does not put the end off.
+
+- **It does not end after all** if within that time a sign-in names the company, a snapshot
+  lists the person (who still has to sign in), or the company is suspended. In a suspended
+  company nothing ends, and when it is resumed all memberships in it just rest. Who is really
+  gone is missing in the next snapshot, and the 24 hours begin then.
+- **Until the end** the person is `ending` in `members` and gets no new key: no request of
+  theirs is listed, fulfilling one or sharing a vault with them is `NF`, and they are no
+  recipient of a renewed org key, team key or vault. Only vouches and recovery wraps are still
+  made for them. Whoever holds the org key alone still counts as its holder (`O-KE`).
+- **If a key is renewed meanwhile**, their wrap of an old org key or team key goes, with the
+  marks of [Who goes](#keys-of-an-organisation), and they wait for the new one. A grant for a
+  vault stays with its right, but its old wrap opens nothing and is not given out; the vault is
+  exposed. If the membership goes on, that vault is `stale`, and whoever renews it includes them
+  again.
+- [The log](#the-log) has `member.remove` when the membership ends, not when the access was
+  taken, and nothing if it does not end.
+
+**An event older than the last sign-in** does not count for that membership:
+`membership.revoked`, `membership.role_changed` and a snapshot leave it alone if a sign-in
+named the company in a token that WireCloud issued after `at`. WireCloud dates a snapshot when it
+is ready, so for this one also a sign-in of the 15 minutes before counts. Without a valid `at`
+an event always counts.
+
+#### Keys, suspension and sign-ins under way
+
 **What an event does to keys** of the company is what the same step does in an organisation
 of the server's own: see [Who goes](#keys-of-an-organisation) and [Teams](#teams). When a
-membership ends, its keys and grants go, and a new one starts without them. But an event is
+membership has ended, its keys and grants go, and a new one starts without them. But an event is
 **never refused**: where a person would get `O-LK`, `T-LK`, `O-LM` or `T-VG`, the key is
 stale and the vaults are marked, and a key can be left that nobody holds. Another manager
 replaces it with `PUT …/keys`. A vault that nobody can manage any more stays. A team that
@@ -465,6 +499,7 @@ interface MemberDto {
 	email: string;
 	role: Role;
 	resting: boolean; // no access for now
+	ending: boolean; // rests, and ends within a day; only in the mode `wirecloud`
 	key: { keyId: number; publicKey: string } | null; // null: none yet
 }
 
@@ -599,8 +634,9 @@ interface AuditEvent {
 
 A grantee is `{ vaultId, granteeType, granteeId }`, see
 [Vaults of an organisation](#vaults-of-an-organisation). A change that is sent again and
-changes nothing has no event, nor has a membership that rests or comes back. The grants for the org and its wraps of team keys that come with
-a new vault or team or go with the policy have none of their own.
+changes nothing has no event, nor has a membership that rests, comes back or is about to
+end. The grants for the org and its wraps of team keys that come with a new vault or team or go
+with the policy have none of their own.
 
 An event is stored together with what it tells of, or not at all, and deleted after
 90 days. It has only ids, roles and rights, never a name, an address or a code. A
@@ -620,7 +656,8 @@ keys stay. **The others go on as if it did not rest**: it is among the recipient
 they renew, and they can give it keys and grants, which count once it is back. It also still
 holds what it has: while it is the only one with the org key, nobody else can replace that
 (`O-KE`), and what needs a new one stays `R-ORD`. That lasts until the person signs in with
-access again or WireCloud ends the membership.
+access again or the membership ends. One that is [about to end](#the-day-before-the-end) gets
+no new keys.
 
 | Route                             | For       | Body and answer                                                                                                                  |
 | --------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -906,9 +943,10 @@ each `publicKey` with the pins, or a server could name one of its own.
   `publicKey` that equals the current one is `V-IP`, also in `PUT …/keys`.
 - **Exactly the current recipients**, each once and by the current number of their key, else
   `R-SET`: nobody is forgotten, and nobody gets something who should not. Members count while
-  their membership rests, too. Who has a grant or a place in a team but no membership key, as
-  before the first one or after a reset, is no recipient. The same goes for the lists of teams,
-  vaults, vouches and entries. After `R-…` or `S-CF`: sync, and begin again.
+  their membership rests, too, unless it is [about to end](#the-day-before-the-end). Who has a
+  grant or a place in a team but no membership key, as before the first one or after a reset,
+  is no recipient. The same goes for the lists of teams, vaults, vouches and entries. After
+  `R-…` or `S-CF`: sync, and begin again.
 - **`from`** is the current membership key of the caller, else `V-IP`; in
   `membership-key/renew` it is the new one. All rights stay as they are, and no request can name
   another one.

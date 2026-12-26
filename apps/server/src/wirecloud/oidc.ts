@@ -82,6 +82,8 @@ const claims = z.object({
 	sub: externalId,
 	email: z.email().max(255).toLowerCase(),
 	name: z.string().default(''),
+	/// When WireCloud issued it, in seconds; `jwtVerify` insists on it.
+	iat: z.number(),
 	/// The contract, see `contract.ts`
 	wc: z.unknown(),
 });

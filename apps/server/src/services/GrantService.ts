@@ -187,8 +187,10 @@ export const share = (
 		const { granteeType, granteeId } = grant;
 		const where = { id: granteeId, organizationId };
 		if (granteeType === 'member') {
-			const include = { membershipKey: true };
-			const target = await tx.member.findUnique({ where, include });
+			const target = await tx.member.findUnique({
+				where: { ...where, endsAt: null },
+				include: { membershipKey: true },
+			});
 			if (!target) throw new ApiError(404, 'NF');
 			if (target.membershipKey?.keyId !== grant.keyId)
 				throw new ApiError(409, 'M-VER');

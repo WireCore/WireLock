@@ -149,6 +149,7 @@ describe('creating', () => {
 				email: olga.email,
 				role: 'owner',
 				resting: false,
+				ending: false,
 				key: null,
 			},
 		]);

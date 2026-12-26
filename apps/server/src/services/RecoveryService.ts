@@ -190,7 +190,7 @@ export async function openRecoveries(tx: Tx, member: MemberWithKeys) {
 			...waiting(),
 			key: {
 				recoveryOrgKeyId: orgKey.keyId,
-				member: { userId: { not: member.userId } },
+				member: { userId: { not: member.userId }, endsAt: null },
 			},
 		},
 		include: { key: { include: { member: { include: ofPerson() } } } },

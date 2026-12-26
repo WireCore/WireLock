@@ -17,8 +17,8 @@ export async function lockUser(tx: Tx, ...userIds: string[]): Promise<void> {
 }
 
 /// Whatever changes an organisation, its members, invitations or who has which
-/// right to its vaults does this first, so that it happens one after the other. Lock people before it, never after.
-/// Several are locked in the order of their ids.
+/// right to its vaults does this first, so that it happens one after the other. Lock
+/// people before it, never after. Several are locked in the order of their ids.
 export async function lockOrg(tx: Tx, ...ids: string[]): Promise<void> {
 	if (!ids.length) return;
 	await tx.$queryRaw`

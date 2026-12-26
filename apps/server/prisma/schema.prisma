@@ -309,6 +309,11 @@ model Member {
   role           String       @db.VarChar(16)
   /// Set: the membership rests and gives no access.
   restingAt      DateTime?
+  /// Set: WireCloud has taken the access, and the membership ends then with its keys. It
+  /// rests until that. Changes only under the lock of the organisation.
+  endsAt         DateTime?
+  /// When WireCloud issued the last sign-in that named it, by its clock.
+  confirmedAt    DateTime?
   /// The highest `keyId` its membership key has had, 0 before the first one. It
   /// outlasts the key: the next one is always above.
   lastKeyId      Int            @default(0)
