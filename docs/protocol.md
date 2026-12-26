@@ -105,7 +105,7 @@ What belongs to someone else is answered like something that does not exist.
 | Mails per e-mail address                   | 5 per hour                                |
 | `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
 | Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
-| Body of `/wc/v1/events`                    | 16 MiB, at most 100 events                |
+| Body of `/wc/v1/events`                    | 64 MiB, at most 100 events                |
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
 | Other envelopes (`k`, `key`, `name`, …)    | 4,096 characters                          |
@@ -273,6 +273,9 @@ interface Event {
 - `rejected`: an unknown `type`, a missing field or an unknown role. It does not hold
   up the others.
 
+The log of the server warns of each one that is rejected (`WC-EV`, or `WC-UR` for an
+unknown role) or out of date (`WC-SQ`), with its type but nothing else of it.
+
 Events are applied in the order of the list, each as a whole or not at all. If one
 fails, the answer is 500 `IE`; those before it stay applied, and WireCloud sends the
 request again.
@@ -306,18 +309,28 @@ person. A snapshot has
 In the companies that it names, in either list, memberships that are not listed end
 and roles are set; it adds no membership. Other companies stay as they are. Each of
 `companies` gets its plan (`null`: none, so no limits) and is no longer suspended.
-Who is in `private_accounts` has private access; nobody loses it by a snapshot. One
-invalid entry makes the whole snapshot `rejected`.
+Whoever is in `private_accounts` keeps the sessions when this snapshot ends the last
+membership. A snapshot neither gives nor takes private access. One invalid entry makes
+the whole snapshot `rejected`.
 
 Events take access, never data: keys, vaults, entries and the account stay.
 `account.suspended` and `account.deleted` end all sessions of the person and codes not
 yet redeemed. The others do so only if neither a company nor private access is left; a
-suspended company still counts as one. A sign-in under way for which WireCloud issued
-its token before a company or private access was taken ends with `failed`. What remains
-is the first sign-in of a person or in a company that this server does not know yet: if
-the access is withdrawn while it is under way, the event finds nobody, and the older
-token still gives the access, until the next sign-in at the latest, which is needed
-after 12 hours. The same goes for a changed role or team during any sign-in.
+suspended company still counts as one. The suspension of a person also ends with a
+sign-in that has private access, that of a company only by an event.
+
+A sign-in under way for which WireCloud issued its token before an event ends with
+`failed` if the event took a company, a team or private access from the person or
+changed the role, or if it deleted a company or team named in the token. Trying again
+helps. What remains is a token that names something the event could not find here:
+
+- a person, company or team that this server does not know yet;
+- a company that a known person is just joining, if a snapshot does not list the
+  membership or the role changes;
+- a team that a known person is just joining, if the person is removed from it.
+
+The older token then still counts, until the next sign-in at the latest, which is
+needed after 12 hours.
 
 ## Invitations
 

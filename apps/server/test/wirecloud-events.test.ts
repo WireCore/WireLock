@@ -89,6 +89,7 @@ const data = async () => ({
 		orderBy: { externalId: 'asc' },
 	}),
 	organizations: await prisma.organization.findMany({
+		select: { id: true, name: true },
 		orderBy: { id: 'asc' },
 	}),
 });
@@ -351,6 +352,15 @@ it.each(['account.suspended', 'account.deleted'])(
 	}
 );
 
+it('a sign-in ends the suspension of a person only with private access', async () => {
+	const a = await newPerson('a', [c1], { private_access: true });
+	await apply(event('org.suspended', { account: 'a' }));
+	await signIn(who('a', [c1]));
+	expect(await suspended()).toEqual([`u:${a.userId}`]);
+	await signIn(who('a', [c1], { private_access: true }));
+	expect(await suspended()).toEqual([]);
+});
+
 describe('teams', () => {
 	it('team.deleted takes it from everyone, only with its own company', async () => {
 		const a = await newPerson('a', [c1, c2]);
@@ -363,6 +373,7 @@ describe('teams', () => {
 		expect(await access('a')).toEqual(['c1:member:t2', 'c2:member:t3']);
 		expect(await access('b')).toEqual(['c1:member:t2']);
 		expect(await prisma.team.count()).toBe(2);
+		expect((await userOfSub('a')).accessEndedAt).not.toBeNull();
 		expect(await signedIn(a)).toBe(true);
 	});
 
@@ -450,7 +461,7 @@ describe('membership.snapshot', () => {
 		expect(await plans()).toEqual({});
 	});
 
-	it('never ends private access, and keeps whom it lists with it', async () => {
+	it('never ends or gives private access, but spares the sessions of whom it lists', async () => {
 		const a = await newPerson('a', [c1], { private_access: true });
 		const b = await newPerson('b', [c1]);
 		const c = await newPerson('c', [c1]);
@@ -459,7 +470,9 @@ describe('membership.snapshot', () => {
 		expect(await signedIn(a)).toBe(true);
 		expect((await userOfSub('a')).privateAccess).toBe(true);
 		expect(await signedIn(b)).toBe(true);
-		expect((await userOfSub('b')).privateAccess).toBe(true);
+		// WireCloud's list ignores bans and subscriptions: only a sign-in gives it.
+		expect((await userOfSub('b')).privateAccess).toBe(false);
+		expect((await userOfSub('b')).accessEndedAt).not.toBeNull();
 		expect(await signedIn(c)).toBe(false);
 	});
 
@@ -727,6 +740,50 @@ describe('delivery', () => {
 	});
 });
 
+it('the log tells of events without effect, but not whom they are about', async () => {
+	await newPerson('a', [c1]);
+	const lines: string[] = [];
+	const app = await buildApp({ log: { write: (l) => lines.push(l) } });
+	const token = await cloud.adminToken('events:write');
+	const old = event('org.suspended', { company: 'c1' });
+	const last = event('org.resumed', { company: 'c1' });
+	const both = { company: 'c1', account: 'a' };
+	const events = [
+		last,
+		last,
+		old,
+		event('secret.type', both),
+		'secret',
+		event('membership.revoked', { account: 'a' }),
+		event('membership.role_changed', { ...both, role: 'boss' }),
+		event('membership.role_changed', both),
+		snapshot([['c1', 'a', 'boss']]),
+	];
+	const res = await app.inject({
+		method: 'POST',
+		url: URL_PATH,
+		headers: { authorization: `Bearer ${token}` },
+		payload: { events },
+	});
+	expect(res.json()).toEqual({ applied: 1, ignored: 2, rejected: 6 });
+	const warned = lines
+		.map((line) => JSON.parse(line) as Record<string, unknown>)
+		.filter(({ level }) => level === 40)
+		.map(({ code, type }) => [code, type]);
+	expect(warned).toEqual([
+		['WC-SQ', 'org.suspended'],
+		['WC-EV', undefined],
+		['WC-EV', undefined],
+		['WC-EV', 'membership.revoked'],
+		['WC-UR', 'membership.role_changed'],
+		['WC-EV', 'membership.role_changed'],
+		['WC-UR', 'membership.snapshot'],
+	]);
+	const log = lines.join('');
+	for (const text of ['secret', 'boss', '"a"', '"c1"', '"e1"', token])
+		expect(log).not.toContain(text);
+});
+
 describe('an error of the database', () => {
 	/// Makes the last statement of a revocation fail.
 	const trigger = (when: string) =>
@@ -754,10 +811,11 @@ describe('an error of the database', () => {
 			const app = await buildApp({
 				log: { write: (l) => lines.push(l) },
 			});
-			const first = event('membership.role_changed', {
+			const first = event('team.member_added', {
 				company: 'c1',
 				account: 'a',
-				role: 'admin',
+				team: 't9',
+				team_name: 'New',
 			});
 			const events = [first, event(type, fields)];
 			const token = await cloud.adminToken('events:write');
@@ -772,7 +830,7 @@ describe('an error of the database', () => {
 			const res = await request();
 			expect([res.statusCode, res.json()]).toEqual([500, { code: 'IE' }]);
 			// The one before is whole, of this one there is nothing.
-			expect(await access('a')).toEqual(['c1:admin:t1,t2']);
+			expect(await access('a')).toEqual(['c1:member:t1,t2,t9']);
 			expect(await signedIn(a)).toBe(true);
 			expect((await userOfSub('a')).accessEndedAt).toBeNull();
 			expect(await prisma.contractEvent.count()).toBe(1);
@@ -818,7 +876,7 @@ describe('the token', () => {
 		expect(res.statusCode).toBe(401);
 	});
 
-	it('is checked before the body is read, of up to 16 MiB', async () => {
+	it('is checked before the body is read, of up to 64 MiB', async () => {
 		const app = await buildApp();
 		await app.listen({ port: 0, host: '127.0.0.1' });
 		try {
@@ -842,10 +900,10 @@ describe('the token', () => {
 					socket.once('error', reject);
 				});
 			const MIB = 1024 * 1024;
-			expect(await announced('x', 16 * MIB - 1)).toBe('401');
-			expect(await announced('x', 17 * MIB)).toBe('401');
+			expect(await announced('x', 64 * MIB - 1)).toBe('401');
+			expect(await announced('x', 65 * MIB)).toBe('401');
 			const token = await cloud.adminToken('events:write');
-			expect(await announced(token, 16 * MIB + 1)).toBe('413');
+			expect(await announced(token, 64 * MIB + 1)).toBe('413');
 			const send = (authorization: string) =>
 				fetch(url, {
 					method: 'POST',
@@ -853,7 +911,7 @@ describe('the token', () => {
 						authorization,
 						'content-type': 'application/json',
 					},
-					body: JSON.stringify({ events: ['x'.repeat(15 * MIB)] }),
+					body: JSON.stringify({ events: ['x'.repeat(63 * MIB)] }),
 				});
 			expect(await (await send(`Bearer ${token}`)).json()).toEqual(
 				REJECTED
@@ -925,6 +983,126 @@ describe('beside a sign-in', () => {
 			apply(event('membership.revoked', { company: 'c1', account: 'a' }))
 		);
 		expect(error).toBe('failed');
+		expect(await access('a')).toEqual(['c2:member:t3']);
+	});
+
+	const one = { company: 'c1', account: 'a' };
+	it.each<[string, () => object]>([
+		[
+			'membership.role_changed',
+			() => event('membership.role_changed', { ...one, role: 'admin' }),
+		],
+		[
+			'team.member_removed',
+			() => event('team.member_removed', { ...one, team: 't1' }),
+		],
+		[
+			'team.deleted',
+			() => event('team.deleted', { company: 'c1', team: 't1' }),
+		],
+		['a role of a snapshot', () => snapshot([['c1', 'a', 'admin']])],
+	])('%s is not undone by an older token', async (_, make) => {
+		const a = await newPerson('a', [c1]);
+		const { error } = await signInBeside(who('a', [c1]), () =>
+			apply(make())
+		);
+		expect(error).toBe('failed');
+		expect(await access('a')).not.toEqual(['c1:member:t1,t2']);
+		expect(await signedIn(a)).toBe(true);
+		expect((await throughWindow(who('a', [c1]))).error).toBeNull();
+	});
+
+	it.each<[string, () => object]>([
+		[
+			'membership.role_changed',
+			() => event('membership.role_changed', { ...one, role: 'member' }),
+		],
+		[
+			'team.member_removed',
+			() => event('team.member_removed', { ...one, team: 't3' }),
+		],
+		[
+			'team.deleted',
+			() => event('team.deleted', { company: 'c2', team: 't3' }),
+		],
+	])('%s that changes nothing does not disturb it', async (_, make) => {
+		await newPerson('a', [c1]);
+		await newPerson('b', [c2]);
+		const { error } = await signInBeside(who('a', [c1]), () =>
+			apply(make())
+		);
+		expect(error).toBeNull();
+	});
+
+	it.each<[string, string, () => object]>([
+		['company', 'a', () => event('org.deleted', { company: 'c1' })],
+		['company', 'new', () => event('org.deleted', { company: 'c1' })],
+		[
+			'team',
+			'a',
+			() => event('team.deleted', { company: 'c1', team: 't1' }),
+		],
+		[
+			'team',
+			'new',
+			() => event('team.deleted', { company: 'c1', team: 't1' }),
+		],
+	])(
+		'a deleted %s is not joined by an older token of %s',
+		async (_, sub, make) => {
+			await newPerson('a', [c2]);
+			await newPerson('b', [c1]);
+			const account = who(sub, [c1]);
+			const { error } = await signInBeside(account, () => apply(make()));
+			expect(error).toBe('failed');
+			expect(await prisma.member.count()).toBeLessThan(3);
+			const names = (await prisma.team.findMany()).map(
+				({ name }) => name
+			);
+			if (_ === 'team') expect(names).not.toContain('Team t1');
+			expect(await access('a')).toEqual(['c2:member:t3']);
+			// Asked later, WireCloud knows better than the event.
+			expect((await throughWindow(account)).error).toBeNull();
+			expect(await access(sub)).toContain('c1:member:t1,t2');
+		}
+	);
+
+	it('a company is taken from someone who is just joining it', async () => {
+		const { userId } = await newPerson('a', [c2]);
+		const b = await newPerson('b', [c1]);
+		const organizationId = await localId('company', 'c1');
+		let answer: ReturnType<typeof deliver> | undefined;
+		await transaction(async (tx) => {
+			await lockUser(tx, userId);
+			await tx.member.create({
+				data: { organizationId, userId, role: 'member' },
+			});
+			answer = deliver([event('org.deleted', { company: 'c1' })]);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		});
+		expect((await answer!).json()).toEqual(APPLIED);
+		expect(await access('a')).toEqual(['c2:member:t3']);
+		expect(await signedIn(b)).toBe(false);
+	});
+
+	it('a sign-in that waits for the end of a company fails', async () => {
+		await newPerson('a', [c2]);
+		await newPerson('b', [c1]);
+		const id = await localId('company', 'c1');
+		const opened = await open();
+		const url = await atCloud(opened, who('a', [c1]));
+		let answer: ReturnType<typeof comeBack> | undefined;
+		await transaction(async (tx) => {
+			await tx.$queryRaw`SELECT id FROM Organization
+				WHERE id = ${id} FOR UPDATE`;
+			answer = comeBack(url, cookieOf(opened));
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await tx.organization.update({
+				where: { id },
+				data: { deletedAt: new Date() },
+			});
+		});
+		expect((await answer!).error).toBe('failed');
 		expect(await access('a')).toEqual(['c2:member:t3']);
 	});
 

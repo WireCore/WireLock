@@ -28,10 +28,14 @@ export async function removeAccess(
 	await tx.member.deleteMany({ where: { userId, organizationId } });
 }
 
-/// After some access of these people was taken: a sign-in under way with what
-/// WireCloud granted before fails, and who has neither a company nor private
-/// access left is signed out. Lock the people first.
-export async function accessTaken(tx: Tx, userIds: string[]): Promise<void> {
+/// After access, a role or a team of these people was taken: a sign-in under way
+/// with what WireCloud granted before fails, and who has neither a company nor
+/// private access left is signed out, except for `spared`. Lock the people first.
+export async function accessTaken(
+	tx: Tx,
+	userIds: string[],
+	spared = new Set<string | undefined>()
+): Promise<void> {
 	const id = { in: userIds };
 	await tx.user.updateMany({
 		where: { id },
@@ -41,7 +45,8 @@ export async function accessTaken(tx: Tx, userIds: string[]): Promise<void> {
 		where: { id, privateAccess: false, members: { none: {} } },
 		select: { id: true },
 	});
-	await endSessions(tx, ...lost.map((user) => user.id));
+	const ids = lost.map((user) => user.id);
+	await endSessions(tx, ...ids.filter((id) => !spared.has(id)));
 }
 
 /// Ends all sessions of these people, also those that a sign-in under way or a

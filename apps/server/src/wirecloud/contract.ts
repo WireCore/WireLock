@@ -183,11 +183,13 @@ export async function setPlan(
 }
 
 /// Makes companies, role, teams, private access and plans of this one person
-/// what the contract says. Lock the person first.
+/// what the contract says, for which WireCloud was asked at `askedAt`. Fails if a
+/// company or team in it was deleted since. Lock the person first.
 export async function applyContract(
 	tx: Tx,
 	userId: string,
-	contract: Contract
+	contract: Contract,
+	askedAt: Date
 ): Promise<void> {
 	const organizationIds: string[] = [];
 	// In the order of the ids, so that two sign-ins do not wait for each other.
@@ -198,11 +200,14 @@ export async function applyContract(
 		const { company, name, role } = membership;
 		const organizationId = await ensureLocalId(tx, 'company', company);
 		organizationIds.push(organizationId);
-		await tx.organization.upsert({
+		// Waits for an event that deletes it right now.
+		const { deletedAt } = await tx.organization.upsert({
 			where: { id: organizationId },
 			create: { id: organizationId, name },
 			update: { name },
 		});
+		if (deletedAt && deletedAt >= askedAt)
+			throw new Error('company deleted meanwhile');
 		await tx.member.upsert({
 			where: { organizationId_userId: { organizationId, userId } },
 			create: { organizationId, userId, role },
@@ -216,6 +221,15 @@ export async function applyContract(
 		for (const team of teams) {
 			teamIds.push(await joinTeam(tx, userId, organizationId, team));
 		}
+		// After joining, which waits for an event like the company above.
+		const deleted = await tx.externalRef.findFirst({
+			where: {
+				kind: 'team',
+				localId: { in: teamIds },
+				deletedAt: { gte: askedAt },
+			},
+		});
+		if (deleted) throw new Error('team deleted meanwhile');
 		if (!contract.teamsTruncated) {
 			await tx.teamMember.deleteMany({
 				where: {
@@ -244,5 +258,9 @@ export async function applyContract(
 
 	await setPlan(tx, `u:${userId}`, contract.privatePlan);
 	const { privateAccess } = contract;
+	if (privateAccess) {
+		const ownerKey = `u:${userId}`;
+		await tx.suspension.deleteMany({ where: { ownerKey } });
+	}
 	await tx.user.update({ where: { id: userId }, data: { privateAccess } });
 }

@@ -5,22 +5,7 @@ import { ApiError } from '../lib/errors.js';
 import * as signIns from '../services/WireCloudAuthService.js';
 import { verifyAdminToken } from '../wirecloud/adminToken.js';
 import { ROLES } from '../wirecloud/contract.js';
-import { applyEvents } from '../wirecloud/events.js';
-
-/// The events of WireCloud that this server understands.
-const EVENTS = [
-	'membership.revoked',
-	'membership.role_changed',
-	'team.deleted',
-	'account.suspended',
-	'account.deleted',
-	'org.deleted',
-	'membership.snapshot',
-	'team.member_added',
-	'team.member_removed',
-	'org.suspended',
-	'org.resumed',
-];
+import { applyEvents, EVENTS } from '../wirecloud/events.js';
 
 const startQuery = z.strictObject({
 	redirect_uri: z.string(),
@@ -79,8 +64,9 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 	app.post(
 		'/wc/v1/events',
 		{
-			// All memberships at once
-			bodyLimit: 16 * 1024 * 1024,
+			// A batch can have several snapshots, with a picture for each company.
+			// If it was too large, WireCloud would send it again for ever.
+			bodyLimit: 64 * 1024 * 1024,
 			// After the rate limit and before the body is read
 			preParsing: async (request) => {
 				const { authorization } = request.headers;
@@ -91,7 +77,8 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 					throw new ApiError(401, 'A-UA');
 			},
 		},
-		(request) => applyEvents(eventsBody.parse(request.body).events)
+		(request) =>
+			applyEvents(eventsBody.parse(request.body).events, request.log)
 	);
 
 	const limited = {

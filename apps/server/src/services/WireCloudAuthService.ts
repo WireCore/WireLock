@@ -167,7 +167,7 @@ async function signIn(
 		const { id: userId, accessEndedAt } = await personOf(tx, claims);
 		if (accessEndedAt && accessEndedAt >= askedAt)
 			throw new Error('access withdrawn meanwhile');
-		await applyContract(tx, userId, contract);
+		await applyContract(tx, userId, contract, askedAt);
 		// In the same transaction, so that a later withdrawal finds it.
 		const expiresAt = new Date(Date.now() + CODE_MS);
 		await tx.cloudSignIn.create({
@@ -183,7 +183,7 @@ const takeAccess = (sub: string) =>
 		const userId = await localIdOf(tx, 'user', sub);
 		if (!userId) return;
 		await lockUser(tx, userId);
-		await applyContract(tx, userId, NO_ACCESS);
+		await applyContract(tx, userId, NO_ACCESS, new Date());
 		await endSessions(tx, userId);
 	});
 

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -16,6 +17,21 @@ import {
 import { externalId, settings } from './oidc.js';
 
 type Tx = Prisma.TransactionClient;
+
+/// The events of WireCloud that this server understands.
+export const EVENTS = [
+	'membership.revoked',
+	'membership.role_changed',
+	'team.deleted',
+	'account.suspended',
+	'account.deleted',
+	'org.deleted',
+	'membership.snapshot',
+	'team.member_added',
+	'team.member_removed',
+	'org.suspended',
+	'org.resumed',
+];
 
 const KEEP_MS = 90 * 24 * 60 * 60_000;
 /// How many people one statement changes.
@@ -61,24 +77,51 @@ type Snapshot = Extract<Event, { type: 'membership.snapshot' }>;
 /// fails, those before it stay, and WireCloud sends all of them again. Events
 /// take access, never data: keys, vaults and entries are not touched.
 /// `rejected`: not a valid event, `ignored`: applied before or out of date.
-export function applyEvents(events: unknown[]) {
+/// WireCloud does not look at these numbers, so the log tells of them.
+export function applyEvents(events: unknown[], log: FastifyBaseLogger) {
 	// WireCloud repeats a request that takes long: it waits without a connection.
 	return inTurn('events', async () => {
 		const result = { applied: 0, ignored: 0, rejected: 0 };
 		for (const value of events) {
-			const { data } = event.safeParse(value);
-			if (!data) result.rejected++;
-			else if (await applyOnce(data)) result.applied++;
+			const { data, error } = event.safeParse(value, {
+				reportInput: true,
+			});
+			if (!data) {
+				result.rejected++;
+				warnOfInvalid(value, error, log);
+				continue;
+			}
+			const outcome = await applyOnce(data);
+			if (outcome === 'applied') result.applied++;
 			else result.ignored++;
+			if (outcome === 'late') {
+				const { type } = data;
+				log.warn({ code: 'WC-SQ', type }, 'event out of date');
+			}
 		}
 		return result;
 	});
 }
 
-/// False if the event was applied before, or a later one of the same company or
-/// person.
+/// Nothing of the event itself, except for a type we know.
+function warnOfInvalid(
+	value: unknown,
+	{ issues }: z.ZodError,
+	log: FastifyBaseLogger
+): void {
+	const given = (value as { type?: unknown } | null)?.type;
+	const type = EVENTS.find((known) => known === given);
+	const unknownRole = issues.some(
+		({ path, input }) => path.at(-1) === 'role' && typeof input === 'string'
+	);
+	if (type && unknownRole)
+		log.warn({ code: 'WC-UR', type }, 'unknown role of WireCloud');
+	else log.warn({ code: 'WC-EV', type }, 'event not understood');
+}
+
+/// `seen`: applied before, `late`: a later one of the same company or person was.
 const applyOnce = (event: Event) =>
-	repeated(async (tx) => {
+	repeated(async (tx): Promise<'applied' | 'seen' | 'late'> => {
 		// Also with several servers one after the other
 		await tx.$queryRaw`
 			SELECT \`key\` FROM InstanceSetting
@@ -86,19 +129,19 @@ const applyOnce = (event: Event) =>
 		const { id: eventId, sequence } = event;
 		const issuer = settings().WIRECLOUD_TOOL_ISSUER;
 		const scopeKey = scopeOf(event);
-		const seen =
-			(await tx.contractEvent.findUnique({
-				where: { issuer_eventId: { issuer, eventId } },
-			})) ??
-			(await tx.contractEvent.findFirst({
-				where: { issuer, scopeKey, sequence: { gt: sequence } },
-			}));
-		if (seen) return false;
+		const seen = await tx.contractEvent.findUnique({
+			where: { issuer_eventId: { issuer, eventId } },
+		});
+		if (seen) return 'seen';
+		const later = await tx.contractEvent.findFirst({
+			where: { issuer, scopeKey, sequence: { gt: sequence } },
+		});
+		if (later) return 'late';
 		await tx.contractEvent.create({
 			data: { issuer, eventId, scopeKey, sequence },
 		});
 		await apply(tx, event);
-		return true;
+		return 'applied';
 	});
 
 /// Whom it is about.
@@ -125,23 +168,36 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 			if (!organizationId || !userId) return;
 			await removeAccess(tx, [userId], [organizationId]);
 			return accessTaken(tx, [userId]);
-		case 'membership.role_changed':
+		case 'membership.role_changed': {
 			if (!organizationId || !userId) return;
-			await tx.member.updateMany({
-				where: { organizationId, userId },
-				data: { role: event.role },
+			const { role } = event;
+			const { count } = await tx.member.updateMany({
+				where: { organizationId, userId, role: { not: role } },
+				data: { role },
 			});
+			if (count) await accessTaken(tx, [userId]);
 			return;
+		}
 		case 'org.deleted': {
 			if (!organizationId) return;
-			const members = await tx.member.findMany({
-				where: { organizationId },
+			const removeAll = async () => {
+				const members = await tx.member.findMany({
+					where: { organizationId },
+				});
+				for (const userIds of chunks(members.map((m) => m.userId))) {
+					await lockUser(tx, ...userIds);
+					await removeAccess(tx, userIds, [organizationId]);
+					await accessTaken(tx, userIds);
+				}
+			};
+			await removeAll();
+			// Waits for sign-ins that name it; later ones see the mark.
+			await tx.organization.updateMany({
+				where: { id: organizationId },
+				data: { deletedAt: new Date() },
 			});
-			for (const userIds of chunks(members.map((m) => m.userId))) {
-				await lockUser(tx, ...userIds);
-				await removeAccess(tx, userIds, [organizationId]);
-				await accessTaken(tx, userIds);
-			}
+			// Who came in meanwhile
+			await removeAll();
 			return;
 		}
 		case 'org.suspended':
@@ -175,14 +231,22 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 		case 'team.deleted': {
 			const id = await localIdOf(tx, 'team', event.team);
 			if (!organizationId || !id) return;
-			const members = await tx.teamMember.findMany({
-				where: { teamId: id },
-			});
+			const inTeam = { teamId: id, team: { organizationId } };
+			const members = await tx.teamMember.findMany({ where: inTeam });
 			for (const userIds of chunks(members.map((m) => m.userId))) {
 				await lockUser(tx, ...userIds);
+				await accessTaken(tx, userIds);
 			}
-			// With its members
-			await tx.team.deleteMany({ where: { id, organizationId } });
+			// With its members. Waits for sign-ins that name it; later ones see
+			// the mark.
+			const { count } = await tx.team.deleteMany({
+				where: { id, organizationId },
+			});
+			if (!count) return;
+			await tx.externalRef.updateMany({
+				where: { kind: 'team', localId: id },
+				data: { deletedAt: new Date() },
+			});
 			return;
 		}
 		case 'team.member_added': {
@@ -199,9 +263,10 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 		case 'team.member_removed': {
 			const teamId = await localIdOf(tx, 'team', event.team);
 			if (!organizationId || !userId || !teamId) return;
-			await tx.teamMember.deleteMany({
+			const { count } = await tx.teamMember.deleteMany({
 				where: { teamId, userId, team: { organizationId } },
 			});
+			if (count) await accessTaken(tx, [userId]);
 			return;
 		}
 	}
@@ -250,26 +315,12 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 		if (!roles || role === member.role) return [];
 		return [{ organizationId, userId, role }];
 	});
-	const listed = new Set(event.private_accounts.map((a) => userIds.get(a)));
-	const privately = new Set(
-		(
-			await tx.user.findMany({
-				where: { privateAccess: false },
-				select: { id: true },
-			})
-		)
-			.map(({ id }) => id)
-			.filter((id) => listed.has(id))
-	);
+	// Only spared: the list does not regard bans and subscriptions.
+	const spared = new Set(event.private_accounts.map((a) => userIds.get(a)));
 
-	const people = new Set([...changes.map((c) => c.userId), ...privately]);
+	const people = new Set(changes.map((c) => c.userId));
 	for (const chunk of chunks([...people])) {
 		await lockUser(tx, ...chunk);
-		// First: who has it keeps the sessions without a company.
-		await tx.user.updateMany({
-			where: { id: { in: chunk.filter((id) => privately.has(id)) } },
-			data: { privateAccess: true },
-		});
 		const inChunk = new Set(chunk);
 		const here = changes.filter((c) => inChunk.has(c.userId));
 		const keyOf = (c: (typeof here)[number]) =>
@@ -287,10 +338,7 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 				});
 			}
 		}
-		await accessTaken(
-			tx,
-			here.filter((c) => c.role === undefined).map((c) => c.userId)
-		);
+		await accessTaken(tx, chunk, spared);
 	}
 
 	// Companies after the people and in the order of a sign-in

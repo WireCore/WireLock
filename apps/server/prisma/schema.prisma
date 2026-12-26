@@ -52,8 +52,8 @@ model User {
   role             String?        @db.VarChar(16)
   /// May use WireLock without a company. Only in the mode `wirecloud`.
   privateAccess    Boolean        @default(false)
-  /// When all access was last withdrawn: what WireCloud granted before that is
-  /// out of date.
+  /// When access, a role or a team was last taken: what WireCloud granted before
+  /// that is out of date.
   accessEndedAt    DateTime?
   sessions         Session[]
   accounts         Account[]
@@ -213,10 +213,12 @@ model ResetAccount {
 
 /// A company of WireCloud.
 model Organization {
-  id      String   @id
-  name    String   @db.Text
-  members Member[]
-  teams   Team[]
+  id        String    @id
+  name      String    @db.Text
+  /// When WireCloud deleted it: what it granted there before is out of date.
+  deletedAt DateTime?
+  members   Member[]
+  teams     Team[]
 }
 
 model Member {
@@ -255,11 +257,13 @@ model TeamMember {
 /// never by the e-mail address.
 model ExternalRef {
   /// `WIRECLOUD_ISSUER`
-  issuer     String @db.VarChar(255)
+  issuer     String    @db.VarChar(255)
   /// `user`, `company` or `team`
-  kind       String @db.VarChar(16)
-  externalId String @db.VarChar(255)
-  localId    String @db.VarChar(191)
+  kind       String    @db.VarChar(16)
+  externalId String    @db.VarChar(255)
+  localId    String    @db.VarChar(191)
+  /// Only of a team, whose row is gone then: like `Organization.deletedAt`
+  deletedAt  DateTime?
 
   @@id([issuer, kind, externalId])
   @@index([kind, localId])
