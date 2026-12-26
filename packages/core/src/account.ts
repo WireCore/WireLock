@@ -8,7 +8,7 @@ import {
 	utf8,
 	type Bytes,
 } from './bytes.ts';
-import { checkRecord, hasShape, isString } from './check.ts';
+import { checkRecord, hasShape, isString, isVersion } from './check.ts';
 import {
 	importAesKey,
 	open,
@@ -29,7 +29,8 @@ export interface SecretWrap {
 }
 
 export interface AccountRecord {
-	keyId: 1;
+	// Raised by a recovery, which keeps the account id
+	keyId: number;
 	publicKey: string;
 	password: SecretWrap;
 	recovery: SecretWrap;
@@ -46,9 +47,9 @@ const isWrap = (value: unknown) =>
 	});
 
 // Without the wraps: a damaged one must not block the other way in
-const checkAccount = (record: AccountRecord) =>
+const checkAccount = (record: AccountRecord, expected: number) =>
 	checkRecord(record, {
-		keyId: (keyId) => keyId === 1,
+		keyId: (keyId) => isVersion(keyId) && keyId === expected,
 		publicKey: isString,
 	});
 
@@ -74,14 +75,15 @@ const normalize = (kind: Kind, secret: string) =>
 		? secret.normalize('NFC')
 		: normalizeRecoveryKey(secret);
 
-const userKeyAad = (id: string, kind: Kind) =>
-	aad('wirelock/user-key/v1', id, 1, kind);
+const userKeyAad = (id: string, keyId: number, kind: Kind) =>
+	aad('wirelock/user-key/v1', id, keyId, kind);
 // Bound to the recovery wrap, so that an older one does not pass for the current
-const pendingAad = (id: string, salt: string) =>
-	aad('wirelock/recovery-pending/v1', id, 1, salt);
+const pendingAad = (id: string, keyId: number, salt: string) =>
+	aad('wirelock/recovery-pending/v1', id, keyId, salt);
 
 async function wrapUserKey(
 	id: string,
+	keyId: number,
 	kind: Kind,
 	userKey: UserKey,
 	secret: string
@@ -94,7 +96,7 @@ async function wrapUserKey(
 	return {
 		kdf: { ...DEFAULT_KDF },
 		salt: toBase64Url(salt),
-		data: await seal(key, pkcs8, userKeyAad(id, kind)),
+		data: await seal(key, pkcs8, userKeyAad(id, keyId, kind)),
 	};
 }
 
@@ -102,23 +104,31 @@ export async function withPassword(
 	id: string,
 	record: AccountRecord,
 	userKey: UserKey,
-	password: string
+	password: string,
+	keyId = 1
 ): Promise<AccountRecord> {
-	checkAccount(record);
+	checkAccount(record, keyId);
 	return {
 		...record,
-		password: await wrapUserKey(id, 'password', userKey, password),
+		password: await wrapUserKey(id, keyId, 'password', userKey, password),
 	};
 }
 
 export async function withNewRecoveryKey(
 	id: string,
 	record: AccountRecord,
-	userKey: UserKey
+	userKey: UserKey,
+	keyId = 1
 ): Promise<{ record: AccountRecord; recoveryKey: string }> {
-	checkAccount(record);
+	checkAccount(record, keyId);
 	const recoveryKey = generateRecoveryKey();
-	const recovery = await wrapUserKey(id, 'recovery', userKey, recoveryKey);
+	const recovery = await wrapUserKey(
+		id,
+		keyId,
+		'recovery',
+		userKey,
+		recoveryKey
+	);
 	return {
 		record: {
 			...record,
@@ -127,33 +137,42 @@ export async function withNewRecoveryKey(
 				userKey,
 				userKey.publicKey,
 				utf8(recoveryKey),
-				pendingAad(id, recovery.salt)
+				pendingAad(id, keyId, recovery.salt)
 			),
 		},
 		recoveryKey,
 	};
 }
 
-export async function createAccount(password: string): Promise<{
-	id: string;
-	record: AccountRecord;
-	userKey: UserKey;
-	recoveryKey: string;
-}> {
+export async function createKeyPair(): Promise<UserKey> {
 	const pair = await crypto.subtle.generateKey('X25519', true, [
 		'deriveBits',
 	]);
 	const publicKey = toBase64Url(
 		new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))
 	);
-	const userKey = { privateKey: pair.privateKey, publicKey };
-	const id = randomId();
-	const wrapped = await wrapUserKey(id, 'password', userKey, password);
+	return { privateKey: pair.privateKey, publicKey };
+}
+
+export async function createAccount(
+	password: string,
+	keyId = 1,
+	id = randomId()
+): Promise<{
+	id: string;
+	record: AccountRecord;
+	userKey: UserKey;
+	recoveryKey: string;
+}> {
+	const userKey = await createKeyPair();
+	const { publicKey } = userKey;
+	const wrapped = await wrapUserKey(id, keyId, 'password', userKey, password);
 	const { record, recoveryKey } = await withNewRecoveryKey(
 		id,
 		// withNewRecoveryKey fills in the recovery wrap
-		{ keyId: 1, publicKey, password: wrapped, recovery: wrapped },
-		userKey
+		{ keyId, publicKey, password: wrapped, recovery: wrapped },
+		userKey,
+		keyId
 	);
 	return { id, record, userKey, recoveryKey };
 }
@@ -163,9 +182,10 @@ export async function openAccount(
 	id: string,
 	record: AccountRecord,
 	kind: Kind,
-	secret: string
+	secret: string,
+	keyId = 1
 ): Promise<UserKey | null> {
-	checkAccount(record);
+	checkAccount(record, keyId);
 	checkRecord(record, { [kind]: isWrap });
 	const wrap = kind === 'password' ? record.password : record.recovery;
 	checkKdf(wrap.kdf);
@@ -178,7 +198,7 @@ export async function openAccount(
 	const key = await importAesKey(await argon2(input, salt, wrap.kdf));
 	let pkcs8;
 	try {
-		pkcs8 = await open(key, wrap.data, userKeyAad(id, kind));
+		pkcs8 = await open(key, wrap.data, userKeyAad(id, keyId, kind));
 	} catch (error) {
 		if (error instanceof CoreError && error.code === 'decrypt') return null;
 		throw error;
@@ -189,9 +209,10 @@ export async function openAccount(
 export async function openPending(
 	id: string,
 	record: AccountRecord,
-	userKey: UserKey
+	userKey: UserKey,
+	keyId = 1
 ): Promise<string | null> {
-	checkAccount(record);
+	checkAccount(record, keyId);
 	if (record.pending === undefined) return null;
 	checkRecord(record, { pending: isString, recovery: isWrap });
 	return fromUtf8(
@@ -199,12 +220,12 @@ export async function openPending(
 			userKey,
 			userKey.publicKey,
 			record.pending,
-			pendingAad(id, record.recovery.salt)
+			pendingAad(id, keyId, record.recovery.salt)
 		)
 	);
 }
 
-async function privateKeyBytes(userKey: UserKey): Promise<Bytes> {
+export async function privateKeyBytes(userKey: UserKey): Promise<Bytes> {
 	return new Uint8Array(
 		await crypto.subtle.exportKey('pkcs8', userKey.privateKey)
 	);
@@ -221,7 +242,10 @@ export async function importUserKey(
 	return userKeyFrom(fromBase64Url(privateKey), publicKey);
 }
 
-async function userKeyFrom(pkcs8: Bytes, publicKey: string): Promise<UserKey> {
+export async function userKeyFrom(
+	pkcs8: Bytes,
+	publicKey: string
+): Promise<UserKey> {
 	let key: CryptoKey;
 	let own: string | undefined;
 	try {

@@ -24,6 +24,12 @@ export function checkRecord(
 	if (!hasShape(record, shape)) throw new CoreError('format');
 }
 
+// Key ids and versions: they go into the AAD as u32
+export const isVersion: Check = (value) =>
+	Number.isInteger(value) &&
+	(value as number) >= 1 &&
+	(value as number) <= 0xffffffff;
+
 // The last time a `Date` can hold
 export const MAX_TIME = 8.64e15;
 

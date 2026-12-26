@@ -47,8 +47,8 @@ export interface ItemRecord {
 	t?: number; // deletedAt
 }
 
-const keyAad = (vaultId: string, itemId: string) =>
-	aad('wirelock/item-key/v1', vaultId, 1, itemId);
+const keyAad = (vaultId: string, version: number, itemId: string) =>
+	aad('wirelock/item-key/v1', vaultId, version, itemId);
 const contentAad = (itemId: string) => aad('wirelock/item/v1', itemId, 1, 1);
 
 const isTags = (value: unknown) =>
@@ -84,18 +84,20 @@ export function isContent(value: unknown): value is ItemContent {
 	}
 }
 
+// `version` is the one of the vault key
 export async function sealItem(
 	vaultId: string,
 	vaultKey: CryptoKey,
 	itemId: string,
-	content: ItemContent
+	content: ItemContent,
+	version = 1
 ): Promise<ItemRecord> {
 	// A new item key for every save
 	const raw = random(32);
 	const itemKey = await importAesKey(raw);
 	return {
 		v: vaultId,
-		k: await seal(vaultKey, raw, keyAad(vaultId, itemId)),
+		k: await seal(vaultKey, raw, keyAad(vaultId, version, itemId)),
 		d: await seal(
 			itemKey,
 			utf8(JSON.stringify(content)),
@@ -107,7 +109,8 @@ export async function sealItem(
 export async function openItem(
 	itemId: string,
 	record: ItemRecord,
-	vaultKey: CryptoKey
+	vaultKey: CryptoKey,
+	version = 1
 ): Promise<ItemContent> {
 	checkRecord(record, {
 		v: isString,
@@ -116,7 +119,7 @@ export async function openItem(
 		t: (t) => t === undefined || Number.isFinite(t),
 	});
 	const itemKey = await importAesKey(
-		await open(vaultKey, record.k, keyAad(record.v, itemId))
+		await open(vaultKey, record.k, keyAad(record.v, version, itemId))
 	);
 	const json = fromUtf8(await open(itemKey, record.d, contentAad(itemId)));
 	let content: unknown;
@@ -127,4 +130,27 @@ export async function openItem(
 	}
 	if (!isContent(content)) throw new CoreError('format');
 	return content;
+}
+
+export interface VaultKeyRef {
+	vault: string;
+	version: number;
+	key: CryptoKey;
+}
+
+// The same item key under another vault key; the content stays as it is
+export async function rewrapItemKey(
+	itemId: string,
+	k: string,
+	from: VaultKeyRef,
+	to: VaultKeyRef
+): Promise<string> {
+	const raw = await open(
+		from.key,
+		k,
+		keyAad(from.vault, from.version, itemId)
+	);
+	// Nothing would open with another length
+	if (raw.length !== 32) throw new CoreError('format');
+	return seal(to.key, raw, keyAad(to.vault, to.version, itemId));
 }

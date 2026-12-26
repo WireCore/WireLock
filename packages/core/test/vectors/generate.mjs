@@ -108,35 +108,40 @@ const recoveryKey = '0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ';
 const accountId = id('account');
 const user = x25519('user');
 
-function secretWrap(kind, secret) {
-	const salt = fixed(`${kind} salt`, 16);
+// `label` tells the salts and nonces of two accounts apart
+function accountRecord(label, keyId, pair) {
+	const secretWrap = (kind, secret) => {
+		const salt = fixed(`${label}${kind} salt`, 16);
+		return {
+			kdf: params,
+			salt: b64u(salt),
+			data: seal(
+				`${label}${kind}`,
+				argon(secret, salt),
+				pair.pkcs8,
+				aad('wirelock/user-key/v1', accountId, keyId, kind)
+			),
+		};
+	};
+	const recovery = secretWrap('recovery', recoveryKey.replaceAll('-', ''));
 	return {
-		kdf: params,
-		salt: b64u(salt),
-		data: seal(
-			kind,
-			argon(secret, salt),
-			user.pkcs8,
-			aad('wirelock/user-key/v1', accountId, 1, kind)
+		keyId,
+		publicKey: b64u(pair.raw),
+		password: secretWrap('password', password.normalize('NFC')),
+		recovery,
+		pending: sealTo(
+			`${label}pending`,
+			pair,
+			pair,
+			Buffer.from(recoveryKey),
+			aad('wirelock/recovery-pending/v1', accountId, keyId, recovery.salt)
 		),
 	};
 }
 
-const passwordWrap = secretWrap('password', password.normalize('NFC'));
-const recoveryWrap = secretWrap('recovery', recoveryKey.replaceAll('-', ''));
-const account = {
-	keyId: 1,
-	publicKey: b64u(user.raw),
-	password: passwordWrap,
-	recovery: recoveryWrap,
-	pending: sealTo(
-		'pending',
-		user,
-		user,
-		Buffer.from(recoveryKey),
-		aad('wirelock/recovery-pending/v1', accountId, 1, recoveryWrap.salt)
-	),
-};
+const account = accountRecord('', 1, user);
+// The same account after a recovery, with a new user key
+const newUser = x25519('new user');
 
 const vaultId = id('vault');
 const vaultKey = fixed('vault key', 32);
@@ -278,6 +283,163 @@ const proof = {
 	),
 };
 
+// An organisation: the user is a member, the admin another one
+const orgId = 'org-1';
+const userId = 'user-1';
+const memberId = 'member-1';
+const adminId = 'member-2';
+const teamId = 'team-1';
+const membership = x25519('membership');
+const newMembership = x25519('new membership');
+const admin = x25519('admin membership');
+const orgPair = x25519('org');
+const teamPair = x25519('team');
+const pair = ({ pkcs8, raw }) => ({
+	privateKey: b64u(pkcs8),
+	publicKey: b64u(raw),
+});
+const pins = {
+	org: { keyId: 3, publicKey: b64u(orgPair.raw) },
+	[adminId]: { keyId: 1, publicKey: b64u(admin.raw) },
+};
+
+const sharedVaultKey = fixed('shared vault key', 32);
+const sharedItemKey = fixed('shared item key', 32);
+const [sharedItemId, sharedContent] = contents[1];
+const sharedVersion = 2;
+const shared = {
+	id: id('shared vault'),
+	version: sharedVersion,
+	name: vaultName,
+	sealedName: seal(
+		'shared vault name',
+		sharedVaultKey,
+		vaultName,
+		aad('wirelock/vault-name/v1', id('shared vault'), sharedVersion)
+	),
+	raw: b64u(sharedVaultKey),
+	key: sealTo(
+		'shared vault key',
+		admin,
+		membership,
+		sharedVaultKey,
+		aad('wirelock/vault-key/v1', id('shared vault'), sharedVersion)
+	),
+	item: {
+		id: sharedItemId,
+		content: sharedContent,
+		record: {
+			v: id('shared vault'),
+			k: seal(
+				'shared item key',
+				sharedVaultKey,
+				sharedItemKey,
+				aad(
+					'wirelock/item-key/v1',
+					id('shared vault'),
+					sharedVersion,
+					sharedItemId
+				)
+			),
+			d: seal(
+				'shared item',
+				sharedItemKey,
+				JSON.stringify(sharedContent),
+				aad('wirelock/item/v1', sharedItemId, 1, 1)
+			),
+		},
+	},
+};
+
+const org = {
+	orgId,
+	userId,
+	memberId,
+	adminId,
+	teamId,
+	newUser: pair(newUser),
+	membership: pair(membership),
+	newMembership: pair(newMembership),
+	admin: pair(admin),
+	org: pair(orgPair),
+	team: pair(teamPair),
+	membershipRecord: {
+		keyId: 2,
+		publicKey: b64u(membership.raw),
+		wrap: sealTo(
+			'membership key',
+			user,
+			user,
+			membership.pkcs8,
+			aad('wirelock/membership-key/v1', userId, orgId, 2)
+		),
+	},
+	orgKey: {
+		keyId: 3,
+		wrap: sealTo(
+			'org key',
+			admin,
+			membership,
+			orgPair.pkcs8,
+			aad('wirelock/org-key/v1', orgId, 3, memberId)
+		),
+	},
+	teamKey: {
+		keyId: 4,
+		member: sealTo(
+			'team key member',
+			admin,
+			membership,
+			teamPair.pkcs8,
+			aad('wirelock/team-key/v1', teamId, 4, 'member', memberId)
+		),
+		org: sealTo(
+			'team key org',
+			admin,
+			orgPair,
+			teamPair.pkcs8,
+			aad('wirelock/team-key/v1', teamId, 4, 'org', orgId)
+		),
+	},
+	recovery: sealTo(
+		'membership recovery',
+		membership,
+		orgPair,
+		membership.pkcs8,
+		aad('wirelock/membership-recovery/v1', orgId, 3, memberId, 2)
+	),
+	release: sealTo(
+		'membership release',
+		orgPair,
+		newUser,
+		membership.pkcs8,
+		aad('wirelock/membership-release/v1', userId, orgId, 2)
+	),
+	vouch: sealTo(
+		'key change',
+		membership,
+		admin,
+		newMembership.raw,
+		aad('wirelock/key-change/v1', orgId, memberId, 3, adminId)
+	),
+	pins,
+	sealedPins: sealTo(
+		'pins',
+		membership,
+		membership,
+		JSON.stringify(pins),
+		aad('wirelock/pins/v1', userId, orgId)
+	),
+	fingerprint: createHash('sha256')
+		.update('wirelock/fingerprint/v1\0')
+		.update(membership.raw)
+		.digest('hex')
+		.slice(0, 32)
+		.toUpperCase()
+		.match(/.{4}/g)
+		.join(' '),
+};
+
 const plaintext = 'wl1 test vector';
 const vectors = {
 	kdf: {
@@ -322,6 +484,12 @@ const vectors = {
 	items,
 	backup,
 	proof,
+	recovered: {
+		privateKey: b64u(newUser.pkcs8),
+		record: accountRecord('recovered ', 2, newUser),
+	},
+	org,
+	shared,
 };
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file

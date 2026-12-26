@@ -41,29 +41,91 @@ Apart from the recipient, only the holder of the sender's private key can make
 an envelope which opens. The expected sender comes from trusted context,
 **never from the record**. For the user's own vault keys and the pending
 recovery key, sender and recipient are the user's own key. So nobody without
-that key can plant a vault whose key they know.
+that key can plant a vault whose key they know. Who sends the wraps of an
+organisation is in [Organisations and teams](#organisations-and-teams).
 
 ## AAD domains
 
 The AAD is `domain || 0x00`, followed by every field as
 `u32 big-endian length || bytes`.
 
-| Domain                         | Fields                                             | Used for                                           |
-| ------------------------------ | -------------------------------------------------- | -------------------------------------------------- |
-| `wirelock/user-key/v1`         | accountId, keyId, kind (`password` or `recovery`)  | user key (pkcs8) under the Argon2id key            |
-| `wirelock/recovery-pending/v1` | accountId, keyId, salt of the recovery wrap (text) | recovery key not yet acknowledged, to the user key |
-| `wirelock/vault-key/v1`        | vaultId, vaultKeyVersion                           | vault key, to the user key                         |
-| `wirelock/vault-name/v1`       | vaultId, vaultKeyVersion                           | vault name under the vault key                     |
-| `wirelock/item-key/v1`         | vaultId, vaultKeyVersion, itemId                   | item key under the vault key                       |
-| `wirelock/item/v1`             | itemId, itemKeyVersion, schemaVersion              | content under the item key                         |
-| `wirelock/backup/v1`           | version, `createdAt` as decimal text               | content of a backup under its Argon2id key         |
+| Domain                            | Fields                                                                    | Used for                                             |
+| --------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `wirelock/user-key/v1`            | accountId, keyId, kind (`password` or `recovery`)                         | user key (pkcs8) under the Argon2id key              |
+| `wirelock/recovery-pending/v1`    | accountId, keyId, salt of the recovery wrap (text)                        | recovery key not yet acknowledged, to the user key   |
+| `wirelock/vault-key/v1`           | vaultId, vaultKeyVersion                                                  | vault key, to the user key or a grantee              |
+| `wirelock/vault-name/v1`          | vaultId, vaultKeyVersion                                                  | vault name under the vault key                       |
+| `wirelock/item-key/v1`            | vaultId, vaultKeyVersion, itemId                                          | item key under the vault key                         |
+| `wirelock/item/v1`                | itemId, itemKeyVersion, schemaVersion                                     | content under the item key                           |
+| `wirelock/backup/v1`              | version, `createdAt` as decimal text                                      | content of a backup under its Argon2id key           |
+| `wirelock/membership-key/v1`      | userId, orgId, keyId                                                      | membership key (pkcs8), to the user key              |
+| `wirelock/org-key/v1`             | orgId, keyId, memberId                                                    | org key (pkcs8), to a membership key                 |
+| `wirelock/team-key/v1`            | teamId, keyId, granteeType (`member` or `org`), granteeId                 | team key (pkcs8), to a membership key or the org key |
+| `wirelock/membership-recovery/v1` | orgId, orgKeyId, memberId, membershipKeyId                                | membership key (pkcs8), to the org key               |
+| `wirelock/membership-release/v1`  | userId, orgId, keyId of the membership key                                | membership key (pkcs8), to a new user key            |
+| `wirelock/key-change/v1`          | orgId, subject (member id or `org`), new keyId, memberId of the recipient | a new public key (32 bytes), to a membership key     |
+| `wirelock/pins/v1`                | userId, orgId                                                             | pins (JSON), to the own membership key               |
 
-`keyId`, all versions and `schemaVersion` are 1. Every save of an item uses a
+Key ids and versions are whole numbers from 1 to 2^32-1; anything else is
+rejected. `itemKeyVersion`, `schemaVersion` and the version of a backup are 1.
+The `keyId` of an account is 1 until a recovery raises it, and the
+`vaultKeyVersion` of a private vault is always 1. Every save of an item uses a
 new item key.
 
 The user key is an X25519 key pair. The pending recovery key is sealed as its
 text, including the dashes. When the private key is opened, the stored public
 key has to belong to it.
+
+A recovery by an organisation makes a new user key for the same account: the
+record keeps its account ID and gets the next `keyId`. The caller says which
+`keyId` it expects. A record with another one is rejected, and as the AAD holds
+it too, neither record passes for the other, even with the same password.
+
+## Organisations and teams
+
+Memberships, organisations and teams have X25519 key pairs like the user key.
+Private keys are sealed as pkcs8. Whoever opens one names the public key it has
+to belong to; any other is rejected.
+
+| Wrap                              | Sender                                  | Recipient                              |
+| --------------------------------- | --------------------------------------- | -------------------------------------- |
+| membership key                    | the user key itself                     | the user key                           |
+| org key                           | membership key of the member who shares | membership key of an owner or admin    |
+| team key                          | membership key of the member who shares | membership key of a member, or org key |
+| vault key                         | membership key of the member who shares | membership key, team key or org key    |
+| membership key, for a recovery    | the membership key itself               | org key                                |
+| membership key, after a recovery  | org key                                 | the new user key of the member         |
+| new public key of a member        | the old membership key of that member   | membership key of each other member    |
+| new public key of an organisation | membership key of who renewed it        | membership key of each other member    |
+| pins                              | the membership key itself               | the membership key                     |
+
+What a member has opened from someone else, they can seal again from their own
+membership key to itself.
+
+A record can name its sender (`from`), but that alone proves nothing: whoever
+stores it could name themselves. The caller has to compare the public key of
+the sender with its pin first, and passes only a pinned one. A vault key comes
+as `{ from, key, version }`, where `from` is that public key.
+
+The pins are the public keys a person has seen of the other members and of the
+organisation. The plaintext is JSON, by member ID and `org`:
+
+```ts
+Record<string, { keyId: number; publicKey: string }>;
+```
+
+IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
+list is rejected. Unknown fields of a pin are dropped. IDs of users, members,
+organisations and teams come from the server and have no fixed form.
+
+A shared vault has a random key like a private one, which is not bound to a
+person. Its name and item keys are sealed as in a private vault, with the
+version of its key. When the vault gets a new key, the version rises and every
+item key is sealed anew under it; the contents stay as they are.
+
+The fingerprint of a public key, for people to compare, is the first 16 bytes of
+`SHA-256("wirelock/fingerprint/v1" || 0x00 || public_key)`, shown as 32
+upper-case hex digits in groups of 4 with spaces between them.
 
 ## Key derivation
 
@@ -91,7 +153,7 @@ the copy on the device has the same records under `srv:wl1:…`:
 
 ```ts
 'wl1:account:<accountId>': {
-	keyId: 1;
+	keyId: number; // 1, raised by a recovery
 	publicKey: string;
 	password: SecretWrap; // { kdf: { m, t, p }, salt, data }
 	recovery: SecretWrap;

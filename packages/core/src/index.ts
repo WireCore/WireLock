@@ -25,6 +25,7 @@ export { isEnvelope, type UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';
 export {
 	openItem,
+	rewrapItemKey,
 	sealItem,
 	type BookmarkContent,
 	type FolderContent,
@@ -32,12 +33,43 @@ export {
 	type ItemRecord,
 	type NoteContent,
 	type TagContent,
+	type VaultKeyRef,
 } from './item.ts';
 export { checkKdf } from './kdf.ts';
+export {
+	createMembershipKey,
+	createOrgKey,
+	createTeamKey,
+	fingerprint,
+	openMembershipKey,
+	openOrgKey,
+	openPins,
+	openRecovery,
+	openReleased,
+	openTeamKey,
+	openVouch,
+	releaseMembershipKey,
+	sealPins,
+	vouch,
+	wrapMembershipKey,
+	wrapOrgKey,
+	wrapRecovery,
+	wrapTeamKey,
+	type Grantee,
+	type KeyPair,
+	type MembershipRecord,
+	type Pins,
+} from './org.ts';
 export { proofTag } from './proof.ts';
 export {
+	createSharedVault,
 	createVault,
 	openVault,
+	openVaultKey,
+	openVaultName,
+	sealVaultName,
 	withVaultName,
+	wrapVaultKey,
+	type Grant,
 	type VaultRecord,
 } from './vault.ts';

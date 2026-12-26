@@ -1,5 +1,5 @@
 import { aad } from './aad.ts';
-import { fromUtf8, random, randomId, utf8 } from './bytes.ts';
+import { fromUtf8, random, randomId, utf8, type Bytes } from './bytes.ts';
 import {
 	importAesKey,
 	open,
@@ -8,7 +8,7 @@ import {
 	sealTo,
 	type UserKey,
 } from './envelope.ts';
-import { checkRecord, isString } from './check.ts';
+import { checkRecord, isString, isVersion } from './check.ts';
 
 export interface VaultRecord {
 	account: string;
@@ -19,8 +19,71 @@ export interface VaultRecord {
 const checkVault = (record: VaultRecord) =>
 	checkRecord(record, { account: isString, key: isString, name: isString });
 
-const keyAad = (id: string) => aad('wirelock/vault-key/v1', id, 1);
-const nameAad = (id: string) => aad('wirelock/vault-name/v1', id, 1);
+// A vault key for someone else, or for a team or an organisation
+export interface Grant {
+	// The public key of the sender: only one which the caller trusts
+	from: string;
+	key: string;
+	version: number;
+}
+
+const keyAad = (id: string, version: number) =>
+	aad('wirelock/vault-key/v1', id, version);
+const nameAad = (id: string, version: number) =>
+	aad('wirelock/vault-name/v1', id, version);
+
+export async function sealVaultName(
+	vaultId: string,
+	version: number,
+	key: CryptoKey,
+	name: string
+): Promise<string> {
+	return seal(key, utf8(name), nameAad(vaultId, version));
+}
+
+export async function openVaultName(
+	vaultId: string,
+	version: number,
+	key: CryptoKey,
+	sealed: string
+): Promise<string> {
+	return fromUtf8(await open(key, sealed, nameAad(vaultId, version)));
+}
+
+export async function wrapVaultKey(
+	vaultId: string,
+	version: number,
+	raw: Bytes,
+	sender: UserKey,
+	recipient: string
+): Promise<string> {
+	return sealTo(sender, recipient, raw, keyAad(vaultId, version));
+}
+
+export async function openVaultKey(
+	vaultId: string,
+	grant: Grant,
+	recipient: UserKey
+): Promise<{ key: CryptoKey; raw: Bytes }> {
+	checkRecord(grant, { from: isString, key: isString, version: isVersion });
+	const raw = await openWith(
+		recipient,
+		grant.from,
+		grant.key,
+		keyAad(vaultId, grant.version)
+	);
+	return { key: await importAesKey(raw), raw };
+}
+
+// Version 1 of its key; `name` is sealed, `raw` is for wrapVaultKey
+export async function createSharedVault(
+	name: string,
+	id = randomId()
+): Promise<{ id: string; key: CryptoKey; raw: Bytes; name: string }> {
+	const raw = random(32);
+	const key = await importAesKey(raw);
+	return { id, key, raw, name: await sealVaultName(id, 1, key, name) };
+}
 
 export async function createVault(
 	accountId: string,
@@ -28,15 +91,14 @@ export async function createVault(
 	name: string,
 	id = randomId()
 ): Promise<{ id: string; record: VaultRecord; key: CryptoKey }> {
-	const raw = random(32);
-	const key = await importAesKey(raw);
+	const vault = await createSharedVault(name, id);
 	const record = {
 		account: accountId,
 		// From the user to themselves
-		key: await sealTo(userKey, userKey.publicKey, raw, keyAad(id)),
-		name: await seal(key, utf8(name), nameAad(id)),
+		key: await wrapVaultKey(id, 1, vault.raw, userKey, userKey.publicKey),
+		name: vault.name,
 	};
-	return { id, record, key };
+	return { id, record, key: vault.key };
 }
 
 export async function openVault(
@@ -45,12 +107,13 @@ export async function openVault(
 	userKey: UserKey
 ): Promise<{ name: string; key: CryptoKey }> {
 	checkVault(record);
-	const key = await importAesKey(
+	const { key } = await openVaultKey(
+		id,
 		// A vault from anyone else does not open
-		await openWith(userKey, userKey.publicKey, record.key, keyAad(id))
+		{ from: userKey.publicKey, key: record.key, version: 1 },
+		userKey
 	);
-	const name = fromUtf8(await open(key, record.name, nameAad(id)));
-	return { name, key };
+	return { name: await openVaultName(id, 1, key, record.name), key };
 }
 
 export async function withVaultName(
@@ -60,5 +123,5 @@ export async function withVaultName(
 	name: string
 ): Promise<VaultRecord> {
 	checkVault(record);
-	return { ...record, name: await seal(key, utf8(name), nameAad(id)) };
+	return { ...record, name: await sealVaultName(id, 1, key, name) };
 }

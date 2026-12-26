@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+	fingerprint,
 	importUserKey,
 	openAccount,
 	openBackup,
 	openItem,
+	openMembershipKey,
+	openOrgKey,
 	openPending,
+	openPins,
+	openRecovery,
+	openReleased,
+	openTeamKey,
 	openVault,
+	openVaultKey,
+	openVaultName,
+	openVouch,
 	parseBackup,
 	proofTag,
 } from '../src/index.ts';
@@ -16,6 +26,9 @@ import vectors from './vectors/vectors.json' with { type: 'json' };
 
 const { account, vault, items, backup, kdf, symmetric, asymmetric, proof } =
 	vectors;
+const { org, recovered, shared } = vectors;
+const pair = (key: { privateKey: string; publicKey: string }) =>
+	importUserKey(key.privateKey, key.publicKey);
 const userKey = () =>
 	importUserKey(account.privateKey, account.record.publicKey);
 
@@ -56,7 +69,7 @@ describe('vectors', () => {
 				kind === 'password' ? account.password : account.recoveryKey;
 			const opened = await openAccount(
 				account.id,
-				account.record as never,
+				account.record,
 				kind,
 				secret
 			);
@@ -66,9 +79,9 @@ describe('vectors', () => {
 
 	it('opens the pending recovery key, the vault and every item', async () => {
 		const user = await userKey();
-		expect(
-			await openPending(account.id, account.record as never, user)
-		).toBe(account.recoveryKey);
+		expect(await openPending(account.id, account.record, user)).toBe(
+			account.recoveryKey
+		);
 		const { name, key } = await openVault(vault.id, vault.record, user);
 		expect(name).toBe(vault.name);
 		expect(items.map((i) => i.content.type)).toEqual([
@@ -97,5 +110,139 @@ describe('vectors', () => {
 			proof.nonce
 		);
 		expect(tag).toBe(proof.tag);
+	});
+
+	it('opens the account after a recovery', async () => {
+		const record = recovered.record;
+		for (const [kind, secret] of [
+			['password', account.password],
+			['recovery', account.recoveryKey],
+		] as const) {
+			const opened = await openAccount(
+				account.id,
+				record,
+				kind,
+				secret,
+				2
+			);
+			expect(opened?.publicKey).toBe(record.publicKey);
+		}
+		const user = await pair({ ...recovered, publicKey: record.publicKey });
+		expect(await openPending(account.id, record, user, 2)).toBe(
+			account.recoveryKey
+		);
+	});
+
+	it('opens every key of an organisation', async () => {
+		const { orgId, userId, memberId, teamId } = org;
+		const [membership, orgKey, newUser] = await Promise.all(
+			[org.membership, org.org, org.newUser].map(pair)
+		);
+		const sender = org.admin.publicKey;
+		const team = org.team.publicKey;
+		const { keyId, member, org: toOrg } = org.teamKey;
+		const opened = await Promise.all([
+			openMembershipKey(
+				userId,
+				orgId,
+				org.membershipRecord,
+				await userKey()
+			),
+			openOrgKey(
+				orgId,
+				org.orgKey.keyId,
+				memberId,
+				org.orgKey.wrap,
+				membership!,
+				sender,
+				org.org.publicKey
+			),
+			openTeamKey(
+				teamId,
+				keyId,
+				{ type: 'member', id: memberId },
+				member,
+				membership!,
+				sender,
+				team
+			),
+			openTeamKey(
+				teamId,
+				keyId,
+				{ type: 'org', id: orgId },
+				toOrg,
+				orgKey!,
+				sender,
+				team
+			),
+			openRecovery(
+				orgId,
+				3,
+				memberId,
+				2,
+				org.recovery,
+				orgKey!,
+				org.membership.publicKey
+			),
+			openReleased(
+				userId,
+				orgId,
+				2,
+				org.release,
+				newUser!,
+				org.org.publicKey,
+				org.membership.publicKey
+			),
+		]);
+		// Each one has checked that its private key belongs to it
+		expect(opened.map((key) => key.publicKey)).toEqual([
+			org.membership.publicKey,
+			org.org.publicKey,
+			team,
+			team,
+			org.membership.publicKey,
+			org.membership.publicKey,
+		]);
+	});
+
+	it('opens the vouch, the pins and the fingerprint', async () => {
+		const { orgId, userId, memberId, adminId } = org;
+		expect(
+			await openVouch(
+				orgId,
+				memberId,
+				3,
+				org.vouch,
+				org.membership.publicKey,
+				{ memberId: adminId, key: await pair(org.admin) }
+			)
+		).toBe(org.newMembership.publicKey);
+		expect(
+			await openPins(
+				userId,
+				orgId,
+				org.sealedPins,
+				await pair(org.membership)
+			)
+		).toEqual(org.pins);
+		expect(await fingerprint(org.membership.publicKey)).toBe(
+			org.fingerprint
+		);
+	});
+
+	it('opens a shared vault with a later key', async () => {
+		const { id, version, item } = shared;
+		const { key, raw } = await openVaultKey(
+			id,
+			{ from: org.admin.publicKey, key: shared.key, version },
+			await pair(org.membership)
+		);
+		expect(toBase64Url(raw)).toBe(shared.raw);
+		expect(await openVaultName(id, version, key, shared.sealedName)).toBe(
+			shared.name
+		);
+		expect(await openItem(item.id, item.record, key, version)).toEqual(
+			item.content
+		);
 	});
 });
