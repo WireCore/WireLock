@@ -7,6 +7,7 @@ import { id } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { ACTIONS, list } from '../services/AuditService.js';
 import * as orgs from '../services/OrgService.js';
+import { MANAGERS } from '../wirecloud/access.js';
 import { role } from '../wirecloud/contract.js';
 
 const naming = z.strictObject({ name: z.string().trim().min(1).max(255) });
@@ -128,7 +129,7 @@ export function registerOrgRoutes(app: FastifyInstance): void {
 			prisma,
 			user.id,
 			request.params.id,
-			orgs.MANAGERS
+			MANAGERS
 		);
 		return list(organizationId, search.parse(request.query));
 	});

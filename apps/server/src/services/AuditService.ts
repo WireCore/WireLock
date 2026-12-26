@@ -16,6 +16,11 @@ export const ACTIONS = [
 	'member.role',
 	'member.leave',
 	'member.remove',
+	'member.key',
+	'orgkey.create',
+	'orgkey.give',
+	'orgkey.lose',
+	'policy.change',
 ] as const;
 type Action = (typeof ACTIONS)[number];
 

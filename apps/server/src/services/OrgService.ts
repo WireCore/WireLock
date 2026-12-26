@@ -1,9 +1,15 @@
 import prisma from '../database.js';
 import type { Member, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
-import { lockUser, removeAccess } from '../wirecloud/access.js';
+import {
+	lockOrg,
+	lockUser,
+	MANAGERS,
+	removeAccess,
+} from '../wirecloud/access.js';
 import { record } from './AuditService.js';
 import * as invites from './InviteService.js';
+import { askOrgKey, dropOrgKey, keepHolder } from './KeyRequestService.js';
 import { inTurn, transaction } from './KeyService.js';
 
 type Tx = Prisma.TransactionClient;
@@ -12,8 +18,6 @@ const MAX_MEMBERS = 500;
 const MAX_OPEN_INVITES = 500;
 /// How many organisations one account may own when it creates another.
 const MAX_OWNED = 20;
-/// Who manages an organisation.
-export const MANAGERS = ['owner', 'admin'];
 
 /// The membership of the person. 404 `NF` without one or while it rests, 403
 /// `A-NATR` if its role is not one of `roles`.
@@ -36,13 +40,6 @@ export async function requireMember(
 
 function requireRole(member: Member, roles: string[]): void {
 	if (!roles.includes(member.role)) throw new ApiError(403, 'A-NATR');
-}
-
-/// Whatever changes an organisation, its members or invitations does this first,
-/// so that it happens one after the other. Lock people before it, never after.
-export async function lockOrg(tx: Tx, id: string): Promise<void> {
-	await tx.$queryRaw`
-		SELECT id FROM Organization WHERE id = ${id} FOR UPDATE`;
 }
 
 /// One transaction at a time for each person, so that nobody takes all the
@@ -105,16 +102,19 @@ export async function members(userId: string, organizationId: string) {
 	await requireMember(prisma, userId, organizationId);
 	const found = await prisma.member.findMany({
 		where: { organizationId },
-		include: { user: { select: { name: true, email: true } } },
+		include: {
+			user: { select: { name: true, email: true } },
+			membershipKey: { select: { keyId: true, publicKey: true } },
+		},
 		orderBy: { user: { email: 'asc' } },
 	});
-	return found.map(({ id, userId, user, role, restingAt }) => ({
+	return found.map(({ id, userId, user, role, ...member }) => ({
 		id,
 		userId,
 		...user,
 		role,
-		resting: restingAt !== null,
-		key: null,
+		resting: member.restingAt !== null,
+		key: member.membershipKey,
 	}));
 }
 
@@ -135,6 +135,8 @@ export const changeRole = (
 				requireRole(actor, ['owner']);
 			if (target.role === role) return;
 			await keepOwner(tx, target);
+			const manages = MANAGERS.includes(role);
+			if (!manages) await keepHolder(tx, target);
 			await tx.member.update({ where: { id: memberId }, data: { role } });
 			await record(tx, actor.organizationId, userId, 'member.role', {
 				memberId,
@@ -142,7 +144,13 @@ export const changeRole = (
 				from: target.role,
 				to: role,
 			});
-			if (!MANAGERS.includes(role)) await managerGone(tx, actor, target);
+			if (manages) {
+				await askOrgKey(tx, actor.organizationId, memberId);
+			} else {
+				// The membership key stays: vaults can be shared with it.
+				await dropOrgKey(tx, target, userId);
+				await managerGone(tx, actor, target);
+			}
 		},
 		memberId
 	);
@@ -164,6 +172,9 @@ export const removeMember = (
 			if (!target) throw new ApiError(404, 'NF');
 			if (target.role === 'owner') requireRole(actor, ['owner']);
 			await keepOwner(tx, target);
+			await keepHolder(tx, target);
+			await dropOrgKey(tx, target, userId);
+			// With the membership key
 			await removeAccess(tx, [target.userId], [actor.organizationId]);
 			await record(
 				tx,

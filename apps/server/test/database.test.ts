@@ -37,7 +37,11 @@ describe('database', () => {
 		expect(columns.map(({ name }) => name).sort()).toEqual([
 			'Item.id',
 			'Item.vaultId',
+			'KeyRequest.memberId',
+			'KeyRequest.vaultId',
 			'Member.id',
+			'MembershipKey.memberId',
+			'OrgKeyGrant.memberId',
 			'ResetAccount.accountId',
 			'UserKeys.accountId',
 			'Vault.epoch',

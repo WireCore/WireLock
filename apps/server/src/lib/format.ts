@@ -45,8 +45,15 @@ const envelope = (algorithm: string, lengths: number[], max = MAX_ENVELOPE) =>
 const symmetric = envelope('a256gcm', [NONCE]);
 const toUserKey = envelope('x25519a-hkdf-a256gcm', [32, NONCE]);
 
-/// An X25519 private key as pkcs8, encrypted.
-const WRAPPED_KEY = 48 + TAG;
+/// Holds exactly an X25519 private key as pkcs8, encrypted.
+const holdsPrivateKey = (text: string) =>
+	byteLength(text.split('.').at(-1)!) === 48 + TAG;
+
+export const publicKey = bytes(32);
+/// The private key of a membership or an organisation, sealed to a public key.
+export const wrappedKey = toUserKey.refine(holdsPrivateKey);
+/// The public keys a member has seen, sealed to the own membership key.
+export const pins = envelope('x25519a-hkdf-a256gcm', [32, NONCE], 256 * 1024);
 
 /// The user key under the master password or the recovery key.
 export const wrap = z.strictObject({
@@ -56,14 +63,12 @@ export const wrap = z.strictObject({
 		p: z.int().min(1).max(8),
 	}),
 	salt: bytes(16),
-	data: symmetric.refine(
-		(text) => byteLength(text.split('.').at(-1)!) === WRAPPED_KEY
-	),
+	data: symmetric.refine(holdsPrivateKey),
 });
 
 export const accountRecord = z.strictObject({
 	keyId: z.literal(1),
-	publicKey: bytes(32),
+	publicKey,
 	password: wrap,
 	recovery: wrap,
 	pending: toUserKey.optional(),

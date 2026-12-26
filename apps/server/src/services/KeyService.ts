@@ -2,6 +2,8 @@ import prisma from '../database.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch, type AccountRecord, type vault } from '../lib/format.js';
+import { lockOrg, lockUser } from '../wirecloud/access.js';
+import { dropOrgKey } from './KeyRequestService.js';
 import type { z } from 'zod';
 
 /// A passed proof of possession counts this long for its session.
@@ -240,7 +242,8 @@ async function write(
 	return revision;
 }
 
-/// Keys, vaults with their entries and open proofs. Remembers the account, so
+/// Keys, vaults with their entries, open proofs and what the person has of the
+/// keys of organisations; the memberships stay. Remembers the account, so
 /// that other devices may drop their copy. `seen`: what the client has of all
 /// that; 409 `S-CF` if anything has changed since.
 export function remove(
@@ -270,8 +273,28 @@ export function remove(
 		await tx.keyChallenge.deleteMany(ofUser);
 		await tx.sessionKeyProof.deleteMany(ofUser);
 		await tx.vault.deleteMany({ where: { userId } });
+		// After the entries, which can take long: others wait for these locks.
+		await removeOrgKeys(tx, userId);
 		await tx.userKeys.delete({ where: { userId } });
 		// Not there yet: `create` removes it.
 		await tx.resetAccount.create({ data: { userId, accountId } });
 	});
+}
+
+/// In all organisations of the person. `Member.lastKeyId` stays, so that no old
+/// wrap fits the next membership key.
+async function removeOrgKeys(
+	tx: Prisma.TransactionClient,
+	userId: string
+): Promise<void> {
+	await lockUser(tx, userId);
+	const members = await tx.member.findMany({
+		where: { userId, membershipKey: { isNot: null } },
+		orderBy: { organizationId: 'asc' },
+	});
+	for (const member of members) {
+		await lockOrg(tx, member.organizationId);
+		await dropOrgKey(tx, member, userId);
+	}
+	await tx.membershipKey.deleteMany({ where: { member: { userId } } });
 }

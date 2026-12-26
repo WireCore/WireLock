@@ -8,10 +8,13 @@ import {
 	timingSafeEqual,
 	type KeyObject,
 } from 'node:crypto';
+import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { withKeys } from './KeyService.js';
 
 const CHALLENGE_MS = 2 * 60_000;
+/// How long a proof counts for the keys of organisations.
+const ORG_PROOF_MS = 10 * 60_000;
 
 const sha256 = (data: Uint8Array) =>
 	new Uint8Array(createHash('sha256').update(data).digest());
@@ -103,3 +106,19 @@ export async function verify(
 	// Only now: thrown above, it would bring the challenge back.
 	if (!passed) throw failed();
 }
+
+/// Runs `work` while the user's keys are locked (`withKeys`), if the session has
+/// passed a proof within 10 minutes, else 403 `K-PR`. The proof is not used up;
+/// `PUT keys/me` does that, and a reset ends it.
+export const withProof = <T>(
+	userId: string,
+	sessionId: string,
+	work: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> =>
+	withKeys(userId, async (tx) => {
+		const verifiedAt = { gt: new Date(Date.now() - ORG_PROOF_MS) };
+		const where = { sessionId, verifiedAt };
+		if (!(await tx.sessionKeyProof.count({ where })))
+			throw new ApiError(403, 'K-PR');
+		return work(tx);
+	});

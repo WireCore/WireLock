@@ -81,12 +81,19 @@ what this server is:
 | `O-FL`   | 409    | the organisation has 500 members already                           |
 | `O-MI`   | 409    | the organisation has 500 open invitations already                  |
 | `O-MO`   | 409    | the person owns 20 organisations already                           |
+| `O-LK`   | 409    | others would stay without anyone who holds the org key             |
+| `O-KE`   | 409    | the organisation has an org key already                            |
+| `O-NK`   | 409    | the organisation has no org key yet                                |
+| `O-VER`  | 409    | the org key has another `keyId` by now                             |
+| `M-KE`   | 409    | the membership has a key already                                   |
+| `M-NF`   | 409    | the own membership has no key yet                                  |
+| `M-VER`  | 409    | the membership key has, or has to have, another `keyId`            |
 | `WC-MG`  | 403    | in the mode `wirecloud` this is changed in WireCloud only          |
 | `WC-CD`  | 401    | the code of a sign-in through WireCloud is wrong, used or expired  |
 | `K-NF`   | 404    | the user has no keys on the server                                 |
 | `K-EX`   | 409    | the user has keys already                                          |
 | `K-RS`   | 409    | this account was deleted on purpose, see [`reset`](#reset)         |
-| `K-PR`   | 403    | needs a proof of possession first                                  |
+| `K-PR`   | 403    | needs a proof of possession first, or a newer one                  |
 | `K-PF`   | 403    | the proof is wrong, used or expired                                |
 | `S-CF`   | 409    | the stored `revision` (or `seq`) is another one                    |
 | `V-IP`   | 400    | invalid request; also with 413 (too large) and 415 (not JSON)      |
@@ -116,6 +123,8 @@ What belongs to someone else is answered like something that does not exist.
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
 | Other envelopes (`k`, `key`, `name`, …)    | 4,096 characters                          |
+| Pins of a membership                       | 262,144 characters                        |
+| Requests per answer of `key-requests`      | 50                                        |
 | Entries per account                        | 50,000, the trash included                |
 | Vaults per account                         | 200                                       |
 | Members per organisation                   | 500                                       |
@@ -409,8 +418,8 @@ interface InviteDto {
 | `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                                    |
 | `DELETE /orgs/<id>`               | owners                 | 204                                                |
 | `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                      |
-| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`                            |
-| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`                                        |
+| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`, `O-LK`                    |
+| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`, `O-LK`                                |
 | `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                                  |
 | `POST /orgs/<id>/invites`         | managers               | `{ email, role }`; 201 `InviteDto`, `O-MB`, `O-MI` |
 | `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                      |
@@ -427,9 +436,10 @@ interface InviteDto {
   kept until it is 90 days old, but nobody can read it any more.
 - The last owner can neither leave, nor be removed, nor get another role: `O-LO`.
   An owner whose membership rests does not count.
-- Who leaves or is removed also leaves the teams of the organisation.
-- **In the mode `wirecloud`** only `members` and `audit` work. The other routes are
-  403 `WC-MG`: companies, members and roles come from WireCloud.
+- Who leaves or is removed also leaves the teams of the organisation. What becomes of
+  the keys is in [Keys of an organisation](#keys-of-an-organisation).
+- **In the mode `wirecloud`** only `members` and `audit` work of these. The other
+  routes above are 403 `WC-MG`: companies, members and roles come from WireCloud.
 
 ### Inviting
 
@@ -477,10 +487,88 @@ interface AuditEvent {
 | `member.role`   | `{ memberId, userId, from, to }` | a member got another role                                              |
 | `member.leave`  | `{ memberId, role }`             | the actor left                                                         |
 | `member.remove` | `{ memberId, userId, role }`     | a member was removed                                                   |
+| `member.key`    | `{ memberId, keyId }`            | the actor made a membership key                                        |
+| `orgkey.create` | `{ keyId }`                      | the actor made the org key                                             |
+| `orgkey.give`   | `{ memberId, keyId }`            | the actor gave a member the org key                                    |
+| `orgkey.lose`   | `{ memberId, keyId }`            | a member lost it: another role, gone, or the account reset             |
+| `policy.change` | `{ adminsSeeAll }`               | managers see all vaults from now on, or no longer                      |
 
 An event is stored together with what it tells of, or not at all, and deleted after
 90 days. It has only ids, roles and rights, never a name, an address or a code. A
 client adds the names it knows, and must accept actions it does not know.
+
+### Keys of an organisation
+
+What the keys are for and who seals what for whom is in
+[format.md](format.md#organisations-and-teams). The server stores public keys and
+envelopes, and checks their form, the rights and the key ids. It cannot check that an
+envelope opens.
+
+All these routes need a [proof of possession](#proof-of-possession) of the same session
+that is at most 10 minutes old, else `K-PR`, and keys of the account, else `K-NF`. They
+work in the mode `wirecloud` too. While a membership rests they are 404 `NF`, but its
+keys stay.
+
+| Route                             | For       | Body and answer                                                               |
+| --------------------------------- | --------- | ----------------------------------------------------------------------------- |
+| `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                            |
+| `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                      |
+| `PUT /orgs/<id>/keys`             | managers  | `{ publicKey, from, wrap }`; 204, `O-KE`, `M-NF`                              |
+| `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace |
+| `GET /orgs/<id>/key-requests`     | members   | 200 `KeyRequest[]`, only those the caller can fulfil                          |
+| `POST /key-requests/<id>/fulfill` | see below | `{ keyId, from, wrap }`; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`                |
+| `PATCH /orgs/<id>/policy`         | managers  | `{ adminsSeeAll }`; 204, `O-NK`, `A-RA` with a session older than 10 minutes  |
+
+```ts
+interface KeyRequest {
+	id: string;
+	kind: 'org_key'; // a client must skip kinds it does not know
+	memberId: Id; // who needs the org key
+	keyId: number; // of their membership key, and its public key
+	publicKey: string;
+	orgKeyId: number; // the org key to wrap
+}
+```
+
+- **`from`** is the public key of who made the wrap. It has to be the current membership
+  key of the caller, else `V-IP`.
+- **Membership key.** `keyId` is 1 for the first one and always the next number after the
+  highest one this membership has had, else `M-VER`. A reset of the account
+  (`DELETE /api/v1/keys/me`) removes the key but not that number, so no wrap for an
+  earlier key passes for the next one.
+- **Pins** have a `revision` of their own: 0 before the first ones, then as with the
+  [keys](#keys). They go with the membership key.
+- **Org key.** The first one has `keyId` 1. Whoever makes it holds it. If two managers
+  make one at once, the second gets `O-KE` and is given the first one like everybody else.
+- **`keys/mine`** replaces the own wrap by one from the own membership key to itself, for
+  the current org key.
+- **The policy** `adminsSeeAll` begins as `true` with the org key.
+
+**Requests.** The server asks for the org key for every manager who has a membership key
+but not the org key: when the org key is made, when a manager makes a membership key and
+when a member becomes a manager. Whoever holds the org key fulfils the requests:
+
+1. Get the list after a sync, while unlocked. It has at most 50; ask again after
+   fulfilling them.
+2. Compare `publicKey` with the pin of `memberId`. If it is another one, wrap nothing and
+   warn.
+3. Wrap the org key `orgKeyId` for `memberId` to `publicKey`, and send that with the
+   `keyId` of the request.
+4. `NF`: somebody else was faster, or it is not needed any more. `O-VER`, `M-VER`: a key
+   was replaced meanwhile. Get the list again. `A-NATR`: the caller does not hold the org
+   key.
+
+**Who goes.**
+
+- A manager who becomes `member` loses the org key and an open request, but keeps the
+  membership key. Who leaves or is removed loses all of them.
+- If they held the org key it is stale from then on: it should be renewed, because they
+  could have kept it.
+- The only one who holds the org key can neither go nor become `member` while others stay:
+  `O-LK`. Give it to another manager first. A resting membership counts as a holder.
+- A reset of the account takes the membership key, the org key and the requests in all
+  organisations; the memberships stay. This is never refused, so an org key can be left
+  that nobody holds. It is not marked as stale then.
 
 ## Keys
 
@@ -510,7 +598,8 @@ interface KeysDto {
   recovery key along, unless the server has [older keys](#sync). It needs a session
   younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
-- `DELETE` removes keys, vaults and entries, not the login. `K-NF` after a lost
+- `DELETE` removes keys, vaults and entries, not the login, and the
+  [keys in organisations](#keys-of-an-organisation), not the memberships. `K-NF` after a lost
   answer means that it was done. With a body, it removes only what the client
   has seen: the `revision` of the keys and, in `vaults`, `{ seq, epoch }` of every
   vault by its ID, as the last [sync](#sync) left them. If anything has changed
@@ -523,7 +612,8 @@ interface KeysDto {
 
 ### Proof of possession
 
-Before `PUT /api/v1/keys/me`, the client proves that it holds the private user
+Before `PUT /api/v1/keys/me` and everything about the
+[keys of an organisation](#keys-of-an-organisation), the client proves that it holds the private user
 key, so that a stolen session is not enough to replace a password wrap.
 
 1. `POST /api/v1/keys/me/proof/challenge`, no body: 201
@@ -545,7 +635,10 @@ key, so that a stolen session is not enough to replace a password wrap.
    uses the challenge up.
 
 The proof counts for one successful `PUT` of the same session within 2 minutes. A
-`PUT` refused with `S-CF` leaves it valid. `packages/core/src/proof.ts` implements
+`PUT` refused with `S-CF` leaves it valid. For the keys of an organisation it counts any
+number of times within 10 minutes and is not used up. A successful `PUT` ends it for them
+too: prove again then. A reset of the account ends the proofs of all its sessions.
+`packages/core/src/proof.ts` implements
 the client's side; a test vector is `proof` in
 `packages/core/test/vectors/vectors.json`.
 

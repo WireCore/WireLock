@@ -2,6 +2,9 @@ import { Prisma } from '../generated/prisma/client.js';
 
 type Tx = Prisma.TransactionClient;
 
+/// Who manages an organisation.
+export const MANAGERS = ['owner', 'admin'];
+
 /// Everything that gives or takes access of people does this first, so that
 /// it happens one after the other: a code issued before a withdrawal is deleted
 /// by it, and none is redeemed beside it. Take `UserKeys` never after it, that
@@ -11,6 +14,13 @@ export async function lockUser(tx: Tx, ...userIds: string[]): Promise<void> {
 	await tx.$queryRaw`
 		SELECT id FROM User WHERE id IN (${Prisma.join(userIds)})
 		ORDER BY id FOR UPDATE`;
+}
+
+/// Whatever changes an organisation, its members or invitations does this first,
+/// so that it happens one after the other. Lock people before it, never after.
+export async function lockOrg(tx: Tx, id: string): Promise<void> {
+	await tx.$queryRaw`
+		SELECT id FROM Organization WHERE id = ${id} FOR UPDATE`;
 }
 
 /// Takes the access of these people to these companies: memberships and teams,

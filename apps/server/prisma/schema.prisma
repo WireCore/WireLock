@@ -229,6 +229,8 @@ model Organization {
   members   Member[]
   teams     Team[]
   invites   InstanceInvite[]
+  orgKey    OrgKey?
+  requests  KeyRequest[]
 }
 
 model Member {
@@ -242,9 +244,69 @@ model Member {
   role           String       @db.VarChar(16)
   /// Set: the membership rests and gives no access.
   restingAt      DateTime?
+  /// The highest `keyId` its membership key has had, 0 before the first one. It
+  /// outlasts the key: the next one is always above.
+  lastKeyId      Int            @default(0)
+  membershipKey  MembershipKey?
+  orgKeyGrants   OrgKeyGrant[]
 
   @@id([organizationId, userId])
   @@index([userId])
+}
+
+// Keys of organisations: only public keys and envelopes, see docs/format.md. A
+// wrap names its sender in `from`, by public key.
+
+model MembershipKey {
+  memberId     String  @id @db.Char(22)
+  member       Member  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  keyId        Int
+  publicKey    String  @db.VarChar(64)
+  wrap         String  @db.Text
+  pins         String? @db.MediumText
+  /// 0 without pins
+  pinsRevision Int     @default(0)
+}
+
+/// The current one of an organisation, with the policy that depends on it.
+model OrgKey {
+  organizationId String       @id
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  keyId          Int
+  publicKey      String       @db.VarChar(64)
+  /// Somebody who held it is gone: it has to be renewed.
+  stale          Boolean      @default(false)
+  adminsSeeAll   Boolean      @default(true)
+}
+
+/// The org key for one manager.
+model OrgKeyGrant {
+  organizationId String
+  keyId          Int
+  memberId       String @db.Char(22)
+  member         Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  from           String @db.VarChar(64)
+  wrap           String @db.Text
+
+  @@id([organizationId, keyId, memberId])
+  @@index([memberId])
+}
+
+/// A wrap that somebody with the key has to make. Unused ids are '' and not null,
+/// which a unique index would not compare. So they have no foreign key.
+model KeyRequest {
+  id             String       @id @default(uuid())
+  /// `org_key`: the org key for `memberId`; `vault_org`: the key of `vaultId` for
+  /// the org key
+  kind           String       @db.VarChar(16)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberId       String       @default("") @db.Char(22)
+  vaultId        String       @default("") @db.Char(22)
+  /// Of the org key
+  keyId          Int
+
+  @@unique([organizationId, kind, memberId, vaultId, keyId])
 }
 
 model Team {

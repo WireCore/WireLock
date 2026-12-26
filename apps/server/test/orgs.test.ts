@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
 import { clearAudit, list, record } from '../src/services/AuditService.js';
 import { auth, bearerOf, PASSWORD, signUp } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
 import { inject } from './helpers/http.js';
+import { blocked, queued, whileLocked } from './helpers/locks.js';
 
 const DAY = 86_400_000;
 // Named, so that it is set back: without a mode it is `local`.
@@ -104,49 +105,6 @@ const log = async (org: Org) =>
 		action,
 		data,
 	}));
-
-type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
-/// Runs `work` while another transaction holds the row, as a second server would.
-const whileLocked = <T>(
-	table: 'Organization' | 'User',
-	id: string,
-	work: (tx: Tx) => Promise<T>
-) =>
-	prisma.$transaction(
-		async (tx) => {
-			await tx.$queryRawUnsafe(
-				`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`,
-				id
-			);
-			return work(tx);
-		},
-		{ isolationLevel: 'ReadCommitted', timeout: 20_000 }
-	);
-
-/// Waits until this many statements of the server hang, on whatever row.
-const blocked = (count: number) =>
-	vi.waitFor(
-		async () => {
-			const found = await prisma.$queryRaw<unknown[]>`
-				SELECT ID FROM information_schema.PROCESSLIST
-				WHERE DB = DATABASE() AND COMMAND <> 'Sleep' AND TIME_MS > 100`;
-			expect(found).toHaveLength(count);
-		},
-		{ timeout: 5_000 }
-	);
-
-/// The answers to requests that all wait for the organisation, in this order.
-async function queued<T>(org: Org, ...requests: (() => Promise<T>)[]) {
-	const answers: Promise<T>[] = [];
-	await whileLocked('Organization', org.id, async () => {
-		for (const request of requests) {
-			answers.push(request());
-			await blocked(answers.length);
-		}
-	});
-	return Promise.all(answers);
-}
 
 // The admin of the server; no member of the organisations of `olga`.
 let root: Person;
