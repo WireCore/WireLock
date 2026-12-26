@@ -55,7 +55,7 @@ what this server is:
 	tool: 'wirelock';
 	audience: string; // the address of the server, `aud` of the admin tokens
 	role_keys: ['owner', 'admin', 'member'];
-	capabilities: { teams: true; events: true; limits: false };
+	capabilities: { teams: true; events: true; limits: true };
 	project_shares: 'tool';
 	admin_api: '/wc/v1';
 	events: string[]; // the types of events the server understands
@@ -79,6 +79,7 @@ what this server is:
 | `O-LO`    | 409    | the organisation would have no owner left                            |
 | `O-MB`    | 409    | the person is a member already                                       |
 | `O-FL`    | 409    | the organisation has 500 members already                             |
+| `O-LIM`   | 409    | the plan of the company at WireCloud allows no more vaults           |
 | `O-MI`    | 409    | the organisation has 500 open invitations already                    |
 | `O-MO`    | 409    | the person owns 20 organisations already                             |
 | `O-LK`    | 409    | others would stay without anyone who holds the org key               |
@@ -310,10 +311,12 @@ Where the access ends, so do all sessions of the person. Keys, vaults and entrie
 stay, and are there again when the person may sign in again.
 
 **A membership rests** when a sign-in does not name the company, or ends the access as
-above. The reason can be a second factor that is missing, so nothing is lost: role, teams,
-keys and grants stay, the vaults of the company get no mark, and the next sign-in that
-names it brings all back. Until then the membership gives no access, see
-[keys](#keys-of-an-organisation), and keeps no session. Only an event ends it.
+above, and when WireCloud suspends the account (`account.suspended`). The reason can be a
+second factor that is missing, so nothing is lost: role, teams, keys and grants stay, the
+vaults of the company get no mark, and the next sign-in that names it brings all back.
+Until then the membership gives no access, see [keys](#keys-of-an-organisation), and keeps
+no session. Only an event ends it: `membership.revoked`, `account.deleted`, `org.deleted`
+or a snapshot without the person.
 
 A person is known by the issuer and the `sub` of WireCloud only, never by the
 e-mail address. Name and address follow WireCloud at each sign-in. If an address has
@@ -365,8 +368,8 @@ request again.
 | `org.deleted`             | `company`                                 | all memberships in the company end                            |
 | `org.suspended`           | `company` or `account`                    | company: marked as suspended; person: private access ends too |
 | `org.resumed`             | `company` or `account`                    | the mark goes; person: private access begins                  |
-| `account.suspended`       | `account`                                 | all companies, teams and private access end                   |
-| `account.deleted`         | `account`                                 | the same                                                      |
+| `account.suspended`       | `account`                                 | all memberships rest, private access ends                     |
+| `account.deleted`         | `account`                                 | all memberships and private access end                        |
 | `team.deleted`            | `company`, `team`                         | the team goes, also while vaults are shared with it           |
 | `team.member_added`       | `company`, `account`, `team`, `team_name` | a member of the company joins the team, which can be new      |
 | `team.member_removed`     | `company`, `account`, `team`              | the person leaves the team                                    |
@@ -386,7 +389,8 @@ person. A snapshot has
 
 In the companies that it names, in either list, memberships that are not listed end
 and roles are set; it adds no membership. Other companies stay as they are. Each of
-`companies` gets its plan (`null`: none, so no limits) and is no longer suspended.
+`companies` gets its plan (`null`: none, so no limits) and is no longer suspended. Of the
+`limits` only `vaults` counts, see [Vaults of an organisation](#vaults-of-an-organisation).
 Whoever is in `private_accounts` keeps the sessions when this snapshot ends the last
 membership. A snapshot neither gives nor takes private access, and a membership that rests
 goes on resting. A suspended company that is only in `memberships` stays suspended. One
@@ -1048,7 +1052,7 @@ at most 10 minutes old (`K-PR`). They work in the mode `wirecloud` too.
 
 | Route                                       | Right                      | Body and answer                                                                                                     |
 | ------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `POST /orgs/<id>/vaults`                    | every member               | `{ id, name, grants }`; 201 `{ revision, epoch }`, `M-NF`, `M-VER`, `O-VER`, `EX`, `S-FL`                           |
+| `POST /orgs/<id>/vaults`                    | every member               | `{ id, name, grants }`; 201 `{ revision, epoch }`, `M-NF`, `M-VER`, `O-VER`, `EX`, `S-FL`, `O-LIM`                  |
 | `GET /vaults/<id>/grants`                   | `read`                     | 200 `{ granteeType, granteeId, right }[]`                                                                           |
 | `POST /vaults/<id>/grants`                  | `manage`                   | a `MemberGrant` or `TeamGrant`; 204, `G-EX`, `M-NF`, `M-VER`, `T-VER`, `V-VER`, `R-ORD`, `NF` for no member or team |
 | `PUT /vaults/<id>/grants/mine`              | own grant                  | `{ keyVersion, from, wrap }`; 204, `M-NF`, `V-VER`, `NF` without an own grant                                       |
@@ -1091,6 +1095,10 @@ interface OrgGrant {
   key that is not stale and `adminsSeeAll` is on, else `O-VER`: sync and try again. While the org
   key is stale a request takes its place. `keyVersion` is 1. After a
   lost answer the vault can be there: `EX`, and the next sync has it.
+- **The plan of a company** (mode `wirecloud`) can have the limit `vaults`, a number from 0 on:
+  a new vault above it is `O-LIM`. Deleted vaults do not count. Without a plan, without the key
+  or with another value there is no such limit. If it gets smaller, the vaults that are there go
+  on working; only new ones are refused until enough are deleted. `S-FL` counts in any case.
 - **Sharing** makes one grant for each member or team; a second one is `G-EX`. `M-VER` also if
   the member has no membership key yet, `T-VER` also if the team has no key yet. `R-ORD`: the key
   of the team is stale. The list of grants names the teams too.

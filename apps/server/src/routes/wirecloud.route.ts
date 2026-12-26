@@ -55,7 +55,7 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 		tool: 'wirelock',
 		audience: env.PUBLIC_URL,
 		role_keys: ROLES,
-		capabilities: { teams: true, events: true, limits: false },
+		capabilities: { teams: true, events: true, limits: true },
 		project_shares: 'tool',
 		admin_api: '/wc/v1',
 		events: EVENTS,

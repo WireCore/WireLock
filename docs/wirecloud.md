@@ -222,7 +222,8 @@ there is another, it works, but the membership in the company that demands the s
 
 **A membership that rests** gives no access to the vaults of the company, but keeps
 everything: role, teams, keys and shares are there again after the next sign-in with
-access. That goes for every company that WireCloud leaves out at a sign-in. For the others
+access. That goes for every company that WireCloud leaves out at a sign-in, and for all
+companies of somebody whose account is suspended. For the others
 nothing changes meanwhile. One thing can wait for the person: if nobody else holds the key
 of the organisation, no other owner or admin can replace it. So give it to at least two
 people. Who will not come back has to lose the access in WireCloud, which ends the
@@ -243,7 +244,8 @@ with the master password.
 | A company no longer uses the server                  | The company is suspended: nobody reaches its vaults. Once it uses the server again, its people sign in.          |
 | A company is deleted                                 | Everyone leaves it. Without other access, their sessions end.                                                    |
 | Private access is taken                              | Without a company, all sessions of the person end.                                                               |
-| An account is suspended or deleted                   | All sessions of the person end at once. After the suspension is lifted, they sign in again.                      |
+| An account is suspended                              | All sessions of the person end at once, and the memberships rest. Later, they sign in again and have all back.   |
+| An account is deleted                                | All sessions of the person end at once, and they leave all companies.                                            |
 | New access                                           | Counts from the next sign-in.                                                                                    |
 | Once a day, or by the `resync` of an administrator   | Everything is compared for the companies that use the server: who is no longer listed leaves, and roles are set. |
 
@@ -256,10 +258,31 @@ admin makes a new key, but **what only the old one opened is lost**. So give the
 second person first. The same goes for a vault that only one person can open. The changes are
 in the log of the organisation, without a name for who made them.
 
+**While somebody is only suspended, no key is marked or renewed**, because the person may come
+back. The daily comparison goes on naming them, so it does not end the memberships either. If
+you want the keys to be renewed, remove the person from the company in WireCloud.
+
 If the server cannot be reached, WireCloud repeats the reports, in the same order, until
 they have arrived; after an outage that can take up to about five minutes. If no report
 gets through at all, access that was taken ends with the session, after 12 hours at the
 latest.
+
+### Limits of a plan
+
+If WireCloud has plans for WireLock, whoever administers it can limit the shared vaults of a
+company. In the limits of the plan for WireLock, set the key `vaults` to a number:
+
+```json
+{ "vaults": 20 }
+```
+
+- It counts the vaults of the company, not the private ones. `0` allows none.
+- Without the key there is no limit by the plan, nor with anything but a number from 0 on. The
+  server itself stops at 200 vaults for each company in any case.
+- If the number gets smaller, for example with a smaller plan, **all vaults stay and go on
+  working**. Only new ones are refused, until enough are deleted.
+- WireLock ignores all other keys. How many people a company can have is limited by WireCloud.
+- A new number arrives with the next sign-in of somebody in the company, or once a day.
 
 ## If something does not work
 

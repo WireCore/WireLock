@@ -217,7 +217,7 @@ describe('without a database', () => {
 			tool: 'wirelock',
 			audience: 'http://localhost:8100',
 			role_keys: ['owner', 'admin', 'member'],
-			capabilities: { teams: true, events: true, limits: false },
+			capabilities: { teams: true, events: true, limits: true },
 			project_shares: 'tool',
 			admin_api: '/wc/v1',
 			events: [

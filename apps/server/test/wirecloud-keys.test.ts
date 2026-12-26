@@ -34,6 +34,7 @@ import {
 	memberGrant,
 	newVault,
 	orgGrant,
+	postVault,
 	prove,
 	result,
 	setPolicy,
@@ -44,7 +45,16 @@ import {
 	wrap,
 	type Member,
 } from './helpers/orgs.js';
-import { id, item, KEY, NAME, post, send, sealed } from './helpers/sync.js';
+import {
+	id,
+	item,
+	KEY,
+	NAME,
+	post,
+	removeVault,
+	send,
+	sealed,
+} from './helpers/sync.js';
 
 // What becomes of keys, grants and teams when WireCloud says who belongs to a company:
 // by a sign-in, an event or a snapshot.
@@ -308,6 +318,47 @@ describe('a sign-in that does not name the company', () => {
 		expect(await stored()).toEqual(before);
 	});
 
+	it('rests everywhere while the account is suspended', async () => {
+		await newVault(olga, 'v', true);
+		await signIn('adam', [at('c1', 'admin', 't1'), at('c2')]);
+		const before = await stored();
+		const { headers } = adam;
+		await apply(event('account.suspended', { account: 'adam' }));
+		expect(await userOf(headers)).toBeFalsy();
+		expect(
+			await prisma.member.count({
+				where: { userId: adam.userId, restingAt: null },
+			})
+		).toBe(0);
+		expect(await stored()).toEqual(before);
+
+		// The daily snapshot still names the person.
+		await apply(
+			snapshot([
+				['c1', 'olga', 'owner'],
+				['c1', 'adam', 'admin'],
+				['c1', 'mia'],
+				['c2', 'adam'],
+			])
+		);
+		expect(await rests(adam)).toBe(true);
+		adam.headers = await signIn('adam', [
+			at('c1', 'admin', 't1'),
+			at('c2'),
+		]);
+		expect(await sharedOf(adam)).toMatchObject([
+			{ id: id('v'), shared: { via: 'org', right: 'manage' } },
+		]);
+		expect(await stored()).toEqual(before);
+
+		await apply(
+			event('account.suspended', { account: 'adam' }),
+			event('account.deleted', { account: 'adam' })
+		);
+		expect(await membership(adam.id)).toBeNull();
+		expect(await markOf('v')).toBe('exposed');
+	});
+
 	it('rests in a suspended company too', async () => {
 		await apply(event('org.suspended', { company: 'c1' }));
 		mia.headers = await signIn('mia', [], { private_access: true });
@@ -461,10 +512,6 @@ describe('the end of a membership', () => {
 		[
 			'account.deleted',
 			() => event('account.deleted', { account: 'adam' }),
-		],
-		[
-			'account.suspended',
-			() => event('account.suspended', { account: 'adam' }),
 		],
 	])('by %s takes the keys and marks what they opened', async (_, make) => {
 		const seqs = async () =>
@@ -1031,6 +1078,75 @@ describe('a suspended company', () => {
 			// The request of `mia` is without a new record.
 			if (!route.endsWith('/approve'))
 				expect([route, answer]).not.toEqual([route, '404 NF']);
+	});
+});
+
+describe('the plan of a company', () => {
+	beforeEach(async () => {
+		olga = await newPerson('olga', at('c1', 'owner'));
+		mia = await newPerson('mia', at('c1'));
+		({ org } = olga);
+	});
+	const plan = (limits?: unknown) =>
+		apply(
+			snapshot([], {
+				companies: [
+					{ company: 'c1', plan: { key: 'p', limits } },
+					{ company: 'other', plan: null },
+				],
+				memberships: [
+					{ company: 'c1', account: 'olga', role: 'owner' },
+					{ company: 'c1', account: 'mia', role: 'member' },
+				],
+			})
+		);
+	const make = (by: Member, name: string) =>
+		result(postVault(by, name, [memberGrant(by, by, 'manage')]));
+
+	it('lets nobody make more vaults, also of two at once', async () => {
+		await plan({ vaults: 2, members: 0 });
+		expect(await make(olga, 'a')).toBe(201);
+		expect(
+			await queued<string | number>(
+				{ id: org },
+				() => make(olga, 'b'),
+				() => make(mia, 'c')
+			)
+		).toEqual([201, '409 O-LIM']);
+	});
+
+	it('leaves the vaults alone when it gets smaller', async () => {
+		await newVault(olga, 'a');
+		await newVault(olga, 'b');
+		await plan({ vaults: 1 });
+		expect(await make(olga, 'c')).toBe('409 O-LIM');
+		await give(olga, 'a', mia, 'write');
+		const [written] = await send(olga, item('x', 'a'));
+		expect(written).toMatchObject({ ok: true });
+		expect(await sharedOf(olga)).toHaveLength(2);
+		const remove = async (name: string) => {
+			const { revision, seq } = await vaultOf(name);
+			const [gone] = await send(olga, removeVault(name, revision, seq));
+			expect(gone).toMatchObject({ ok: true });
+		};
+		await remove('a');
+		expect(await make(olga, 'c')).toBe('409 O-LIM');
+		await remove('b');
+		expect(await make(olga, 'c')).toBe(201);
+	});
+
+	it.each<[string, unknown, string | number]>([
+		['0', { vaults: 0 }, '409 O-LIM'],
+		['a fraction below 1', { vaults: 0.5 }, '409 O-LIM'],
+		['no limits', null, 201],
+		['another key only', { members: 0, Vaults: 0 }, 201],
+		['a negative number', { vaults: -1 }, 201],
+		['a text', { vaults: '0' }, 201],
+		['null', { vaults: null }, 201],
+		['a list', { vaults: [0] }, 201],
+	])('counts with %s', async (_, limits, answer) => {
+		await plan(limits);
+		expect(await make(olga, 'a')).toBe(answer);
 	});
 });
 

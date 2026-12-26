@@ -10,9 +10,11 @@ import { endMembers, setRole } from '../services/OrgService.js';
 import { dropTeam, leaveTeam } from '../services/TeamService.js';
 import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
 import {
+	applyContract,
 	joinTeam,
 	localIdOf,
 	name,
+	NO_ACCESS,
 	plan,
 	repeated,
 	role,
@@ -238,6 +240,10 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 			return;
 		}
 		case 'account.suspended':
+			if (!userId) return;
+			// Like a sign-in that is refused: the memberships rest until the next one.
+			await applyContract(tx, userId, NO_ACCESS, new Date());
+			return endSessions(tx, userId);
 		case 'account.deleted': {
 			if (!userId) return;
 			const members = await tx.member.findMany({ where: { userId } });

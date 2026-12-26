@@ -295,6 +295,14 @@ describe('creating a vault', () => {
 		expect(await result(postVault(olga, 'w'))).toBe(201);
 	});
 
+	it('does not regard a plan, which only WireCloud has', async () => {
+		const ownerKey = `o:${org}`;
+		await prisma.planLimit.create({
+			data: { ownerKey, planKey: 'p', limits: { vaults: 0 } },
+		});
+		expect(await result(postVault(olga, 'x'))).toBe(201);
+	});
+
 	it('stops at 200 living vaults, also of two at once', async () => {
 		const mia = await newMember('mia', org);
 		await prisma.vault.createMany({

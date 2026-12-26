@@ -131,7 +131,9 @@ async function access(sub: string) {
 			r.externalId,
 		])
 	);
-	const members = await prisma.member.findMany({ where: { userId } });
+	const members = await prisma.member.findMany({
+		where: { userId, restingAt: null },
+	});
 	const teams = await prisma.teamMember.findMany({
 		where: { userId },
 		include: { team: true },

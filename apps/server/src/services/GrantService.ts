@@ -1,5 +1,6 @@
 import prisma from '../database.js';
 import type { Prisma, Vault } from '../generated/prisma/client.js';
+import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch } from '../lib/format.js';
 import { nextRevision } from '../lib/revision.js';
@@ -60,8 +61,10 @@ export const create = (
 		if (own.right !== 'manage') throw new ApiError(400, 'V-IP');
 		await requireWraps(tx, member, own, forOrg);
 		const living = { organizationId, name: { not: null } };
-		if ((await tx.vault.count({ where: living })) >= MAX_VAULTS)
-			throw new ApiError(409, 'S-FL');
+		const count = await tx.vault.count({ where: living });
+		if (count >= MAX_VAULTS) throw new ApiError(409, 'S-FL');
+		if (count + 1 > (await planVaults(tx, organizationId)))
+			throw new ApiError(409, 'O-LIM');
 
 		const { id, name } = vault;
 		const revision = nextRevision(0);
@@ -80,6 +83,16 @@ export const create = (
 		});
 		return { revision, epoch };
 	});
+
+/// How many vaults the plan of the company allows. Anything but a number from 0 on is no
+/// limit. Vaults that are there already stay as they are.
+async function planVaults(tx: Tx, organizationId: string): Promise<number> {
+	if (env.AUTH_MODE !== 'wirecloud') return Infinity;
+	const ownerKey = `o:${organizationId}`;
+	const plan = await tx.planLimit.findUnique({ where: { ownerKey } });
+	const vaults = (plan?.limits as { vaults?: unknown } | undefined)?.vaults;
+	return typeof vaults === 'number' && vaults >= 0 ? vaults : Infinity;
+}
 
 const rowOf = (
 	vaultId: string,
