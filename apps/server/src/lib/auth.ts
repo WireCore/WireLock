@@ -124,14 +124,26 @@ export const auth = betterAuth({
 
 /// The expired ones: better-auth deletes one just when it is used again. In the
 /// mode `wirecloud` also those that last longer than any of its own: they are
-/// from the mode `local`, before the server was switched.
+/// from the mode `local`, before the server was switched. The minute is for
+/// sessions made meanwhile and for the clocks of several servers.
 export const clearSessions = () => {
 	const now = Date.now();
+	const latest = new Date(now + CLOUD_SESSION_S * 1000 + 60_000);
 	const expiresAt = [
 		{ lt: new Date(now) },
-		...(cloud ? [{ gt: new Date(now + CLOUD_SESSION_S * 1000) }] : []),
+		...(cloud ? [{ gt: latest }] : []),
 	];
 	return prisma.session.deleteMany({
 		where: { OR: expiresAt.map((range) => ({ expiresAt: range })) },
 	});
 };
+
+/// Ends what is left from the other mode, before the server listens. In `local`
+/// those are the sessions of people of WireCloud, which would be extended there.
+export const endOldSessions = () =>
+	cloud
+		? clearSessions()
+		: prisma.$executeRaw`
+			DELETE Session FROM Session
+			JOIN ExternalRef ON ExternalRef.localId = Session.userId
+			WHERE ExternalRef.kind = 'user'`;

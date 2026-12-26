@@ -15,6 +15,7 @@ import {
 import { codeOf } from '../wirecloud/http.js';
 import {
 	authorizeUrl,
+	discover,
 	exchange,
 	s256,
 	settings,
@@ -144,12 +145,17 @@ async function signIn(
 	challenge: string,
 	log: FastifyBaseLogger
 ): Promise<string> {
-	if (query.iss !== undefined && query.iss !== settings().WIRECLOUD_ISSUER)
+	const endpoints = await discover();
+	if (
+		query.iss === undefined
+			? endpoints.authorization_response_iss_parameter_supported
+			: query.iss !== endpoints.issuer
+	)
 		throw new Error('other issuer');
 	if (query.error !== undefined) throw refusal(query.error);
 	if (query.code === undefined) throw new Error('no code');
 	const askedAt = new Date();
-	const claims = await exchange(query.code, secret);
+	const claims = await exchange(query.code, secret, endpoints);
 	const contract = parseContract(claims.wc, log);
 	if ('denied' in contract) {
 		if (REFUSALS.get(contract.denied)) await takeAccess(claims.sub);
@@ -210,8 +216,9 @@ async function personOf(tx: Tx, { sub, email, name }: Claims) {
 		if (!cloud) throw new Refused('email_conflict');
 		// WireCloud has given it to someone else since. That person gets the
 		// new one at the next sign-in.
-		await tx.user.update({
-			where: { id: holder.id },
+		// Only if it still has the old one: it may be signing in right now.
+		await tx.user.updateMany({
+			where: { id: holder.id, email },
 			data: { email: `${holder.id}@wirecloud.invalid` },
 		});
 	}

@@ -33,7 +33,7 @@ export function valuesOf(secret: string) {
 
 /// WireCloud's endpoints, by its own description. Asked each time: a sign-in
 /// needs WireCloud anyway.
-async function discover() {
+export async function discover() {
 	const issuer = settings().WIRECLOUD_ISSUER;
 	const { origin } = new URL(issuer);
 	const endpoint = z.url().refine((url) => new URL(url).origin === origin);
@@ -43,6 +43,9 @@ async function discover() {
 			authorization_endpoint: endpoint,
 			token_endpoint: endpoint,
 			jwks_uri: endpoint,
+			authorization_response_iss_parameter_supported: z
+				.boolean()
+				.default(false),
 		})
 		.parse(
 			await fetchJson(
@@ -82,14 +85,17 @@ export type Claims = z.infer<typeof claims>;
 
 /// Exchanges WireCloud's code and returns what the ID token says, once it is
 /// verified. No token leaves this function.
-export async function exchange(code: string, secret: string): Promise<Claims> {
+export async function exchange(
+	code: string,
+	secret: string,
+	{ token_endpoint, jwks_uri }: Awaited<ReturnType<typeof discover>>
+): Promise<Claims> {
 	const {
 		WIRECLOUD_ISSUER: issuer,
 		WIRECLOUD_CLIENT_ID: audience,
 		WIRECLOUD_CLIENT_SECRET,
 	} = settings();
 	const { nonce, verifier } = valuesOf(secret);
-	const { token_endpoint, jwks_uri } = await discover();
 	const basic = Buffer.from(`${audience}:${WIRECLOUD_CLIENT_SECRET}`);
 	const { id_token } = z.object({ id_token: z.string() }).parse(
 		await fetchJson(token_endpoint, {

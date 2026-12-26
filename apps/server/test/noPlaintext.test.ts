@@ -8,44 +8,20 @@ async function start(mode: string) {
 		mode === 'wirecloud'
 			? (await import('./helpers/cloudEnv.js')).cloud
 			: undefined;
-	const { default: prisma } = await import('../src/database.js');
 	const { buildApp } = await import('../src/server.js');
-	const { resetDb } = await import('./helpers/db.js');
+	const { dump, resetDb } = await import('./helpers/db.js');
 	const { bearerOf, signUp } = await import('./helpers/auth.js');
 	await resetDb();
-	if (!cloud) return { prisma, buildApp, headers: bearerOf(await signUp()) };
+	if (!cloud) return { dump, buildApp, headers: bearerOf(await signUp()) };
 	const way = await import('./helpers/cloudSignIn.js');
 	const { code } = await way.throughWindow(way.person());
 	const headers = bearerOf(await way.redeem(code));
 	await cloud.stop();
-	return { prisma, buildApp, headers };
-}
-type Prisma = Awaited<ReturnType<typeof start>>['prisma'];
-
-/// Every row of every table as text, binary columns also as they are.
-async function dump(prisma: Prisma) {
-	const tables = await prisma.$queryRaw<{ name: string }[]>`
-		SELECT TABLE_NAME AS name FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-	const rows: unknown[] = [];
-	for (const { name } of tables) {
-		rows.push(
-			...(await prisma.$queryRawUnsafe<unknown[]>(
-				`SELECT * FROM \`${name}\``
-			))
-		);
-	}
-	return JSON.stringify(rows, (_, value: unknown) =>
-		value instanceof Uint8Array
-			? Buffer.from(value).toString('latin1')
-			: typeof value === 'bigint'
-				? String(value)
-				: value
-	);
+	return { dump, buildApp, headers };
 }
 
 async function check(mode: string) {
-	const { prisma, buildApp, headers } = await start(mode);
+	const { dump, buildApp, headers } = await start(mode);
 	const lines: string[] = [];
 	const app = await buildApp({ log: { write: (l) => lines.push(l) } });
 	const call = async (path: string, payload: object) => {
@@ -124,7 +100,7 @@ async function check(mode: string) {
 		'parentId',
 		'1766600000000',
 	];
-	const database = await dump(prisma);
+	const database = await dump();
 	const log = lines.join('');
 	// It does see what is there
 	expect(database).toContain(changes[3]!.d);

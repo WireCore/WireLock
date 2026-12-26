@@ -19,3 +19,25 @@ export async function resetDb(): Promise<void> {
 		await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
 	});
 }
+
+/// Every row of every table as text, binary columns also as they are.
+export async function dump() {
+	const tables = await prisma.$queryRaw<{ name: string }[]>`
+		SELECT TABLE_NAME AS name FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
+	const rows: unknown[] = [];
+	for (const { name } of tables) {
+		rows.push(
+			...(await prisma.$queryRawUnsafe<unknown[]>(
+				`SELECT * FROM \`${name}\``
+			))
+		);
+	}
+	return JSON.stringify(rows, (_, value: unknown) =>
+		value instanceof Uint8Array
+			? Buffer.from(value).toString('latin1')
+			: typeof value === 'bigint'
+				? String(value)
+				: value
+	);
+}

@@ -33,7 +33,7 @@ import {
 	STATE,
 	throughWindow,
 } from './helpers/cloudSignIn.js';
-import { resetDb } from './helpers/db.js';
+import { dump, resetDb } from './helpers/db.js';
 import { makeKey } from './helpers/fakeWireCloud.js';
 import { inject } from './helpers/http.js';
 
@@ -255,7 +255,11 @@ describe('callback', () => {
 	});
 
 	it('refuses another issuer and an answer without a code', async () => {
-		for (const [name, value] of [['iss', 'https://evil'], ['code']]) {
+		for (const [name, value] of [
+			['iss', 'https://evil'],
+			['iss'],
+			['code'],
+		]) {
 			const opened = await open();
 			const url = new URL(await atCloud(opened, person()), 'http://x');
 			if (value) url.searchParams.set(name!, value);
@@ -265,6 +269,32 @@ describe('callback', () => {
 			expect(error).toBe('failed');
 		}
 		expect(await prisma.user.count()).toBe(0);
+	});
+});
+
+describe('an answer without an issuer', () => {
+	const without = async (next: Parameters<typeof atCloud>[1]) => {
+		const opened = await open();
+		const url = new URL(await atCloud(opened, next), 'http://x');
+		url.searchParams.delete('iss');
+		return comeBack(url.pathname + url.search, cookieOf(opened));
+	};
+
+	it('is refused if WireCloud says that it names itself', async () => {
+		const spy = vi.spyOn(globalThis, 'fetch');
+		expect((await without(person())).error).toBe('failed');
+		const addresses = spy.mock.calls.map(([url]) => url as string);
+		expect(addresses.filter((url) => url.endsWith('/token'))).toEqual([]);
+		const { error } = await without({ error: 'access_denied' });
+		expect(error).toBe('failed');
+	});
+
+	it.each([false, undefined])('is good with %s', async (value) => {
+		changeAnswer('/openid-configuration', (json) => ({
+			...json,
+			authorization_response_iss_parameter_supported: value,
+		}));
+		expect((await without(person())).error).toBeNull();
 	});
 });
 
@@ -536,8 +566,18 @@ describe('token', () => {
 		await prisma.session.create({
 			data: { id: 'old', token: 'old', userId, expiresAt },
 		});
+		// Made just now by a server whose clock is ahead
+		await prisma.session.create({
+			data: {
+				id: 'new',
+				token: 'new',
+				userId,
+				expiresAt: new Date(Date.now() + 12 * HOUR + 50_000),
+			},
+		});
 		await clearSessions();
-		expect(await prisma.session.count()).toBe(1);
+		expect(await prisma.session.count()).toBe(2);
+		expect(await prisma.session.count({ where: { id: 'old' } })).toBe(0);
 		expect(await userOf(headers)).toBeDefined();
 	});
 });
@@ -695,6 +735,53 @@ describe('the person', () => {
 		expect(vaults.map(({ userId }) => userId)).toEqual([
 			first.id,
 			second.id,
+		]);
+	});
+});
+
+describe('two people whose addresses change at the same moment', () => {
+	const A = person({ sub: 'A', email: 'a@example.com' });
+	const B = person({ sub: 'B', email: 'b@example.com' });
+
+	/// Both come back at once, several times; the addresses afterwards.
+	async function together(emailA: string, emailB: string) {
+		const seen = new Set<string>();
+		for (let i = 0; i < 10; i++) {
+			await resetDb();
+			await throughWindow(A);
+			await throughWindow(B);
+			const windows = [];
+			for (const next of [
+				{ ...B, email: emailB },
+				{ ...A, email: emailA },
+			]) {
+				const opened = await open();
+				const url = await atCloud(opened, next);
+				windows.push({ url, cookie: cookieOf(opened) });
+			}
+			const answers = await Promise.all(
+				windows.map(({ url, cookie }) => comeBack(url, cookie))
+			);
+			seen.add(
+				JSON.stringify([
+					...answers.map(({ error }) => error),
+					(await userBySub('A')).email,
+					(await userBySub('B')).email,
+				])
+			);
+		}
+		return [...seen].map((text) => JSON.parse(text) as unknown);
+	}
+
+	it('get the new ones, one the old address of the other', async () => {
+		expect(await together('b@example.com', 'new@example.com')).toEqual([
+			[null, null, 'b@example.com', 'new@example.com'],
+		]);
+	});
+
+	it('can swap them', async () => {
+		expect(await together('b@example.com', 'a@example.com')).toEqual([
+			[null, null, 'b@example.com', 'a@example.com'],
 		]);
 	});
 });
@@ -865,5 +952,56 @@ describe('the log', () => {
 		expect(log).toContain('/api/v1/auth/wirecloud/callback');
 		expect(log).toContain('sign-in through WireCloud failed');
 		for (const secret of secrets) expect(log).not.toContain(secret);
+	});
+});
+
+describe('the database', () => {
+	it('has nothing secret of WireCloud after a sign-in', async () => {
+		const secrets = new Map<string, string>();
+		const real = globalThis.fetch;
+		vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+			const res = await real(url, init);
+			if (typeof url === 'string' && url.endsWith('/token')) {
+				const form = init!.body as URLSearchParams;
+				const answer = (await res.clone().json()) as Record<
+					string,
+					string
+				>;
+				secrets.set('code', form.get('code')!);
+				secrets.set('verifier', form.get('code_verifier')!);
+				secrets.set('access token', answer.access_token!);
+				secrets.set('ID token', answer.id_token!);
+				secrets.set('signature', answer.id_token!.split('.')[2]!);
+			}
+			return res;
+		});
+		const opened = await open();
+		const { searchParams } = new URL(opened.headers.location!);
+		for (const name of ['nonce', 'state', 'code_challenge']) {
+			secrets.set(name, searchParams.get(name)!);
+		}
+		const url = await atCloud(opened, person());
+		const { code } = await comeBack(url, cookieOf(opened));
+		secrets.set('cookie', cookieOf(opened).cookie.split('=')[1]!);
+		secrets.set('own code', code);
+		const check = async () => {
+			const database = await dump();
+			expect(database).toContain('acc-1');
+			expect(secrets.size).toBe(10);
+			for (const [name, secret] of secrets) {
+				expect(secret.length, name).toBeGreaterThan(20);
+				for (const text of [
+					secret,
+					// A binary column would hold the bytes.
+					Buffer.from(secret, 'base64url').toString('latin1'),
+				]) {
+					const stored = JSON.stringify(text).slice(1, -1);
+					expect(database.includes(stored), name).toBe(false);
+				}
+			}
+		};
+		await check();
+		expect((await redeem(code)).statusCode).toBe(200);
+		await check();
 	});
 });

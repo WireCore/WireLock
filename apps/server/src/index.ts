@@ -1,4 +1,4 @@
-import { clearSessions } from './lib/auth.js';
+import { clearSessions, endOldSessions } from './lib/auth.js';
 import { env } from './lib/env.js';
 import { startDaily, startEvery } from './lib/scheduler.js';
 import { buildApp } from './server.js';
@@ -6,6 +6,13 @@ import { purgeTrash } from './services/ChangeService.js';
 import { clearSignIns } from './services/WireCloudAuthService.js';
 
 const app = await buildApp({ log: process.stdout });
+try {
+	await endOldSessions();
+} catch (error) {
+	app.log.error({ err: error }, 'old sessions not ended');
+	// They would stay valid there for up to 30 days.
+	if (env.AUTH_MODE === 'wirecloud') process.exit(1);
+}
 await app.listen({ port: env.PORT, host: '0.0.0.0' });
 startDaily(purgeTrash, (error) =>
 	app.log.error({ err: error }, 'trash not cleared')
