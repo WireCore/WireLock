@@ -15,7 +15,8 @@ DB_PASSWORD=$(openssl rand -hex 32)
 WIRELOCK_PORT=0
 EOF
 
-dc() { docker compose -p wirelock-smoke -f docker-compose.prod.yml --env-file "$envfile" "$@"; }
+limit=
+dc() { ${limit:+timeout -k 10 "$limit"} docker compose -p wirelock-smoke -f docker-compose.prod.yml --env-file "$envfile" "$@"; }
 remove() { dc down -v --rmi local --remove-orphans >/dev/null 2>&1 || true; }
 cleanup() {
 	status=$?
@@ -72,8 +73,17 @@ dc up -d --wait --wait-timeout 180
 check 'the entry is there after a restart' \
 	"$(dc exec -T -e STATE="$state" wirelock node --input-type=module <scripts/prod-smoke-client.mjs)" 'read again'
 
-# What must not start.
-refused() { if out=$(dc run --rm -T "$@" wirelock 2>&1); then fail "started with: $*"; fi; }
+# What must not start. One that does runs on, so not without a limit.
+refused() {
+	status=0
+	out=$(
+		limit=60
+		dc run --rm -T "$@" wirelock 2>&1 </dev/null
+	) || status=$?
+	case $status in
+	0 | 124 | 137) fail "started with: $*" ;;
+	esac
+}
 refused -e DATABASE_URL=mysql://wirelock:wrong@mariadb:3306/wirelock
 check 'a failed migration stops the start' "$out" 'migration failed, the server does not start'
 refused -e BETTER_AUTH_SECRET=dev-only-secret-wirelock-0123456789abcdef
