@@ -30,9 +30,13 @@ All text files use LF, see `.gitattributes`.
   plans imports and restores, `trash.ts` has the 30 days. For the server:
   `serverArea.ts` (the copy on the device and its `srv:` keys), `syncRunner.ts`,
   `afterSync.ts` (merging in an unlocked page), `serverMove.ts`, `movePlan.ts`,
-  `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`. Texts are in
-  `locales/{de,en}.json`.
-- `e2e/` Playwright, `test/` setup and helpers of the unit tests, which replace
+  `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`, `enter.ts` (the
+  end of every sign-in), `wirecloud.ts` (the sign-in window and the silent
+  renewal). Texts are in `locales/{de,en}.json`.
+- The popup never opens the sign-in window, which would close it: it leads to the
+  full page. "Use another account" sends `prompt=select_account`, never
+  `prompt=login`, which strands people in WireCloud.
+- `e2e/` Playwright (`cloud.ts` for the fake WireCloud), `test/` setup and helpers of the unit tests, which replace
   Argon2id by a fast function.
 
 ## Structure (`packages/core`)
@@ -66,7 +70,10 @@ packages/core/test/vectors/generate.mjs`.
   people in at WireCloud as an OpenID Connect client and hands the extension a
   one-time code for a session of at most 12 hours. Tokens of WireCloud are never
   stored, logged or passed on. People are matched by issuer and `sub`, never by
-  email. Events of WireCloud take away access, never data.
+  email. Events of WireCloud take away access, never data. The code is in
+  `wirecloud/`, the guide for operators is `docs/wirecloud.md`.
+- Events lock in this order: `inTurn` for the events, people, companies (only the
+  second pass of `org.deleted` differs, see its comment).
 - IDs are `ascii_bin` in the migrations, edited by hand: check a new
   migration for it.
 
@@ -92,7 +99,9 @@ packages/core/test/vectors/generate.mjs`.
   (``t(`prefix.${value}`)``) has to be listed there with its values.
 - Locks in this order only: `wirelock-sync`, `wirelock-vault`,
   `wirelock-items`, `wirelock-session` (`utils/syncRunner.ts`, `utils/vault.ts`,
-  `utils/session.ts`).
+  `utils/session.ts`). `wirelock-attempt` and `wirelock-window`
+  (`utils/wirecloud.ts`) belong to the sign-in window: never open it while
+  holding one of the four.
 
 ## Environment
 
@@ -106,14 +115,16 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
 
 Never use 8080, 8081, 8082, 1025.
 
-| Port | Service        |
-| ---- | -------------- |
-| 8100 | server         |
-| 8101 | phpMyAdmin     |
-| 8102 | maildev UI     |
-| 1027 | maildev SMTP   |
-| 8103 | WXT dev server |
-| 8104 | server (e2e)   |
+| Port | Service                     |
+| ---- | --------------------------- |
+| 8100 | server                      |
+| 8101 | phpMyAdmin                  |
+| 8102 | maildev UI                  |
+| 1027 | maildev SMTP                |
+| 8103 | WXT dev server              |
+| 8104 | server (e2e)                |
+| 8105 | server with WireCloud (e2e) |
+| 8106 | fake WireCloud (e2e)        |
 
 ## Database
 
@@ -125,7 +136,7 @@ for `prisma migrate dev`; it runs only when `db-data/` is empty.
 `npm test` needs the running database.
 
 The production image is checked with `sh scripts/prod-smoke.sh` (own project
-`wirelock-smoke`). `overrides` in the root `package.json` hold patched versions
+`wirelock-smoke`), in both modes. `overrides` in the root `package.json` hold patched versions
 of indirect dependencies.
 
 ## Browser test (e2e)
