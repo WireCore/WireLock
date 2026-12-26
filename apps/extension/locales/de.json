@@ -603,8 +603,48 @@
 		"resetUnknown": "Die Verbindung brach ab. Vielleicht gilt dein neues Login-Passwort schon: Melde dich damit an. Klappt das nicht, fordere einen neuen Code an.",
 		"resetUnknownAdmin": "Die Verbindung brach ab. Vielleicht gilt dein neues Login-Passwort schon: Melde dich damit an. Klappt das nicht, bitte den Admin um einen neuen Code."
 	},
+	"cloud": {
+		"signIn": "Mit WireCloud anmelden",
+		"waitTitle": "Melde dich im WireCloud-Fenster an",
+		"waitText": "WireLock öffnet dafür ein zweites Fenster. Sobald du dort fertig bist, geht es hier weiter.",
+		"waiting": "Wartet auf WireCloud",
+		"stillOpen": "Das Fenster kann bis zu einer halben Minute auf sich warten lassen. Ist noch ein früheres WireCloud-Fenster offen, schließe es.",
+		"again": "Fenster noch einmal öffnen",
+		"cancelled": "Das WireCloud-Fenster wurde geschlossen. Du bist noch nicht angemeldet.",
+		"refused": "Anmeldung nicht möglich",
+		"noGrant": "Dein Konto hat keinen Zugriff auf WireLock",
+		"noGrantText": "Bitte einen Admin deiner Firma, WireLock in WireCloud für dich freizuschalten.",
+		"noPlan": "Für WireLock fehlt ein aktives Abo",
+		"noPlanText": "Ein Inhaber deiner Firma kann es in WireCloud abschließen. Einen eigenen Server kannst du ohne Abo nutzen.",
+		"suspended": "Dein Zugang ist gesperrt",
+		"readable": "Deine privaten Einträge auf diesem Gerät bleiben lesbar.",
+		"suspendedText": "Den Grund sieht ein Inhaber in WireCloud.",
+		"secondFactor": "Deine Firma verlangt eine Zwei-Faktor-Anmeldung",
+		"secondFactorText": "Richte sie in WireCloud ein und melde dich dann noch einmal an.",
+		"emailTaken": "Zu dieser E-Mail gibt es hier schon ein Konto",
+		"emailTakenText": "Die Adresse deines WireCloud-Kontos hat ein lokales Konto auf diesem Server. Aus Sicherheitsgründen verbinden wir beide nicht von allein. Wende dich an den Admin.",
+		"notServed": "WireCloud kennt diesen Server gerade nicht",
+		"notServedText": "Versuch es später noch einmal. Bleibt es dabei, wende dich an den Admin des Servers.",
+		"denied": "WireCloud hat die Anmeldung abgelehnt",
+		"deniedText": "Vielleicht wurde sie dort abgebrochen. Versuch es noch einmal.",
+		"failed": "Das hat nicht geklappt",
+		"failedText": "Ist noch ein WireCloud-Fenster offen, schließe es. Versuch es dann noch einmal.",
+		"otherAccount": "Dieses WireCloud-Konto passt nicht zu diesem Gerät",
+		"otherAccountText": "Nimm das Konto, mit dem du hier zuletzt angemeldet warst. Willst du das andere nutzen, melde dich zuerst auf diesem Gerät ab. Dabei werden die Einträge auf diesem Gerät gelöscht.",
+		"view": "In WireCloud ansehen",
+		"setUp": "In WireCloud einrichten",
+		"ownServer": "Eigenen Server verwenden",
+		"other": "Anderes Konto verwenden",
+		"otherFirst": "Dein Browser merkt sich das Konto bei WireCloud. WireCloud öffnet sich in einem neuen Tab: Melde dich dort ab. Danach meldest du dich hier mit dem anderen Konto an.",
+		"otherFirstNoLink": "Dein Browser merkt sich das Konto bei WireCloud. Melde dich zuerst dort ab. Danach meldest du dich hier mit dem anderen Konto an.",
+		"expired": "Deine Anmeldung über WireCloud gilt höchstens 12 Stunden. Deine Einträge bleiben auf diesem Gerät nutzbar, werden aber nicht mehr abgeglichen."
+	},
 	"account": {
-		"title": "Konto"
+		"title": "Konto",
+		"viaCloud": "{email}, angemeldet über WireCloud",
+		"cloud": "WireCloud-Konto",
+		"cloudText": "Passwort und Zwei-Faktor-Anmeldung änderst du dort.",
+		"manage": "In WireCloud verwalten"
 	},
 	"twoFactor": {
 		"name": "Zwei-Faktor-Anmeldung",
@@ -695,7 +735,8 @@
 		"other": "Der Server hat andere Einträge",
 		"otherText": "Auf dem Server liegt der Tresor eines anderen Kontos. Die Einträge auf diesem Gerät werden gelöscht. Gibt es sie nirgends sonst, sind sie endgültig verloren.",
 		"unchecked": "WireLock kann nicht prüfen, ob der Server alles hat",
-		"uncheckedText": "Der Abgleich mit dem Server ist gerade nicht möglich. Warte am besten, bis die Verbindung wieder steht: Was nur auf diesem Gerät ist, geht sonst endgültig verloren."
+		"uncheckedText": "Der Abgleich mit dem Server ist gerade nicht möglich. Warte am besten, bis die Verbindung wieder steht: Was nur auf diesem Gerät ist, geht sonst endgültig verloren.",
+		"afterCloud": "Danach meldest du dich wieder über WireCloud an. Zum Entsperren brauchst du weiter dein Master-Passwort."
 	},
 	"sync": {
 		"upToDate": "Synchron",
@@ -759,7 +800,10 @@
 		"codeHint": "Sechs Ziffern aus deiner App oder ein Ersatzcode.",
 		"wrong": "Das Login-Passwort stimmt nicht.",
 		"changed": "In einem anderen Fenster wurde ein anderer Server gewählt oder du wurdest abgemeldet. Schließe diesen Dialog und fang neu an.",
-		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen. Gib hier dein Login-Passwort ein. Sind beide gleich, ändere zuerst dein Login-Passwort."
+		"isMaster": "Das ist dein Master-Passwort. Der Server darf es nie kennen. Gib hier dein Login-Passwort ein. Sind beide gleich, ändere zuerst dein Login-Passwort.",
+		"waiting": "Melde dich im WireCloud-Fenster an. Sobald du dort fertig bist, geht es hier weiter.",
+		"stop": "Anmeldung abbrechen",
+		"otherWay": "Auf diesem Server meldet man sich inzwischen anders an. Schließe das hier und melde dich neu an."
 	},
 	"serverMove": {
 		"title": "Einträge ziehen um",

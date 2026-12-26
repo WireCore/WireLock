@@ -2,6 +2,7 @@
 import { ApiError, Unreachable } from '@wirelock/client';
 import { StorageError } from './records';
 import { ConnectError } from './server';
+import { CloudError } from './wirecloud';
 
 export type LoginField = 'address' | 'email' | 'password' | 'code' | 'invite';
 
@@ -20,6 +21,12 @@ export interface Failure {
 export const UNREACHABLE: Failure = {
 	title: 'server.unreachable',
 	text: 'server.unreachableText',
+};
+export const OTHER_WAY: Failure = { text: 'fresh.otherWay' };
+// The account which was chosen at WireCloud
+export const OTHER_CLOUD_ACCOUNT: Failure = {
+	title: 'cloud.otherAccount',
+	text: 'cloud.otherAccountText',
 };
 const FAILURES = new Map<string, Failure>([
 	// Of `ConnectError`
@@ -48,12 +55,43 @@ const FAILURES = new Map<string, Failure>([
 	['V-IP', { text: 'server.badEmail', field: 'email' }],
 	['INVALID_PASSWORD', { text: 'fresh.wrong', field: 'password' }],
 	['changed', { text: 'fresh.changed' }],
+	['otherWay', OTHER_WAY],
 	['A-UA', { text: 'server.expired' }],
 	// Of `StorageError`
 	['otherAccount', { text: 'server.otherAccount' }],
 	['stopped', { title: 'stopped.title', text: 'stopped.text' }],
 	['deviceFull', { text: 'storage.deviceFull' }],
 ]);
+
+const NO_ACCESS = { title: 'cloud.noGrant', text: 'cloud.noGrantText' };
+// Of `CloudError`. `cancelled` is for the view: it says nothing or how to go on.
+const REFUSALS: Record<CloudError['code'], Failure> = {
+	no_grant: NO_ACCESS,
+	app_not_available: NO_ACCESS,
+	subscription_required: {
+		title: 'cloud.noPlan',
+		text: 'cloud.noPlanText',
+	},
+	account_suspended: {
+		title: 'cloud.suspended',
+		text: 'cloud.suspendedText',
+	},
+	mfa_required: {
+		title: 'cloud.secondFactor',
+		text: 'cloud.secondFactorText',
+	},
+	email_conflict: {
+		title: 'cloud.emailTaken',
+		text: 'cloud.emailTakenText',
+	},
+	unknown_audience: {
+		title: 'cloud.notServed',
+		text: 'cloud.notServedText',
+	},
+	access_denied: { title: 'cloud.denied', text: 'cloud.deniedText' },
+	failed: { title: 'cloud.failed', text: 'cloud.failedText' },
+	cancelled: { text: 'cloud.cancelled' },
+};
 
 export function failureOf(error: unknown): Failure {
 	if (
@@ -67,6 +105,7 @@ export function failureOf(error: unknown): Failure {
 			? { text: 'server.waitMinutes', n: Math.ceil(seconds / 60) }
 			: { text: 'server.waitSeconds', n: Math.max(1, seconds) };
 	}
+	if (error instanceof CloudError) return REFUSALS[error.code];
 	const code =
 		error instanceof ApiError ||
 		error instanceof ConnectError ||

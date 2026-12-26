@@ -9,6 +9,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useServer } from '@@/composables/useServer';
 	import { shortUrl } from '@@/utils/items';
 
 	// `page` waits to be saved. `welcome`: the first time on this device.
@@ -22,6 +23,7 @@
 	const { t } = useI18n();
 	const { unlock } = useAuth();
 	const { savingMethod } = useApp();
+	const { login } = useServer();
 
 	const password = ref('');
 	const error = ref('');
@@ -82,7 +84,7 @@
 			<Field
 				:label="t('password.label')"
 				:helper-text="
-					savingMethod === 'server'
+					savingMethod === 'server' && !login?.cloud
 						? t('password.notLogin')
 						: undefined
 				"

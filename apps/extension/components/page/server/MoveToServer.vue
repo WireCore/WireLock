@@ -16,7 +16,7 @@
 	import { moveFailureOf, type MovePhase } from '@@/utils/moveFailures';
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
-	import type { Failure } from '@@/utils/serverErrors';
+	import { OTHER_WAY, type Failure } from '@@/utils/serverErrors';
 	import {
 		MoveError,
 		readProgress,
@@ -372,7 +372,8 @@
 				<Button
 					v-if="
 						failure?.text === 'serverMove.otherLoginText' ||
-						failure?.text === 'serverMove.otherVaultText'
+						failure?.text === 'serverMove.otherVaultText' ||
+						fresh.failure.value === OTHER_WAY
 					"
 					@click="phase = 'login'"
 				>

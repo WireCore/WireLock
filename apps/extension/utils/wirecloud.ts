@@ -10,6 +10,7 @@ import {
 	ConnectError,
 	confirmFresh,
 	loginItem,
+	readInstance,
 	redeemCode,
 	type Login,
 } from './server';
@@ -273,17 +274,35 @@ export async function signInWithCloud(
 }
 
 // As `confirmFresh`, for either way of signing in: through WireCloud there is
-// nothing to type, but it has to be the same person again
+// nothing to type, but it has to be the same person again. `signal`: the user does
+// not wait any longer for the window.
 export async function confirmLogin(
 	origin: string,
 	password: string,
-	code?: string
+	code?: string,
+	signal?: AbortSignal
 ): Promise<'done' | 'code'> {
 	const login = await loginItem.getValue();
 	if (!login?.cloud || login.origin !== origin)
-		return confirmFresh(origin, password, code);
+		return confirmFresh(origin, password, code).catch((error: unknown) => {
+			throw error instanceof ApiError && error.code === 'NF'
+				? new ConnectError('otherWay')
+				: error;
+		});
+	const { promise: stopped, reject } = Promise.withResolvers<never>();
+	signal?.addEventListener('abort', () =>
+		reject(new CloudError('cancelled'))
+	);
+	const signIn = async () => {
+		// The window would only show that there is no such page
+		if ((await readInstance(origin)).authMode !== 'wirecloud')
+			throw new ConnectError('otherWay');
+		signal?.throwIfAborted();
+		await signInWithCloud(origin, { again: true, signal });
+	};
 	try {
-		await signInWithCloud(origin, { again: true });
+		// The browser ends an attempt only once its window is there
+		await Promise.race([signIn(), stopped]);
 	} catch (error) {
 		// Another window has signed out or connected elsewhere
 		if ((await loginItem.getValue())?.origin !== origin)

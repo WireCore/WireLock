@@ -603,8 +603,48 @@
 		"resetUnknown": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, request a new code.",
 		"resetUnknownAdmin": "The connection broke. Your new login password may be valid already: sign in with it. If that does not work, ask the admin for a new code."
 	},
+	"cloud": {
+		"signIn": "Sign in with WireCloud",
+		"waitTitle": "Sign in using the WireCloud window",
+		"waitText": "WireLock opens a second window for this. As soon as you are done there, it goes on here.",
+		"waiting": "Waiting for WireCloud",
+		"stillOpen": "The window can take up to half a minute. If an earlier WireCloud window is still open, close it.",
+		"again": "Open the window again",
+		"cancelled": "The WireCloud window was closed. You are not signed in yet.",
+		"refused": "Sign-in not possible",
+		"noGrant": "Your account has no access to WireLock",
+		"noGrantText": "Ask an admin of your company to enable WireLock for you in WireCloud.",
+		"noPlan": "There is no active subscription for WireLock",
+		"noPlanText": "An owner of your company can take one out in WireCloud. You can use a server of your own without a subscription.",
+		"suspended": "Your access is suspended",
+		"readable": "Your private entries on this device stay readable.",
+		"suspendedText": "An owner can see the reason in WireCloud.",
+		"secondFactor": "Your company requires two-factor sign-in",
+		"secondFactorText": "Set it up in WireCloud, then sign in again.",
+		"emailTaken": "There is already an account for this e-mail here",
+		"emailTakenText": "The address of your WireCloud account has a local account on this server. For security reasons we do not connect the two on our own. Contact the admin.",
+		"notServed": "WireCloud does not know this server right now",
+		"notServedText": "Try again later. If it stays like this, contact the admin of the server.",
+		"denied": "WireCloud refused the sign-in",
+		"deniedText": "It may have been cancelled there. Try again.",
+		"failed": "That did not work",
+		"failedText": "If a WireCloud window is still open, close it. Then try again.",
+		"otherAccount": "This WireCloud account does not match this device",
+		"otherAccountText": "Use the account you were last signed in with here. If you want to use the other one, sign out on this device first. This deletes the entries on this device.",
+		"view": "View in WireCloud",
+		"setUp": "Set up in WireCloud",
+		"ownServer": "Use your own server",
+		"other": "Use another account",
+		"otherFirst": "Your browser remembers the account at WireCloud. WireCloud opens in a new tab: sign out there. Then sign in here with the other account.",
+		"otherFirstNoLink": "Your browser remembers the account at WireCloud. Sign out there first. Then sign in here with the other account.",
+		"expired": "Your sign-in through WireCloud is valid for at most 12 hours. Your entries stay usable on this device, but are no longer synced."
+	},
 	"account": {
-		"title": "Account"
+		"title": "Account",
+		"viaCloud": "{email}, signed in through WireCloud",
+		"cloud": "WireCloud account",
+		"cloudText": "You change your password and two-factor sign-in there.",
+		"manage": "Manage in WireCloud"
 	},
 	"twoFactor": {
 		"name": "Two-factor sign-in",
@@ -695,7 +735,8 @@
 		"other": "The server has other entries",
 		"otherText": "The vault on the server belongs to another account. The entries on this device are deleted. If they exist nowhere else, they are lost for good.",
 		"unchecked": "WireLock cannot check whether the server has everything",
-		"uncheckedText": "Syncing with the server is not possible right now. It is best to wait until the connection is back: anything that is only on this device is lost for good otherwise."
+		"uncheckedText": "Syncing with the server is not possible right now. It is best to wait until the connection is back: anything that is only on this device is lost for good otherwise.",
+		"afterCloud": "After that you sign in through WireCloud again. You still need your master password to unlock."
 	},
 	"sync": {
 		"upToDate": "In sync",
@@ -759,7 +800,10 @@
 		"codeHint": "Six digits from your app, or a backup code.",
 		"wrong": "The login password is wrong.",
 		"changed": "Another server was chosen in another window, or you were signed out. Close this dialog and start again.",
-		"isMaster": "This is your master password. The server must never know it. Enter your login password here. If both are the same, change your login password first."
+		"isMaster": "This is your master password. The server must never know it. Enter your login password here. If both are the same, change your login password first.",
+		"waiting": "Sign in using the WireCloud window. As soon as you are done there, it goes on here.",
+		"stop": "Cancel sign-in",
+		"otherWay": "Signing in to this server works differently now. Close this and sign in again."
 	},
 	"serverMove": {
 		"title": "Moving your entries",

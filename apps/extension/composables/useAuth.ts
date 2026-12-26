@@ -71,6 +71,8 @@ export interface LoginProof {
 	origin: string;
 	password: string;
 	code?: string;
+	// Ends the wait for the window of WireCloud
+	signal?: AbortSignal;
 }
 
 // Singletons: stay in memory for the lifetime of the page
@@ -531,8 +533,9 @@ export function useAuth() {
 		origin,
 		password,
 		code,
+		signal,
 	}: LoginProof): Promise<'done' | 'code'> {
-		if ((await confirmLogin(origin, password, code)) === 'code')
+		if ((await confirmLogin(origin, password, code, signal)) === 'code')
 			return 'code';
 		await withSyncLock(async () => {
 			const there = await readKeys();

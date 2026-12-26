@@ -1,4 +1,10 @@
 import { defineConfig } from '@playwright/test';
+import {
+	CLOUD_ORIGIN,
+	CLOUD_PORT,
+	CLOUD_REDIRECT,
+	CLOUD_URL,
+} from './e2e/cloud';
 
 const env = {
 	PUBLIC_URL: 'http://localhost:8100',
@@ -21,7 +27,7 @@ export default defineConfig({
 		{ name: 'first', testMatch: 'first.setup.ts' },
 		{ name: 'all', testMatch: '*.spec.ts', dependencies: ['first'] },
 	],
-	// Two servers with the database of `wirelock_e2e`, which starts empty
+	// Three servers with the database of `wirelock_e2e`, which starts empty
 	webServer: [
 		{
 			command: `npx prisma migrate deploy && npx tsx -e "import('./test/helpers/db.ts').then((db) => db.resetDb()).then(() => process.exit())" && npx tsx src/index.ts`,
@@ -42,6 +48,28 @@ export default defineConfig({
 				SMTP_HOST: '127.0.0.1',
 				SMTP_PORT: '8125',
 				SMTP_FROM: 'wirelock@example.com',
+			},
+		},
+		{
+			command: 'npx tsx test/helpers/startFakeWireCloud.ts',
+			cwd: '../server',
+			url: `${CLOUD_URL}/.well-known/jwks.json`,
+		},
+		{
+			command: 'npx tsx src/index.ts',
+			cwd: '../server',
+			url: `${CLOUD_ORIGIN}/health`,
+			env: {
+				...env,
+				PORT: String(CLOUD_PORT),
+				PUBLIC_URL: CLOUD_ORIGIN,
+				AUTH_MODE: 'wirecloud',
+				WIRECLOUD_ISSUER: `${CLOUD_URL}/api/auth`,
+				WIRECLOUD_TOOL_ISSUER: CLOUD_URL,
+				WIRECLOUD_CLIENT_ID: 'wirelock',
+				WIRECLOUD_CLIENT_SECRET: 'fake-client-secret',
+				WIRECLOUD_APP_URL: CLOUD_URL,
+				EXTENSION_REDIRECT_URIS: CLOUD_REDIRECT,
 			},
 		},
 	],

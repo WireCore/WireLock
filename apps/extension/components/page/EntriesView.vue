@@ -194,7 +194,7 @@
 		focus
 	);
 
-	const { state: serverState, start: startServer } = useServer();
+	const { state: serverState, login, start: startServer } = useServer();
 	const signInOpen = ref(false);
 	// From the notice, whose button is gone afterwards, or from the popup
 	async function askToSignIn() {
@@ -215,12 +215,13 @@
 			await focus('h1');
 	});
 
-	// Only a server has them
+	// Only a server has them, and invitations only one with its own accounts
 	watch(
-		[section, () => props.savingMethod],
-		([now, method]) => {
+		[section, () => props.savingMethod, () => login.value?.cloud],
+		([now, method, cloud]) => {
+			if (now === 'invites' && (cloud || method !== 'server'))
+				setView('settings', false);
 			if (method === 'server') return;
-			if (now === 'invites') setView('settings', false);
 			if (now === 'conflicts') setView(null, false);
 		},
 		{ immediate: true }

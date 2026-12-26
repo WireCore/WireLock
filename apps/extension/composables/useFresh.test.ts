@@ -8,6 +8,7 @@ import {
 	LOGIN,
 	ORIGIN,
 	TestServer,
+	backWith,
 	signIn,
 } from '../test/server';
 import { keepNull } from '../test/storage';
@@ -169,7 +170,10 @@ describe('signed in through WireCloud', () => {
 		fresh.ask();
 		const task = vi.fn(async () => {});
 		await expect(fresh.run(task)).resolves.toBe(false);
-		expect(fresh.failure.value).toEqual({ text: 'server.otherAccount' });
+		expect(fresh.failure.value).toEqual({
+			title: 'cloud.otherAccount',
+			text: 'cloud.otherAccountText',
+		});
 		expect(task).not.toHaveBeenCalled();
 		expect(await loginItem.getValue()).toEqual(before);
 	});
@@ -181,7 +185,10 @@ describe('signed in through WireCloud', () => {
 		fresh.ask();
 		const task = vi.fn(async () => {});
 		await expect(fresh.run(task)).resolves.toBe(false);
-		expect(fresh.failure.value).toEqual({ text: 'server.otherAccount' });
+		expect(fresh.failure.value).toEqual({
+			title: 'cloud.otherAccount',
+			text: 'cloud.otherAccountText',
+		});
 		expect(task).not.toHaveBeenCalled();
 	});
 
@@ -196,6 +203,77 @@ describe('signed in through WireCloud', () => {
 		expect(fresh.failure.value).toEqual({ text: 'fresh.changed' });
 	});
 
+	it('lets the user stop waiting at once, also before the window is there', async () => {
+		const { fresh } = await open();
+		const loaded = Promise.withResolvers<void>();
+		cloud.loads = () => loaded.promise;
+		const before = await loginItem.getValue();
+		fresh.ask();
+		const task = vi.fn(async () => {});
+		const ran = fresh.run(task);
+		await vi.waitFor(() => expect(cloud.opened).toHaveLength(1));
+		expect(fresh.waits.value).toBe(true);
+		fresh.stop();
+		await expect(ran).resolves.toBe(false);
+		expect(fresh.waits.value).toBe(false);
+		expect(fresh.asks.value).toBe('cloud');
+		expect(fresh.failure.value).toBeUndefined();
+		loaded.resolve();
+		await vi.waitFor(() => expect(cloud.closed).toHaveLength(1));
+		expect(task).not.toHaveBeenCalled();
+		expect(await loginItem.getValue()).toEqual(before);
+	});
+
+	it('deletes nothing after the user has stopped waiting', async () => {
+		const { page, fresh } = await open();
+		fresh.ask();
+		cloud.during = () => fresh.stop();
+		await expect(
+			fresh.confirm(undefined, (origin, password, code, signal) =>
+				page.auth.resetVault({ origin, password, code, signal })
+			)
+		).resolves.toBe(false);
+		await new Promise((done) => setTimeout(done, 50));
+		expect(server.data.data.keys).not.toBeNull();
+	});
+
+	it('waits no longer once the window is done', async () => {
+		const { page, fresh } = await open();
+		fresh.ask();
+		const seen: boolean[] = [];
+		server.after = async ({ method }) => {
+			if (method !== 'DELETE') return;
+			await new Promise((done) => setTimeout(done, 20));
+			seen.push(fresh.waits.value);
+		};
+		await expect(
+			fresh.confirm(undefined, (origin, password, code, signal) =>
+				page.auth.resetVault({ origin, password, code, signal })
+			)
+		).resolves.toBe(true);
+		expect(seen).toEqual([false]);
+	});
+
+	it('says why WireCloud refuses, and does not go on', async () => {
+		const { fresh } = await open();
+		fresh.ask();
+		cloud.answer = (query) =>
+			backWith(query, { error: 'account_suspended' });
+		const task = vi.fn(async () => {});
+		await expect(fresh.run(task)).resolves.toBe(false);
+		expect(fresh.failure.value?.title).toBe('cloud.suspended');
+		expect(task).not.toHaveBeenCalled();
+	});
+
+	it('opens no window at a server with accounts of its own by now', async () => {
+		const { fresh } = await open();
+		server.authMode = 'local';
+		fresh.ask();
+		await expect(fresh.run(vi.fn())).resolves.toBe(false);
+		expect(fresh.failure.value).toEqual({ text: 'fresh.otherWay' });
+		expect(cloud.opened).toEqual([]);
+	});
+
 	it('resets the vault without a password', async () => {
 		const { page, fresh } = await open();
 		fresh.ask();
@@ -208,4 +286,16 @@ describe('signed in through WireCloud', () => {
 		expect(server.data.data.keys).toBeNull();
 		expect(passwords()).toEqual([]);
 	});
+});
+
+it('says so if the server signs people in through WireCloud by now', async () => {
+	const { fresh } = await open();
+	server.intercept = ({ path }) =>
+		path.startsWith('/api/auth/sign-in')
+			? Response.json({ code: 'NF' }, { status: 404 })
+			: undefined;
+	fresh.ask();
+	fresh.password.value = LOGIN.password;
+	await expect(fresh.run(vi.fn())).resolves.toBe(false);
+	expect(fresh.failure.value).toEqual({ text: 'fresh.otherWay' });
 });

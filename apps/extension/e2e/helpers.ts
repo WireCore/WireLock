@@ -7,6 +7,7 @@ import {
 } from '@playwright/test';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { CLOUD_EXTENSION } from './cloud';
 import {
 	importUserKey,
 	openItem,
@@ -34,8 +35,7 @@ export const OTHER_VAULT = {
 
 // The built extension as after the browser has asked for the permission for the
 // server: no test can answer that question
-async function withPermission(userDataDir: string): Promise<string> {
-	const path = join(userDataDir, 'extension');
+export async function withPermission(path: string): Promise<string> {
 	await cp(extensionPath, path, { recursive: true });
 	const file = join(path, 'manifest.json');
 	/* eslint-disable security/detect-non-literal-fs-filename -- in the directory of the test */
@@ -52,13 +52,19 @@ async function withPermission(userDataDir: string): Promise<string> {
 }
 
 // Starts the built extension in the browser profile `userDataDir`, which keeps
-// the vault across a restart. `server`: it may reach the one of the tests.
+// the vault across a restart. `server`: it may reach the one of the tests, with
+// `cloud` as the extension whose address the server with WireCloud knows.
 export async function launchExtension(
 	userDataDir: string,
 	locale: 'de-DE' | 'en-US' = 'de-DE',
-	server = false
+	server: boolean | 'cloud' = false
 ): Promise<{ context: BrowserContext; extensionId: string; worker: Worker }> {
-	const path = server ? await withPermission(userDataDir) : extensionPath;
+	const path =
+		server === 'cloud'
+			? CLOUD_EXTENSION
+			: server
+				? await withPermission(join(userDataDir, 'extension'))
+				: extensionPath;
 	const context = await chromium.launchPersistentContext(userDataDir, {
 		// The new headless mode; the old one cannot load extensions.
 		channel: 'chromium',
@@ -68,7 +74,7 @@ export async function launchExtension(
 			`--load-extension=${path}`,
 			`--lang=${locale}`,
 			// No network: bookmarks would otherwise fetch their favicons.
-			`--host-resolver-rules=MAP * ~NOTFOUND${server ? ', EXCLUDE localhost' : ''}`,
+			`--host-resolver-rules=MAP * ~NOTFOUND${server ? ', EXCLUDE localhost' : ''}${server === 'cloud' ? ', EXCLUDE 127.0.0.1' : ''}`,
 		],
 	});
 	context.on('page', failOnPageError);

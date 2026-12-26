@@ -73,9 +73,10 @@ async function bodyOf(request: IncomingMessage): Promise<string> {
 	return Buffer.concat(chunks).toString();
 }
 
-/// A WireCloud without pages, for the tool at `toolUrl` (its `PUBLIC_URL`). In
-/// a process of its own, `POST /test/next` and `POST /test/admin-token` do what
-/// `setNext` and `adminToken` do.
+/// A WireCloud for the tool at `toolUrl` (its `PUBLIC_URL`). In a process of its
+/// own, `POST /test/next` and `POST /test/admin-token` do what `setNext` and
+/// `adminToken` do. After `POST /test/page` with `true`, `authorize` shows a page
+/// with a link, as to someone who is not signed in there.
 export async function start({
 	port = 0,
 	toolUrl = 'http://localhost:8100',
@@ -87,6 +88,7 @@ export async function start({
 	const client = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`);
 	const codes = new Map<string, Grant>();
 	let next: Next | undefined;
+	let hasPage = false;
 
 	function authorize(query: URLSearchParams): string | undefined {
 		const state = query.get('state') ?? '';
@@ -176,6 +178,12 @@ export async function start({
 			case 'GET /api/auth/oauth2/authorize': {
 				const location = authorize(searchParams);
 				if (!location) return send(400, { error: 'invalid_request' });
+				if (hasPage)
+					return response
+						.writeHead(200, { 'content-type': 'text/html' })
+						.end(
+							`<!doctype html><title>WireCloud</title><a href="${location.replaceAll('&', '&amp;')}">Sign in</a>`
+						);
 				return response.writeHead(302, { location }).end();
 			}
 			case 'POST /api/auth/oauth2/token': {
@@ -204,6 +212,9 @@ export async function start({
 			}
 			case 'POST /test/next':
 				next = JSON.parse(await bodyOf(request)) as Next;
+				return send(200, {});
+			case 'POST /test/page':
+				hasPage = (await bodyOf(request)) === 'true';
 				return send(200, {});
 			case 'POST /test/admin-token': {
 				const { scope } = JSON.parse(await bodyOf(request)) as {

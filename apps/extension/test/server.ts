@@ -33,6 +33,7 @@ export class TestServer {
 	readonly calls: Call[] = [];
 	isDown = false;
 	needsCode = false;
+	authMode: 'local' | 'wirecloud' = 'local';
 	// Called before each answer; what it returns is the answer instead
 	intercept: (call: Call) => Response | undefined | void = () => {};
 	// Called after a request was handled: throws to lose the answer, or holds it
@@ -91,8 +92,8 @@ export class TestServer {
 			return answer(200, {
 				wirelock: 'server',
 				version: '0.2.0',
-				authMode: 'local',
-				registration: 'invite',
+				authMode: this.authMode,
+				registration: this.authMode === 'local' ? 'invite' : 'closed',
 				mail: false,
 			});
 		if (path === '/api/auth/sign-in/email') {
@@ -248,6 +249,7 @@ export class CloudWindow {
 	private running?: { interactive?: boolean; spoiled?: boolean };
 
 	constructor(private readonly server: TestServer) {
+		server.authMode = 'wirecloud';
 		Object.assign(fakeBrowser.identity, {
 			getRedirectURL: () => REDIRECT,
 			launchWebAuthFlow: this.launch,

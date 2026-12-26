@@ -4,6 +4,7 @@
 	import {
 		computed,
 		nextTick,
+		onUnmounted,
 		ref,
 		shallowRef,
 		useTemplateRef,
@@ -13,6 +14,9 @@
 	import { ApiError, Unreachable } from '@wirelock/client';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AddressForm from './AddressForm.vue';
+	import CloudRefused from './CloudRefused.vue';
+	import CloudSignIn from './CloudSignIn.vue';
+	import CloudWaiting from './CloudWaiting.vue';
 	import EmailCodeForm from './EmailCodeForm.vue';
 	import MasterWarning from './MasterWarning.vue';
 	import ResetLoginForm from './ResetLoginForm.vue';
@@ -26,24 +30,39 @@
 		useServer,
 		type Losses,
 	} from '@@/composables/useServer';
+	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useSyncNotice } from '@@/composables/useSyncNotice';
+	import { vFocus } from '@@/utils/focus';
+	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import {
-		ConnectError,
 		hostOf,
 		loginItem,
 		normalizeAddress,
 		readInstance,
 		type Instance,
 	} from '@@/utils/server';
+	import { copyAccountId } from '@@/utils/serverArea';
 	import {
+		OTHER_CLOUD_ACCOUNT,
 		failureOf,
 		type Failure,
 		type LoginField,
 	} from '@@/utils/serverErrors';
+	import { CloudError, type CloudReason } from '@@/utils/wirecloud';
 
 	type View =
-		'address' | 'signIn' | 'signUp' | 'totp' | 'emailCode' | 'reset';
+		| 'address'
+		| 'signIn'
+		| 'signUp'
+		| 'totp'
+		| 'emailCode'
+		| 'reset'
+		// Through WireCloud
+		| 'cloud'
+		| 'waiting'
+		| 'refused';
 
 	// `useServer().start()` has to be done. `notice`: why it is shown.
 	// `again`: in a dialog, for the vault which is here.
@@ -55,7 +74,8 @@
 		notMaster?: boolean;
 	}>();
 	const emit = defineEmits<{
-		// With the login password, for the comparison with the master password
+		// With the login password, for the comparison with the master password. Empty
+		// after WireCloud, which has its own.
 		signedIn: [password: string];
 		leave: [];
 	}>();
@@ -66,6 +86,7 @@
 		login,
 		connect,
 		signIn,
+		signInWithCloud,
 		verifyTotp,
 		signUp,
 		sendCode,
@@ -109,6 +130,9 @@
 		totp: ['code'],
 		emailCode: ['code'],
 		reset: ['email', 'password', 'code'],
+		cloud: [],
+		waiting: [],
+		refused: [],
 	};
 	const errors = computed<Partial<Record<LoginField, string>>>(() => {
 		const { field, text } = failure.value ?? {};
@@ -163,6 +187,13 @@
 									: 'server.resetText'
 							),
 						};
+			case 'waiting':
+				return {
+					title: t('cloud.waitTitle'),
+					text: t('cloud.waitText'),
+				};
+			case 'refused':
+				return { title: t('cloud.refused') };
 			default:
 				return { title: t('server.title') };
 		}
@@ -215,14 +246,88 @@
 	});
 
 	function arrive(now: Instance) {
-		// It takes no password, and no form here is for it
-		if (now.authMode === 'wirecloud') throw new ConnectError('foreign');
 		instance.value = now;
+		// It takes no password, and no form here is for it
+		if (now.authMode === 'wirecloud') return show('cloud', notice.value);
 		show(now.registration === 'setup' ? 'signUp' : 'signIn', notice.value);
 	}
 
+	// The attempt which this view waits for. What comes of an earlier one is of no
+	// interest any more, however late.
+	let attempt: AbortController | undefined;
+	function stopWaiting() {
+		attempt?.abort();
+		attempt = undefined;
+	}
+	onUnmounted(stopWaiting);
+
+	const { savingMethod } = useApp();
+	const { goOn } = useSyncNotice();
+	const refusal = shallowRef<{
+		reason?: CloudReason | 'otherAccount';
+		failure: Failure;
+		hasCopy: boolean;
+	}>();
+
+	async function enterCloud() {
+		const mine = (attempt = new AbortController());
+		show('waiting');
+		try {
+			await signInWithCloud(origin.value!, { signal: mine.signal });
+			if (attempt !== mine) return;
+			attempt = undefined;
+			show('cloud');
+			emit('signedIn', '');
+		} catch (error) {
+			const hasCopy =
+				savingMethod.value === 'server' &&
+				!!(await copyAccountId().catch(report));
+			if (attempt !== mine) return;
+			attempt = undefined;
+			refuse(error, hasCopy);
+		}
+		await follow();
+	}
+	function refuse(error: unknown, hasCopy: boolean) {
+		const isOther =
+			error instanceof StorageError && error.code === 'otherAccount';
+		const reason = error instanceof CloudError ? error.code : undefined;
+		// The user has closed the window
+		if (reason === 'cancelled') return show('cloud', 'cloud.cancelled');
+		refusal.value = isOther
+			? {
+					reason: 'otherAccount',
+					failure: OTHER_CLOUD_ACCOUNT,
+					hasCopy,
+				}
+			: { reason, failure: failureOf(error), hasCopy };
+		show('refused');
+	}
+	function leaveCloud() {
+		stopWaiting();
+		show('cloud');
+	}
+	// WireCloud would take the account which it remembers, without a question: its
+	// sign-in page passes over `prompt=login`
+	function useOther() {
+		const link = instance.value?.wirecloudUrl;
+		if (link) void browser.tabs.create({ url: link }).catch(report);
+		show('cloud', link ? 'cloud.otherFirst' : 'cloud.otherFirstNoLink');
+	}
+	async function goOnWithout() {
+		await goOn().catch(report);
+		emit('leave');
+	}
+
+	// The window has the focus meanwhile. Back here the title says where one is.
+	const title = useTemplateRef<HTMLElement>('title');
+	watch(view, (now) => now === 'waiting' && title.value?.focus(), {
+		flush: 'post',
+	});
+
 	// Goes on where the login is now
 	async function resume(now: string | undefined) {
+		stopWaiting();
 		origin.value = now;
 		password.value = '';
 		resetSent.value = hasCode.value = false;
@@ -448,7 +553,9 @@
 		<div class="flex flex-col gap-1.5">
 			<component
 				:is="again ? 'h2' : 'h1'"
-				class="text-[26px] font-semibold tracking-tight text-balance"
+				ref="title"
+				:tabindex="view === 'waiting' ? -1 : undefined"
+				class="text-[26px] font-semibold tracking-tight text-balance focus:outline-none"
 			>
 				{{ heading.title }}
 			</component>
@@ -459,7 +566,9 @@
 				{{ heading.text }}
 			</p>
 			<p
-				v-if="view === 'signIn' || view === 'signUp'"
+				v-if="
+					view === 'signIn' || view === 'signUp' || view === 'cloud'
+				"
 				class="flex flex-wrap items-center gap-x-3 text-[15px] wrap-anywhere"
 			>
 				<template v-if="!heading.text">
@@ -470,7 +579,15 @@
 				</Button>
 			</p>
 		</div>
-		<Alert v-if="notice" status="info">{{ t(notice) }}</Alert>
+		<Alert
+			v-if="notice"
+			:key="notice"
+			v-focus="view === 'cloud'"
+			status="info"
+			:tabindex="view === 'cloud' ? -1 : undefined"
+		>
+			{{ t(notice) }}
+		</Alert>
 		<ServerFailure v-if="failure && !isAtField" :failure="failure">
 			<Button
 				v-if="failure.text === 'server.otherAccount'"
@@ -493,6 +610,29 @@
 			:again="again"
 			@submit="submitAddress"
 			@leave="emit('leave')"
+		/>
+		<CloudSignIn
+			v-else-if="view === 'cloud'"
+			:focus="!notice"
+			@submit="enterCloud"
+			@other="useOther"
+		/>
+		<CloudWaiting
+			v-else-if="view === 'waiting'"
+			@again="enterCloud"
+			@leave="leaveCloud"
+		/>
+		<CloudRefused
+			v-else-if="view === 'refused' && refusal"
+			v-bind="refusal"
+			:host="host"
+			:link="instance?.wirecloudUrl"
+			@again="enterCloud"
+			@other="useOther"
+			@address="go('address')"
+			@sign-out="endLogin().catch(report)"
+			@go-on="goOnWithout"
+			@leave="leaveCloud"
 		/>
 		<SignInForm
 			v-else-if="view === 'signIn'"

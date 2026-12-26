@@ -63,7 +63,9 @@ type ConnectCode =
 	// Something else than a WireLock server
 	| 'foreign'
 	// Another window has signed out, or connected elsewhere
-	| 'changed';
+	| 'changed'
+	// The server has changed between own accounts and WireCloud
+	| 'otherWay';
 
 export class ConnectError extends Error {
 	readonly code: ConnectCode;

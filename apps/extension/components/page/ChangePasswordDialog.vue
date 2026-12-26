@@ -13,6 +13,7 @@
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useFresh } from '@@/composables/useFresh';
+	import { useServer } from '@@/composables/useServer';
 	import { notify } from '@@/utils/toast';
 	import type { SavingMethod } from '@@/types/items';
 
@@ -23,6 +24,7 @@
 	const { t } = useI18n();
 	const { changePassword } = useAuth();
 	const { isCutOff } = useApp();
+	const { login } = useServer();
 	const fresh = useFresh();
 
 	const old = ref('');
@@ -114,7 +116,7 @@
 				<Field
 					:label="t('password.new')"
 					:helper-text="
-						savingMethod === 'server'
+						savingMethod === 'server' && !login?.cloud
 							? `${t('password.minLength')} ${t('setup.notLogin')}`
 							: t('password.minLength')
 					"

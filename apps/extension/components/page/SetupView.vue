@@ -282,7 +282,7 @@
 			<Field
 				:label="t('password.label')"
 				:helper-text="
-					method === 'server'
+					method === 'server' && !login?.cloud
 						? `${t('password.minLength')} ${t('setup.notLogin')}`
 						: t('password.minLength')
 				"

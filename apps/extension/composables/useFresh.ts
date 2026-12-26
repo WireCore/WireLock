@@ -1,7 +1,12 @@
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { ApiError } from '@wirelock/client';
 import { CloudError } from '../utils/wirecloud';
-import { failureOf, type Failure } from '../utils/serverErrors';
+import { StorageError } from '../utils/records';
+import {
+	OTHER_CLOUD_ACCOUNT,
+	failureOf,
+	type Failure,
+} from '../utils/serverErrors';
 import { useAuth } from './useAuth';
 import { useServer } from './useServer';
 
@@ -24,6 +29,15 @@ export function useFresh(isMaster?: string) {
 	const password = ref('');
 	const code = ref('');
 	const failure = shallowRef<Failure>();
+	// While the window of WireCloud is open. A new token means that it is done.
+	const attempt = shallowRef<{
+		stop: AbortController;
+		token?: string | null;
+	}>();
+	const waits = computed(
+		() => !!attempt.value && login.value?.token === attempt.value.token
+	);
+	const stop = () => attempt.value?.stop.abort();
 	// `own` as in `run`
 	const isFilled = (own = password.value) =>
 		(!asks.value || asks.value === 'cloud' || !!own) &&
@@ -65,8 +79,19 @@ export function useFresh(isMaster?: string) {
 		check = confirmFresh
 	): Promise<boolean> {
 		failure.value = undefined;
+		const controller = new AbortController();
+		if (login.value?.cloud)
+			attempt.value = {
+				stop: controller,
+				token: login.value.token,
+			};
 		try {
-			const result = await check(origin.value, sent, typed || undefined);
+			const result = await check(
+				origin.value,
+				sent,
+				typed || undefined,
+				controller.signal
+			);
 			code.value = '';
 			asks.value = result === 'code' ? 'code' : undefined;
 			return result === 'done';
@@ -74,6 +99,14 @@ export function useFresh(isMaster?: string) {
 			// The user has closed the window
 			if (error instanceof CloudError && error.code === 'cancelled')
 				return false;
+			if (
+				login.value?.cloud &&
+				error instanceof StorageError &&
+				error.code === 'otherAccount'
+			) {
+				failure.value = OTHER_CLOUD_ACCOUNT;
+				return false;
+			}
 			const isWrong =
 				error instanceof ApiError &&
 				error.code === 'INVALID_EMAIL_OR_PASSWORD';
@@ -82,6 +115,8 @@ export function useFresh(isMaster?: string) {
 				? { text: 'fresh.wrong', field: 'password' }
 				: failureOf(error);
 			return false;
+		} finally {
+			attempt.value = undefined;
 		}
 	}
 
@@ -117,6 +152,8 @@ export function useFresh(isMaster?: string) {
 		password,
 		code,
 		failure,
+		waits,
+		stop,
 		isFilled,
 		ask,
 		confirm,

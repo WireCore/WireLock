@@ -70,8 +70,10 @@
 		busy.value = true;
 		try {
 			if (isServer.value)
-				await fresh.confirm(undefined, (origin, password, code) =>
-					resetVault({ origin, password, code })
+				await fresh.confirm(
+					undefined,
+					(origin, password, code, signal) =>
+						resetVault({ origin, password, code, signal })
 				);
 			else await resetVault();
 		} catch {

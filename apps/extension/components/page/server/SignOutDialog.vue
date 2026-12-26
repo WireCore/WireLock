@@ -192,7 +192,13 @@
 				<template v-else>
 					<p class="text-pretty">{{ t('signOut.copy') }}</p>
 					<p class="text-muted text-pretty">
-						{{ t('signOut.after') }}
+						{{
+							t(
+								login?.cloud
+									? 'signOut.afterCloud'
+									: 'signOut.after'
+							)
+						}}
 					</p>
 				</template>
 				<p

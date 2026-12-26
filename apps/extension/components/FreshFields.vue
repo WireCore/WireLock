@@ -9,7 +9,12 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Field, Input, PasswordInput } from '@wirecore/wirelayer-vue';
+	import {
+		Button,
+		Field,
+		Input,
+		PasswordInput,
+	} from '@wirecore/wirelayer-vue';
 	import ServerFailure from './page/server/ServerFailure.vue';
 	import type { Fresh } from '@@/composables/useFresh';
 	import { vFocus } from '@@/utils/focus';
@@ -25,7 +30,7 @@
 	}>();
 
 	const { t } = useI18n();
-	const { origin, asks, password, code, failure } = props.fresh;
+	const { origin, asks, password, code, failure, waits, stop } = props.fresh;
 
 	const errorOf = (field: LoginField) =>
 		failure.value?.field === field ? t(failure.value.text) : undefined;
@@ -40,12 +45,20 @@
 	// Filled once it is in the page: screen readers tell only of a change
 	const cloudText = ref('');
 	const tell = () =>
-		(cloudText.value =
-			asks.value === 'cloud'
+		(cloudText.value = waits.value
+			? `${t('fresh.waiting')} ${t('cloud.stillOpen')}`
+			: asks.value === 'cloud'
 				? t('fresh.cloud', { host: hostOf(origin.value) })
 				: '');
 	onMounted(tell);
-	watch([asks, origin], tell);
+	watch([asks, origin, waits], tell);
+
+	const status = useTemplateRef<HTMLElement>('status');
+	function cancel() {
+		stop();
+		// The button goes
+		status.value?.focus();
+	}
 
 	const root = useTemplateRef<HTMLElement>('root');
 	watch(failure, async () => {
@@ -60,7 +73,17 @@
 
 <template>
 	<div ref="root" class="contents">
-		<p class="text-pretty empty:sr-only" role="status">{{ cloudText }}</p>
+		<p
+			ref="status"
+			class="text-pretty empty:sr-only focus:outline-none"
+			role="status"
+			tabindex="-1"
+		>
+			{{ cloudText }}
+		</p>
+		<Button v-if="waits" variant="link" class="self-start" @click="cancel">
+			{{ t('fresh.stop') }}
+		</Button>
 		<Field
 			v-if="asks && asks !== 'cloud' && !own"
 			:label="t('server.password')"
