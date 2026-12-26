@@ -385,6 +385,24 @@ describe('a right that is too weak', () => {
 		expect(ann.marks.size).toBe(0);
 	});
 
+	it('brings back a new entry whose creation had no answer yet', async () => {
+		const Z = id('z');
+		ben.write(Z, 'z', V);
+		// Never arrived, but ben cannot know that
+		ben.network = async ({ path, send }) => {
+			if (path === 'changes') throw new TypeError('offline');
+			return send();
+		};
+		await expect(ben.sync()).rejects.toThrow();
+		ben.remove(Z);
+		ben.network = ({ send }) => send();
+		const { refused } = await ben.sync();
+		expect(refused.get(ITEM + Z)).toBe('A-NATR');
+		expect(ben.title(Z)).toBe('z');
+		expect(titleThere(Z)).toBe('z');
+		expect(mark(ben, Z)).toBeUndefined();
+	});
+
 	// The mark of the vault has the grant of before the renewal, too
 	it('brings back a vault with the current key after a conflict', async () => {
 		ann.rename(V, 'new');

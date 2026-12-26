@@ -177,10 +177,14 @@ function settleResult(
 		return;
 	}
 	progress.refused.set(key, code);
+	if (code === 'A-NATR' && isRemoval) undoRemoval(draft, key);
+}
+
+// Only `manage` deletes for good. If an earlier attempt has no answer, the next
+// pull decides.
+function undoRemoval(draft: Draft, key: string): void {
 	const { record, mark } = draft.local(key);
-	// Only `manage` deletes for good. If an earlier attempt has no answer, the next
-	// pull decides.
-	if (code === 'A-NATR' && isRemoval && mark?.base && !('sent' in mark))
+	if (mark?.base && !('sent' in mark))
 		draft.set(key, {
 			record: record ?? mark.base,
 			revision: mark.revision,
@@ -264,6 +268,8 @@ const chooseItems: Choose = (draft, progress) => {
 		const refusal = refusalIn(draft, place, vault, value !== null);
 		if (refusal) {
 			progress.refused.set(key, refusal);
+			// Its creation may have been confirmed only now
+			if (refusal === 'A-NATR' && !value) undoRemoval(draft, key);
 			continue;
 		}
 		let change: Change = { kind: 'deleteItem', id, revision };
