@@ -29,6 +29,12 @@ So start with an empty database:
 4. Set the server up as described below.
 5. Everyone moves their vaults back to the server and signs in with WireCloud.
 
+Whoever took the encrypted backup instead of the move is still connected to the old
+accounts afterwards. They sign out of the server in the extension, which removes the copy
+on this device, so only with the backup at hand. Then they set WireLock up anew with this
+server, sign in with WireCloud, create a new vault and restore the backup in it under
+**Import and export**.
+
 If you go back to accounts of its own later, do the same. A server that is switched
 back without that ends the sessions of all WireCloud people each time it starts, and
 nobody becomes its admin, because it already has accounts.
@@ -37,8 +43,9 @@ nobody becomes its admin, because it already has accounts.
 
 The server has to run at its final address with TLS, with a database that has no
 accounts yet. WireCloud has to reach it at this address, and the server has to reach
-WireCloud. `PUBLIC_URL` must be `https`; `http` works only with `localhost` and
-`127.0.0.1`, for a trial.
+WireCloud. `PUBLIC_URL` must be `https`. The server itself also starts with `http` on
+`localhost` and `127.0.0.1`, but a normal WireCloud refuses to lead back to such an
+address: that is only for development, with a WireCloud set up for it.
 
 ### 1. Switch the server on
 
@@ -68,8 +75,10 @@ The answer begins with `{"contract_version":1,"tool":"wirelock"` and has your
 
 There are two ways. Which one applies depends on who looks after WireCloud.
 
-**You use WireCloud as a customer.** An account or a company can add one server of its
-own. Sign in to WireCloud, for a company as its owner or admin:
+**You use WireCloud as a customer.** An account or a company can add **one** server of
+its own for WireLock, if this WireCloud allows own servers for the app. WireCloud must
+reach it at a public address: one in your own network only is refused. Sign in to
+WireCloud, for a company as its owner or admin:
 
 1. Under **Apps**, open **WireLock** and choose that you run it yourself. Enter the
    address of the server, the same as `PUBLIC_URL`, and add it.
@@ -95,7 +104,10 @@ WireCloud, see [below](#who-may-use-the-server).
    once,
 4. the link from the instance to the client. Without it, WireCloud does not say what
    a person may do here, and every sign-in fails,
-5. a booking of the instance for each company that may use it.
+5. a booking of the instance for each company that may use it,
+6. access for people. The booking alone gives none: an owner or admin of the company
+   gives it to everyone, to teams or to single people, and you can give single accounts
+   private access, see [below](#who-may-use-the-server).
 
 ### 3. Finish the settings
 
@@ -211,33 +223,34 @@ latest.
 
 ### What people see
 
-| In the extension                                 | What to do                                                                                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Your account has no access to WireLock           | Give access in WireCloud. If the person has it, look for `WC-UR` in the log.                                                                |
-| There is no active subscription for WireLock     | The WireCloud instance demands a subscription. An owner of the company takes one out there.                                                 |
-| Your access is suspended                         | The account is suspended at WireCloud. Usually WireCloud's own page refuses the sign-in already, without saying why.                        |
-| Your company requires two-factor sign-in         | The person sets it up in WireCloud and signs in again.                                                                                      |
-| There is already an account for this e-mail here | The address belongs to an account from before the [switch](#before-you-switch-a-server-that-is-in-use), or `WIRECLOUD_ISSUER` was changed.  |
-| WireCloud does not know this server right now    | The instance is missing or switched off in WireCloud, or its `audience` is not `PUBLIC_URL`.                                                |
-| WireCloud refused the sign-in                    | Cancelled there. Try again.                                                                                                                 |
-| That did not work                                | Look for `sign-in through WireCloud failed` in the log, see below.                                                                          |
-| `{"code":"V-IP"}` in the window                  | The address of this build of the extension is [not known](#other-builds-of-the-extension), or the window was open for more than 10 minutes. |
-| "The sign-in has expired" on WireCloud's page    | WireCloud gives about a minute for typing password and code. Choose **Open the window again** in WireLock.                                  |
+| In the extension                                            | What to do                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your account has no access to WireLock                      | Give access in WireCloud. If the person has it, look for `WC-UR` in the log.                                                                                                                                                                                                                                                                                                                  |
+| There is no active subscription for WireLock                | The WireCloud instance demands a subscription. An owner of the company takes one out there.                                                                                                                                                                                                                                                                                                   |
+| Your access is suspended                                    | The account is suspended at WireCloud. Usually WireCloud's own page refuses the sign-in already, without saying why.                                                                                                                                                                                                                                                                          |
+| Your company requires two-factor sign-in                    | The person sets it up in WireCloud and signs in again.                                                                                                                                                                                                                                                                                                                                        |
+| There is already an account for this e-mail here            | The address belongs to an account from before the [switch](#before-you-switch-a-server-that-is-in-use), or `WIRECLOUD_ISSUER` was changed.                                                                                                                                                                                                                                                    |
+| WireCloud does not know this server right now               | The instance is switched off in WireCloud. Switch it on again.                                                                                                                                                                                                                                                                                                                                |
+| WireCloud refused the sign-in                               | Cancelled there. Try again.                                                                                                                                                                                                                                                                                                                                                                   |
+| That did not work                                           | Look for `sign-in through WireCloud failed` in the log, see below.                                                                                                                                                                                                                                                                                                                            |
+| `{"code":"V-IP"}` in the window                             | The address of this build of the extension is [not known](#other-builds-of-the-extension), or the window was open for more than 10 minutes.                                                                                                                                                                                                                                                   |
+| An error page in WireCloud's window, "Something went wrong" | WireCloud does not accept the request, and the log of WireLock says nothing. The page names the reason. `invalid_client`: `WIRECLOUD_CLIENT_ID` is wrong, perhaps still `later`. `client_disabled`: the client is switched off in WireCloud. `invalid_redirect`: the client does not have the [redirect address](#2-make-it-known-to-wirecloud) of this server. The person closes the window. |
+| "The sign-in has expired" on WireCloud's page               | WireCloud gives about a minute for typing password and code. Choose **Open the window again** in WireLock.                                                                                                                                                                                                                                                                                    |
 
 ### What the log says
 
 `docker compose logs wirelock` shows it. The log names neither people nor tokens.
 
-| In the log                                         | Meaning and what to do                                                                                                                                                                                                                                                                                                                |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `missing or invalid: …`, the server does not start | Correct the named setting.                                                                                                                                                                                                                                                                                                            |
-| `sign-in through WireCloud failed`                 | `code` has the reason. `ENOTFOUND`, `ECONNREFUSED`, `TimeoutError`: the server does not reach WireCloud. `HTTP 401`: client ID or secret are wrong. `ZodError`: `WIRECLOUD_ISSUER` is not exactly the issuer, or the instance is not linked to the client. `ERR_JWT_…`: mostly a clock that is wrong.                                 |
-| `keys of WireCloud not loaded`                     | The server cannot check reports. It goes on with the keys it has. Look at `WIRECLOUD_TOOL_ISSUER` or `WIRECLOUD_JWKS_URL`, and whether the server reaches them.                                                                                                                                                                       |
-| 401 for `POST /wc/v1/events`                       | The report was not accepted: `WIRECLOUD_TOOL_ISSUER` is wrong, `audience` in WireCloud is not `PUBLIC_URL`, or a clock is wrong.                                                                                                                                                                                                      |
-| 413 for `POST /wc/v1/events`                       | From your proxy: it does not let [64 MiB](#settings) through.                                                                                                                                                                                                                                                                         |
-| `WC-EV` `event not understood`                     | WireCloud reports something this server does not know. The report is left out, the others count. [Update](self-hosting.md#updates) the server.                                                                                                                                                                                        |
-| `WC-UR` `unknown role of WireCloud`                | A role other than `owner`, `admin` and `member`. At a sign-in this company is left out, a report is left out as a whole. Correct the role keys of the instance and the access in WireCloud.                                                                                                                                           |
-| `WC-SQ` `event out of date`                        | An older report came after a newer one, and only the newer one counts. Single ones are harmless. If they do not stop, WireCloud has probably been restored from a backup and counts from an earlier number: then withdrawals take effect with the next sign-in only, after 12 hours at the latest. Please open an issue in that case. |
+| In the log                                                  | Meaning and what to do                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missing or invalid: …`, the server does not start          | Correct the named setting.                                                                                                                                                                                                                                                                                                                                                                            |
+| `sign-in through WireCloud failed`                          | `code` has the reason. `ENOTFOUND`, `ECONNREFUSED`, `TimeoutError`: the server does not reach WireCloud. `HTTP 401`: `WIRECLOUD_CLIENT_SECRET` is wrong. `HTTP 404`: the path in `WIRECLOUD_ISSUER` is wrong, often `/api/auth` is missing. `ZodError`: `WIRECLOUD_ISSUER` is not exactly the issuer, or no instance in WireCloud is linked to the client. `ERR_JWT_…`: mostly a clock that is wrong. |
+| `keys of WireCloud not loaded`                              | The server cannot check reports. It goes on with the keys it has. Look at `WIRECLOUD_TOOL_ISSUER` or `WIRECLOUD_JWKS_URL`, and whether the server reaches them.                                                                                                                                                                                                                                       |
+| 401 for `POST /wc/v1/events`                                | The report was not accepted: `WIRECLOUD_TOOL_ISSUER` is wrong, `audience` in WireCloud is not `PUBLIC_URL`, or a clock is wrong. People can sign in all the same, but access that was taken ends only with the session.                                                                                                                                                                               |
+| 413 for `POST /wc/v1/events`, only in the log of your proxy | It does not let [64 MiB](#settings) through.                                                                                                                                                                                                                                                                                                                                                          |
+| `WC-EV` `event not understood`                              | WireCloud reports something this server does not know. The report is left out, the others count. [Update](self-hosting.md#updates) the server.                                                                                                                                                                                                                                                        |
+| `WC-UR` `unknown role of WireCloud`                         | A role other than `owner`, `admin` and `member`. At a sign-in this company is left out, a report is left out as a whole. Correct the role keys of the instance and the access in WireCloud.                                                                                                                                                                                                           |
+| `WC-SQ` `event out of date`                                 | An older report came after a newer one, and only the newer one counts. Single ones are harmless. If they do not stop, WireCloud has probably been restored from a backup and counts from an earlier number: then withdrawals take effect with the next sign-in only, after 12 hours at the latest. Please open an issue in that case.                                                                 |
 
 A key that WireCloud has withdrawn is refused as soon as the server has loaded the keys
 anew, at most 10 minutes later. **While the address of the keys cannot be reached, the

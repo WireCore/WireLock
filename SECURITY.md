@@ -77,9 +77,10 @@ closer look:
 - `bookmarks` is optional. The browser asks you when you import from it.
   WireLock only reads the bookmarks and gives the permission back right after.
 - `identity` opens the window in which you sign in through WireCloud, only at a server
-  that uses it. WireLock reads nothing in this window: it gets the address to which the
-  window leads back, with a code of your server. It does not see your browser's own
-  account.
+  that uses it. WireLock looks only at the address in new windows while it waits, to
+  tell this one from its own, and keeps nothing of it. It does not read the page. At the
+  end it gets the address to which the window leads back, with a code of your server. It
+  does not see your browser's own account.
 - Access to a website is optional and only for a server of your own. The browser
   asks you for its address when you connect. WireLock accepts only `https`, or
   `http` on `localhost` and `127.0.0.1`, and gives the permission back when you

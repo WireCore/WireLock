@@ -73,9 +73,13 @@ never leaves the device, and neither the server nor WireCloud can open an entry.
 **names of their companies and teams**, their roles, the **plan** of a company or
 person for WireLock with its limits, which companies are suspended, and the IDs of all
 of that at WireCloud. It learns them at each sign-in and from the reports of
-WireCloud, and only for people who have signed in here. Names and memberships stay in
-backups like everything else. Codes and tokens of WireCloud are neither stored nor
-logged.
+WireCloud, names and memberships only for people who have signed in here. Of **every
+report** it notes its ID, number and time and the WireCloud ID of the company, or of
+the person if it is about no company, **also of those who have never signed in here**.
+It needs that to apply each report once and in the right order. The notes are deleted
+after 90 days, except for the latest one of each company and person, which stays. All of
+this is in backups like everything else. Codes and tokens of WireCloud are neither
+stored nor logged.
 
 It knows less in one respect: there are no login passwords, no secrets for two-factor
 sign-in and no invitations. WireCloud checks all that.
