@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the production image and checks it with docker-compose.prod.yml, under
+# Builds the production image and checks it with docker-compose.prod.yml, first with
+# accounts of its own, then with those of WireCloud, which it does not reach. Under
 # the project name wirelock-smoke, on a free port and with random secrets. Removes
 # that project with its volume and image at the end, also on failure.
 #   sh scripts/prod-smoke.sh
@@ -51,6 +52,7 @@ echo "ok: healthy after $(($(date +%s) - start))s, with an empty database"
 check 'health' "$(get /health)" '{"status":"ok"}'
 check 'instance, no account yet' "$(get /api/v1/instance)" '"registration":"setup"'
 check 'without a session' "$(get /api/v1/keys/me)" '{"code":"A-UA"}'
+check 'nothing of WireCloud' "$(get /.well-known/wirecloud-tool.json)" '{"code":"NF"}'
 check 'runs as node' "$(dc exec -T wirelock id -un)" node
 
 state=$(dc exec -T wirelock node --input-type=module <scripts/prod-smoke-client.mjs) || fail 'write and read'
@@ -76,3 +78,30 @@ refused -e DATABASE_URL=mysql://wirelock:wrong@mariadb:3306/wirelock
 check 'a failed migration stops the start' "$out" 'migration failed, the server does not start'
 refused -e BETTER_AUTH_SECRET=dev-only-secret-wirelock-0123456789abcdef
 check 'the secret of the development setup is refused' "$out" 'missing or invalid: BETTER_AUTH_SECRET'
+
+# With WireCloud, on an empty database. Without its settings nothing starts.
+refused -e AUTH_MODE=wirecloud
+check 'the settings for WireCloud are required' "$out" 'missing or invalid: WIRECLOUD_ISSUER, WIRECLOUD_CLIENT_ID, WIRECLOUD_CLIENT_SECRET, WIRECLOUD_TOOL_ISSUER'
+dc down -v
+cat >>"$envfile" <<EOF
+AUTH_MODE=wirecloud
+WIRECLOUD_ISSUER=https://wirecloud.invalid/api/auth
+WIRECLOUD_TOOL_ISSUER=https://wirecloud.invalid
+WIRECLOUD_CLIENT_ID=later
+WIRECLOUD_CLIENT_SECRET=later
+EOF
+dc up -d --wait --wait-timeout 180
+check 'instance with WireCloud' "$(get /api/v1/instance)" '"authMode":"wirecloud","registration":"closed"'
+check 'what it tells WireCloud' "$(get /.well-known/wirecloud-tool.json)" '"tool":"wirelock","audience":"https://lock.example.com"'
+post() { curl -sS "http://$(dc port wirelock 8100)$1" -H 'content-type: application/json' -d "$2"; }
+account='{"email":"a@example.com","password":"a long login password"}'
+for route in sign-up/email sign-in/email; do
+	check "no $route" "$(post "/api/auth/$route" "$account")" '{"code":"NF"}'
+done
+check 'no invitations' "$(get /api/v1/invites)" '{"code":"NF"}'
+check 'events need a token' "$(post /wc/v1/events '{"events":[]}')" '{"code":"A-UA"}'
+start="/api/v1/auth/wirecloud/start?challenge=$(printf '%43s' '' | tr ' ' a)&state=smoke-test&redirect_uri="
+check 'a sign-in leads only to an extension' "$(get "${start}https://example.com/")" '{"code":"V-IP"}'
+check 'a sign-in without WireCloud leads back' \
+	"$(curl -sS -o /dev/null -w '%{redirect_url}' "http://$(dc port wirelock 8100)${start}https://kbfhfaiogldnljcdnbfbahdmadnckfob.chromiumapp.org/")" \
+	'chromiumapp.org/?error=failed&state=smoke-test'
