@@ -387,6 +387,11 @@ describe('sync', () => {
 		await send(olga, item('x', 'v'));
 		const sent = wrap(48);
 		await share(olga, 'v', mia, 'read', { wrap: sent });
+		// `newMember` stores none, which the client refuses
+		await prisma.membershipKey.update({
+			where: { memberId: mia.id },
+			data: { wrap: wrap(48) },
+		});
 		const device = new Device(mia);
 		const answer = await device.page();
 		const { revision, seq, epoch, name } = await vaultOf('v');

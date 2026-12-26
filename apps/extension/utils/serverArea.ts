@@ -5,6 +5,9 @@
 //   srv:rev:wl1:…      its revision on the server, written by the sync only
 //   srv:mark:wl1:…     what of it the server does not have yet: the queue
 //   srv:vaults         what of each vault was synced last, by id
+//   srv:orgs           the organisations of the account with their pins and teams
+//   srv:kept           by id of a shared vault: old grants, and access that was lost
+//   srv:sealed         account records of before a recovery
 //   srv:stamp          another value after each write of what is above
 //   srv:before:<id>    the account record before the last change from outside
 //   srv:conflict:<id>  only the user can merge this entry or vault
@@ -14,10 +17,13 @@
 //   srv:moved          what it has taken from the other place
 import {
 	MAX_CONTENT,
+	type Kept,
 	type Mark,
+	type OrgDto,
 	type Replica,
 	type ReplicaPatch,
 	type ReplicaStore,
+	type SealedKeys,
 	type StoredRecord,
 	type VaultState,
 } from '@wirelock/client';
@@ -30,6 +36,9 @@ const RECORD = 'srv:wl1:';
 const ACCOUNT = 'wl1:account:';
 const REVISION = 'srv:rev:';
 const VAULTS = 'srv:vaults';
+const ORGS = 'srv:orgs';
+const KEPT = 'srv:kept';
+const SEALED = 'srv:sealed';
 const STAMP = 'srv:stamp';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
@@ -158,6 +167,14 @@ function parse(stored: Record<string, unknown>) {
 			// eslint-disable-next-line security/detect-object-injection -- a constant key
 			Object.entries((stored[VAULTS] ?? {}) as Record<string, VaultState>)
 		),
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		orgs: (stored[ORGS] ?? []) as OrgDto[],
+		kept: new Map(
+			// eslint-disable-next-line security/detect-object-injection -- a constant key
+			Object.entries((stored[KEPT] ?? {}) as Record<string, Kept>)
+		),
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		sealed: (stored[SEALED] ?? []) as SealedKeys[],
 	};
 	// Left behind by a removal or a merge which was interrupted
 	const leftover: string[] = [];
@@ -224,7 +241,8 @@ export function createReplicaStore(): ReplicaStore & {
 		patch: ReplicaPatch,
 		extra: Record<string, unknown> = {}
 	) {
-		const { records, revisions, marks, vaults } = patch;
+		const { records, revisions, marks, vaults, kept } = patch;
+		const { orgs = now.orgs, sealed = now.sealed } = patch;
 		const set = new Map<string, unknown>(Object.entries(extra));
 		const gone = [...leftover];
 		for (const [key, value] of records ?? []) {
@@ -263,6 +281,11 @@ export function createReplicaStore(): ReplicaStore & {
 		const nextVaults = new Map(now.vaults);
 		update(nextVaults, vaults);
 		if (vaults?.size) set.set(VAULTS, Object.fromEntries(nextVaults));
+		const nextKept = new Map(now.kept);
+		update(nextKept, kept);
+		if (kept?.size) set.set(KEPT, Object.fromEntries(nextKept));
+		if (patch.orgs) set.set(ORGS, orgs);
+		if (patch.sealed) set.set(SEALED, sealed);
 		if (set.size > 0) {
 			const next = randomId();
 			await local().set({ ...Object.fromEntries(set), [STAMP]: next });
@@ -270,7 +293,11 @@ export function createReplicaStore(): ReplicaStore & {
 			update(now.records, records);
 			update(now.revisions, revisions);
 			copy = {
-				now: { ...now, marks: nextMarks, vaults: nextVaults },
+				now: {
+					...now,
+					...{ marks: nextMarks, vaults: nextVaults },
+					...{ orgs, kept: nextKept, sealed },
+				},
 				leftover: [],
 			};
 		}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { randomId } from '@wirelock/core';
+import { randomId, type AccountRecord } from '@wirelock/core';
 import {
 	NEW_PASSWORD,
 	PASSWORD,
@@ -19,6 +19,7 @@ import {
 	createReplicaStore,
 	markKey,
 	readPending,
+	removeCopy,
 	revisionKey,
 } from './serverArea';
 import { purgeExpired } from './trash';
@@ -232,6 +233,35 @@ describe('the store of the sync', () => {
 		expect([...revisions.keys()]).toEqual(['wl1:item:y']);
 		await store.apply(() => ({}));
 		expect(await all()).toEqual(y);
+	});
+
+	it('keeps what it knows of organisations until the copy goes', async () => {
+		const org = {
+			...{ id: 'o', name: 'Org', role: 'member' as const },
+			...{ memberId: 'm', resting: true },
+		};
+		const kept = { epoch: 'e', grants: [], lost: 1 };
+		const old = { keyId: 1, record: {} as AccountRecord };
+		const store = createReplicaStore();
+		expect(await store.read()).toMatchObject({ orgs: [], sealed: [] });
+		await store.apply(() => ({
+			orgs: [org],
+			kept: new Map([
+				['v', kept],
+				['w', kept],
+			]),
+			sealed: [old],
+		}));
+		// What a patch does not name stays, for this store and for a new one
+		await store.apply(() => ({ kept: new Map([['w', undefined]]) }));
+		for (const one of [store, createReplicaStore()])
+			expect(await one.read()).toMatchObject({
+				orgs: [org],
+				kept: new Map([['v', kept]]),
+				sealed: [old],
+			});
+		await removeCopy();
+		expect(await all()).toEqual({});
 	});
 
 	it('writes only while no page changes the vault', async () => {

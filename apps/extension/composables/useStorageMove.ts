@@ -341,7 +341,10 @@ export function useStorageMove() {
 					.filter((key) => key.startsWith(VAULT))
 					.map((key) => [key.slice(VAULT.length), NO_STATE])
 			);
-			return { records, marks, vaults, revisions: new Map() };
+			return {
+				...{ records, marks, vaults, revisions: new Map() },
+				...{ orgs: [], kept: new Map(), sealed: [] },
+			};
 		}
 		async function settle(
 			now: Replica,

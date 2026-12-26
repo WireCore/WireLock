@@ -11,6 +11,15 @@ export {
 	type MergedEntry,
 	type Side,
 } from './merge.ts';
+export {
+	isHidden,
+	isStorable,
+	moveAcross,
+	writeMove,
+	writeSealed,
+	type Move,
+	type Named,
+} from './shared.ts';
 export { syncOnce, writeMerge, type SyncResult } from './sync.ts';
 export type { KeysProblem } from './pull.ts';
 export type * from './types.ts';

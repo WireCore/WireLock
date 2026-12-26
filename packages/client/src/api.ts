@@ -29,15 +29,30 @@ export function createApi(
 				isSyncAnswer
 			);
 			// About what was not named, it can say nothing
-			const { accountId, vaults } = known;
+			const { accountId, vaults, pins = {}, teams = {} } = known;
 			const named = new Map(Object.entries(vaults));
-			const gone = [...answer.deletedVaults, ...answer.unknownVaults];
+			const gone = [
+				...answer.deletedVaults,
+				...answer.unknownVaults,
+				...(answer.lostVaults ?? []),
+			];
+			const isKnown = (known: object, org: string, revision: unknown) =>
+				new Map(Object.entries(known)).get(org) === revision;
 			const fits =
 				gone.every((id) => named.has(id)) &&
 				!(answer.reset && accountId === undefined) &&
 				answer.vaults.every(
 					({ id, epoch, full }) =>
 						full || named.get(id)?.epoch === epoch
+				) &&
+				(answer.orgs ?? []).every(
+					(org) =>
+						(!org.pinsRevision ||
+							org.pins !== undefined ||
+							isKnown(pins, org.id, org.pinsRevision)) &&
+						(org.teamsRevision === undefined ||
+							org.teams !== undefined ||
+							isKnown(teams, org.id, org.teamsRevision))
 				) &&
 				(!answer.more || answer.vaults.some((v) => v.items.length > 0));
 			if (!fits) throw new ApiError(INVALID, 200);

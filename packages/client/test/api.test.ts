@@ -30,6 +30,23 @@ const answer = {
 	...{ keys, vaults: [vault], deletedVaults: [], unknownVaults: [] },
 	more: false,
 };
+const from = accountRecord.publicKey;
+const shared = {
+	...{ org: 'o', right: 'write', via: 'member', from, version: 1 },
+	stale: false,
+};
+const inOrg = { ...item, kv: 1, editedAt: 5 };
+const orgVault = { ...vault, items: [inOrg], shared };
+const wrap = `wl1.x25519a-hkdf-a256gcm.${'A'.repeat(43)}.${'0'.repeat(16)}.${'A'.repeat(86)}`;
+const memberKey = { keyId: 1, publicKey: from, wrap, stale: false };
+const team = {
+	...{ id: id('team'), name: 'T', members: [id('member')] },
+	...{ key: null, own: null, org: null },
+};
+const org = {
+	...{ id: 'o', name: 'O', role: 'owner', memberId: id('member') },
+	...{ resting: false, key: memberKey, pinsRevision: 0 },
+};
 
 const apiWith = (fetch: Fetch, token: string | null = 'secret') =>
 	createApi('https://sync.example.com', async () => token, fetch);
@@ -121,7 +138,7 @@ describe('the form of an answer', () => {
 			'another kind of key',
 			{
 				...answer,
-				keys: { ...keys, record: { ...accountRecord, keyId: 2 } },
+				keys: { ...keys, record: { ...accountRecord, keyId: 0 } },
 			},
 		],
 		...Object.entries({
@@ -196,6 +213,40 @@ describe('the form of an answer', () => {
 			`entry ${i}`,
 			{ ...answer, vaults: [{ ...vault, items: [wrong] }] },
 		]),
+		...Object.entries({
+			'an org vault without `shared`': { shared: undefined },
+			'an unknown right': { shared: { ...shared, right: 'own' } },
+			'no version': { shared: { ...shared, version: 0 } },
+			'a team without its id': { shared: { ...shared, via: 'team' } },
+			'a sender that is no key': { shared: { ...shared, from: 'x' } },
+			'an entry without `kv`': { items: [item] },
+			'an entry with `kv` 0': { items: [{ ...inOrg, kv: 0 }] },
+		}).map(([what, wrong]): [string, unknown] => [
+			what,
+			{ ...answer, vaults: [{ ...orgVault, ...wrong }] },
+		]),
+		...Object.entries({
+			'an unknown role': { role: 'guest' },
+			// Reserved for the key of the organisation
+			'`org` as a member': { memberId: 'org' },
+			'a member of a team': {
+				teamsRevision: 'x',
+				teams: [{ ...team, members: ['org'] }],
+			},
+			'a membership key': { key: { ...memberKey, publicKey: '' } },
+			'pins of a revision that was not named': { pinsRevision: 7 },
+			'teams that were not named': { teamsRevision: 'x' },
+		}).map(([what, wrong]): [string, unknown] => [
+			`organisation: ${what}`,
+			{ ...answer, orgs: [{ ...org, ...wrong }] },
+		]),
+		['lostVaults is no list', { ...answer, lostVaults: null }],
+		['orgs is no list', { ...answer, orgs: {} }],
+		['recovery', { ...answer, recovery: { next: 1, requests: [] } }],
+		[
+			'a vault nobody asked for is lost',
+			{ ...answer, vaults: [], lostVaults: [id('another')] },
+		],
 		[
 			'a vault nobody asked for is deleted',
 			{ ...answer, vaults: [], deletedVaults: [id('another')] },
@@ -218,6 +269,24 @@ describe('the form of an answer', () => {
 	it('may have more than this version knows', async () => {
 		const more = { ...answer, later: 1 };
 		expect(await answering(more).sync(known)).toEqual(more);
+	});
+
+	it('may have vaults of organisations and an account after a recovery', async () => {
+		const record = { ...accountRecord, keyId: 2 };
+		const sealed = [{ keyId: 1, record: accountRecord }];
+		const full = {
+			...answer,
+			keys: { ...keys, record, sealed },
+			vaults: [orgVault],
+			orgs: [{ ...org, teamsRevision: 'x', teams: [team] }],
+			lostVaults: [],
+			recovery: { next: null, requests: [] },
+		};
+		expect(await answering(full).sync(known)).toEqual(full);
+		const named = { ...known, pins: { o: 7 }, teams: { o: 'x' } };
+		const same = { ...org, pinsRevision: 7, teamsRevision: 'x' };
+		const without = { ...answer, orgs: [same] };
+		expect(await answering(without).sync(named)).toEqual(without);
 	});
 
 	const change: Change = { kind: 'deleteItem', id: item.id, revision: 1 };

@@ -4,9 +4,21 @@ import { isId } from './check.ts';
 import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
 import { ApiError, INVALID } from './http.ts';
 import { isTrashed, same, settle, type Local } from './settle.ts';
+import {
+	allows,
+	dropGrants,
+	loseVault,
+	mergeOrgs,
+	obey,
+	placeOf,
+	pullVault,
+	refresh,
+	sharedVault,
+} from './shared.ts';
 import type {
 	ItemDto,
 	KeysDto,
+	OrgDto,
 	Replica,
 	StoredRecord,
 	SyncRequest,
@@ -38,6 +50,10 @@ export interface Pass {
 	items: Map<string, ItemDto>;
 	deleted: Set<string>;
 	unknown: Set<string>;
+	// Of an organisation, without access
+	lost: Set<string>;
+	// Undefined: the server said nothing about them
+	orgs: OrgDto[] | undefined;
 	// Vaults which came in full, also if they are gone by now
 	full: Set<string>;
 }
@@ -58,6 +74,8 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 			items: new Map(),
 			deleted: new Set(),
 			unknown: new Set(),
+			lost: new Set(),
+			orgs: undefined,
 			full: new Set(),
 		},
 		new Map(
@@ -74,9 +92,12 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 			accountId,
 			keys: now.revisions.get(ACCOUNT + accountId) ?? 0,
 			vaults: Object.fromEntries(reached),
+			...knownOf(pass.orgs ?? now.orgs),
 		};
 		const answer = await api.sync(request);
 		pass.keys = answer.keys;
+		if (answer.orgs)
+			pass.orgs = mergeOrgs(pass.orgs ?? now.orgs, answer.orgs);
 		if (answer.reset) return { ...pass, reset: true };
 		if (answer.keys === null) return pass;
 		// The history has changed since the first page
@@ -94,9 +115,18 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 		}
 		if (!answer.more) {
 			pass.deleted = new Set(answer.deletedVaults);
-			pass.unknown = new Set(answer.unknownVaults);
+			// Those of a deleted organisation come as unknown. They are never
+			// sent as private ones.
+			const draft = new Draft(now);
+			const isShared = (id: string) => !!sharedVault(draft, id);
+			const { unknownVaults, lostVaults = [] } = answer;
+			pass.unknown = new Set(unknownVaults.filter((v) => !isShared(v)));
+			pass.lost = new Set([
+				...lostVaults,
+				...unknownVaults.filter(isShared),
+			]);
 			// Deleted since an earlier page
-			for (const id of [...pass.deleted, ...pass.unknown]) {
+			for (const id of [...pass.deleted, ...pass.unknown, ...pass.lost]) {
 				pass.vaults.delete(id);
 				for (const { v, id: item } of pass.items.values())
 					if (v === id) pass.items.delete(item);
@@ -104,6 +134,25 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 			return pass;
 		}
 	}
+}
+
+// The revisions of the pins and teams on the device. An older server knows
+// neither.
+function knownOf(orgs: OrgDto[]): Pick<SyncRequest, 'pins' | 'teams'> {
+	const pins = orgs.filter((org) => org.pins !== undefined);
+	const teams = orgs.filter((org) => org.teams !== undefined);
+	return {
+		...(pins.length > 0 && {
+			pins: Object.fromEntries(
+				pins.map(({ id, pinsRevision }) => [id, pinsRevision!])
+			),
+		}),
+		...(teams.length > 0 && {
+			teams: Object.fromEntries(
+				teams.map(({ id, teamsRevision }) => [id, teamsRevision!])
+			),
+		}),
+	};
 }
 
 // Whether the keys of the server are for this device
@@ -128,8 +177,22 @@ export function checkKeys(
 	return now.marks.has(key) && keys.revision > known ? 'waiting' : undefined;
 }
 
-export const itemRecord = ({ v, k, d, t }: ItemDto): StoredRecord | null =>
-	k === null || d === null ? null : { v, k, d, ...(t !== null && { t }) };
+export const itemRecord = (item: ItemDto): StoredRecord | null => {
+	const { v, k, d, t, kv, editedAt } = item;
+	if (k === null || d === null) return null;
+	return {
+		...{ v, k, d },
+		...(t !== null && { t }),
+		...(kv !== undefined && { kv, editedAt }),
+	};
+};
+
+// Whether a user sees no difference: a renewal changes no more than keys
+const looksLike = (a: StoredRecord | null, b: StoredRecord | null) =>
+	a === null || b === null
+		? a === b
+		: same({ ...a, k: b.k, key: a.org ? b.key : a.key }, b) &&
+			a.right === b.right;
 
 // The vault in which the server has the entry, as far as the device knows
 function homeOf({ record, mark }: Local): string | undefined {
@@ -152,6 +215,8 @@ export interface Pulled {
 	toConfirm: string[];
 	// Deleted on another device, but with unsent entries here
 	lostVaults: string[];
+	// By `wl1:` key: removals of the user which their right does not allow
+	denied: string[];
 }
 
 // `missing`: entries the server said it does not have
@@ -161,6 +226,7 @@ export function applyPass(
 	missing: Set<string>
 ): Pulled {
 	const back = new Set<string>();
+	const deniedVaults = new Set<string>();
 	for (;;) {
 		const draft = new Draft(now);
 		for (const id of back) bringBack(draft, id);
@@ -170,10 +236,24 @@ export function applyPass(
 			const id = key.slice(VAULT.length);
 			if (back.has(id) || pass.deleted.has(id)) return false;
 			const { record, mark } = draft.local(key);
-			return record !== null || (!!mark?.base && inUse.has(id));
+			const vault = sharedVault(draft, id);
+			if (vault && !record && !allows(vault, 'manage'))
+				deniedVaults.add(id);
+			return (
+				record !== null ||
+				deniedVaults.has(id) ||
+				(!!mark?.base && inUse.has(id))
+			);
 		});
 		if (contested.length === 0)
-			return { draft, toConfirm: [...back], ...result };
+			return {
+				...{ draft, ...result },
+				toConfirm: [...back].filter((id) => !deniedVaults.has(id)),
+				denied: [
+					...[...deniedVaults].map((id) => VAULT + id),
+					...result.denied,
+				],
+			};
 		// As if the vault had not been deleted: what is in it is merged then
 		for (const [key] of contested) back.add(key.slice(VAULT.length));
 	}
@@ -181,6 +261,15 @@ export function applyPass(
 
 // With its entries, as they were known to the server or sent last
 function bringBack(draft: Draft, vault: string): void {
+	// That of an organisation with its current grant
+	const shared = sharedVault(draft, vault);
+	if (shared) {
+		const { theirs, revision } = draft.now.marks.get(VAULT + vault)!;
+		draft.set(VAULT + vault, {
+			record: shared,
+			revision: theirs?.revision ?? revision,
+		});
+	}
 	for (const [key, mark] of draft.now.marks) {
 		const { base, sent, theirs, revision } = mark;
 		const last = sent ?? base;
@@ -197,10 +286,10 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	const { now } = draft;
 	let pulled = 0;
 	const put = (key: string, before: Local, next: Local) => {
-		if (!same(next.record, before.record)) pulled++;
+		if (!looksLike(next.record, before.record)) pulled++;
 		draft.set(key, next);
 	};
-	const { keys, vaults, items, deleted, unknown, full } = pass;
+	const { keys, vaults, items, deleted, unknown, lost, full, orgs } = pass;
 	const account = accountOf(now) ?? keys!.accountId;
 
 	const problem = checkKeys(now, keys);
@@ -209,12 +298,46 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		const { record, revision } = keys;
 		const stored = { record: record as StoredRecord, revision };
 		draft.set(ACCOUNT + account, stored);
+		draft.patch.sealed = keys.sealed ?? [];
 		pulled++;
 	}
+	if (orgs && JSON.stringify(orgs) !== JSON.stringify(now.orgs))
+		draft.patch.orgs = orgs;
 
-	for (const { id, key, name, revision, seq, epoch } of vaults.values()) {
+	for (const id of lost) {
+		if (now.records.get(VAULT + id)) pulled++;
+		loseVault(draft, id);
+	}
+	// It has come back without a new epoch, so what the device knew still counts
+	const isBack = new Set(
+		[...vaults.values()]
+			.filter(({ id, epoch }) => now.kept.get(id)?.epoch === epoch)
+			.map(({ id }) => id)
+			.filter((id) => !now.vaults.has(id))
+	);
+	for (const vault of vaults.values()) {
+		const { id, key, name, revision, seq, epoch, sealed } = vault;
 		const local = draft.local(VAULT + id);
-		const theirs = { record: { account, key, name }, revision };
+		const isShared = !!sharedVault(draft, id) || draft.kept.has(id);
+		// It belongs to a person or to an organisation, for good
+		if (
+			(local.record || local.mark || isShared) &&
+			isShared !== !!vault.shared
+		)
+			throw new ApiError(INVALID, 200);
+		if (vault.shared) {
+			put(
+				VAULT + id,
+				local,
+				pullVault(draft, account, vault, full.has(id))
+			);
+			draft.patch.vaults.set(id, { seq, epoch });
+			continue;
+		}
+		const theirs = {
+			record: { account, key, name, ...(sealed && { sealed }) },
+			revision,
+		};
 		put(VAULT + id, local, settle(local, theirs, !full.has(id)));
 		draft.patch.vaults.set(id, { seq, epoch });
 	}
@@ -229,7 +352,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 
 	for (const [key, { theirs }] of now.marks) {
 		const id = key.slice(VAULT.length);
-		if (!key.startsWith(VAULT) || !theirs) continue;
+		if (!key.startsWith(VAULT) || !theirs || lost.has(id)) continue;
 		if (vaults.has(id) || unknown.has(id) || deleted.has(id)) continue;
 		// The device may have changed it since
 		const local = draft.local(key);
@@ -237,17 +360,25 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	}
 	for (const id of deleted) draft.patch.vaults.set(id, undefined);
 
-	const isStale = (id: string) => unknown.has(id) || full.has(id);
+	const isStale = (id: string) =>
+		unknown.has(id) || (full.has(id) && !isBack.has(id) && !lost.has(id));
+	const isPrivate = (id: string) => !sharedVault(draft, id);
+	const stale = [...now.vaults.keys()].filter(isStale);
 	const past: Past = {
 		deleted,
 		unknown,
 		isStale,
 		isRenewed: (id) => now.vaults.has(id) && isStale(id),
-		wasRestored: [...now.vaults.keys()].some(isStale),
+		// Others can bring that about in a vault of an organisation
+		wasRestored: (id) =>
+			stale.some((other) => !isPrivate(id) || isPrivate(other)),
 		canOpen: (id) =>
 			!deleted.has(id) || keyOf(draft.local(VAULT + id)) !== null,
 	};
 	const alive = draft.vaults;
+	const denied: string[] = [];
+	const isRemovedHere = (id: string) =>
+		draft.local(VAULT + id).record === null;
 	const itemKeys = new Set(
 		[
 			...now.records.keys(),
@@ -256,19 +387,36 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		].filter((key) => key.startsWith(ITEM))
 	);
 	for (const key of itemKeys) {
-		const local = draft.local(key);
+		const before = draft.local(key);
 		const id = key.slice(ITEM.length);
-		let next = settleEntry(local, items.get(id), missing.has(key), past);
-		// It cannot arrive in a vault which is gone, nor be sent again
+		const item = items.get(id);
+		const place = placeOf(before) ?? item?.v;
+		if (place === undefined || draft.isHidden(place)) continue;
+		const vault = sharedVault(draft, place);
+		const theirs = item && {
+			record: itemRecord(item),
+			revision: item.revision,
+		};
+		const local =
+			vault && theirs?.record ? refresh(before, theirs.record) : before;
+		let next = settleEntry(local, item, missing.has(key), past);
+		const { sent } = next.mark ?? {};
+		// It cannot arrive in a vault which is gone or has another key by now, nor
+		// be sent again
 		if (
-			next.mark?.sent &&
-			!next.mark.theirs &&
-			!alive.has(next.mark.sent.v!)
+			sent &&
+			!next.mark!.theirs &&
+			(!alive.has(sent.v!) || (vault && sent.kv !== vault.version))
 		) {
-			const { revision, base } = next.mark;
+			const { revision, base } = next.mark!;
 			next = { ...next, mark: { revision, base } };
 		}
-		if (next !== local) put(key, local, next);
+		if (vault && !isRemovedHere(place)) {
+			const allowed = obey(vault, before, next, theirs);
+			next = allowed.next;
+			if (allowed.isDenied) denied.push(key);
+		}
+		if (next !== before) put(key, before, next);
 	}
 	// Vaults with something in them, or which a merge may choose
 	const inUse = new Set<string | undefined>();
@@ -295,7 +443,25 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		put(VAULT + id, local, { record: null, revision: 0 });
 	}
 
-	return { pulled, lostVaults, inUse };
+	dropGrants(draft);
+	// Also of a vault which was removed here, until the server knows
+	const sealedIn = ({ records, marks }: Pick<Replica, 'records' | 'marks'>) =>
+		[...records].flatMap(
+			([key, record]) => (record ?? marks.get(key)?.base)?.sealed ?? []
+		);
+	const stillSealed = new Set(sealedIn(draft));
+	const isDone = new Set(
+		sealedIn(now).filter((keyId) => !stillSealed.has(keyId))
+	);
+	for (const { key } of draft.patch.orgs ?? now.orgs)
+		if (key?.userKeyId !== undefined) isDone.delete(key.userKeyId);
+	// The server does not tell that nothing is sealed to it any more
+	if (isDone.size > 0 && !draft.patch.sealed)
+		draft.patch.sealed = now.sealed.filter(
+			({ keyId }) => !isDone.has(keyId)
+		);
+
+	return { pulled, lostVaults, inUse, denied };
 }
 
 // What a pass says about the vaults the device knew
@@ -307,7 +473,7 @@ interface Past {
 	// Stale, and not only new to the device
 	isRenewed: (vault: string) => boolean;
 	// Then who deleted a vault may never have seen what is in it here
-	wasRestored: boolean;
+	wasRestored: (vault: string) => boolean;
 	// Its key is here, or comes back below
 	canOpen: (vault: string) => boolean;
 }
@@ -336,7 +502,7 @@ function settleEntry(
 	const isLost = home !== undefined && isStale(home);
 	if (item) {
 		const { revision } = item;
-		const isFromBefore = isLost || (wasRestored && isDeleted);
+		const isFromBefore = isLost || (isDeleted && wasRestored(home));
 		const continuous = !isRenewed(item.v) && !isFromBefore;
 		return settle(
 			local,
@@ -345,9 +511,10 @@ function settleEntry(
 		);
 	}
 	if (isDeleted) {
-		if (wasRestored && !mark && record && !isTrashed(record))
+		const isOld = wasRestored(home);
+		if (isOld && !mark && record && !isTrashed(record))
 			return settle(local, null, false);
-		if (theirs?.server || (theirs && wasRestored && canOpen(home)))
+		if (theirs?.server || (theirs && isOld && canOpen(home)))
 			return settle(local, null, false);
 		// Gone with its vault. What was under way cannot arrive any more.
 		const open =

@@ -177,7 +177,7 @@ function settleUnchanged(
 	if (record === null) return theirs ? take(theirs) : GONE;
 	if (!theirs) return send(record, { record: null, revision: 0 });
 	const server = theirs.record;
-	if (same(record, server)) return { record, revision: theirs.revision };
+	if (same(record, server)) return take(theirs);
 	if (known && (!server || server.key === record.key)) return take(theirs);
 	if (server === null && isTrashed(record) && theirs.revision >= revision)
 		return GONE;

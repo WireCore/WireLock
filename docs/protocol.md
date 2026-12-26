@@ -1669,3 +1669,31 @@ Without these rules, entries can be lost or come back.
 - Keep everything that was refused. After `RL`, wait for `retry-after` and send
   again; after `S-FL`, tell the user that the account is full. Check the size of
   `d` before it is queued.
+
+**Vaults of organisations**
+
+- A vault with `shared` is never sent as a private one, also if it comes in
+  `unknownVaults` because its organisation is gone: that is lost access. One which
+  changes between private and shared is an invalid answer. Without `orgs` or
+  `lostVaults` in the answer, what the device knows stays.
+- After losing the access, drop the vault, its key and every entry without unsent
+  changes. Unsent changes stay sealed on the device, with the grant that opens them,
+  and are not shown or sent. Tell the user once which vault went and how many
+  changes wait. If the access comes back, they are compared and sent like any others.
+- Within one `epoch`, a vault that comes back counts as known, although it comes
+  `full`.
+- A right that is too weak makes nothing vanish: keep the change, say so, and send it
+  again only when the right is another one. A refused deletion brings the entry
+  back. Where one may only read, the server always counts.
+- A renewal changes `k`, `kv` and the wrap, but no `d`. With the same `d` it is the
+  same version of the entry and no change by a person. The name is sealed anew too, so
+  only an unlocked device can tell whether it is another one.
+- An edit sealed with a replaced key waits, with the old grant, until an unlocked
+  device has sealed its item key anew. Never send it with the new `kv` before that:
+  the server cannot tell, and nobody could open the entry any more. After `S-KV`, sync
+  first.
+- With a new `epoch`, a `version` can stand for another key than before. Do not
+  compare versions across epochs.
+- A move into or out of such a vault makes a new entry with a new ID. Delete the old one
+  only after the new one is confirmed, and only if nobody has changed it meanwhile.
+  Without the right to delete there, do not start.

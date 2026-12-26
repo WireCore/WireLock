@@ -235,6 +235,34 @@ the copy on the device has the same records under `srv:wl1:…`:
 }
 ```
 
+With a server, the records of a vault of an organisation have more fields. `org`
+tells such a vault from a private one:
+
+```ts
+'wl1:vault:<vaultId>': {
+	// … as above; `key` is sealed to a membership, team or org key
+	org: string;
+	right: 'read' | 'write' | 'manage';
+	via: 'member' | 'team' | 'org'; // whose key opens `key`
+	team?: string;
+	from: string; // public key of the sender
+	version: number; // of the vault key
+	stale: boolean; // somebody lost the access since
+	exposedAt?: number;
+	nameVersion?: number; // the key of `name`, if not `version`
+}
+'wl1:item:<itemId>': {
+	// … as above
+	kv: number; // the version of the vault key which `k` is sealed with
+	editedAt?: number;
+}
+```
+
+A `kv` or `nameVersion` below 0 is of a key from before the server went back to a
+backup. It exists only on the device, whose `srv:kept` has the grant for it. A private
+vault from before a recovery has `sealed`, the `keyId` of the account record that opens
+it.
+
 The content of an item (the JSON in `d`) has `type`, `parentId` (a folder's ID
 or `null`), `createdAt` and, per type:
 

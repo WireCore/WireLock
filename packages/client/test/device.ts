@@ -54,6 +54,37 @@ export const seal = (
 	...(t != null && { t }),
 });
 
+// The key in the wrap of a vault of an organisation: everybody has another wrap
+export const keyIn = (wrap: string) => (decode(wrap) as { name: string }).name;
+export const sealShared = (
+	itemId: string,
+	v: string,
+	{ key, version }: { key: string; version: number },
+	content: ItemContent,
+	t?: number | null
+): StoredRecord => ({
+	v,
+	k: envelope({ v, itemId, key }),
+	d: envelope(content),
+	kv: version,
+	...(t != null && { t }),
+});
+// Only the item key again, as a renewal and an unlocked page do it
+export const rewrap = (
+	itemId: string,
+	{ v, d, t }: { v: string; d: string; t?: number | null },
+	{ key, version }: { key: string; version: number }
+): StoredRecord => ({
+	...{ v, d, kv: version, k: envelope({ v, itemId, key }) },
+	...(t != null && { t }),
+});
+export const sealName = (name: string, key: string) => envelope({ name, key });
+export const nameIn = (sealed: string) =>
+	decode(sealed) as { name: string; key: string };
+// The vault, the entry and the key that `k` is for
+export const insideOf = (k: string) =>
+	decode(k) as { v: string; itemId: string; key: string };
+
 export const contentOf = (d: string) => decode(d) as ItemContent;
 
 export function open(
@@ -79,6 +110,9 @@ export class Device {
 	revisions: Replica['revisions'] = new Map();
 	marks: Replica['marks'] = new Map();
 	vaults: Replica['vaults'] = new Map();
+	orgs: Replica['orgs'] = [];
+	kept: Replica['kept'] = new Map();
+	sealed: Replica['sealed'] = [];
 	// Called before each write of the sync; throws to end the browser there
 	beforeApply: () => void = () => undefined;
 
@@ -88,6 +122,9 @@ export class Device {
 			revisions: new Map(this.revisions),
 			marks: structuredClone(this.marks),
 			vaults: new Map(this.vaults),
+			orgs: structuredClone(this.orgs),
+			kept: structuredClone(this.kept),
+			sealed: this.sealed,
 		};
 	}
 
@@ -106,6 +143,9 @@ export class Device {
 		write(this.revisions, patch.revisions);
 		write(this.marks, patch.marks);
 		write(this.vaults, patch.vaults);
+		write(this.kept, patch.kept);
+		if (patch.orgs) this.orgs = structuredClone(patch.orgs);
+		if (patch.sealed) this.sealed = patch.sealed;
 	}
 
 	// What a page does: `null` removes

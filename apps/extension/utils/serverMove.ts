@@ -322,6 +322,9 @@ export async function fetchAll(
 		revisions: new Map(),
 		marks: new Map(),
 		vaults: new Map(),
+		orgs: [],
+		kept: new Map(),
+		sealed: [],
 	};
 	const write = <T>(
 		map: Map<string, T>,
@@ -339,6 +342,9 @@ export async function fetchAll(
 			write(now.revisions, patch.revisions);
 			write(now.marks, patch.marks);
 			write(now.vaults, patch.vaults);
+			write(now.kept, patch.kept);
+			now.orgs = patch.orgs ?? now.orgs;
+			now.sealed = patch.sealed ?? now.sealed;
 		},
 	};
 	await syncOnce(

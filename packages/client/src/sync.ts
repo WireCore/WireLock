@@ -1,5 +1,5 @@
 import type { Api } from './api.ts';
-import { Draft, VAULT } from './draft.ts';
+import { Draft, ITEM, VAULT } from './draft.ts';
 import {
 	accountOf,
 	applyPass,
@@ -10,6 +10,7 @@ import {
 } from './pull.ts';
 import { push, type Apply, type Progress } from './push.ts';
 import { merged as settled, same } from './settle.ts';
+import { dropGrants, isStorable, lostOf, toSeal } from './shared.ts';
 import type { Mark, RefusalCode, ReplicaStore, StoredRecord } from './types.ts';
 
 export interface SyncResult {
@@ -24,6 +25,9 @@ export interface SyncResult {
 	keys?: KeysProblem;
 	// Unsent, by `wl1:` key. `S-FL`: the account is full. `EX`: the id belongs
 	// to someone else and has to be replaced. `V-IP`: too large or damaged.
+	// `A-NATR`: the right to the vault is too weak. A change waits for a higher
+	// one, but what was removed for good is back. `S-SL`: in a private vault from
+	// before a recovery.
 	refused: Map<string, RefusalCode>;
 	// Ids of vaults which exist on the server with another key: what is sealed
 	// with the old one has to be sealed again before their record is replaced
@@ -33,6 +37,12 @@ export interface SyncResult {
 	// Ids of vaults deleted here which are back, because another device has
 	// changed something in them. Nothing was sent; tell the user, then sync.
 	toConfirm: string[];
+	// Vaults of organisations without access any more, each told once. `unsent`:
+	// changes which wait for its return, see `isHidden`.
+	lost: { vault: string; unsent: number }[];
+	// Changes sealed with a key of their vault that was renewed, by `wl1:` key:
+	// `writeSealed`
+	toSeal: string[];
 }
 
 // Enough for: moves out of a vault, its deletion, the pull after it, and some
@@ -53,6 +63,8 @@ export async function syncOnce(
 		toReseal: [],
 		lostVaults: [],
 		toConfirm: [],
+		lost: [],
+		toSeal: [],
 	};
 	const { refused } = result;
 	let missing = new Set<string>();
@@ -81,6 +93,7 @@ export async function syncOnce(
 		result.pulled += pulled.pulled;
 		result.lostVaults = pulled.lostVaults;
 		result.toConfirm = pulled.toConfirm;
+		for (const key of pulled.denied) refused.set(key, 'A-NATR');
 		if (pulled.toConfirm.length > 0) break;
 
 		missing = new Set();
@@ -100,13 +113,32 @@ export async function syncOnce(
 		result.pushed += progress.pushed;
 		if (!progress.again) break;
 	}
-	const { records, marks } = await store.read();
+	const now = await store.read();
+	const { records, marks, kept } = now;
+	const draft = new Draft(now);
+	result.toSeal = toSeal(draft);
 	for (const [key, { theirs }] of marks) {
 		const record = records.get(key);
 		if (!theirs || !record) continue;
+		if (key.startsWith(ITEM) && draft.isHidden(record.v!)) continue;
 		if (record.key === theirs.record?.key) result.toMerge.push(key);
 		else result.toReseal.push(key.slice(VAULT.length));
 	}
+	result.lost = lostOf(kept);
+	// Only now: a sync that fails before leaves it to the next one
+	if (result.lost.length > 0)
+		await store.apply((now) => {
+			const draft = new Draft(now);
+			for (const { vault } of result.lost) {
+				const old = now.kept.get(vault);
+				if (!old) continue;
+				const rest = { ...old };
+				delete rest.lost;
+				draft.patch.kept.set(vault, rest);
+			}
+			dropGrants(draft);
+			return draft.patch;
+		});
 	return result;
 }
 
@@ -127,6 +159,10 @@ export async function writeMerge(
 		done =
 			same(record, seen.record) &&
 			JSON.stringify(mark) === JSON.stringify(seen.mark) &&
+			(key.startsWith(VAULT) ||
+				[merged, ...added.values()].every((entry) =>
+					isStorable(now, entry)
+				)) &&
 			[...added.keys()].every(
 				(other) =>
 					!draft.local(other).record && !draft.local(other).mark
