@@ -62,6 +62,11 @@ packages/core/test/vectors/generate.mjs`.
 - Vaults and entries change only inside `withKeys` (`KeyService`) or `withVaults`
   (`ChangeService`): one writer per account. Inside of it, never enter `inTurn`
   again, it would wait for itself.
+- `AUTH_MODE` is `local` (default, own accounts) or `wirecloud`: the server signs
+  people in at WireCloud as an OpenID Connect client and hands the extension a
+  one-time code for a session of at most 12 hours. Tokens of WireCloud are never
+  stored, logged or passed on. People are matched by issuer and `sub`, never by
+  email. Events of WireCloud take away access, never data.
 - IDs are `ascii_bin` in the migrations, edited by hand: check a new
   migration for it.
 
@@ -149,7 +154,7 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
 - Manifest permissions are exactly `storage`, `tabs`, `alarms`, `contextMenus`,
-  `unlimitedStorage`, plus `favicon` in Chrome only, and the optional `bookmarks`. No
+  `unlimitedStorage`, `identity` (the sign-in window of WireCloud), plus `favicon` in Chrome only, and the optional `bookmarks`. No
   `host_permissions`; `optional_host_permissions` are exactly `https://*/*`,
   `http://localhost/*` and `http://127.0.0.1/*`, and only the origin of the
   user's own server is requested. Never add a manifest `key`.
