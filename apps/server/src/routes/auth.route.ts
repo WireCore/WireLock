@@ -175,6 +175,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		async (request, reply) =>
 			answer(reply, await call(request, 'get-session'))
 	);
+	post('sign-out', z.strictObject({}).nullish());
+	// The others are for own accounts.
+	if (env.AUTH_MODE === 'wirecloud') return;
+
 	post('sign-up/email', newAccount, [], (request, reply) => {
 		const { inviteCode, ...account } = request.body as z.infer<
 			typeof newAccount
@@ -186,7 +190,6 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		});
 	});
 	post('sign-in/email', z.strictObject({ email, password: text }));
-	post('sign-out', z.strictObject({}).nullish());
 	post(
 		'change-password',
 		z

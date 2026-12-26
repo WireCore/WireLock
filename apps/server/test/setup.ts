@@ -2,6 +2,7 @@ import { testDatabase } from './helpers/testDb.js';
 
 // The same settings everywhere, whatever the container has set.
 for (const name of [
+	'AUTH_MODE',
 	'BETTER_AUTH_SECRET_FILE',
 	'DATABASE_URL_FILE',
 	'REGISTRATION',

@@ -30,9 +30,34 @@ Without a session. Tells a client that this is a WireLock server:
 {
 	wirelock: 'server';
 	version: string;
-	authMode: 'local';
-	registration: 'setup' | 'invite' | 'open'; // setup: the next account becomes the admin
-	mail: boolean; // the server sends codes by e-mail
+	authMode: 'local' | 'wirecloud'; // own accounts, or those of WireCloud
+	// setup: the next account becomes the admin; wirecloud: always closed
+	registration: 'setup' | 'invite' | 'open' | 'closed';
+	mail: boolean; // the server sends codes by e-mail; wirecloud: always false
+	wirecloudUrl?: string; // only wirecloud: its app, for links
+}
+```
+
+In the mode `wirecloud` people have no login password here and nobody is
+invited: of the routes under `/api/auth/` there are only `get-session` and
+`sign-out`. The others and `/api/v1/invites` are 404 `NF`.
+
+### `GET /.well-known/wirecloud-tool.json`
+
+Without a session, only in the mode `wirecloud`, else 404 `NF`. Tells WireCloud
+what this server is:
+
+```ts
+{
+	contract_version: 1;
+	tool: 'wirelock';
+	audience: string; // the address of the server, `aud` of the admin tokens
+	role_keys: ['owner', 'admin', 'member'];
+	capabilities: { teams: true; events: true; limits: false };
+	project_shares: 'tool';
+	admin_api: '/wc/v1';
+	events: string[]; // the types of events the server understands
+	wirecloud_url: string | null; // like `wirecloudUrl` above
 }
 ```
 
@@ -92,7 +117,8 @@ follows the same rule. A client must not cut answers off at 4 MB.
 
 The routes under `/api/auth/` are those of
 [better-auth](https://better-auth.com), but only the ones below and only with
-these fields; every other one is 404. All are `POST` except `get-session`.
+these fields; every other one is 404. All are `POST` except `get-session`. In the
+mode `wirecloud` there are only `get-session` and `sign-out`.
 
 | Route                              | Body                                |
 | ---------------------------------- | ----------------------------------- |
@@ -156,7 +182,7 @@ These routes also have codes of better-auth:
 
 ## Invitations
 
-Only for the admin, else `A-NATR`.
+Only for the admin, else `A-NATR`. Not in the mode `wirecloud`.
 
 | Route                         | Answer                                         |
 | ----------------------------- | ---------------------------------------------- |

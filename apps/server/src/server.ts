@@ -15,6 +15,7 @@ import { registerInstanceRoutes } from './routes/instance.route.js';
 import { registerInviteRoutes } from './routes/invites.route.js';
 import { registerKeyRoutes } from './routes/keys.route.js';
 import { registerSyncRoutes } from './routes/sync.route.js';
+import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 export async function buildApp(
@@ -55,7 +56,8 @@ export async function buildApp(
 	});
 	registerInstanceRoutes(app);
 	await registerAuthRoutes(app);
-	registerInviteRoutes(app);
+	if (env.AUTH_MODE === 'wirecloud') registerWireCloudRoutes(app);
+	else registerInviteRoutes(app);
 	registerKeyRoutes(app);
 	registerSyncRoutes(app);
 	return app;

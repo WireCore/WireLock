@@ -30,9 +30,12 @@ export const loginItem = storage.defineItem<Login>('local:srv:session');
 export interface Instance {
 	wirelock: 'server';
 	version: string;
-	authMode: 'local';
-	registration: 'setup' | 'invite' | 'open';
+	authMode: 'local' | 'wirecloud';
+	// `wirecloud`: always `closed`
+	registration: 'setup' | 'invite' | 'open' | 'closed';
 	mail: boolean;
+	// The app of WireCloud, for links
+	wirecloudUrl?: string;
 }
 
 type ConnectCode =

@@ -13,6 +13,32 @@ function isOrigin(value: string): boolean {
 	);
 }
 
+function isWebAddress(value: string): boolean {
+	const url = URL.parse(value);
+	return (
+		(url?.protocol === 'https:' || url?.protocol === 'http:') &&
+		!url.username &&
+		!url.password &&
+		!url.search &&
+		!url.hash
+	);
+}
+
+/// `http` only on this device.
+function isSafe(value: string): boolean {
+	const url = URL.parse(value);
+	return (
+		isWebAddress(value) &&
+		(url?.protocol === 'https:' ||
+			['localhost', '127.0.0.1'].includes(url?.hostname ?? ''))
+	);
+}
+
+const safeAddress = z
+	.string()
+	.refine(isSafe)
+	.transform((value) => value.replace(/\/+$/, ''));
+
 /// The connection takes nothing else from the address, so options such as `ssl`
 /// are refused instead of ignored.
 function isDatabaseUrl(value: string): boolean {
@@ -54,7 +80,32 @@ const settings = z.object({
 		.default(false),
 	PORT: port.default(8100),
 });
-const schema = settings
+const wirecloud = settings.extend({
+	AUTH_MODE: z.literal('wirecloud'),
+	/// Of the ID tokens
+	WIRECLOUD_ISSUER: safeAddress,
+	WIRECLOUD_CLIENT_ID: z.string(),
+	WIRECLOUD_CLIENT_SECRET: z.string(),
+	/// Of the admin tokens
+	WIRECLOUD_TOOL_ISSUER: safeAddress,
+	/// The keys of the admin tokens, if not where the issuer has them.
+	WIRECLOUD_JWKS_URL: z.string().refine(isWebAddress).optional(),
+	/// WireCloud for people, only for links.
+	WIRECLOUD_APP_URL: safeAddress.optional(),
+	/// Where a sign-in may lead beside the published extensions, compared
+	/// character by character.
+	EXTENSION_REDIRECT_URIS: z
+		.string()
+		.transform((value) => value.split(',').map((v) => v.trim()))
+		.pipe(z.array(z.string().refine(isSafe)))
+		.default([]),
+});
+const schema = z
+	.discriminatedUnion('AUTH_MODE', [
+		// Own accounts, also without a mode. What is set for WireCloud is ignored.
+		settings.extend({ AUTH_MODE: z.literal('local').optional() }),
+		wirecloud,
+	])
 	.refine((env) => !env.SMTP_HOST || env.SMTP_FROM, { path: ['SMTP_FROM'] })
 	// The one of docker-compose.yml, which anyone can read.
 	.refine(
@@ -62,6 +113,15 @@ const schema = settings
 			env.NODE_ENV !== 'production' ||
 			!env.BETTER_AUTH_SECRET.startsWith('dev-only-'),
 		{ path: ['BETTER_AUTH_SECRET'] }
+	)
+	// In development WireCloud can be another container.
+	.refine(
+		(env) =>
+			env.NODE_ENV !== 'production' ||
+			env.AUTH_MODE !== 'wirecloud' ||
+			!env.WIRECLOUD_JWKS_URL ||
+			isSafe(env.WIRECLOUD_JWKS_URL),
+		{ path: ['WIRECLOUD_JWKS_URL'] }
 	);
 
 const SECRETS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'SMTP_PASSWORD'];
@@ -70,7 +130,11 @@ const SECRETS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'SMTP_PASSWORD'];
 /// file to read the secret from. The error names the variables, never a value.
 export function readEnv(source: NodeJS.ProcessEnv): z.infer<typeof schema> {
 	const values = new Map(Object.entries(source).filter(([, v]) => v));
-	for (const name of SECRETS) {
+	const secrets =
+		values.get('AUTH_MODE') === 'wirecloud'
+			? [...SECRETS, 'WIRECLOUD_CLIENT_SECRET']
+			: SECRETS;
+	for (const name of secrets) {
 		const file = values.get(`${name}_FILE`);
 		if (!file) continue;
 		try {

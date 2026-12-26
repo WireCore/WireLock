@@ -11,8 +11,19 @@ const { version } = JSON.parse(
 	readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
 ) as { version: string };
 
-/// What anyone may know: `setup` while there is no account yet.
+/// What anyone may know: `setup` while there is no account yet. With WireCloud
+/// nobody signs up here, and no codes are mailed.
 export async function describe() {
+	if (env.AUTH_MODE === 'wirecloud') {
+		return {
+			wirelock: 'server',
+			version,
+			authMode: 'wirecloud',
+			registration: 'closed',
+			mail: false,
+			wirecloudUrl: env.WIRECLOUD_APP_URL,
+		};
+	}
 	const user = await prisma.user.findFirst({ select: { id: true } });
 	return {
 		wirelock: 'server',
