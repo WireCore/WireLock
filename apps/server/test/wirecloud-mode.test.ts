@@ -24,7 +24,7 @@ describe('settings', () => {
 	const read = (over: NodeJS.ProcessEnv) =>
 		readEnv({ ...base, ...cloud, ...over });
 
-	it('reads them, addresses without a slash at the end', () => {
+	it('reads them, the issuers exactly as typed', () => {
 		expect(
 			read({
 				WIRECLOUD_ISSUER: `${ISSUER}/api/auth/`,
@@ -35,6 +35,8 @@ describe('settings', () => {
 			})
 		).toMatchObject({
 			...cloud,
+			WIRECLOUD_ISSUER: `${ISSUER}/api/auth/`,
+			WIRECLOUD_TOOL_ISSUER: `${ISSUER}/`,
 			WIRECLOUD_APP_URL: 'https://app.example.com',
 			// Compared as they are
 			EXTENSION_REDIRECT_URIS: [
@@ -49,8 +51,8 @@ describe('settings', () => {
 		...Object.keys(required).map((name) => [name, undefined]),
 		['AUTH_MODE', 'hunter2'],
 		...[
+			'PUBLIC_URL',
 			'WIRECLOUD_ISSUER',
-			'WIRECLOUD_TOOL_ISSUER',
 			'WIRECLOUD_APP_URL',
 			'EXTENSION_REDIRECT_URIS',
 		].flatMap((name) => [
@@ -61,12 +63,17 @@ describe('settings', () => {
 		]),
 		['WIRECLOUD_ISSUER', 'https://user:hunter2@cloud.example.com'],
 		['WIRECLOUD_ISSUER', 'https://cloud.example.com/?hunter2'],
+		['WIRECLOUD_TOOL_ISSUER', 'hunter2'],
+		['WIRECLOUD_TOOL_ISSUER', 'ftp://localhost'],
 		['WIRECLOUD_JWKS_URL', 'hunter2'],
+		['WIRECLOUD_CLIENT_ID', ' \t'],
+		['WIRECLOUD_CLIENT_SECRET', ' '],
+		['WIRECLOUD_CLIENT_SECRET', undefined, '/dev/null'],
 		['EXTENSION_REDIRECT_URIS', 'https://a.example.com/,http://b.example'],
-	])('refuses %s=%s and names only the variable', (name, value) => {
+	])('refuses %s=%s and names only the variable', (name, value, file) => {
 		let message = '';
 		try {
-			read({ [name!]: value });
+			read({ [name!]: value, [`${name}_FILE`]: file });
 		} catch (error) {
 			message = String(error);
 		}
@@ -78,6 +85,7 @@ describe('settings', () => {
 		(url) => {
 			const local = {
 				NODE_ENV: 'production',
+				PUBLIC_URL: url,
 				WIRECLOUD_ISSUER: url,
 				WIRECLOUD_TOOL_ISSUER: url,
 				WIRECLOUD_JWKS_URL: `${url}/jwks`,
@@ -86,12 +94,24 @@ describe('settings', () => {
 		}
 	);
 
-	it('takes keys by http from another host only in development', () => {
-		const keys = { WIRECLOUD_JWKS_URL: 'http://cloud:3000/jwks' };
-		expect(read(keys)).toMatchObject(keys);
-		expect(() => read({ ...keys, NODE_ENV: 'production' })).toThrow(
-			/^missing or invalid: WIRECLOUD_JWKS_URL$/
-		);
+	it.each(['WIRECLOUD_JWKS_URL', 'WIRECLOUD_TOOL_ISSUER'])(
+		'takes %s by http from another host only in development',
+		(name) => {
+			const other = { [name]: 'http://cloud:3000' };
+			expect(read(other)).toMatchObject(other);
+			let message = '';
+			try {
+				read({ ...other, NODE_ENV: 'production' });
+			} catch (error) {
+				message = String(error);
+			}
+			expect(message).toBe(`Error: missing or invalid: ${name}`);
+		}
+	);
+
+	it('takes a PUBLIC_URL by http on another host in the mode local', () => {
+		const PUBLIC_URL = 'http://lock.example.com';
+		expect(readEnv({ ...base, PUBLIC_URL }).PUBLIC_URL).toBe(PUBLIC_URL);
 	});
 
 	it.each([undefined, 'local'])('ignores them with AUTH_MODE=%s', (mode) => {

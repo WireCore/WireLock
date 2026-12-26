@@ -217,9 +217,10 @@ export async function start({
 	}
 
 	const server = createServer((request, response) => {
-		handle(request, response).catch((error: unknown) =>
-			response.writeHead(500).end(String(error))
-		);
+		handle(request, response).catch((error: unknown) => {
+			if (response.headersSent) response.destroy();
+			else response.writeHead(500).end(String(error));
+		});
 	});
 	await new Promise<void>((resolve, reject) => {
 		server.once('error', reject);

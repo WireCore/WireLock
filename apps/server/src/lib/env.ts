@@ -34,10 +34,7 @@ function isSafe(value: string): boolean {
 	);
 }
 
-const safeAddress = z
-	.string()
-	.refine(isSafe)
-	.transform((value) => value.replace(/\/+$/, ''));
+const filled = z.string().regex(/\S/);
 
 /// The connection takes nothing else from the address, so options such as `ssl`
 /// are refused instead of ignored.
@@ -82,16 +79,21 @@ const settings = z.object({
 });
 const wirecloud = settings.extend({
 	AUTH_MODE: z.literal('wirecloud'),
-	/// Of the ID tokens
-	WIRECLOUD_ISSUER: safeAddress,
-	WIRECLOUD_CLIENT_ID: z.string(),
-	WIRECLOUD_CLIENT_SECRET: z.string(),
-	/// Of the admin tokens
-	WIRECLOUD_TOOL_ISSUER: safeAddress,
+	PUBLIC_URL: settings.shape.PUBLIC_URL.refine(isSafe),
+	/// `iss` of the ID tokens, compared exactly as typed.
+	WIRECLOUD_ISSUER: z.string().refine(isSafe),
+	WIRECLOUD_CLIENT_ID: filled,
+	WIRECLOUD_CLIENT_SECRET: filled,
+	/// `iss` of the admin tokens, compared exactly as typed.
+	WIRECLOUD_TOOL_ISSUER: z.string().refine(isWebAddress),
 	/// The keys of the admin tokens, if not where the issuer has them.
 	WIRECLOUD_JWKS_URL: z.string().refine(isWebAddress).optional(),
 	/// WireCloud for people, only for links.
-	WIRECLOUD_APP_URL: safeAddress.optional(),
+	WIRECLOUD_APP_URL: z
+		.string()
+		.refine(isSafe)
+		.transform((value) => value.replace(/\/+$/, ''))
+		.optional(),
 	/// Where a sign-in may lead beside the published extensions, compared
 	/// character by character.
 	EXTENSION_REDIRECT_URIS: z
@@ -115,14 +117,16 @@ const schema = z
 		{ path: ['BETTER_AUTH_SECRET'] }
 	)
 	// In development WireCloud can be another container.
-	.refine(
-		(env) =>
-			env.NODE_ENV !== 'production' ||
-			env.AUTH_MODE !== 'wirecloud' ||
-			!env.WIRECLOUD_JWKS_URL ||
-			isSafe(env.WIRECLOUD_JWKS_URL),
-		{ path: ['WIRECLOUD_JWKS_URL'] }
-	);
+	.superRefine((env, ctx) => {
+		if (env.NODE_ENV !== 'production' || env.AUTH_MODE !== 'wirecloud')
+			return;
+		const { WIRECLOUD_TOOL_ISSUER, WIRECLOUD_JWKS_URL } = env;
+		const addresses = { WIRECLOUD_TOOL_ISSUER, WIRECLOUD_JWKS_URL };
+		for (const [name, value] of Object.entries(addresses)) {
+			if (value && !isSafe(value))
+				ctx.addIssue({ code: 'custom', path: [name] });
+		}
+	});
 
 const SECRETS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'SMTP_PASSWORD'];
 
