@@ -609,6 +609,7 @@
 		"waitText": "WireLock öffnet dafür ein zweites Fenster. Sobald du dort fertig bist, geht es hier weiter.",
 		"waiting": "Wartet auf WireCloud",
 		"stillOpen": "Das Fenster kann bis zu einer halben Minute auf sich warten lassen. Ist noch ein früheres WireCloud-Fenster offen, schließe es.",
+		"timedOut": "Ist die Anmeldung dort abgelaufen, öffne es noch einmal.",
 		"again": "Fenster noch einmal öffnen",
 		"cancelled": "Das WireCloud-Fenster wurde geschlossen. Du bist noch nicht angemeldet.",
 		"refused": "Anmeldung nicht möglich",

@@ -16,7 +16,7 @@
 			</StatusDot>
 		</p>
 		<p class="text-muted text-[13px] text-pretty">
-			{{ t('cloud.stillOpen') }}
+			{{ t('cloud.stillOpen') }} {{ t('cloud.timedOut') }}
 		</p>
 	</div>
 	<div class="flex flex-wrap gap-2">

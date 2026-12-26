@@ -609,6 +609,7 @@
 		"waitText": "WireLock opens a second window for this. As soon as you are done there, it goes on here.",
 		"waiting": "Waiting for WireCloud",
 		"stillOpen": "The window can take up to half a minute. If an earlier WireCloud window is still open, close it.",
+		"timedOut": "If the sign-in there has expired, open it again.",
 		"again": "Open the window again",
 		"cancelled": "The WireCloud window was closed. You are not signed in yet.",
 		"refused": "Sign-in not possible",
