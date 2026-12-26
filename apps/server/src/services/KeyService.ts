@@ -2,7 +2,9 @@ import prisma from '../database.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch, type AccountRecord, type vault } from '../lib/format.js';
+import { clockRevision, nextRevision } from '../lib/revision.js';
 import { lockOrg, lockUser } from '../wirecloud/access.js';
+import { changeAccess, dropGrants } from './access.js';
 import { dropOrgKey } from './KeyRequestService.js';
 import type { z } from 'zod';
 
@@ -131,16 +133,6 @@ export async function find(db: Prisma.TransactionClient, userId: string) {
 	};
 }
 
-/// The seconds since 2026. Every `revision` starts here and goes at least this
-/// far with a change: above what there was in an earlier life or before a
-/// restored backup, so that nobody takes the old for the current.
-export const clockRevision = () =>
-	Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000);
-
-/// The one after `revision`, 0 for something new.
-export const nextRevision = (revision: number) =>
-	Math.max(revision + 1, clockRevision());
-
 /// The keys and their vaults, or nothing at all. Returns the revision. An account that was deleted on
 /// purpose comes back only with `again`.
 export async function create(
@@ -242,10 +234,10 @@ async function write(
 	return revision;
 }
 
-/// Keys, vaults with their entries, open proofs and what the person has of the
-/// keys of organisations; the memberships stay. Remembers the account, so
-/// that other devices may drop their copy. `seen`: what the client has of all
-/// that; 409 `S-CF` if anything has changed since.
+/// Keys, private vaults with their entries, open proofs and what the person has
+/// of the keys of organisations and their vaults; the memberships stay. Remembers
+/// the account, so that other devices may drop their copy. `seen`: the keys and
+/// private vaults the client has; 409 `S-CF` if anything has changed since.
 export function remove(
 	userId: string,
 	seen?: {
@@ -272,6 +264,8 @@ export function remove(
 		const ofUser = { where: { session: { userId } } };
 		await tx.keyChallenge.deleteMany(ofUser);
 		await tx.sessionKeyProof.deleteMany(ofUser);
+		// Only private ones. `UserKeys` guards them, so they can come before `User`
+		// in the order of the locks.
 		await tx.vault.deleteMany({ where: { userId } });
 		// After the entries, which can take long: others wait for these locks.
 		await removeOrgKeys(tx, userId);
@@ -282,7 +276,8 @@ export function remove(
 }
 
 /// In all organisations of the person. `Member.lastKeyId` stays, so that no old
-/// wrap fits the next membership key.
+/// wrap fits the next membership key. Never refused, so that a vault can be left
+/// that nobody can manage.
 async function removeOrgKeys(
 	tx: Prisma.TransactionClient,
 	userId: string
@@ -292,9 +287,13 @@ async function removeOrgKeys(
 		where: { userId, membershipKey: { isNot: null } },
 		orderBy: { organizationId: 'asc' },
 	});
+	for (const { organizationId } of members) await lockOrg(tx, organizationId);
 	for (const member of members) {
-		await lockOrg(tx, member.organizationId);
-		await dropOrgKey(tx, member, userId);
+		const work = async () => {
+			await dropOrgKey(tx, member, userId);
+			await dropGrants(tx, member, userId);
+		};
+		await changeAccess(tx, member.id, work, { refuse: false });
 	}
 	await tx.membershipKey.deleteMany({ where: { member: { userId } } });
 }

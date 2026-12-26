@@ -1,11 +1,8 @@
-import { randomBytes } from 'node:crypto';
 import {
 	createMembershipKey,
 	createOrgKey,
-	importUserKey,
 	openMembershipKey,
 	openOrgKey,
-	proofTag,
 	wrapOrgKey,
 	type KeyPair,
 	type MembershipRecord,
@@ -17,8 +14,8 @@ import { env } from '../src/lib/env.js';
 import { list } from '../src/services/AuditService.js';
 import { ageSessions, bearerOf, signIn } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
-import { inject } from './helpers/http.js';
 import { queued } from './helpers/locks.js';
+import { base64, call, prove, result, userKey, wrap } from './helpers/orgs.js';
 import { newUser, type User } from './helpers/sync.js';
 
 const original = { ...env, AUTH_MODE: undefined };
@@ -26,12 +23,6 @@ afterEach(() => Object.assign(env, original));
 
 const MINUTE = 60_000;
 const { record } = vectors.account;
-/// Everyone here has the user key of the test vector.
-const userKey = await importUserKey(
-	vectors.account.privateKey,
-	record.publicKey
-);
-
 type Headers = Record<string, string>;
 interface Person extends User {
 	email: string;
@@ -46,34 +37,6 @@ interface Request {
 	keyId: number;
 	publicKey: string;
 	orgKeyId: number;
-}
-
-const base64 = (length: number) => randomBytes(length).toString('base64url');
-/// The form of a wrap, with `length` bytes of ciphertext: for a private key 64.
-const wrap = (length = 64) =>
-	`wl1.x25519a-hkdf-a256gcm.${base64(32)}.${base64(12)}.${base64(length)}`;
-
-const call = (
-	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-	path: string,
-	headers: Headers = {},
-	payload?: object
-) => inject({ method, url: `/api/v1/${path}`, headers, payload });
-
-/// Status and code of an answer, only the status without one.
-async function result(answer: ReturnType<typeof call>) {
-	const res = await answer;
-	const { statusCode } = res;
-	if (statusCode < 400) return statusCode;
-	return `${statusCode} ${res.json<{ code: string }>().code}`;
-}
-
-async function prove(headers: Headers) {
-	const path = 'keys/me/proof';
-	const res = await call('POST', `${path}/challenge`, headers);
-	const { id, serverPublicKey, nonce } = res.json<Record<string, string>>();
-	const tag = await proofTag(userKey, serverPublicKey!, nonce!);
-	expect(await result(call('POST', path, headers, { id, tag }))).toBe(204);
 }
 
 const ageProofs = (ms: number) =>

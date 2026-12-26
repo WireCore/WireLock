@@ -8,6 +8,12 @@ import {
 	removeAccess,
 } from '../wirecloud/access.js';
 import { record } from './AuditService.js';
+import {
+	changeAccess,
+	dropGrants,
+	WITH_KEYS,
+	type MemberWithKeys,
+} from './access.js';
 import * as invites from './InviteService.js';
 import { askOrgKey, dropOrgKey, keepHolder } from './KeyRequestService.js';
 import { inTurn, transaction } from './KeyService.js';
@@ -26,12 +32,13 @@ export async function requireMember(
 	userId: string,
 	organizationId: string,
 	roles?: string[]
-): Promise<Member> {
+): Promise<MemberWithKeys> {
 	const member = await db.member.findUnique({
 		where: {
 			organizationId_userId: { organizationId, userId },
 			restingAt: null,
 		},
+		include: WITH_KEYS,
 	});
 	if (!member) throw new ApiError(404, 'NF');
 	if (roles) requireRole(member, roles);
@@ -54,7 +61,7 @@ const change = <T>(
 	userId: string,
 	organizationId: string,
 	roles: string[] | undefined,
-	work: (tx: Tx, actor: Member) => Promise<T>,
+	work: (tx: Tx, actor: MemberWithKeys) => Promise<T>,
 	targetId?: string
 ): Promise<T> =>
 	write(userId, async (tx) => {
@@ -90,10 +97,21 @@ export const rename = (userId: string, organizationId: string, name: string) =>
 		await record(tx, id, userId, 'org.rename');
 	});
 
-/// With its members, teams and invitations; the log stays.
+/// With its members, teams and invitations; the log stays. 409 `O-VE` while there is
+/// a vault with a grant. One without any can be opened by nobody and goes along.
 export const remove = (userId: string, organizationId: string) =>
 	change(userId, organizationId, ['owner'], async (tx, actor) => {
 		const { organizationId: id } = actor;
+		// The rows of the vaults need no lock before it: who writes into one shares
+		// that of the organisation.
+		const vaults = await tx.vault.count({
+			where: {
+				organizationId: id,
+				name: { not: null },
+				grants: { some: {} },
+			},
+		});
+		if (vaults) throw new ApiError(409, 'O-VE');
 		await tx.organization.delete({ where: { id } });
 		await record(tx, id, userId, 'org.delete');
 	});
@@ -137,7 +155,14 @@ export const changeRole = (
 			await keepOwner(tx, target);
 			const manages = MANAGERS.includes(role);
 			if (!manages) await keepHolder(tx, target);
-			await tx.member.update({ where: { id: memberId }, data: { role } });
+			await changeAccess(tx, memberId, async () => {
+				await tx.member.update({
+					where: { id: memberId },
+					data: { role },
+				});
+				// The membership key stays: vaults can be shared with it.
+				if (!manages) await dropOrgKey(tx, target, userId);
+			});
 			await record(tx, actor.organizationId, userId, 'member.role', {
 				memberId,
 				userId: target.userId,
@@ -147,8 +172,6 @@ export const changeRole = (
 			if (manages) {
 				await askOrgKey(tx, actor.organizationId, memberId);
 			} else {
-				// The membership key stays: vaults can be shared with it.
-				await dropOrgKey(tx, target, userId);
 				await managerGone(tx, actor, target);
 			}
 		},
@@ -173,9 +196,12 @@ export const removeMember = (
 			if (target.role === 'owner') requireRole(actor, ['owner']);
 			await keepOwner(tx, target);
 			await keepHolder(tx, target);
-			await dropOrgKey(tx, target, userId);
-			// With the membership key
-			await removeAccess(tx, [target.userId], [actor.organizationId]);
+			await changeAccess(tx, memberId, async () => {
+				await dropOrgKey(tx, target, userId);
+				await dropGrants(tx, target, userId);
+				// With the membership key
+				await removeAccess(tx, [target.userId], [actor.organizationId]);
+			});
 			await record(
 				tx,
 				actor.organizationId,

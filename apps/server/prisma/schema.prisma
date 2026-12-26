@@ -14,8 +14,8 @@ datasource db {
 // Every `@db.Char(22)` is a random id and differs in upper and lower case.
 // Prisma cannot say so: each migration that creates or changes such a column
 // needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
-// The same goes for ids of WireCloud and values that are compared exactly, in the
-// models at the end. `test/database.test.ts` checks both.
+// The same goes for ids of WireCloud and values that are compared exactly, in
+// `VaultGrant` and the models at the end. `test/database.test.ts` checks both.
 
 /// The migration adds the row `registration-lock`, which a sign-up locks so
 /// that only one account can be the first, and `events-lock`, which every event
@@ -166,22 +166,52 @@ model SessionKeyProof {
   verifiedAt DateTime
 }
 
-/// `key` and `name` null: deleted, the row stays as a tombstone.
+/// Private with `userId` and `key`, or of an organisation, whose members have the
+/// key by a `VaultGrant`. `name` null: deleted, the row stays as a tombstone.
 model Vault {
-  id       String  @id @db.Char(22)
-  userId   String
-  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  key      String? @db.Text
-  name     String? @db.Text
-  revision Int     @default(1)
+  id             String        @id @db.Char(22)
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  key            String?       @db.Text
+  name           String?       @db.Text
+  keyVersion     Int           @default(1)
+  /// Somebody who could read it no longer can: it has to get a new key.
+  keyStale       Boolean       @default(false)
+  /// When that happened last.
+  exposedAt      DateTime?
+  revision       Int           @default(1)
   /// Counts every change of the vault and its items.
-  seq      Int     @default(1)
+  seq            Int           @default(1)
   /// Random; a new one tells the clients that `seq` starts from an older state,
   /// after a restored backup.
-  epoch    String  @db.Char(22)
-  items    Item[]
+  epoch          String        @db.Char(22)
+  items          Item[]
+  grants         VaultGrant[]
 
   @@index([userId])
+  @@index([organizationId])
+}
+
+/// The key of a vault of an organisation for somebody. Those of a deleted vault stay,
+/// without `wrap`: they tell who has to hear of it.
+model VaultGrant {
+  vaultId     String @db.Char(22)
+  vault       Vault  @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  /// `member`, `team` or `org`
+  granteeType String @db.VarChar(16)
+  /// `Member.id`, `Team.id` or `Organization.id`, so without a foreign key
+  granteeId   String @db.VarChar(191)
+  /// `read`, `write` or `manage`
+  right       String @db.VarChar(16)
+  from        String @db.VarChar(64)
+  wrap        String @db.Text
+  /// The `Vault.keyVersion` it holds
+  keyVersion  Int
+
+  @@id([vaultId, granteeType, granteeId])
+  @@index([granteeType, granteeId])
 }
 
 /// `k` and `d` null: deleted for good, the row stays as a tombstone.
@@ -191,6 +221,8 @@ model Item {
   vault     Vault     @relation(fields: [vaultId], references: [id], onDelete: Cascade)
   k         String?   @db.Text
   d         String?   @db.MediumText
+  /// The `Vault.keyVersion` that sealed `k`
+  kv        Int       @default(1)
   /// The client's time of deletion, any number; only ties a folder to what was
   /// deleted with it.
   t         Float?
@@ -231,6 +263,7 @@ model Organization {
   invites   InstanceInvite[]
   orgKey    OrgKey?
   requests  KeyRequest[]
+  vaults    Vault[]
 }
 
 model Member {

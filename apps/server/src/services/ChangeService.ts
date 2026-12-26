@@ -1,10 +1,17 @@
 import prisma from '../database.js';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma, type Item } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch, type Change } from '../lib/format.js';
-import { clockRevision, nextRevision, withKeys } from './KeyService.js';
+import { clockRevision, nextRevision } from '../lib/revision.js';
+import { lockUser, shareOrgs } from '../wirecloud/access.js';
+import { accessible, allows, type Right } from './access.js';
+import { recordAll, type Action, type AuditEntry } from './AuditService.js';
+import { transaction, withKeys } from './KeyService.js';
 
+/// Of an account, only private ones
 const MAX_VAULTS = 200;
+/// Of an account, or of all vaults of an organisation. Two members who write at the
+/// same moment can exceed it a little: both count before either has written.
 const MAX_ITEMS = 50_000;
 const TRASH_MS = 30 * 24 * 60 * 60_000;
 /// Entries per transaction of `purgeTrash`.
@@ -20,6 +27,8 @@ export interface ItemDto {
 	d: string | null;
 	t: number | null;
 	revision: number;
+	/// The version of the vault key that sealed `k`, only in vaults of organisations
+	kv?: number;
 }
 
 export type ChangeResult =
@@ -27,64 +36,136 @@ export type ChangeResult =
 	| {
 			id: string;
 			ok: false;
-			code: 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP';
+			code: 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP' | 'A-NATR';
 			current?: ItemDto;
 	  };
 
-export const toDto = ({
-	id,
-	vaultId,
-	k,
-	d,
-	t,
-	revision,
-}: Omit<ItemDto, 'v'> & { vaultId: string }): ItemDto => ({
+export const toDto = (
+	{ id, vaultId, k, d, t, revision, kv }: Item,
+	{ organizationId }: { organizationId: string | null }
+): ItemDto => ({
 	id,
 	v: vaultId,
 	k,
 	d,
 	t,
 	revision,
+	...(organizationId !== null && { kv }),
 });
 
 type Tx = Prisma.TransactionClient;
 
-/// `key` and `name` null: deleted.
+/// `name` null: deleted.
 interface VaultRow {
 	id: string;
+	/// null: private
+	organizationId: string | null;
+	/// Only of a private one
 	key: string | null;
 	name: string | null;
 	revision: number;
 	seq: number;
 	epoch: string;
 }
+/// With the right of the person
+type OpenVault = VaultRow & { right: Right };
 
-/// Runs `work` with all vaults of the user locked, in the order of their ids
-/// and after the keys. `work` raises `seq` in the rows it gets, once per change;
-/// it is stored at the end, so that nobody sees a number before all smaller ones.
-function withVaults<T>(
+/// What a request is about, by the ids of vaults and entries.
+interface Concerned {
+	vaults?: string[];
+	items?: string[];
+}
+
+/// Runs `work` with all private vaults of the user locked, and those vaults of
+/// organisations that it is about and the person has access to: after the keys, the
+/// person and the organisations, and in the order of their ids. `work` raises `seq` in
+/// the rows it gets, once per change; it is stored at the end, so that nobody sees a
+/// number before all smaller ones.
+export function withVaults<T>(
 	userId: string,
+	concerned: Concerned,
 	work: (
 		tx: Tx,
-		vaults: Map<string, VaultRow>,
+		vaults: Map<string, OpenVault>,
 		keys: { revision: number }
 	) => Promise<T>
 ): Promise<T> {
 	return withKeys(userId, async (tx, keys) => {
+		const shared = await lockShared(tx, userId, concerned);
 		// With the index, it reads and locks no row of another user.
-		const rows = await tx.$queryRaw<VaultRow[]>`
-			SELECT id, \`key\`, name, revision, seq, epoch
+		const own = await tx.$queryRaw<VaultRow[]>`
+			SELECT id, organizationId, \`key\`, name, revision, seq, epoch
 			FROM Vault FORCE INDEX (Vault_userId_idx)
 			WHERE userId = ${userId} ORDER BY id FOR UPDATE`;
-		const before = new Map(rows.map((vault) => [vault.id, vault.seq]));
-		const vaults = new Map(rows.map((vault) => [vault.id, vault]));
-		const result = await work(tx, vaults, keys);
-		for (const { id, seq } of vaults.values()) {
-			if (seq === before.get(id)) continue;
-			await tx.vault.updateMany({ where: { id }, data: { seq } });
-		}
-		return result;
+		const vaults = new Map<string, OpenVault>(shared);
+		for (const vault of own)
+			vaults.set(vault.id, { ...vault, right: 'manage' });
+		return countingUp(tx, vaults, () => work(tx, vaults, keys));
 	});
+}
+
+/// Stores the `seq` that `work` has raised.
+async function countingUp<T>(
+	tx: Tx,
+	vaults: Map<string, VaultRow>,
+	work: () => Promise<T>
+): Promise<T> {
+	const before = new Map([...vaults].map(([id, { seq }]) => [id, seq]));
+	const result = await work();
+	for (const { id, seq } of vaults.values()) {
+		if (seq === before.get(id)) continue;
+		await tx.vault.updateMany({ where: { id }, data: { seq } });
+	}
+	return result;
+}
+
+/// The vaults of organisations among the concerned ones that the person has access to
+/// once the locks are held. What only comes under them meanwhile is not found, like
+/// what is not there.
+async function lockShared(
+	tx: Tx,
+	userId: string,
+	{ vaults = [], items = [] }: Concerned
+): Promise<Map<string, OpenVault>> {
+	const members = await tx.member.findMany({ where: { userId } });
+	if (!members.length) return new Map();
+	const found = await tx.item.findMany({
+		where: { id: { in: items } },
+		select: { vaultId: true },
+	});
+	// Only of the own organisations: nobody waits for others.
+	const candidates = await tx.vault.findMany({
+		where: {
+			id: { in: [...vaults, ...found.map((item) => item.vaultId)] },
+			organizationId: { in: members.map((m) => m.organizationId) },
+		},
+		select: { id: true, organizationId: true },
+	});
+	if (!candidates.length) return new Map();
+	// A new private vault needs this row, too late after the organisations.
+	await lockUser(tx, userId);
+	await shareOrgs(tx, [
+		...new Set(candidates.map((vault) => vault.organizationId!)),
+	]);
+	// Only now, and with `ReadCommitted` it is what is stored at this moment.
+	const ids = candidates.map(({ id }) => id);
+	const access = await accessible(tx, userId, ids);
+	const rows = await lockVaults(tx, [...access.keys()]);
+	return new Map(
+		rows.map((row) => [
+			row.id,
+			{ ...row, right: access.get(row.id)!.right },
+		])
+	);
+}
+
+/// Of organisations, whose lock is shared already.
+async function lockVaults(tx: Tx, ids: string[]): Promise<VaultRow[]> {
+	if (!ids.length) return [];
+	return tx.$queryRaw<VaultRow[]>`
+		SELECT id, organizationId, \`key\`, name, revision, seq, epoch
+		FROM Vault FORCE INDEX (PRIMARY)
+		WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 }
 
 /// Leaves a tombstone: id, vault, revision and times. A change like any other,
@@ -127,7 +208,7 @@ async function handOver(tx: Tx, vault: VaultRow, heir: VaultRow) {
 }
 
 /// False if the id is taken. The transaction goes on in either case.
-const inserted = (insert: Promise<unknown>): Promise<boolean> =>
+export const inserted = (insert: Promise<unknown>): Promise<boolean> =>
 	insert.then(
 		() => true,
 		(error: unknown) => {
@@ -152,12 +233,20 @@ export function apply(
 	changes: (Change | { kind: 'invalid'; id: string })[],
 	seen?: number
 ): Promise<ChangeResult[]> {
-	return withVaults(userId, async (tx, vaults, keys) => {
+	const ids = changes
+		.filter(({ kind }) => kind !== 'invalid')
+		.map(({ id }) => id);
+	const concerned = {
+		// Of vaults and entries: the ids do not tell which is which.
+		vaults: [
+			...ids,
+			...changes.flatMap((c) => (c.kind === 'item' ? [c.v] : [])),
+		],
+		items: ids,
+	};
+	return withVaults(userId, concerned, async (tx, vaults, keys) => {
 		if (seen !== undefined && seen !== keys.revision)
 			throw new ApiError(409, 'S-CF');
-		const ids = changes
-			.filter(({ kind }) => kind !== 'invalid')
-			.map(({ id }) => id);
 		const load = (ids: string[]) =>
 			tx.item.findMany({
 				where: { id: { in: ids } },
@@ -171,12 +260,17 @@ export function apply(
 			});
 		const items = new Map((await load(ids)).map((i) => [i.id, i]));
 		const known = new Map(Object.entries(epochs));
-		/// Entries of the user that are not deleted, counted when first needed.
-		let count: number | undefined;
+		/// Entries that are not deleted, by organisation, null for the account;
+		/// counted when first needed.
+		const counts = new Map<string | null, number>();
+		/// The highest revision of the deleted vaults, in the same way.
+		const highest = new Map<string | null, number>();
+		const events: AuditEntry[] = [];
 		/// Characters of the contents in the answer.
 		let size = 0;
 		const results: ChangeResult[] = [];
 		for (const change of changes) results.push(await applyOne(change));
+		if (events.length) await recordAll(tx, events);
 		return results;
 
 		function applyOne(
@@ -199,14 +293,16 @@ export function apply(
 		async function putVault(
 			change: Extract<Change, { kind: 'vault' }>
 		): Promise<ChangeResult> {
-			const { id, revision, key, name } = change;
+			const { id, revision, key = null, name } = change;
 			const vault = vaults.get(id);
 			if (!vault) {
 				if (revision !== 0) return refused(id, 'NF');
-				const live = [...vaults.values()].filter((v) => v.key !== null);
+				if (key === null) return refused(id, 'V-IP');
+				const live = privateVaults().filter((v) => v.name !== null);
 				if (live.length >= MAX_VAULTS) return refused(id, 'S-FL');
 				const created = {
 					id,
+					organizationId: null,
 					key,
 					name,
 					revision: nextRevision(0),
@@ -217,12 +313,15 @@ export function apply(
 					tx.vault.createMany({ data: [{ ...created, userId }] })
 				);
 				if (!isNew) return refused(id, 'EX');
-				vaults.set(id, created);
+				vaults.set(id, { ...created, right: 'manage' });
 				return acceptVault(created);
 			}
-			if (vault.key === null) {
+			if ((key === null) === (vault.organizationId === null))
+				return refused(id, 'V-IP');
+			if (vault.name === null) {
 				return refused(id, revision === 0 ? 'EX' : 'NF');
 			}
+			if (!allows(vault.right, 'manage')) return refused(id, 'A-NATR');
 			const repeated = vault.key === key && vault.name === name;
 			// Created before, but the client did not get the epoch.
 			if (revision === 0 && repeated && !known.has(id)) {
@@ -232,6 +331,7 @@ export function apply(
 			if (repeated) return acceptVault(vault);
 			if (vault.revision !== revision) return refused(id, 'S-CF');
 			await writeVault(vault, { key, name });
+			log(vault, 'vault.rename');
 			return acceptVault(vault);
 		}
 
@@ -241,15 +341,19 @@ export function apply(
 			const { id, revision, seq } = change;
 			const vault = vaults.get(id);
 			if (!vault) return refused(id, 'NF');
-			if (vault.key === null) return accepted(vault);
+			if (vault.name === null) return accepted(vault);
+			if (!allows(vault.right, 'manage')) return refused(id, 'A-NATR');
 			if (!inEpoch(vault)) return refused(id, 'S-EP');
 			// Another `seq`: there is something the user has not seen.
 			if (vault.revision !== revision || vault.seq !== seq) {
 				return refused(id, 'S-CF');
 			}
-			const heir = [...vaults.values()].find(
-				(other) => other !== vault && other.key !== null
-			);
+			// Nothing ever moves out of a vault of an organisation.
+			const heir =
+				vault.organizationId === null &&
+				privateVaults().find(
+					(other) => other !== vault && other.name !== null
+				);
 			if (heir) await handOver(tx, vault, heir);
 			// Its entries leave nothing behind, so it keeps their last revision
 			// for `firstRevision`.
@@ -259,13 +363,26 @@ export function apply(
 			});
 			vault.revision = Math.max(vault.revision, _max.revision ?? 0);
 			await tx.item.deleteMany({ where: { vaultId: id } });
-			count = undefined;
+			counts.delete(vault.organizationId);
+			highest.delete(vault.organizationId);
 			const affected = [...items.values()]
 				.filter(({ vaultId }) => vaultId === id)
 				.map((item) => item.id);
 			for (const item of affected) items.delete(item);
 			for (const item of await load(affected)) items.set(item.id, item);
 			await writeVault(vault, { key: null, name: null });
+			if (vault.organizationId !== null) {
+				const { organizationId } = vault;
+				await tx.keyRequest.deleteMany({
+					where: { organizationId, kind: 'vault_org', vaultId: id },
+				});
+				// The grants stay, for those who have to hear of it.
+				await tx.vaultGrant.updateMany({
+					where: { vaultId: id },
+					data: { wrap: '' },
+				});
+				log(vault, 'vault.delete');
+			}
 			return accepted(vault);
 		}
 
@@ -274,16 +391,26 @@ export function apply(
 		): Promise<ChangeResult> {
 			const { id, revision, v, k, d, t } = change;
 			const target = vaults.get(v);
-			if (!target || target.key === null) return refused(id, 'NF');
+			if (!target || target.name === null) return refused(id, 'NF');
+			if (!allows(target.right, 'write')) return refused(id, 'A-NATR');
 			if (!inEpoch(target)) return refused(id, 'S-EP');
 			const item = items.get(id);
 			const source = item && vaults.get(item.vaultId);
-			// Unknown, or another user's
+			// Unknown, or in a vault the person has no access to
 			if (!source && revision !== 0) return refused(id, 'NF');
 			if (item && !source) return refused(id, 'EX');
+			// Members without access to the other vault would keep it forever.
+			if (
+				source &&
+				source !== target &&
+				(source.organizationId ?? target.organizationId) !== null
+			)
+				return refused(id, 'V-IP');
 			if (source && !inEpoch(source)) return refused(id, 'S-EP');
+			let before: ItemDto | undefined;
 			if (item) {
-				const current = await read(id);
+				const current = await read(id, target);
+				before = current;
 				const repeated =
 					current.v === v &&
 					current.k === k &&
@@ -292,17 +419,16 @@ export function apply(
 				if (repeated) return accepted(item);
 				if (item.revision !== revision) return conflict(current);
 			}
+			const owner = target.organizationId;
 			const isNew = !item || item.purgedAt !== null;
-			if (isNew) {
-				count ??= await tx.item.count({
-					where: { vault: { userId }, purgedAt: null },
-				});
-				if (count >= MAX_ITEMS) return refused(id, 'S-FL');
-			}
+			const count = isNew ? await countItems(owner) : 0;
+			if (count >= MAX_ITEMS) return refused(id, 'S-FL');
 			const next = {
 				id,
 				vaultId: v,
-				revision: item ? nextRevision(revision) : firstRevision(),
+				revision: item
+					? nextRevision(revision)
+					: await firstRevision(owner),
 				purgedAt: null,
 			};
 			const data = {
@@ -322,11 +448,12 @@ export function apply(
 			) {
 				return refused(id, 'EX');
 			}
-			if (isNew) count!++;
+			if (isNew) counts.set(owner, count + 1);
 			target.seq++;
 			// Who syncs the old vault only has to look again, too.
 			if (source && source !== target) source.seq++;
 			items.set(id, next);
+			log(target, actionOf(before, t), id);
 			return accepted(next);
 		}
 
@@ -337,23 +464,62 @@ export function apply(
 			const item = items.get(id);
 			const vault = item && vaults.get(item.vaultId);
 			if (!item || !vault) return refused(id, 'NF');
+			if (!allows(vault.right, 'manage')) return refused(id, 'A-NATR');
 			if (!inEpoch(vault)) return refused(id, 'S-EP');
 			if (item.purgedAt) return accepted(item);
 			if (item.revision !== revision) {
-				return conflict(await read(id));
+				return conflict(await read(id, vault));
 			}
 			const now = new Date();
 			item.revision = await bury(tx, item, vault, now);
 			item.purgedAt = now;
-			if (count !== undefined) count--;
+			const count = counts.get(vault.organizationId);
+			if (count !== undefined)
+				counts.set(vault.organizationId, count - 1);
+			log(vault, 'entry.delete', id);
 			return accepted(item);
+		}
+
+		function privateVaults(): VaultRow[] {
+			return [...vaults.values()].filter(
+				(vault) => vault.organizationId === null
+			);
+		}
+
+		async function countItems(organizationId: string | null) {
+			const vault =
+				organizationId === null ? { userId } : { organizationId };
+			const count =
+				counts.get(organizationId) ??
+				(await tx.item.count({ where: { vault, purgedAt: null } }));
+			counts.set(organizationId, count);
+			return count;
 		}
 
 		/// Above what an entry of a deleted vault had, also within one second: it
 		/// may be this one, and a late request for it must not fit.
-		function firstRevision(): number {
-			const deleted = [...vaults.values()].filter((v) => v.key === null);
-			return nextRevision(Math.max(0, ...deleted.map((v) => v.revision)));
+		async function firstRevision(organizationId: string | null) {
+			const owner =
+				organizationId === null ? { userId } : { organizationId };
+			const revision =
+				highest.get(organizationId) ??
+				(
+					await tx.vault.aggregate({
+						where: { ...owner, name: null },
+						_max: { revision: true },
+					})
+				)._max.revision ??
+				0;
+			highest.set(organizationId, revision);
+			return nextRevision(revision);
+		}
+
+		/// For the log of the organisation, if the vault has one.
+		function log(vault: VaultRow, action: Action, entryId?: string): void {
+			const { id: vaultId, organizationId } = vault;
+			if (organizationId === null) return;
+			const data = { vaultId, ...(entryId && { entryId }) };
+			events.push({ organizationId, actorId: userId, action, data });
 		}
 
 		function conflict(current: ItemDto): ChangeResult {
@@ -388,10 +554,20 @@ export function apply(
 			});
 		}
 
-		async function read(id: string): Promise<ItemDto> {
-			return toDto(await tx.item.findUniqueOrThrow({ where: { id } }));
+		async function read(id: string, vault: VaultRow): Promise<ItemDto> {
+			const item = await tx.item.findUniqueOrThrow({ where: { id } });
+			return toDto(item, vault);
 		}
 	});
+}
+
+/// What happens to an entry that gets `t`.
+function actionOf(before: ItemDto | undefined, t: number | null): Action {
+	if (!before) return 'entry.create';
+	const isHere = before.k !== null && before.t === null;
+	if (t === null) return isHere ? 'entry.change' : 'entry.restore';
+	const inTrash = before.k !== null && before.t !== null;
+	return inTrash ? 'entry.change' : 'entry.trash';
 }
 
 const accepted = ({ id, revision }: { id: string; revision: number }) => ({
@@ -416,16 +592,32 @@ export async function purgeTrash(now = new Date()): Promise<number> {
 		where: { vaults: { some: { items: { some: expired } } } },
 		select: { id: true },
 	});
+	const shared = await prisma.vault.findMany({
+		where: { organizationId: { not: null }, items: { some: expired } },
+		select: { id: true, organizationId: true },
+	});
+	const jobs = [
+		...users.map(
+			({ id }) =>
+				() =>
+					purge(id, expired, now)
+		),
+		...shared.map(
+			({ id, organizationId }) =>
+				() =>
+					purgeShared(id, organizationId!, expired, now)
+		),
+	];
 	let total = 0;
 	const errors: unknown[] = [];
-	for (const { id: userId } of users) {
+	for (const job of jobs) {
 		try {
 			for (let count = PURGE_BATCH; count === PURGE_BATCH;) {
-				count = await purge(userId, expired, now);
+				count = await job();
 				total += count;
 			}
 		} catch (error) {
-			// The next user's trash does not have to wait for this one's.
+			// The next one's trash does not have to wait for this one's.
 			// Without keys, the account was deleted just now; with too many
 			// requests waiting, it is tomorrow's turn.
 			if (!(error instanceof ApiError)) errors.push(error);
@@ -435,16 +627,43 @@ export async function purgeTrash(now = new Date()): Promise<number> {
 	return total;
 }
 
+/// The private vaults of a person
 const purge = (userId: string, expired: Prisma.ItemWhereInput, now: Date) =>
-	withVaults(userId, async (tx, vaults) => {
-		// Read under the lock: what was changed meanwhile stays.
-		const items = await tx.item.findMany({
-			where: { ...expired, vault: { userId } },
-			select: { id: true, vaultId: true, revision: true },
-			take: PURGE_BATCH,
-		});
-		for (const item of items) {
-			await bury(tx, item, vaults.get(item.vaultId)!, now);
-		}
-		return items.length;
+	withVaults(userId, {}, (tx, vaults) =>
+		buryExpired(tx, vaults, { ...expired, vault: { userId } }, now)
+	);
+
+/// One vault of an organisation, which only the clock empties: nobody has to be told
+/// by the log.
+const purgeShared = (
+	id: string,
+	organizationId: string,
+	expired: Prisma.ItemWhereInput,
+	now: Date
+) =>
+	transaction(async (tx) => {
+		await shareOrgs(tx, [organizationId]);
+		const rows = await lockVaults(tx, [id]);
+		const vaults = new Map(rows.map((vault) => [vault.id, vault]));
+		return countingUp(tx, vaults, () =>
+			buryExpired(tx, vaults, { ...expired, vaultId: id }, now)
+		);
 	});
+
+/// One batch. `vaults`, which are locked, have all entries of `where`.
+async function buryExpired(
+	tx: Tx,
+	vaults: Map<string, VaultRow>,
+	where: Prisma.ItemWhereInput,
+	now: Date
+): Promise<number> {
+	// Read under the lock: what was changed meanwhile stays.
+	const items = await tx.item.findMany({
+		where,
+		select: { id: true, vaultId: true, revision: true },
+		take: PURGE_BATCH,
+	});
+	for (const item of items)
+		await bury(tx, item, vaults.get(item.vaultId)!, now);
+	return items.length;
+}

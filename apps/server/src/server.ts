@@ -17,6 +17,7 @@ import { registerKeyRoutes } from './routes/keys.route.js';
 import { registerOrgKeyRoutes } from './routes/orgKeys.route.js';
 import { registerOrgRoutes } from './routes/orgs.route.js';
 import { registerSyncRoutes } from './routes/sync.route.js';
+import { registerVaultRoutes } from './routes/vaults.route.js';
 import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
@@ -64,6 +65,7 @@ export async function buildApp(
 	registerSyncRoutes(app);
 	registerOrgRoutes(app);
 	registerOrgKeyRoutes(app);
+	registerVaultRoutes(app);
 	return app;
 }
 
@@ -84,7 +86,8 @@ function sendError(
 		if (status === 429 && !reply.hasHeader('retry-after')) {
 			reply.header('retry-after', 1);
 		}
-		void reply.status(status).send({ code: error.code });
+		const { code, details } = error;
+		void reply.status(status).send({ code, ...details });
 	} else {
 		void reply
 			.status(status)

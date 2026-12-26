@@ -67,7 +67,8 @@ export interface ChangesRequest {
 	keys?: number;
 }
 
-export type RefusalCode = 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP';
+export type RefusalCode =
+	'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP' | 'A-NATR';
 
 export type ChangeResult =
 	| { id: string; ok: true; revision: number; epoch?: string }

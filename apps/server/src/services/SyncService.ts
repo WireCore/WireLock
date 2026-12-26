@@ -1,8 +1,23 @@
 import prisma from '../database.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Prisma, Vault } from '../generated/prisma/client.js';
 import { newEpoch } from '../lib/format.js';
-import { MAX_ANSWER, toDto, type ItemDto } from './ChangeService.js';
+import {
+	accessible,
+	activeMembers,
+	heldKey,
+	WITH_KEYS,
+	type Access,
+} from './access.js';
+import {
+	MAX_ANSWER,
+	toDto,
+	withVaults,
+	type ItemDto,
+} from './ChangeService.js';
+import { openRequests } from './KeyRequestService.js';
 import * as keyService from './KeyService.js';
+
+type Tx = Prisma.TransactionClient;
 
 const MAX_ITEMS = 1_000;
 /// Entries read at once: with 1 MB each, more than that is not in memory.
@@ -13,6 +28,33 @@ interface Known {
 	/// The revision of the keys, 0 without any
 	keys: number;
 	vaults: Record<string, { seq: number; epoch: string }>;
+	/// The revision of the pins, by organisation
+	pins?: Record<string, number>;
+}
+
+/// An organisation of the person. While the membership rests, or the company is
+/// suspended, only up to `resting`.
+export interface OrgDto {
+	id: string;
+	name: string;
+	role: string;
+	memberId: string;
+	resting: boolean;
+	key?: { keyId: number; publicKey: string; wrap: string } | null;
+	/// The `keyId` of the next membership key
+	nextKeyId?: number;
+	pinsRevision?: number;
+	/// Only if the client does not have this revision
+	pins?: string;
+	orgKey?: {
+		keyId: number;
+		publicKey: string;
+		stale: boolean;
+		own: { from: string; wrap: string } | null;
+	} | null;
+	adminsSeeAll?: boolean;
+	/// How many requests the person can fulfil
+	requests?: number;
 }
 
 export interface SyncAnswer {
@@ -27,9 +69,15 @@ export interface SyncAnswer {
 		epoch: string;
 		items: ItemDto[];
 		full: boolean;
+		/// Only of an organisation
+		shared?: ReturnType<typeof sharedOf>;
 	}[];
 	deletedVaults: string[];
 	unknownVaults: string[];
+	/// Missing: none
+	lostVaults?: string[];
+	/// Missing: none
+	orgs?: OrgDto[];
 	more: boolean;
 }
 
@@ -57,22 +105,24 @@ async function renewEpochs(
 	userId: string,
 	known: Map<string, { seq: number; epoch: string }>
 ): Promise<void> {
+	const access = await accessible(prisma, userId, [...known.keys()]);
 	const stored = await prisma.vault.findMany({
-		where: { userId },
+		where: { id: { in: [...access.keys()] } },
 		select: { id: true, seq: true, epoch: true },
-		orderBy: { id: 'asc' },
 	});
 	const ahead = stored.filter(({ id, seq, epoch }) => {
 		const vault = known.get(id);
 		return vault && vault.epoch === epoch && vault.seq > seq;
 	});
 	if (!ahead.length) return;
-	await keyService.withKeys(userId, async (tx) => {
+	const concerned = { vaults: ahead.map(({ id }) => id) };
+	await withVaults(userId, concerned, async (tx, vaults) => {
 		for (const { id, epoch } of ahead) {
 			// Not `seq` again: another device may have raised it by now, and
 			// it never falls within an epoch.
+			if (vaults.get(id)?.epoch !== epoch) continue;
 			await tx.vault.updateMany({
-				where: { id, epoch },
+				where: { id },
 				data: { epoch: newEpoch() },
 			});
 		}
@@ -80,20 +130,27 @@ async function renewEpochs(
 }
 
 async function read(
-	tx: Prisma.TransactionClient,
+	tx: Tx,
 	userId: string,
-	{ accountId, keys: revision }: Known,
+	{ accountId, keys: revision, pins }: Known,
 	known: Map<string, { seq: number; epoch: string }>
 ): Promise<SyncAnswer> {
 	const keys = await keyService.find(tx, userId);
 	const reset =
 		accountId !== undefined &&
 		(await tx.resetAccount.count({ where: { userId, accountId } })) > 0;
+	const access = await accessible(tx, userId);
 	const stored = await tx.vault.findMany({
-		where: { userId },
+		where: { id: { in: [...access.keys()] } },
 		orderBy: { id: 'asc' },
 	});
-	const ids = new Set(stored.map(({ id }) => id));
+	const missing = [...known.keys()].filter((id) => !access.has(id));
+	const lost = await tx.vault.findMany({
+		where: { id: { in: missing }, organizationId: { not: null } },
+		select: { id: true },
+	});
+	const lostIds = new Set(lost.map(({ id }) => id));
+	const orgs = await orgsOf(tx, userId, access, pins);
 	const answer: SyncAnswer = {
 		...(reset && { reset }),
 		...((keys?.revision !== revision || keys.accountId !== accountId) && {
@@ -101,12 +158,17 @@ async function read(
 		}),
 		vaults: [],
 		deletedVaults: [],
-		unknownVaults: [...known.keys()].filter((id) => !ids.has(id)),
+		unknownVaults: missing.filter((id) => !lostIds.has(id)),
+		...(lostIds.size && { lostVaults: [...lostIds] }),
+		...(orgs.length && { orgs }),
 		more: false,
 	};
 	let count = 0;
 	let size = 0;
-	for (const { id, key, name, revision, seq, epoch } of stored) {
+	for (const vault of stored) {
+		const { id, name, revision, seq, epoch } = vault;
+		const { grant } = access.get(id)!;
+		const key = grant ? grant.wrap : vault.key;
 		const client = known.get(id);
 		if (key === null || name === null) {
 			if (client) answer.deletedVaults.push(id);
@@ -128,7 +190,7 @@ async function read(
 				take,
 			});
 			for (const item of batch) {
-				items.push(toDto(item));
+				items.push(toDto(item, vault));
 				count++;
 				size += item.d?.length ?? 0;
 				reached = item.seq;
@@ -146,7 +208,71 @@ async function read(
 			epoch,
 			items,
 			full,
+			...(grant && { shared: sharedOf(vault, access.get(id)!) }),
 		});
 	}
 	return answer;
+}
+
+/// How the person comes to a vault of an organisation.
+function sharedOf(
+	{ organizationId, keyStale }: Vault,
+	{ right, via, grant }: Access
+) {
+	const { from, keyVersion } = grant!;
+	const org = organizationId!;
+	return { org, right, via, from, version: keyVersion, stale: keyStale };
+}
+
+/// The organisations of the person, about 1 KB each and the pins only when they are
+/// others than `pins` says.
+async function orgsOf(
+	tx: Tx,
+	userId: string,
+	access: Map<string, Access>,
+	pins: Known['pins'] = {}
+): Promise<OrgDto[]> {
+	const members = await tx.member.findMany({
+		where: { userId },
+		include: { ...WITH_KEYS, membershipKey: true },
+		orderBy: { organizationId: 'asc' },
+	});
+	if (!members.length) return [];
+	const active = await activeMembers(tx, userId);
+	const known = new Map(Object.entries(pins));
+	const orgs: OrgDto[] = [];
+	for (const member of members) {
+		const { id: memberId, role, organization, membershipKey } = member;
+		const { id, name, orgKey } = organization;
+		const resting = !active.some((other) => other.id === memberId);
+		const basis = { id, name, role, memberId, resting };
+		if (resting) {
+			orgs.push(basis);
+			continue;
+		}
+		const own = heldKey(member)?.own;
+		const pinsRevision = membershipKey?.pinsRevision ?? 0;
+		const sealed = membershipKey?.pins;
+		orgs.push({
+			...basis,
+			key: membershipKey && {
+				keyId: membershipKey.keyId,
+				publicKey: membershipKey.publicKey,
+				wrap: membershipKey.wrap,
+			},
+			nextKeyId: member.lastKeyId + 1,
+			pinsRevision,
+			...(sealed && known.get(id) !== pinsRevision && { pins: sealed }),
+			orgKey: orgKey && {
+				keyId: orgKey.keyId,
+				publicKey: orgKey.publicKey,
+				stale: orgKey.stale,
+				own: own ? { from: own.from, wrap: own.wrap } : null,
+			},
+			// As it begins with the org key
+			adminsSeeAll: orgKey?.adminsSeeAll ?? true,
+			requests: (await openRequests(tx, member, access)).length,
+		});
+	}
+	return orgs;
 }

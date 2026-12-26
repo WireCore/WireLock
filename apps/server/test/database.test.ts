@@ -46,6 +46,7 @@ describe('database', () => {
 			'UserKeys.accountId',
 			'Vault.epoch',
 			'Vault.id',
+			'VaultGrant.vaultId',
 		]);
 		for (const { name, collation } of columns) {
 			expect(collation, name).toBe('ascii_bin');
@@ -70,6 +71,7 @@ describe('database', () => {
 			'PlanLimit.ownerKey',
 			'PlanLimit.planKey',
 			'Suspension.ownerKey',
+			'VaultGrant.granteeId',
 		]);
 	});
 

@@ -21,10 +21,27 @@ export const ACTIONS = [
 	'orgkey.give',
 	'orgkey.lose',
 	'policy.change',
+	'vault.create',
+	'vault.rename',
+	'vault.delete',
+	'grant.give',
+	'grant.change',
+	'grant.withdraw',
+	'entry.create',
+	'entry.change',
+	'entry.trash',
+	'entry.restore',
+	'entry.delete',
 ] as const;
-type Action = (typeof ACTIONS)[number];
+export type Action = (typeof ACTIONS)[number];
 
 type Data = Record<string, string | number | boolean>;
+export interface AuditEntry {
+	organizationId: string;
+	actorId: string | null;
+	action: Action;
+	data: Data;
+}
 
 /// Adds an event, or one for each of a list of `data`, with `tx`, the transaction
 /// of the change it tells of, so that all is stored or nothing. `actorId` is the `User.id`, null for the server.
@@ -35,14 +52,19 @@ export async function record(
 	action: Action,
 	data: Data | Data[] = {}
 ): Promise<void> {
-	await tx.auditEvent.createMany({
-		data: [data].flat().map((one) => ({
-			organizationId,
-			actorId,
-			action,
-			data: one,
-		})),
-	});
+	const events = [data].flat();
+	await recordAll(
+		tx,
+		events.map((data) => ({ organizationId, actorId, action, data }))
+	);
+}
+
+/// Different events with one statement, in this order.
+export async function recordAll(
+	tx: Prisma.TransactionClient,
+	events: AuditEntry[]
+): Promise<void> {
+	await tx.auditEvent.createMany({ data: events });
 }
 
 /// One page, the newest first; `before` is the last id of the page before it.

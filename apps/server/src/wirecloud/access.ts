@@ -16,11 +16,19 @@ export async function lockUser(tx: Tx, ...userIds: string[]): Promise<void> {
 		ORDER BY id FOR UPDATE`;
 }
 
-/// Whatever changes an organisation, its members or invitations does this first,
-/// so that it happens one after the other. Lock people before it, never after.
+/// Whatever changes an organisation, its members, invitations or who has which
+/// right to its vaults does this first, so that it happens one after the other. Lock people before it, never after.
 export async function lockOrg(tx: Tx, id: string): Promise<void> {
 	await tx.$queryRaw`
 		SELECT id FROM Organization WHERE id = ${id} FOR UPDATE`;
+}
+
+/// Before writing into vaults of these organisations: many can do that at once, but
+/// not beside `lockOrg`. So nobody loses a right in the middle of it.
+export async function shareOrgs(tx: Tx, ids: string[]): Promise<void> {
+	await tx.$queryRaw`
+		SELECT id FROM Organization FORCE INDEX (PRIMARY)
+		WHERE id IN (${Prisma.join(ids)}) ORDER BY id LOCK IN SHARE MODE`;
 }
 
 /// Takes the access of these people to these companies: memberships and teams,

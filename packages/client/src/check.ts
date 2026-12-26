@@ -133,7 +133,15 @@ export const isSyncAnswer = has({
 	value: unknown
 ) => value is SyncAnswer;
 
-const REFUSALS: RefusalCode[] = ['S-CF', 'S-EP', 'S-FL', 'NF', 'EX', 'V-IP'];
+const REFUSALS: RefusalCode[] = [
+	'S-CF',
+	'S-EP',
+	'S-FL',
+	'NF',
+	'EX',
+	'V-IP',
+	'A-NATR',
+];
 
 const isAccepted = has({
 	id: isId,

@@ -50,6 +50,11 @@ const holdsPrivateKey = (text: string) =>
 	byteLength(text.split('.').at(-1)!) === 48 + TAG;
 
 export const publicKey = bytes(32);
+/// The key of a vault of an organisation: 32 bytes, sealed to a public key.
+export const vaultKey = toUserKey.refine(
+	(text) => byteLength(text.split('.').at(-1)!) === 32 + TAG
+);
+export const sealedName = symmetric;
 /// The private key of a membership or an organisation, sealed to a public key.
 export const wrappedKey = toUserKey.refine(holdsPrivateKey);
 /// The public keys a member has seen, sealed to the own membership key.
@@ -79,9 +84,13 @@ export const vault = z.strictObject({ id, key: toUserKey, name: symmetric });
 
 const revision = z.int().nonnegative();
 
-/// One change of `POST /api/v1/changes`; revision 0 is something new.
+/// One change of `POST /api/v1/changes`; revision 0 is something new. `key` of a
+/// vault only for a private one.
 export const change = z.discriminatedUnion('kind', [
-	vault.extend({ kind: z.literal('vault'), revision }),
+	vault.partial({ key: true }).extend({
+		kind: z.literal('vault'),
+		revision,
+	}),
 	z.strictObject({
 		kind: z.literal('item'),
 		id,

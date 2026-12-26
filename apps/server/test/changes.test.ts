@@ -597,6 +597,7 @@ describe('deleting an entry', () => {
 			vaultId: id('a'),
 			k: null,
 			d: null,
+			kv: 1,
 			t: 5,
 			deletedAt: expect.any(Date) as Date,
 			purgedAt: expect.any(Date) as Date,

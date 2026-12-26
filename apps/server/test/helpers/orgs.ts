@@ -1,0 +1,207 @@
+import { randomBytes } from 'node:crypto';
+import { importUserKey, proofTag } from '@wirelock/core';
+import { expect } from 'vitest';
+import vectors from '../../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
+import prisma from '../../src/database.js';
+import { list } from '../../src/services/AuditService.js';
+import { inject } from './http.js';
+import { id, newUser, sealed, type User } from './sync.js';
+
+type Headers = Record<string, string>;
+export type Right = 'read' | 'write' | 'manage';
+
+/// Everyone in the tests has the user key of the test vector.
+export const userKey = await importUserKey(
+	vectors.account.privateKey,
+	vectors.account.record.publicKey
+);
+
+export const base64 = (length: number) =>
+	randomBytes(length).toString('base64url');
+/// The form of a wrap, with `length` bytes of ciphertext: for a private key 64,
+/// for the key of a vault 48.
+export const wrap = (length = 64) =>
+	`wl1.x25519a-hkdf-a256gcm.${base64(32)}.${base64(12)}.${base64(length)}`;
+
+export const call = (
+	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+	path: string,
+	headers: Headers = {},
+	payload?: object
+) => inject({ method, url: `/api/v1/${path}`, headers, payload });
+
+/// Status and code of an answer, only the status without one.
+export async function result(answer: ReturnType<typeof call>) {
+	const res = await answer;
+	const { statusCode } = res;
+	if (statusCode < 400) return statusCode;
+	return `${statusCode} ${res.json<{ code: string }>().code}`;
+}
+
+export async function prove(headers: Headers) {
+	const path = 'keys/me/proof';
+	const res = await call('POST', `${path}/challenge`, headers);
+	const { id, serverPublicKey, nonce } = res.json<Record<string, string>>();
+	const tag = await proofTag(userKey, serverPublicKey!, nonce!);
+	expect(await result(call('POST', path, headers, { id, tag }))).toBe(204);
+}
+
+/// Somebody in one organisation, with a membership key that nobody can open.
+export interface Member extends User {
+	name: string;
+	org: string;
+	/// Of the membership, and its public key
+	id: string;
+	key: string;
+}
+
+export const newOrg = async (name = 'Acme') =>
+	(await prisma.organization.create({ data: { name } })).id;
+
+/// Another membership of a person.
+export async function join(
+	who: User & { name: string },
+	org: string,
+	role = 'member'
+): Promise<Member> {
+	const key = base64(32);
+	const { id } = await prisma.member.create({
+		data: {
+			organizationId: org,
+			userId: who.userId,
+			role,
+			lastKeyId: 1,
+			membershipKey: { create: { keyId: 1, publicKey: key, wrap: '' } },
+		},
+	});
+	return { ...who, org, id, key };
+}
+
+/// A new person with keys, a proof and one private vault, both called `name`.
+export async function newMember(name: string, org: string, role = 'member') {
+	const user = await newUser(`${name}@example.com`, name);
+	await prove(user.headers);
+	return join({ ...user, name }, org, role);
+}
+
+/// Gives the organisation an org key, held by these managers.
+export async function addOrgKey(...holders: Member[]) {
+	const [first, ...others] = holders;
+	const { org, key: from, headers } = first!;
+	const body = { publicKey: base64(32), from, wrap: wrap() };
+	expect(await result(call('PUT', `orgs/${org}/keys`, headers, body))).toBe(
+		204
+	);
+	for (const { id } of others) await giveOrgKey(first!, id);
+}
+
+export async function giveOrgKey(by: Member, memberId: string) {
+	const { id, keyId } = await prisma.keyRequest.findFirstOrThrow({
+		where: { memberId },
+		select: { id: true, keyId: true },
+	});
+	const body = { keyId, from: by.key, wrap: wrap() };
+	const path = `key-requests/${id}/fulfill`;
+	expect(await result(call('POST', path, by.headers, body))).toBe(204);
+}
+
+export const memberGrant = (by: Member, to: Member, right: Right) => ({
+	granteeType: 'member',
+	granteeId: to.id,
+	right,
+	keyId: 1,
+	keyVersion: 1,
+	from: by.key,
+	wrap: wrap(48),
+});
+export const orgGrant = (by: Member) => ({
+	granteeType: 'org',
+	granteeId: by.org,
+	keyId: 1,
+	keyVersion: 1,
+	from: by.key,
+	wrap: wrap(48),
+});
+
+export const postVault = (
+	by: Member,
+	name: string,
+	grants: object[] = [memberGrant(by, by, 'manage')],
+	over: object = {}
+) =>
+	call('POST', `orgs/${by.org}/vaults`, by.headers, {
+		id: id(name),
+		name: sealed(name),
+		grants,
+		...over,
+	});
+
+/// A new vault of the organisation, `withOrg` with a grant for it.
+export async function newVault(by: Member, name: string, withOrg = false) {
+	const own = memberGrant(by, by, 'manage');
+	const res = await postVault(
+		by,
+		name,
+		withOrg ? [own, orgGrant(by)] : [own]
+	);
+	expect([res.statusCode, res.body]).toEqual([201, expect.any(String)]);
+	by.epochs[id(name)] = res.json<{ epoch: string }>().epoch;
+}
+
+export const share = (
+	by: Member,
+	vault: string,
+	to: Member,
+	right: Right,
+	over: object = {}
+) =>
+	result(
+		call('POST', `vaults/${id(vault)}/grants`, by.headers, {
+			...memberGrant(by, to, right),
+			...over,
+		})
+	);
+
+/// Shares and tells `to` the epoch.
+export async function give(
+	by: Member,
+	vault: string,
+	to: Member,
+	right: Right
+) {
+	expect(await share(by, vault, to, right)).toBe(204);
+	to.epochs[id(vault)] = by.epochs[id(vault)]!;
+}
+
+export const setRight = (by: Member, vault: string, of: Member, right: Right) =>
+	result(
+		call('PATCH', `vaults/${id(vault)}/grants/${of.id}`, by.headers, {
+			right,
+		})
+	);
+
+export const withdraw = (by: Member, vault: string, of: Member) =>
+	result(call('DELETE', `vaults/${id(vault)}/grants/${of.id}`, by.headers));
+
+export const setRole = (by: Member, who: Member, role: string) =>
+	result(
+		call('PATCH', `orgs/${by.org}/members/${who.id}`, by.headers, { role })
+	);
+
+export const removeMember = (by: Member, who: Member) =>
+	result(call('DELETE', `orgs/${by.org}/members/${who.id}`, by.headers));
+
+export const setPolicy = (by: Member, adminsSeeAll: boolean) =>
+	result(
+		call('PATCH', `orgs/${by.org}/policy`, by.headers, { adminsSeeAll })
+	);
+
+export const vaultOf = (name: string) =>
+	prisma.vault.findUniqueOrThrow({ where: { id: id(name) } });
+
+/// The events of these kinds, the oldest first. `vault.`: all that begin so.
+export const logOf = async (org: string, ...actions: string[]) =>
+	(await list(org, {}))
+		.filter(({ action }) => actions.some((a) => action.startsWith(a)))
+		.map(({ actorId, action, data }) => ({ actorId, action, data }))
+		.reverse();

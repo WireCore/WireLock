@@ -139,6 +139,10 @@ describe('POST keys/me', () => {
 			{
 				...VAULT,
 				userId: expect.any(String) as string,
+				organizationId: null,
+				keyVersion: 1,
+				keyStale: false,
+				exposedAt: null,
 				revision: (await get()).revision,
 				seq: 1,
 				epoch: expect.stringMatching(/^[\w-]{22}$/) as string,

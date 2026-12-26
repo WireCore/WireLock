@@ -1,6 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { pins, publicKey, wrappedKey as wrap } from '../lib/format.js';
+import {
+	pins,
+	publicKey,
+	vaultKey,
+	wrappedKey as wrap,
+} from '../lib/format.js';
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import * as orgKeys from '../services/OrgKeyService.js';
 
@@ -12,11 +17,14 @@ const membershipKey = z.strictObject({ keyId, publicKey, wrap });
 const newPins = z.strictObject({ revision: z.int().nonnegative(), pins });
 const orgKey = z.strictObject({ publicKey, from, wrap });
 const sent = z.strictObject({ keyId, from, wrap });
+/// Of a vault, for the org
+const sentVault = sent.extend({ keyVersion: keyId, wrap: vaultKey });
+const page = z.strictObject({ after: z.uuid().optional() });
 const policy = z.strictObject({ adminsSeeAll: z.boolean() });
 
 type Params = { Params: { id: string } };
 
-const callerOf = ({
+export const callerOf = ({
 	user,
 	session,
 }: Awaited<ReturnType<typeof requireSession>>): orgKeys.Caller => ({
@@ -59,14 +67,15 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 
 	app.get<Params>('/api/v1/orgs/:id/key-requests', async (request) => {
 		const caller = callerOf(await requireSession(request));
-		return orgKeys.listRequests(caller, request.params.id);
+		const { after } = page.parse(request.query);
+		return orgKeys.listRequests(caller, request.params.id, after);
 	});
 
 	app.post<Params>(
 		'/api/v1/key-requests/:id/fulfill',
 		async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
-			const wrapped = sent.parse(request.body);
+			const wrapped = z.union([sent, sentVault]).parse(request.body);
 			await orgKeys.fulfill(caller, request.params.id, wrapped);
 			return reply.status(204).send();
 		}
