@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { id, publicKey, teamId } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
-import { renewTeamKey } from '../services/RenewService.js';
+import { forTeamKey, renewTeamKey } from '../services/RenewService.js';
 import * as teams from '../services/TeamService.js';
 import { callerOf, keyId, sent, vaults } from './orgKeys.route.js';
 import { naming, requireEditor, requireOwnOrgs } from './orgs.route.js';
@@ -70,6 +70,11 @@ export function registerTeamRoutes(app: FastifyInstance): void {
 		const team = teamId.parse(request.params.id);
 		await teams.adopt(caller, team, sent.parse(request.body));
 		return reply.status(204).send();
+	});
+
+	app.get<Params>('/api/v1/teams/:id/keys/renew', async (request) => {
+		const caller = callerOf(await requireSession(request));
+		return forTeamKey(caller, teamId.parse(request.params.id));
 	});
 
 	app.post<Params>('/api/v1/teams/:id/keys/renew', async (request, reply) => {

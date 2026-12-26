@@ -5,7 +5,7 @@ import { newEpoch, type AccountRecord, type vault } from '../lib/format.js';
 import { clockRevision, nextRevision } from '../lib/revision.js';
 import { lockOrg, lockUser } from '../wirecloud/access.js';
 import { changeAccess, dropGrants } from './access.js';
-import { dropOrgKey, dropTeamKeys } from './KeyRequestService.js';
+import { dropOrgKey, dropTeamKeys, markSentBy } from './KeyRequestService.js';
 import type { z } from 'zod';
 
 /// A passed proof of possession counts this long for its session.
@@ -286,6 +286,7 @@ async function removeOrgKeys(
 	await lockUser(tx, userId);
 	const members = await tx.member.findMany({
 		where: { userId, membershipKey: { isNot: null } },
+		include: { membershipKey: true },
 		orderBy: { organizationId: 'asc' },
 	});
 	for (const { organizationId } of members) await lockOrg(tx, organizationId);
@@ -299,6 +300,8 @@ async function removeOrgKeys(
 			mark: 'stale',
 			refuse: false,
 		});
+		const { organizationId, membershipKey } = member;
+		await markSentBy(tx, organizationId, membershipKey!.publicKey);
 	}
 	await tx.membershipKey.deleteMany({ where: { member: { userId } } });
 	// Sealed to these keys

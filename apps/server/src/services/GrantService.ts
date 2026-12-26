@@ -18,6 +18,7 @@ import {
 import { record } from './AuditService.js';
 import { inserted } from './ChangeService.js';
 import { withProof } from './KeyProofService.js';
+import { askForOrg } from './KeyRequestService.js';
 import {
 	changeOrg,
 	requireSender,
@@ -27,6 +28,7 @@ import {
 	type SentTo,
 } from './OrgKeyService.js';
 import { requireMember } from './OrgService.js';
+import { requireRenewed } from './recipients.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,8 +47,8 @@ interface Grantee {
 }
 
 /// A new vault of the organisation, which the caller manages; while managers see all
-/// vaults, with a grant for the org. 409 `O-VER` if that is missing or not wanted: the
-/// caller does not know the current org key or policy.
+/// vaults, with a grant for the org, or a request for it while the org key is stale. 409
+/// `O-VER` as in `requireWraps`.
 export const create = (
 	caller: Caller,
 	organizationId: string,
@@ -75,6 +77,7 @@ export const create = (
 			await tx.vaultGrant.create({
 				data: rowOf(id, 'org', { ...forOrg, right: 'manage' }),
 			});
+		else await askForOrg(tx, organizationId);
 		await record(tx, organizationId, userId, 'vault.create', {
 			vaultId: id,
 		});
@@ -186,6 +189,7 @@ export const share = (
 			if (!target) throw new ApiError(404, 'NF');
 			if (target.key?.keyId !== grant.keyId)
 				throw new ApiError(409, 'T-VER');
+			requireRenewed(target.key);
 		}
 		const data = rowOf(vaultId, granteeType, grant);
 		if (!(await inserted(tx.vaultGrant.createMany({ data }))))
@@ -260,11 +264,17 @@ export const withdraw = (
 	});
 
 /// Notes that everything was done that somebody's exit asks for: the vault does not
-/// count as exposed any more.
-export const clearExposure = (caller: Caller, vaultId: string): Promise<void> =>
+/// count as exposed any more. `seen`: the time the caller knows, in ms; 409 `S-CF` if it
+/// is another one by now, after another exit.
+export const clearExposure = (
+	caller: Caller,
+	vaultId: string,
+	seen: number
+): Promise<void> =>
 	change(caller, vaultId, async (tx, vault, { organizationId }, access) => {
 		requireRight(access, 'manage');
-		if (!vault.exposedAt) return;
+		if (vault.exposedAt?.getTime() !== seen)
+			throw new ApiError(409, 'S-CF');
 		await tx.vault.update({
 			where: { id: vaultId },
 			data: { exposedAt: null },

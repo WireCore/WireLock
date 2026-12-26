@@ -4,7 +4,9 @@ import { MANAGERS } from '../wirecloud/access.js';
 import {
 	heldKey,
 	holders,
+	orgWraps,
 	teamWraps,
+	touch,
 	type Access,
 	type MemberWithKeys,
 } from './access.js';
@@ -158,25 +160,18 @@ export async function openTeams(
 	return teams;
 }
 
-/// The wraps of the current team keys for the org.
-export async function orgWraps(tx: Tx, organizationId: string) {
-	const grants = await tx.teamKeyGrant.findMany({
-		where: { granteeType: 'org', granteeId: organizationId },
-		include: { team: { include: { key: true } } },
-	});
-	return grants.filter(({ keyId, team }) => team.key?.keyId === keyId);
-}
-
 /// The requests that a member can fulfil, by id and after the id `after`: for the org
 /// key if they hold it, for the org if they manage the vault or have a wrap of the team
-/// key, for the key of a team if they can open it. `access`: that of the person.
+/// key, for the key of a team if they can open it. None for the org while its key is
+/// stale: nothing new is wrapped for it. `access`: that of the person.
 export async function openRequests(
 	tx: Tx,
 	member: MemberWithKeys,
 	access: Map<string, Access>,
 	after?: string
 ) {
-	const { organizationId, organization } = member;
+	const { organizationId } = member;
+	const { orgKey } = member.organization;
 	const holds = heldKey(member) !== null;
 	const manages = [...access.values()].some(
 		({ right, via }) => right === 'manage' && via !== 'user'
@@ -189,9 +184,9 @@ export async function openRequests(
 			id: { gt: after },
 			OR: [
 				{
-					kind: { in: ORG_KINDS },
+					kind: { in: orgKey?.stale ? ['org_key'] : ORG_KINDS },
 					// 0: none, while there is no org key
-					keyId: organization.orgKey?.keyId ?? 0,
+					keyId: orgKey?.keyId ?? 0,
 				},
 				{ kind: 'team_key', teamId: { in: [...teams.keys()] } },
 			],
@@ -250,9 +245,9 @@ export async function keepHolder(
 }
 
 /// Takes the org key from a member, and the request for it. It is stale then: the
-/// person may have kept it. Not if nobody else holds it, who could renew it. The same
-/// goes for the keys of teams that they could open only with it: `dropTeamKeys` comes
-/// after this.
+/// person may have kept it. Also if nobody else holds it, so that nothing new is wrapped
+/// for it until another one replaces it. The same goes for the keys of teams that they
+/// could open only with it: `dropTeamKeys` comes after this.
 export async function dropOrgKey(
 	tx: Tx,
 	{ id: memberId, organizationId }: OfMember,
@@ -263,17 +258,13 @@ export async function dropOrgKey(
 	const grants = await tx.orgKeyGrant.findMany({ where });
 	if (!grants.length) return;
 	await tx.orgKeyGrant.deleteMany({ where });
-	if ((await holders(tx, organizationId)).length)
-		await tx.orgKey.update({
-			where: { organizationId },
-			data: { stale: true },
-		});
+	await markOrgKey(tx, organizationId);
 	const own = await teamWraps(tx, 'memberId', [memberId]);
 	const kept = new Set(own.map(({ teamId }) => teamId));
 	const teamIds = (await orgWraps(tx, organizationId))
 		.map(({ teamId }) => teamId)
 		.filter((id) => !kept.has(id));
-	await markTeams(tx, organizationId, teamIds);
+	await markTeams(tx, teamIds);
 	const data = grants.map(({ keyId }) => ({ memberId, keyId }));
 	await record(tx, organizationId, actorId, 'orgkey.lose', data);
 }
@@ -306,18 +297,45 @@ export async function keepTeamHolder(
 	if (left.length) throw new ApiError(409, 'T-LK', { teamIds: left });
 }
 
-/// After somebody lost the keys of these teams: they are stale, except where nobody
-/// else holds it, who could renew it.
-export async function markTeams(
+export async function markOrgKey(
 	tx: Tx,
-	organizationId: string,
-	teamIds: string[]
+	organizationId: string
 ): Promise<void> {
-	const held = await heldTeams(tx, organizationId, teamIds);
+	const data = { stale: true };
+	await tx.orgKey.update({ where: { organizationId }, data });
+}
+
+/// After somebody lost the keys of these teams: they are stale, also where nobody else
+/// holds them.
+export async function markTeams(tx: Tx, teamIds: string[]): Promise<void> {
 	await tx.teamKey.updateMany({
-		where: { teamId: { in: [...held] } },
+		where: { teamId: { in: teamIds } },
 		data: { stale: true },
 	});
+}
+
+/// After a membership key is gone, by a reset, an exit or a renewal: whatever still names
+/// it as its sender in a wrap for somebody else is stale, because who comes later cannot
+/// check it. Call it once the own wraps are gone.
+export async function markSentBy(
+	tx: Tx,
+	organizationId: string,
+	from: string
+): Promise<void> {
+	if (await tx.orgKeyGrant.count({ where: { from, organizationId } }))
+		await markOrgKey(tx, organizationId);
+	const wraps = await tx.teamKeyGrant.findMany({
+		where: { from, team: { organizationId } },
+	});
+	await markTeams(
+		tx,
+		wraps.map(({ teamId }) => teamId)
+	);
+	const grants = await tx.vaultGrant.findMany({
+		where: { from, vault: { organizationId } },
+	});
+	const vaultIds = new Set(grants.map(({ vaultId }) => vaultId));
+	await touch(tx, [...vaultIds], 'stale');
 }
 
 /// Takes the keys of all teams from a member, or that of one, and the requests for
@@ -338,7 +356,7 @@ export async function dropTeamKeys(
 		where: { granteeType: 'member', granteeId: memberId, teamId },
 	});
 	const teamIds = wraps.map((wrap) => wrap.teamId);
-	await markTeams(tx, organizationId, teamIds);
+	await markTeams(tx, teamIds);
 	const data = wraps.map(({ teamId, keyId }) => ({
 		teamId,
 		memberId,

@@ -324,6 +324,9 @@ model KeyVouch {
   recipient      Member @relation(fields: [recipientId], references: [id], onDelete: Cascade)
   from           String @db.VarChar(64)
   wrap           String @db.Text
+  /// In the order in which they were made: each is sealed by a key that those before it
+  /// have told.
+  number         Int    @unique @default(autoincrement())
 
   @@unique([recipientId, subject, keyId])
 }

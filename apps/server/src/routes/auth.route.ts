@@ -5,6 +5,7 @@ import { auth, authLog } from '../lib/auth.js';
 import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
 import { requireFresh, sessionOf } from '../lib/fresh.js';
+import { limit } from '../lib/limit.js';
 import { register } from '../services/InstanceService.js';
 
 type Check = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -84,20 +85,6 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		return reply.type('application/json').send(JSON.stringify(body));
 	}
 
-	/// At most `max` requests with the same `key`, whatever their address.
-	function limit(
-		max: number,
-		timeWindow: string,
-		keyGenerator: (request: FastifyRequest) => string | Promise<string>
-	): Check {
-		const count = app.createRateLimit({ max, timeWindow, keyGenerator });
-		return async (request, reply) => {
-			const result = await count(request);
-			if (result.isAllowed || !result.isExceeded) return;
-			reply.header('retry-after', result.ttlInSeconds);
-			throw new ApiError(429, 'RL');
-		};
-	}
 	const byEmail = (request: FastifyRequest) =>
 		(request.body as { email: string }).email;
 
@@ -113,9 +100,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 		return found.value;
 	}
 
-	const mails = limit(5, '1 hour', byEmail);
-	const mailCodes = limit(5, '1 minute', byEmail);
-	const twoFactorCodes = limit(5, '1 minute', byUser);
+	const mails = limit(app, 5, '1 hour', byEmail);
+	const mailCodes = limit(app, 5, '1 minute', byEmail);
+	const twoFactorCodes = limit(app, 5, '1 minute', byUser);
 
 	/// Without mail the answer is the same, but no code is made: it would
 	/// replace the one of the script `reset-password`.

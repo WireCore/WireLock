@@ -1,3 +1,4 @@
+import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { nextRevision } from '../lib/revision.js';
@@ -6,10 +7,12 @@ import {
 	accessible,
 	granteeOf,
 	heldKey,
+	orgWraps,
 	reach,
 	requireRight,
 	teamWraps,
 	touch,
+	vaultsOfTeams,
 	type MemberWithKeys,
 } from './access.js';
 import { record } from './AuditService.js';
@@ -17,10 +20,11 @@ import { lockVaults } from './ChangeService.js';
 import { withProof } from './KeyProofService.js';
 import {
 	askForOrg,
+	markOrgKey,
+	markSentBy,
 	markTeams,
 	openTeams,
 	ORG_KINDS,
-	orgWraps,
 } from './KeyRequestService.js';
 import {
 	changeOrg,
@@ -31,6 +35,8 @@ import {
 } from './OrgKeyService.js';
 import { requireMember } from './OrgService.js';
 import {
+	othersOf,
+	requireNew,
 	requireRenewed,
 	requireSet,
 	storeVouches,
@@ -66,6 +72,10 @@ const teamKeyOf = (one: Pick<OfTeam, 'teamId' | 'keyId'>) => [
 	one.teamId,
 	one.keyId,
 ];
+const vaultKeyOf = (one: Pick<OfVault, 'vaultId' | 'keyVersion'>) => [
+	one.vaultId,
+	one.keyVersion,
+];
 const memberKeyOf = (one: Pick<ForMember, 'memberId' | 'keyId'>) => [
 	one.memberId,
 	one.keyId,
@@ -76,9 +86,9 @@ const granteeKeyOf = (one: {
 	keyId: number;
 }) => [one.granteeType, one.granteeId, one.keyId];
 
-/// 409 `R-VER` unless `next` comes right after the key that is there.
-function requireNext(next: number, current: number): void {
-	if (next !== current + 1) throw new ApiError(409, 'R-VER');
+/// 409 `R-VER` unless `sent` is the number that comes next.
+function requireNext(sent: number, next: number): void {
+	if (sent !== next) throw new ApiError(409, 'R-VER');
 }
 
 /// 400 `V-IP` unless all wraps name this public key as their sender.
@@ -87,21 +97,35 @@ function requireFrom(publicKey: string, sent: Sent[]): void {
 		throw new ApiError(400, 'V-IP');
 }
 
-/// Replaces the wraps in all living vaults of one grantee, who keeps the right to each.
-/// Returns their ids.
+interface Grantee {
+	granteeType: 'member' | 'team' | 'org';
+	granteeId: string;
+}
+
+/// The wraps in all living vaults of one grantee
+const grantsOf = (tx: Tx, grantee: Grantee) =>
+	tx.vaultGrant.findMany({
+		where: { ...grantee, vault: { name: { not: null } } },
+		select: {
+			vaultId: true,
+			keyVersion: true,
+			right: true,
+			from: true,
+			wrap: true,
+		},
+	});
+
+/// Replaces these wraps of one grantee, who keeps the right to each vault.
 async function rewrapGrants(
 	tx: Tx,
-	grantee: { granteeType: string; granteeId: string },
+	grantee: Grantee,
+	current: Awaited<ReturnType<typeof grantsOf>>,
 	sent: OfVault[]
-): Promise<string[]> {
-	const where = { ...grantee, vault: { name: { not: null } } };
-	const grants = await tx.vaultGrant.findMany({ where });
-	requireSet<Omit<OfVault, keyof Sent>>(sent, grants, (one) => [
-		one.vaultId,
-		one.keyVersion,
-	]);
-	const rights = new Map(grants.map((g) => [g.vaultId, g.right]));
-	await tx.vaultGrant.deleteMany({ where });
+): Promise<void> {
+	requireSet<Omit<OfVault, keyof Sent>>(sent, current, vaultKeyOf);
+	const rights = new Map(current.map((g) => [g.vaultId, g.right]));
+	const vaultId = { in: [...rights.keys()] };
+	await tx.vaultGrant.deleteMany({ where: { ...grantee, vaultId } });
 	await tx.vaultGrant.createMany({
 		data: sent.map((one) => ({
 			...one,
@@ -109,14 +133,13 @@ async function rewrapGrants(
 			right: rights.get(one.vaultId)!,
 		})),
 	});
-	return grants.map(({ vaultId }) => vaultId);
 }
 
 /// Replaces the wraps of the current team keys for one grantee; `current` are those that
 /// they have.
 async function rewrapTeams(
 	tx: Tx,
-	grantee: { granteeType: string; granteeId: string },
+	grantee: Grantee,
 	current: Pick<OfTeam, 'teamId' | 'keyId'>[],
 	sent: OfTeam[]
 ): Promise<void> {
@@ -125,6 +148,198 @@ async function rewrapTeams(
 	await tx.teamKeyGrant.createMany({
 		data: sent.map((one) => ({ ...one, ...grantee })),
 	});
+}
+
+/// Runs `work` after the proof, while nobody changes something of the organisation, with
+/// the membership of the caller. For what a renewal would take now.
+const look = <T>(
+	{ userId, sessionId }: Caller,
+	organizationId: string,
+	roles: string[] | undefined,
+	work: (tx: Tx, member: MemberWithKeys) => Promise<T>
+): Promise<T> =>
+	withProof(userId, sessionId, async (tx) => {
+		await shareOrgs(tx, [organizationId]);
+		return work(tx, await requireMember(tx, userId, organizationId, roles));
+	});
+
+// What each renewal takes, or why it takes nothing now. The same functions answer who asks
+// for it and check what is sent. The wraps are the old ones, which the caller has to open.
+
+/// `keyId`: of the new key. The wraps are the own ones, the vouches are for all others.
+async function membershipSet(tx: Tx, member: MemberWithKeys) {
+	const { id, lastKeyId } = member;
+	await ownKey(tx, member);
+	// They are sealed to the old key.
+	if (await tx.keyVouch.count({ where: { recipientId: id } }))
+		throw new ApiError(409, 'R-ORD');
+	const held = heldKey(member);
+	const teams = await teamWraps(tx, 'memberId', [id]);
+	return {
+		keyId: lastKeyId + 1,
+		org: held && {
+			keyId: held.keyId,
+			publicKey: held.publicKey,
+			from: held.own.from,
+			wrap: held.own.wrap,
+		},
+		teams: teams.map(oldWrap),
+		vaults: await grantsOf(tx, { granteeType: 'member', granteeId: id }),
+		vouches: await othersOf(tx, member),
+	};
+}
+
+const oldWrap = ({
+	teamId,
+	keyId,
+	publicKey,
+	from,
+	wrap,
+}: OfTeam & { publicKey: string }) => ({
+	teamId,
+	keyId,
+	publicKey,
+	from,
+	wrap,
+});
+
+/// 403 `A-NATR` unless the caller holds the current key.
+async function orgSet(tx: Tx, member: MemberWithKeys) {
+	const { organizationId } = member;
+	const held = heldKey(member);
+	if (!held) throw new ApiError(403, 'A-NATR');
+	requireRenewed(await ownKey(tx, member));
+	const wraps = await orgWraps(tx, organizationId);
+	return {
+		keyId: held.keyId + 1,
+		grants: await tx.membershipKey.findMany({
+			where: { member: { organizationId, role: { in: MANAGERS } } },
+			select: { memberId: true, keyId: true, publicKey: true },
+		}),
+		teams: wraps.map((one) =>
+			oldWrap({ ...one, publicKey: one.team.key!.publicKey })
+		),
+		vaults: await grantsOf(tx, {
+			granteeType: 'org',
+			granteeId: organizationId,
+		}),
+		vouches: await othersOf(tx, member),
+	};
+}
+
+/// 403 `A-NATR` unless the caller can open the current key.
+async function teamSet(tx: Tx, member: MemberWithKeys, teamId: string) {
+	await findTeam(tx, member, teamId);
+	const { organizationId, organization } = member;
+	const held = (await openTeams(tx, member)).get(teamId);
+	if (!held) throw new ApiError(403, 'A-NATR');
+	const { orgKey } = organization;
+	const forOrg = orgKey?.adminsSeeAll ? orgKey : null;
+	requireRenewed(await ownKey(tx, member), forOrg);
+	const members = await tx.membershipKey.findMany({
+		where: {
+			member: {
+				organizationId,
+				user: { teamMembers: { some: { teamId } } },
+			},
+		},
+	});
+	const grants = members.map(({ memberId, keyId, publicKey }) => ({
+		granteeType: 'member',
+		granteeId: memberId,
+		keyId,
+		publicKey,
+	}));
+	if (forOrg) {
+		const { keyId, publicKey } = forOrg;
+		const granteeId = organizationId;
+		grants.push({ granteeType: 'org', granteeId, keyId, publicKey });
+	}
+	return {
+		keyId: held.keyId + 1,
+		grants,
+		vaults: await grantsOf(tx, { granteeType: 'team', granteeId: teamId }),
+	};
+}
+
+/// Who has a grant for the vault, with their right and current key. Without those that an
+/// event of WireCloud has left behind, whose member, team or key is gone.
+async function vaultSet(tx: Tx, member: MemberWithKeys, vaultId: string) {
+	const { organizationId, organization } = member;
+	const own = await ownKey(tx, member);
+	const vault = await tx.vault.findUniqueOrThrow({
+		where: { id: vaultId },
+		include: { grants: true },
+	});
+	const ids = vault.grants.map(({ granteeId }) => granteeId);
+	const members = await tx.membershipKey.findMany({
+		where: { memberId: { in: ids }, member: { organizationId } },
+	});
+	const teams = await tx.teamKey.findMany({
+		where: { teamId: { in: ids }, team: { organizationId } },
+	});
+	const found = vault.grants.flatMap(({ granteeType, granteeId, right }) => {
+		const key =
+			granteeType === 'member'
+				? members.find(({ memberId }) => memberId === granteeId)
+				: granteeType === 'team'
+					? teams.find(({ teamId }) => teamId === granteeId)
+					: organization.orgKey;
+		return key ? [{ granteeType, granteeId, right, key }] : [];
+	});
+	// Not by those of other people: one of them may be offline.
+	const others = found.filter((one) => one.granteeType !== 'member');
+	requireRenewed(own, ...others.map(({ key }) => key));
+	return {
+		version: vault.keyVersion + 1,
+		grants: found.map(({ key: { keyId, publicKey }, ...grantee }) => ({
+			...grantee,
+			keyId,
+			publicKey,
+		})),
+	};
+}
+
+export const forMembershipKey = (caller: Caller, organizationId: string) =>
+	look(caller, organizationId, undefined, membershipSet);
+
+export const forOrgKey = (caller: Caller, organizationId: string) =>
+	look(caller, organizationId, MANAGERS, orgSet);
+
+export const forTeamKey = async (caller: Caller, teamId: string) =>
+	look(caller, await orgOf(caller.userId, teamId), MANAGERS, (tx, member) =>
+		teamSet(tx, member, teamId)
+	);
+
+export const forVault = async (caller: Caller, vaultId: string) => {
+	const { userId } = caller;
+	const organizationId = await requireManager(prisma, userId, vaultId);
+	return look(caller, organizationId, undefined, async (tx, member) => {
+		await requireManager(tx, userId, vaultId);
+		return vaultSet(tx, member, vaultId);
+	});
+};
+
+/// The organisation of a living vault that the person manages; else 404 `NF`, or 403
+/// `A-NATR` with a weaker right. It only counts under the lock of the organisation, but
+/// tells before that whether to read a large body.
+export async function requireManager(
+	tx: Tx,
+	userId: string,
+	vaultId: string
+): Promise<string> {
+	const vault = await tx.vault.findFirst({
+		where: {
+			id: vaultId,
+			name: { not: null },
+			organization: { members: { some: { userId } } },
+		},
+	});
+	const access = await accessible(tx, userId, [vaultId]);
+	const own = access.get(vaultId);
+	if (!vault?.organizationId || !own) throw new ApiError(404, 'NF');
+	requireRight(own, 'manage');
+	return vault.organizationId;
 }
 
 /// A new membership key for the caller. Whatever the old one could open or still names as
@@ -147,17 +362,15 @@ export const renewMembershipKey = (
 	changeOrg(caller, organizationId, undefined, async (tx, member) => {
 		const { id: memberId, organizationId } = member;
 		const { keyId, publicKey, wrap, pins, org, teams, vaults } = key;
+		const set = await membershipSet(tx, member);
 		const old = await ownKey(tx, member);
-		requireNext(keyId, member.lastKeyId);
+		requireNext(keyId, set.keyId);
 		if (key.pinsRevision !== old.pinsRevision)
 			throw new ApiError(409, 'S-CF');
-		// They are sealed to the old key.
-		if (await tx.keyVouch.count({ where: { recipientId: memberId } }))
-			throw new ApiError(409, 'R-ORD');
+		requireNew(publicKey, old);
 		requireFrom(publicKey, [...(org ? [org] : []), ...teams, ...vaults]);
 
-		const held = heldKey(member);
-		const opened = await openTeams(tx, member);
+		const opened = [...(await openTeams(tx, member)).keys()];
 		const reached = (await reach(tx, [member])).get(memberId)!;
 
 		await tx.membershipKey.update({
@@ -177,7 +390,7 @@ export const renewMembershipKey = (
 		});
 		requireSet<{ keyId: number }>(
 			org ? [org] : [],
-			held ? [held] : [],
+			set.org ? [set.org] : [],
 			(one) => [one.keyId]
 		);
 		await tx.orgKeyGrant.deleteMany({ where: { memberId } });
@@ -185,41 +398,24 @@ export const renewMembershipKey = (
 			await tx.orgKeyGrant.create({
 				data: { ...org, organizationId, memberId },
 			});
-		const grantee = { granteeType: 'member', granteeId: memberId };
-		const own = await teamWraps(tx, 'memberId', [memberId]);
-		await rewrapTeams(tx, grantee, own, teams);
-		await rewrapGrants(tx, grantee, vaults);
+		const grantee = { granteeType: 'member', granteeId: memberId } as const;
+		await rewrapTeams(tx, grantee, set.teams, teams);
+		await rewrapGrants(tx, grantee, set.vaults, vaults);
 		await storeVouches(tx, member, key.vouches, {
 			subject: memberId,
 			keyId,
 			from: old.publicKey,
 		});
 
-		// The own ones are made anew: what still has the old sender is for others.
-		const from = old.publicKey;
-		const ofOrg = { from, organizationId };
-		if (held || (await tx.orgKeyGrant.count({ where: ofOrg })))
-			await tx.orgKey.update({
-				where: { organizationId },
-				data: { stale: true },
-			});
-		const teamGrants = await tx.teamKeyGrant.findMany({
-			where: { from, team: { organizationId } },
-		});
-		await markTeams(tx, organizationId, [
-			...new Set([
-				...opened.keys(),
-				...teamGrants.map(({ teamId }) => teamId),
-			]),
-		]);
-		const grants = await tx.vaultGrant.findMany({
-			where: { from, vault: { organizationId } },
-		});
-		const vaultIds = [
+		if (set.org) await markOrgKey(tx, organizationId);
+		await markTeams(tx, opened);
+		const vaultIds = new Set([
 			...reached.keys(),
-			...grants.map(({ vaultId }) => vaultId),
-		];
-		await touch(tx, vaultIds, 'stale');
+			// Also without a grant for the org
+			...(await vaultsOfTeams(tx, opened)),
+		]);
+		await touch(tx, [...vaultIds], 'stale');
+		await markSentBy(tx, organizationId, old.publicKey);
 		const data = { memberId, keyId };
 		await record(tx, organizationId, caller.userId, 'member.renew', data);
 	});
@@ -239,32 +435,38 @@ export const renewOrgKey = (
 	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
 		const { organizationId } = member;
 		const { keyId, publicKey, grants, teams, vaults } = key;
-		const held = heldKey(member);
-		if (!held) throw new ApiError(403, 'A-NATR');
-		requireNext(keyId, held.keyId);
-		const own = await ownKey(tx, member);
-		requireRenewed(own);
-		requireFrom(own.publicKey, [...grants, ...teams, ...vaults]);
+		const set = await orgSet(tx, member);
+		requireNext(keyId, set.keyId);
+		requireNew(publicKey, member.organization.orgKey);
+		const { publicKey: from } = await ownKey(tx, member);
+		requireFrom(from, [...grants, ...teams, ...vaults]);
+		requireSet<Omit<ForMember, keyof Sent>>(
+			grants,
+			set.grants,
+			memberKeyOf
+		);
 
 		const where = { organizationId };
-		const managers = await tx.membershipKey.findMany({
-			where: { member: { ...where, role: { in: MANAGERS } } },
-		});
-		requireSet<Omit<ForMember, keyof Sent>>(grants, managers, memberKeyOf);
 		const data = { keyId, publicKey, stale: false };
 		await tx.orgKey.update({ where, data });
 		await tx.orgKeyGrant.deleteMany({ where });
 		await tx.orgKeyGrant.createMany({
 			data: grants.map((one) => ({ ...one, ...where, keyId })),
 		});
-		const grantee = { granteeType: 'org', granteeId: organizationId };
-		const wraps = await orgWraps(tx, organizationId);
-		await rewrapTeams(tx, grantee, wraps, teams);
-		await touch(tx, await rewrapGrants(tx, grantee, vaults));
+		const grantee = {
+			granteeType: 'org',
+			granteeId: organizationId,
+		} as const;
+		await rewrapTeams(tx, grantee, set.teams, teams);
+		await rewrapGrants(tx, grantee, set.vaults, vaults);
+		await touch(
+			tx,
+			set.vaults.map(({ vaultId }) => vaultId)
+		);
 		await storeVouches(tx, member, key.vouches, {
 			subject: 'org',
 			keyId,
-			from: own.publicKey,
+			from,
 		});
 		await tx.keyRequest.deleteMany({
 			where: { ...where, kind: { in: ORG_KINDS } },
@@ -285,38 +487,16 @@ export async function renewTeamKey(
 	const { userId } = caller;
 	const organizationId = await orgOf(userId, teamId);
 	await changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
-		await findTeam(tx, member, teamId);
 		const { organizationId } = member;
 		const { keyId, publicKey, grants, vaults } = key;
-		const held = (await openTeams(tx, member)).get(teamId);
-		if (!held) throw new ApiError(403, 'A-NATR');
-		requireNext(keyId, held.keyId);
-		const own = await ownKey(tx, member);
-		const { orgKey } = member.organization;
-		const forOrg = orgKey?.adminsSeeAll ? orgKey : null;
-		requireRenewed(own, forOrg);
-		requireFrom(own.publicKey, [...grants, ...vaults]);
+		const set = await teamSet(tx, member, teamId);
+		const old = await tx.teamKey.findUnique({ where: { teamId } });
+		requireNext(keyId, set.keyId);
+		requireNew(publicKey, old);
+		const { publicKey: from } = await ownKey(tx, member);
+		requireFrom(from, [...grants, ...vaults]);
+		requireSet(grants, set.grants, granteeKeyOf);
 
-		const members = await tx.membershipKey.findMany({
-			where: {
-				member: {
-					organizationId,
-					user: { teamMembers: { some: { teamId } } },
-				},
-			},
-		});
-		const recipients = members.map(({ memberId, keyId }) => ({
-			granteeType: 'member',
-			granteeId: memberId,
-			keyId,
-		}));
-		if (forOrg)
-			recipients.push({
-				granteeType: 'org',
-				granteeId: organizationId,
-				keyId: forOrg.keyId,
-			});
-		requireSet(grants, recipients, granteeKeyOf);
 		const where = { teamId };
 		const data = { keyId, publicKey, stale: false };
 		await tx.teamKey.update({ where, data });
@@ -326,8 +506,12 @@ export async function renewTeamKey(
 		});
 		// Everybody who waited has it now.
 		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
-		const grantee = { granteeType: 'team', granteeId: teamId };
-		await touch(tx, await rewrapGrants(tx, grantee, vaults));
+		const grantee = { granteeType: 'team', granteeId: teamId } as const;
+		await rewrapGrants(tx, grantee, set.vaults, vaults);
+		await touch(
+			tx,
+			set.vaults.map(({ vaultId }) => vaultId)
+		);
 		const event = { teamId, keyId };
 		await record(tx, organizationId, userId, 'teamkey.renew', event);
 	});
@@ -351,32 +535,20 @@ export const renewVault = (
 ): Promise<void> =>
 	withProof(userId, sessionId, async (tx) => {
 		const where = { id: vaultId };
-		const ofPerson = { members: { some: { userId } } };
-		const organizationId = (
-			await tx.vault.findFirst({
-				where: { ...where, organization: ofPerson },
-			})
-		)?.organizationId;
-		if (!organizationId) throw new ApiError(404, 'NF');
+		const organizationId = await requireManager(tx, userId, vaultId);
 		await shareOrgs(tx, [organizationId]);
-		const access = (await accessible(tx, userId, [vaultId])).get(vaultId);
-		if (!access) throw new ApiError(404, 'NF');
+		await requireManager(tx, userId, vaultId);
 		const [vault] = await lockVaults(tx, [vaultId]);
+		// Deleted while this waited
 		if (!vault || vault.name === null) throw new ApiError(404, 'NF');
-		requireRight(access, 'manage');
 		const { version, name, grants, items } = sent;
 		if (sent.epoch !== vault.epoch) throw new ApiError(409, 'S-EP');
 		if (sent.seq !== vault.seq) throw new ApiError(409, 'S-CF');
-		requireNext(version, vault.keyVersion);
+		requireNext(version, vault.keyVersion + 1);
 
 		const member = await requireMember(tx, userId, organizationId);
-		const own = await ownKey(tx, member);
-		const current = await recipientsOf(tx, vaultId, member.organization);
-		requireRenewed(
-			own,
-			...current.filter((one) => one.granteeType !== 'member')
-		);
-		requireFrom(own.publicKey, grants);
+		const { grants: current } = await vaultSet(tx, member, vaultId);
+		requireFrom((await ownKey(tx, member)).publicKey, grants);
 		requireSet<(typeof current)[number] | ForGrantee>(
 			grants,
 			current,
@@ -433,31 +605,3 @@ export const renewVault = (
 		const data = { vaultId, version };
 		await record(tx, organizationId, userId, 'vault.renew', data);
 	});
-
-/// Who has a grant for a vault, with their right and current key. Without those that an
-/// event of WireCloud has left behind, whose member, team or key is gone.
-async function recipientsOf(
-	tx: Tx,
-	vaultId: string,
-	{ id: organizationId, orgKey }: MemberWithKeys['organization']
-) {
-	const grants = await tx.vaultGrant.findMany({ where: { vaultId } });
-	const ids = grants.map(({ granteeId }) => granteeId);
-	const members = await tx.membershipKey.findMany({
-		where: { memberId: { in: ids }, member: { organizationId } },
-	});
-	const teams = await tx.teamKey.findMany({
-		where: { teamId: { in: ids }, team: { organizationId } },
-	});
-	return grants.flatMap(({ granteeType, granteeId, right }) => {
-		const key =
-			granteeType === 'member'
-				? members.find(({ memberId }) => memberId === granteeId)
-				: granteeType === 'team'
-					? teams.find(({ teamId }) => teamId === granteeId)
-					: orgKey;
-		if (!key) return [];
-		const { keyId, stale } = key;
-		return [{ granteeType, granteeId, right, keyId, stale }];
-	});
-}

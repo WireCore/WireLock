@@ -40,11 +40,18 @@ import {
 	newOrg,
 	newTeam,
 	newVault,
+	orgGrant,
+	postTeam,
+	postVault,
+	memberGrant,
+	removeFromTeam,
 	removeMember,
 	result,
 	setPolicy,
+	setRole,
 	share,
 	shareTeam,
+	teamGrant,
 	userKey,
 	vaultOf,
 	withdraw,
@@ -331,7 +338,11 @@ describe('the routes', () => {
 				`vaults/${id('v')}/renew`,
 				await vaultBody(olga, 'v', [olga, 'org']),
 			],
-			['DELETE', `vaults/${id('v')}/exposure`, undefined],
+			['GET', `orgs/${org}/membership-key/renew`, undefined],
+			['GET', `orgs/${org}/keys/renew`, undefined],
+			['GET', `teams/${id('t')}/keys/renew`, undefined],
+			['GET', `vaults/${id('v')}/renew`, undefined],
+			['DELETE', `vaults/${id('v')}/exposure`, { exposedAt: 1 }],
 			['GET', `orgs/${org}/vouches`, undefined],
 			['DELETE', `orgs/${org}/vouches/${some}`, undefined],
 		] as const;
@@ -463,18 +474,43 @@ describe('renewing the membership key', () => {
 		});
 	});
 
-	it('takes exactly what there is', async () => {
+	async function withAll() {
 		await newTeam(adam, 'own');
 		await newTeam(olga, 'other');
 		await addOrgKey(adam);
 		await newVault(adam, 'direct', true);
 		await newVault(olga, 'far', true);
-		const body = await membershipBody(adam, holds, [olga, mia]);
+		return membershipBody(adam, holds, [olga, mia]);
+	}
+
+	// Each for another account: ten are an hour's worth
+	it.each(['teams', 'vaults', 'vouches'])(
+		'takes exactly the %s there are',
+		async (list) => {
+			const body = await withAll();
+			const foreign = {
+				teamId: id('other'),
+				vaultId: id('far'),
+				// Not for oneself
+				memberId: adam.id,
+			};
+			const [one] = body[list as 'teams' | 'vaults' | 'vouches'];
+			const other = Object.entries(foreign).filter(
+				([key]) => key in one!
+			);
+			await refusesOtherSets(
+				body,
+				list,
+				Object.fromEntries(other),
+				(sent) => postMembership(adam, sent)
+			);
+			expect(await postMembership(adam, body)).toBe(204);
+		}
+	);
+
+	it('takes the wrap of the org key exactly from who holds it', async () => {
+		const body = await withAll();
 		const post = (sent: Over) => postMembership(adam, sent);
-		await refusesOtherSets(body, 'teams', { teamId: id('other') }, post);
-		await refusesOtherSets(body, 'vaults', { vaultId: id('far') }, post);
-		// Not for oneself
-		await refusesOtherSets(body, 'vouches', { memberId: adam.id }, post);
 		const { org: own, ...without } = body;
 		expect(await post(without)).toBe('409 R-SET');
 		expect(await post({ ...body, org: { ...own, keyId: 2 } })).toBe(
@@ -493,6 +529,7 @@ describe('renewing the membership key', () => {
 		for (const keyId of [1, 3])
 			expect(await post({ keyId })).toBe('409 R-VER');
 		expect(await post({ pinsRevision: 5 })).toBe('409 S-CF');
+		expect(await post({ publicKey: mia.key })).toBe('400 V-IP');
 		const [grant] = body.vaults;
 		expect(await post({ vaults: [{ ...grant, from: mia.key }] })).toBe(
 			'400 V-IP'
@@ -525,6 +562,22 @@ describe('renewing the membership key', () => {
 		expect(await postMembership(mia, body)).toBe('409 R-ORD');
 		await readVouches(mia);
 		expect(await postMembership(mia, body)).toBe(204);
+	});
+
+	it('is possible ten times an hour for each account', async () => {
+		const body = await membershipBody(mia, {}, [olga, adam]);
+		for (let i = 0; i < 10; i++)
+			expect(await postMembership(mia, { ...body, keyId: 9 })).toBe(
+				'409 R-VER'
+			);
+		const path = `orgs/${org}/membership-key/renew`;
+		const res = await call('POST', path, mia.headers, body);
+		expect([res.statusCode, res.json()]).toEqual([429, { code: 'RL' }]);
+		expect(Number(res.headers['retry-after'])).toBeGreaterThan(3_000);
+		// To look is no renewal, and others go on
+		expect(await result(call('GET', path, mia.headers))).toBe(200);
+		const his = await membershipBody(adam, {}, [olga, mia]);
+		expect(await postMembership(adam, his)).toBe(204);
 	});
 });
 
@@ -643,6 +696,8 @@ describe('renewing the org key', () => {
 				where: { memberId: who.id },
 				data: { stale },
 			});
+		const { publicKey } = await orgKeyOf();
+		expect(await postOrg(olga, { ...body, publicKey })).toBe('400 V-IP');
 		await mark(olga, true);
 		expect(await postOrg(olga, body)).toBe('409 R-ORD');
 		await mark(olga, false);
@@ -690,6 +745,8 @@ describe('an org key that nobody holds', () => {
 		for (const keyId of [undefined, 1, 3])
 			expect(await put(adam, { ...next, keyId })).toBe('409 O-VER');
 		expect(await put(adam, { keyId: 2 })).toBe('409 R-SET');
+		const { publicKey } = await orgKeyOf();
+		expect(await put(adam, { ...next, publicKey })).toBe('400 V-IP');
 		await prisma.membershipKey.update({
 			where: { memberId: adam.id },
 			data: { stale: true },
@@ -811,6 +868,10 @@ describe('renewing the key of a team', () => {
 			expect(await postTeamKey(adam, 't', { ...his, keyId })).toBe(
 				'409 R-VER'
 			);
+		const { publicKey } = await teamKeyOf('t');
+		expect(await postTeamKey(adam, 't', { ...his, publicKey })).toBe(
+			'400 V-IP'
+		);
 		const ofMember = { where: { memberId: adam.id } };
 		for (const stale of [true, false]) {
 			await prisma.membershipKey.update({ ...ofMember, data: { stale } });
@@ -1073,6 +1134,30 @@ describe('renewing a vault', () => {
 		expect(await renewVault(olga, 'v', [olga])).toBe(204);
 	});
 
+	it('reads a body only of who manages the vault, and two at once', async () => {
+		await newVault(olga, 'v');
+		await give(olga, 'v', mia, 'write');
+		const large = { name: 'x'.repeat(15 * 1024 * 1024) };
+		expect(await postRenewal(mia, 'v', large)).toBe('403 A-NATR');
+		expect(await postRenewal(adam, 'v', large)).toBe('404 NF');
+		expect(await postRenewal(olga, 'olga', large)).toBe('404 NF');
+		await newVault(mia, 'w');
+		await newVault(adam, 'x');
+		const [one, two, three] = [
+			await vaultBody(olga, 'v', [olga, mia]),
+			await vaultBody(mia, 'w', [mia]),
+			await vaultBody(adam, 'x', [adam]),
+		];
+		let running: Promise<unknown>[] = [];
+		await whileLocked('Organization', org, async () => {
+			running = [postRenewal(olga, 'v', one), postRenewal(mia, 'w', two)];
+			await blocked(2);
+			expect(await postRenewal(adam, 'x', three)).toBe('429 RL');
+		});
+		expect(await Promise.all(running)).toEqual([204, 204]);
+		expect(await postRenewal(adam, 'x', three)).toBe(204);
+	});
+
 	it('has 50,000 entries, while others go on', async () => {
 		await newVault(olga, 'big');
 		await newVault(olga, 'small');
@@ -1230,16 +1315,28 @@ describe('an exposed vault', () => {
 		await give(olga, 'v', mia, 'write');
 		await give(olga, 'v', adam, 'read');
 		await withdraw(olga, 'v', adam);
-		const clear = (who: Member) =>
-			result(call('DELETE', `vaults/${id('v')}/exposure`, who.headers));
-		const { exposedAt } = await vaultOf('v');
+		const exposedAt = (await vaultOf('v')).exposedAt!;
+		const clear = (who: Member, seen: unknown = exposedAt.getTime()) =>
+			result(
+				call('DELETE', `vaults/${id('v')}/exposure`, who.headers, {
+					exposedAt: seen,
+				})
+			);
 		const device = new Device(mia);
 		const seen = async () =>
 			(await device.page()).vaults.find((v) => v.shared)?.shared;
-		expect((await seen())!.exposedAt).toBe(exposedAt!.getTime());
+		expect((await seen())!.exposedAt).toBe(exposedAt.getTime());
 		expect(await clear(mia)).toBe('403 A-NATR');
 		expect(await clear(adam)).toBe('404 NF');
-		expect(await clear(olga)).toBe(204);
+		expect(await clear(olga, null)).toBe('400 V-IP');
+		// Somebody else has lost it since
+		await give(olga, 'v', adam, 'read');
+		await withdraw(olga, 'v', adam);
+		const later = (await vaultOf('v')).exposedAt!;
+		expect(later.getTime()).toBeGreaterThan(exposedAt.getTime());
+		expect(await clear(olga)).toBe('409 S-CF');
+		expect((await vaultOf('v')).exposedAt).toEqual(later);
+		expect(await clear(olga, later.getTime())).toBe(204);
 		expect(await vaultOf('v')).toMatchObject({
 			exposedAt: null,
 			keyStale: true,
@@ -1247,8 +1344,7 @@ describe('an exposed vault', () => {
 		const now = await seen();
 		expect(now).toMatchObject({ stale: true });
 		expect(now).not.toHaveProperty('exposedAt');
-		// Nothing left to do
-		expect(await clear(olga)).toBe(204);
+		expect(await clear(olga, later.getTime())).toBe('409 S-CF');
 		expect(await seen()).toBeUndefined();
 		expect(await logOf(org, 'vault.cleared')).toEqual([
 			{
@@ -1289,6 +1385,553 @@ describe('vouches', () => {
 		await result(call('DELETE', 'keys/me', adam.headers));
 		expect(await removeMember(olga, mia)).toBe(204);
 		expect(await prisma.keyVouch.count()).toBe(0);
+	});
+});
+
+/// As if everything had been renewed and looked after.
+async function clean() {
+	const data = { stale: false };
+	await prisma.orgKey.updateMany({ data });
+	await prisma.teamKey.updateMany({ data });
+	await prisma.vault.updateMany({
+		data: { keyStale: false, exposedAt: null },
+	});
+}
+const exposed = async () =>
+	(await prisma.vault.findMany({ where: { exposedAt: { not: null } } })).map(
+		(v) => short(v.id)
+	);
+const reset = (who: Member) => result(call('DELETE', 'keys/me', who.headers));
+
+describe('the ways to go', () => {
+	const ways: Record<string, () => Promise<unknown>> = {
+		removed: () => removeMember(olga, adam),
+		leaving: () => removeMember(adam, adam),
+		demoted: () => setRole(olga, adam, 'member'),
+		reset: () => reset(adam),
+		renewing: async () =>
+			postMembership(
+				adam,
+				await membershipBody(adam, { org: true }, [olga, mia])
+			),
+	};
+
+	it.each([
+		['removed', true],
+		['leaving', true],
+		['demoted', true],
+		['reset', false],
+		['renewing', false],
+	])(
+		'mark a vault that only the org key leads to: %s',
+		async (how, isExposed) => {
+			await addOrgKey(olga, adam);
+			// `adam` is not in the team, but can open its key.
+			await newTeam(olga, 't', [mia], true);
+			await newVault(mia, 'v', true);
+			await shareTeam(mia, 'v', 't', 'read');
+			await newVault(mia, 'other', true);
+			await prisma.vaultGrant.deleteMany({
+				where: { granteeType: 'org' },
+			});
+			// That gives no access
+			const { vaults } = await new Device(adam).page();
+			expect(vaults.filter((v) => v.shared)).toEqual([]);
+			expect(await ways[how]!()).toBe(204);
+			expect(await stale()).toEqual({
+				org: true,
+				teams: ['t'],
+				vaults: ['v'],
+			});
+			expect(await exposed()).toEqual(isExposed ? ['v'] : []);
+		}
+	);
+
+	it('expose nothing that the person still reads', async () => {
+		await addOrgKey(olga, adam);
+		await newTeam(olga, 't', [], true);
+		await newVault(olga, 'v', true);
+		await prisma.vaultGrant.deleteMany({ where: { granteeType: 'org' } });
+		await shareTeam(olga, 'v', 't', 'read');
+		await give(olga, 'v', adam, 'read');
+		expect(await setRole(olga, adam, 'member')).toBe(204);
+		expect(await stale()).toEqual({ org: true, teams: ['t'], vaults: [] });
+		expect(await exposed()).toEqual([]);
+	});
+
+	it('mark what the policy took from the managers', async () => {
+		await addOrgKey(olga);
+		await newTeam(olga, 't', [mia], true);
+		await newVault(mia, 'v', true);
+		await shareTeam(mia, 'v', 't', 'read');
+		await prisma.vaultGrant.deleteMany({ where: { granteeType: 'org' } });
+		expect(await setPolicy(olga, false)).toBe(204);
+		expect(await stale()).toEqual({
+			org: false,
+			teams: ['t'],
+			vaults: ['v'],
+		});
+		expect(await exposed()).toEqual([]);
+	});
+
+	it.each(['removed', 'leaving', 'reset', 'renewing'])(
+		'mark what still names the key as its sender: %s',
+		async (how) => {
+			await addOrgKey(adam, olga);
+			await newTeam(adam, 't', [mia], true);
+			await newVault(adam, 'v', true);
+			await give(adam, 'v', mia, 'manage');
+			await newVault(mia, 'other', true);
+			// He has nothing of it any more
+			expect(await withdraw(adam, 'v', adam)).toBe(204);
+			expect(await removeFromTeam(adam, 't', adam)).toBe(204);
+			expect(await setRole(olga, adam, 'member')).toBe(204);
+			await clean();
+			const old = adam.key;
+			const go = {
+				...ways,
+				renewing: async () =>
+					postMembership(
+						adam,
+						await membershipBody(adam, {}, [olga, mia])
+					),
+			};
+			expect(await go[how as keyof typeof go]()).toBe(204);
+			expect(await stale()).toEqual({
+				org: true,
+				teams: ['t'],
+				vaults: ['v'],
+			});
+			expect(await exposed()).toEqual([]);
+			// Nobody has lost anything
+			expect(
+				await prisma.orgKeyGrant.count({ where: { from: old } })
+			).toBe(1);
+			expect((await orgOf(olga)).orgKey!.own).not.toBeNull();
+		}
+	);
+});
+
+describe('a stale key gets nothing new', () => {
+	const putStale = (data: { stale: boolean }) =>
+		prisma.orgKey.updateMany({ data });
+	const kinds = async () =>
+		(await prisma.keyRequest.findMany({ orderBy: { kind: 'asc' } })).map(
+			(r) => [r.kind, r.keyId]
+		);
+	const listed = async (who: Member) =>
+		(await call('GET', `orgs/${org}/key-requests`, who.headers))
+			.json<{ kind: string }[]>()
+			.map((r) => r.kind)
+			.sort();
+	const fulfill = async (by: Member, kind: string, body: object = {}) => {
+		const { id } = await prisma.keyRequest.findFirstOrThrow({
+			where: { kind },
+		});
+		const path = `key-requests/${id}/fulfill`;
+		const sent = { keyId: 1, from: by.key, wrap: wrap(), ...body };
+		return result(call('POST', path, by.headers, sent));
+	};
+
+	it('neither a vault nor a team, but the requests wait', async () => {
+		await addOrgKey(olga);
+		await putStale({ stale: true });
+		const own = memberGrant(olga, olga, 'manage');
+		const both = await postVault(olga, 'v', [own, orgGrant(olga)]);
+		expect(both.json()).toEqual({ code: 'O-VER' });
+		const mine = teamGrant(olga, olga);
+		expect(await postTeam(olga, 't', [mine, teamGrant(olga)])).toBe(
+			'409 O-VER'
+		);
+		await newVault(olga, 'v');
+		await newTeam(olga, 't', [mia]);
+		expect(await kinds()).toEqual([
+			['org_key', 1],
+			['team_org', 1],
+			['vault_org', 1],
+		]);
+		// `adam` may have the stale one, as it is all there is
+		expect(await listed(olga)).toEqual(['org_key']);
+		expect((await orgOf(olga)).requests).toBe(1);
+		const forVault = { keyVersion: 1, wrap: wrap(48) };
+		expect(await fulfill(olga, 'vault_org', forVault)).toBe('409 R-ORD');
+		expect(await fulfill(olga, 'team_org', { teamKeyId: 1 })).toBe(
+			'409 R-ORD'
+		);
+		expect(await fulfill(olga, 'org_key')).toBe(204);
+
+		const body = await orgBody(olga, [olga, adam], [adam, mia]);
+		expect(await postOrg(olga, body)).toBe(204);
+		expect(await kinds()).toEqual([
+			['team_org', 2],
+			['vault_org', 2],
+		]);
+		expect(await listed(olga)).toEqual(['team_org', 'vault_org']);
+		const next = { ...forVault, keyId: 2 };
+		expect(await fulfill(olga, 'vault_org', next)).toBe(204);
+	});
+
+	it('asks for nothing while the policy is off', async () => {
+		await addOrgKey(olga);
+		await setPolicy(olga, false);
+		await putStale({ stale: true });
+		await newVault(olga, 'v');
+		await newTeam(olga, 't');
+		expect(await kinds()).toEqual([['org_key', 1]]);
+	});
+
+	it('nor a vault for a team, whose members still get the key', async () => {
+		await newTeam(olga, 't');
+		await newVault(olga, 'v');
+		await prisma.teamKey.updateMany({ data: { stale: true } });
+		expect(await shareTeam(olga, 'v', 't', 'read')).toBe('409 R-ORD');
+		expect(await shareTeam(olga, 'v', 't', 'read', { keyId: 2 })).toBe(
+			'409 T-VER'
+		);
+		await addToTeam(olga, 't', mia);
+		expect(await giveTeamKey(olga, 't', mia)).toBe(204);
+		const body = await teamBody(olga, 't', [olga, mia]);
+		expect(await postTeamKey(olga, 't', body)).toBe(204);
+		expect(await shareTeam(olga, 'v', 't', 'read', { keyId: 2 })).toBe(204);
+	});
+
+	it('nor is the same key a new one for a team', async () => {
+		await newTeam(olga, 't');
+		expect(await reset(olga)).toBe(204);
+		expect(await teamKeyOf('t')).toMatchObject({ stale: true });
+		await addToTeam(adam, 't', adam);
+		const { publicKey } = await teamKeyOf('t');
+		const put = (publicKey: string) =>
+			result(
+				call('PUT', `teams/${id('t')}/keys`, adam.headers, {
+					keyId: 2,
+					publicKey,
+					grants: [teamGrant(adam, adam)],
+				})
+			);
+		expect(await put(publicKey)).toBe('400 V-IP');
+		expect(await put(base64(32))).toBe(204);
+		expect(await teamKeyOf('t')).toMatchObject({ keyId: 2, stale: false });
+	});
+});
+
+describe('what a renewal needs', () => {
+	const get = async <T>(who: Member, path: string) => {
+		const res = await call('GET', path, who.headers);
+		expect([res.statusCode, res.body]).toEqual([200, expect.any(String)]);
+		return res.json<T>();
+	};
+	const sorted = <T extends object>(rows: T[]) =>
+		rows.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+	interface Wrapped {
+		from: string;
+		wrap: string;
+	}
+	interface Recipient {
+		memberId: string;
+		keyId: number;
+		publicKey: string;
+	}
+	interface Grantee {
+		granteeType: string;
+		granteeId: string;
+		keyId: number;
+		publicKey: string;
+		right?: string;
+	}
+	type OfTeam = Wrapped & {
+		teamId: string;
+		keyId: number;
+		publicKey: string;
+	};
+	type OfVault = Wrapped & { vaultId: string; keyVersion: number };
+	const recipient = async (who: Member) => ({
+		memberId: who.id,
+		keyId: (await membershipKeyOf(who)).keyId,
+		publicKey: who.key,
+	});
+	// What a client makes of an answer, without knowing anything else
+	const vaultsOf = (from: string, rows: OfVault[]) =>
+		rows.map(({ vaultId, keyVersion }) => ({
+			vaultId,
+			keyVersion,
+			from,
+			wrap: wrap(48),
+		}));
+	const teamsOf = (from: string, rows: OfTeam[]) =>
+		rows.map(({ teamId, keyId }) => ({
+			teamId,
+			keyId,
+			from,
+			wrap: wrap(),
+		}));
+	const vouchesOf = (rows: Recipient[]) =>
+		rows.map(({ memberId, keyId }) => ({
+			memberId,
+			keyId,
+			wrap: wrap(48),
+		}));
+	const grantsOf = (from: string, rows: Grantee[], length: number) =>
+		rows.map(({ granteeType, granteeId, keyId }) => ({
+			granteeType,
+			granteeId,
+			keyId,
+			from,
+			wrap: wrap(length),
+		}));
+
+	beforeEach(async () => {
+		await newTeam(adam, 'own', [mia]);
+		await addOrgKey(olga, adam);
+		await newTeam(olga, 'byorg', [mia], true);
+		await newVault(adam, 'direct', true);
+		await newVault(olga, 'all', true);
+		await shareTeam(olga, 'all', 'byorg', 'write');
+		await newVault(mia, 'far', true);
+		await prisma.vaultGrant.deleteMany({
+			where: { vaultId: id('far'), granteeType: 'org' },
+		});
+		await shareTeam(mia, 'far', 'own', 'read');
+		await newVault(mia, 'gone', true);
+		await prisma.vault.update({
+			where: { id: id('gone') },
+			data: { name: null },
+		});
+		await rest(mia);
+	});
+	const teamRow = async (team: string, granteeId: string) => {
+		const { teamId, keyId, from, wrap } =
+			await prisma.teamKeyGrant.findFirstOrThrow({
+				where: { teamId: id(team), granteeId },
+			});
+		const { publicKey } = await teamKeyOf(team);
+		return { teamId, keyId, publicKey, from, wrap };
+	};
+	const vaultRow = async (vault: string, granteeId: string) => {
+		const { vaultId, keyVersion, right, from, wrap } =
+			await prisma.vaultGrant.findFirstOrThrow({
+				where: { vaultId: id(vault), granteeId },
+			});
+		return { vaultId, keyVersion, right, from, wrap };
+	};
+
+	it('of a membership key: the own wraps, and all others for the vouches', async () => {
+		const path = `orgs/${org}/membership-key/renew`;
+		const set = await get<{
+			keyId: number;
+			org: (Wrapped & { keyId: number; publicKey: string }) | null;
+			teams: OfTeam[];
+			vaults: OfVault[];
+			vouches: Recipient[];
+		}>(adam, path);
+		const { from, wrap: wrapped } =
+			await prisma.orgKeyGrant.findFirstOrThrow({
+				where: { memberId: adam.id },
+			});
+		const { publicKey } = await orgKeyOf();
+		expect({ ...set, vouches: sorted(set.vouches) }).toEqual({
+			keyId: 2,
+			org: { keyId: 1, publicKey, from, wrap: wrapped },
+			teams: [await teamRow('own', adam.id)],
+			vaults: [await vaultRow('direct', adam.id)],
+			vouches: sorted([await recipient(olga), await recipient(mia)]),
+		});
+		const next = base64(32);
+		const { pinsRevision } = await membershipKeyOf(adam);
+		const body = {
+			keyId: set.keyId,
+			publicKey: next,
+			wrap: wrap(),
+			pinsRevision,
+			pins: wrap(),
+			org: { keyId: set.org!.keyId, from: next, wrap: wrap() },
+			teams: teamsOf(next, set.teams),
+			vaults: vaultsOf(next, set.vaults),
+			vouches: vouchesOf(set.vouches),
+		};
+		expect(await postMembership(adam, body)).toBe(204);
+		// The others have to read it first
+		expect(await result(call('GET', path, olga.headers))).toBe('409 R-ORD');
+		await readVouches(olga);
+		const without = await newMember('max', org);
+		await prisma.membershipKey.delete({ where: { memberId: without.id } });
+		expect(await result(call('GET', path, without.headers))).toBe(
+			'409 M-NF'
+		);
+		await prisma.membershipKey.create({
+			data: { memberId: without.id, keyId: 1, publicKey: next, wrap: '' },
+		});
+		expect(await get(without, path)).toMatchObject({
+			keyId: 2,
+			org: null,
+			teams: [],
+			vaults: [],
+		});
+	});
+
+	it('of the org key: all managers, and what the org can open', async () => {
+		const path = `orgs/${org}/keys/renew`;
+		const set = await get<{
+			keyId: number;
+			grants: Recipient[];
+			teams: OfTeam[];
+			vaults: OfVault[];
+			vouches: Recipient[];
+		}>(adam, path);
+		expect({
+			...set,
+			grants: sorted(set.grants),
+			vaults: sorted(set.vaults),
+			vouches: sorted(set.vouches),
+		}).toEqual({
+			keyId: 2,
+			grants: sorted([await recipient(olga), await recipient(adam)]),
+			teams: [await teamRow('byorg', org)],
+			vaults: sorted([
+				await vaultRow('all', org),
+				await vaultRow('direct', org),
+			]),
+			vouches: sorted([await recipient(olga), await recipient(mia)]),
+		});
+		const body = {
+			keyId: set.keyId,
+			publicKey: base64(32),
+			grants: set.grants.map(({ memberId, keyId }) => ({
+				memberId,
+				keyId,
+				from: adam.key,
+				wrap: wrap(),
+			})),
+			teams: teamsOf(adam.key, set.teams),
+			vaults: vaultsOf(adam.key, set.vaults),
+			vouches: vouchesOf(set.vouches),
+		};
+		expect(await postOrg(adam, body)).toBe(204);
+		expect(await get(adam, path)).toMatchObject({ keyId: 3 });
+		// Whoever does not hold it cannot
+		const max = await newMember('max', org, 'admin');
+		expect(await result(call('GET', path, max.headers))).toBe('403 A-NATR');
+		await prisma.membershipKey.update({
+			where: { memberId: adam.id },
+			data: { stale: true },
+		});
+		expect(await result(call('GET', path, adam.headers))).toBe('409 R-ORD');
+	});
+
+	it('of a team key: its members, the org, and its vaults', async () => {
+		const path = `teams/${id('byorg')}/keys/renew`;
+		const set = await get<{
+			keyId: number;
+			grants: Grantee[];
+			vaults: OfVault[];
+		}>(adam, path);
+		const ofOrg = await orgKeyOf();
+		const grantee = async (who: Member) => {
+			const { memberId, ...key } = await recipient(who);
+			return { granteeType: 'member', granteeId: memberId, ...key };
+		};
+		expect({ ...set, grants: sorted(set.grants) }).toEqual({
+			keyId: 2,
+			grants: sorted([
+				await grantee(olga),
+				await grantee(mia),
+				{
+					granteeType: 'org',
+					granteeId: org,
+					keyId: 1,
+					publicKey: ofOrg.publicKey,
+				},
+			]),
+			vaults: [await vaultRow('all', id('byorg'))],
+		});
+		const body = {
+			keyId: set.keyId,
+			publicKey: base64(32),
+			grants: grantsOf(adam.key, set.grants, 64),
+			vaults: vaultsOf(adam.key, set.vaults),
+		};
+		expect(await postTeamKey(adam, 'byorg', body)).toBe(204);
+		// `olga` cannot open this one
+		const other = `teams/${id('own')}/keys/renew`;
+		expect(await result(call('GET', other, olga.headers))).toBe(
+			'403 A-NATR'
+		);
+		await prisma.orgKey.updateMany({ data: { stale: true } });
+		expect(await result(call('GET', path, adam.headers))).toBe('409 R-ORD');
+	});
+
+	it('of a vault: everybody with a grant, not the entries', async () => {
+		await give(olga, 'all', adam, 'write');
+		await send(olga, item('x', 'all'));
+		await prisma.membershipKey.update({
+			where: { memberId: adam.id },
+			data: { stale: true },
+		});
+		const path = `vaults/${id('all')}/renew`;
+		const set = await get<{ version: number; grants: Grantee[] }>(
+			olga,
+			path
+		);
+		const ofOrg = await orgKeyOf();
+		const ofTeam = await teamKeyOf('byorg');
+		expect({ ...set, grants: sorted(set.grants) }).toEqual({
+			version: 2,
+			// That the key of `adam` is stale is for `adam` only
+			grants: sorted([
+				{
+					granteeType: 'member',
+					granteeId: olga.id,
+					right: 'manage',
+					keyId: 1,
+					publicKey: olga.key,
+				},
+				{
+					granteeType: 'member',
+					granteeId: adam.id,
+					right: 'write',
+					keyId: 1,
+					publicKey: adam.key,
+				},
+				{
+					granteeType: 'team',
+					granteeId: id('byorg'),
+					right: 'write',
+					keyId: 1,
+					publicKey: ofTeam.publicKey,
+				},
+				{
+					granteeType: 'org',
+					granteeId: org,
+					right: 'manage',
+					keyId: 1,
+					publicKey: ofOrg.publicKey,
+				},
+			]),
+		});
+		const { epoch, seq } = await vaultOf('all');
+		const body = {
+			epoch,
+			seq,
+			version: set.version,
+			name: sealed('renewed'),
+			grants: grantsOf(olga.key, set.grants, 48),
+			items: [{ id: id('x'), k: sealed('new') }],
+		};
+		expect(await postRenewal(olga, 'all', body)).toBe(204);
+		await prisma.teamKey.updateMany({ data: { stale: true } });
+		expect(await result(call('GET', path, olga.headers))).toBe('409 R-ORD');
+		const max = await newMember('max', org);
+		expect(await result(call('GET', path, max.headers))).toBe('404 NF');
+		await prisma.vaultGrant.updateMany({
+			where: { granteeId: adam.id },
+			data: { right: 'write' },
+		});
+		await prisma.orgKeyGrant.deleteMany({ where: { memberId: adam.id } });
+		expect(await result(call('GET', path, adam.headers))).toBe(
+			'403 A-NATR'
+		);
+		const lost = `vaults/${id('gone')}/renew`;
+		expect(await result(call('GET', lost, olga.headers))).toBe('404 NF');
 	});
 });
 
@@ -1421,15 +2064,20 @@ describe('with real keys', () => {
 			public membership: KeyPair
 		) {}
 
-		static async create(who: Member) {
+		static async create(who: Member, keyId = 1) {
 			const { record, key } = await createMembershipKey(
 				who.userId,
 				org,
-				userKey
+				userKey,
+				keyId
 			);
 			await prisma.membershipKey.update({
 				where: { memberId: who.id },
 				data: record,
+			});
+			await prisma.member.update({
+				where: { id: who.id },
+				data: { lastKeyId: keyId },
 			});
 			who.key = record.publicKey;
 			return new Client(who, key);
@@ -2030,6 +2678,175 @@ describe('with real keys', () => {
 			})
 		).toBe(key.publicKey);
 	});
+
+	it('vouches are read in the order in which they were made', async () => {
+		const reader = await Client.create(mia);
+		await Client.create(adam);
+		// The number of the membership key is higher than that of the org key.
+		const by = await Client.create(olga, 2);
+		const orgKey = await createOrgKey();
+		const put = {
+			publicKey: orgKey.publicKey,
+			from: olga.key,
+			wrap: wrap(),
+		};
+		expect(
+			await result(call('PUT', `orgs/${org}/keys`, olga.headers, put))
+		).toBe(204);
+		const pins = new Map([
+			[olga.id, olga.key],
+			['org', orgKey.publicKey],
+		]);
+		const vouchesOfKey = (
+			subject: string,
+			keyId: number,
+			publicKey: string
+		) =>
+			Promise.all(
+				[adam, mia].map(async (who) => ({
+					memberId: who.id,
+					keyId: 1,
+					wrap: await vouch(
+						org,
+						subject,
+						keyId,
+						publicKey,
+						by.membership,
+						{
+							memberId: who.id,
+							publicKey: who.key,
+						}
+					),
+				}))
+			);
+		const { record, key } = await createMembershipKey(
+			olga.userId,
+			org,
+			userKey,
+			3
+		);
+		const first = {
+			...(await membershipBody(olga, { org: true }, [])),
+			...record,
+			org: { keyId: 1, from: record.publicKey, wrap: wrap() },
+			vouches: await vouchesOfKey(olga.id, 3, record.publicKey),
+		};
+		expect(await postMembership(olga, first)).toBe(204);
+		by.membership = key;
+		const next = await createOrgKey();
+		const second = {
+			...(await orgBody(olga, [olga, adam], [])),
+			publicKey: next.publicKey,
+			vouches: await vouchesOfKey('org', 2, next.publicKey),
+		};
+		expect(await postOrg(olga, second)).toBe(204);
+
+		// Each only from a key that is pinned by then
+		for (const { subject, keyId, from, wrap } of await vouchesOf(mia)) {
+			expect([subject, [...pins.values()]]).toEqual([
+				subject,
+				expect.arrayContaining([from]),
+			]);
+			pins.set(
+				subject,
+				await openVouch(org, subject, keyId, wrap, from, {
+					memberId: mia.id,
+					key: reader.membership,
+				})
+			);
+		}
+		expect(Object.fromEntries(pins)).toEqual({
+			[olga.id]: record.publicKey,
+			org: next.publicKey,
+		});
+	});
+
+	it.each(['is reset', 'is reset and removed'])(
+		'a vault waits for a new org key once its only holder %s',
+		async (how) => {
+			await Client.create(adam);
+			await Client.create(olga);
+			const me = await Client.create(mia);
+			const old = await createOrgKey();
+			const put = async (who: Member, over: object) =>
+				result(
+					call('PUT', `orgs/${org}/keys`, who.headers, {
+						from: who.key,
+						wrap: wrap(),
+						...over,
+					})
+				);
+			expect(await put(adam, { publicKey: old.publicKey })).toBe(204);
+			await newVault(mia, 'v', true);
+			expect(await reset(adam)).toBe(204);
+			if (how !== 'is reset')
+				expect(await removeMember(olga, adam)).toBe(204);
+			expect(await stale()).toMatchObject({ org: true });
+
+			const body = await vaultBody(mia, 'v', [mia, 'org']);
+			expect(await postRenewal(mia, 'v', body)).toBe('409 R-ORD');
+			const path = `vaults/${id('v')}/renew`;
+			expect(await result(call('GET', path, mia.headers))).toBe(
+				'409 R-ORD'
+			);
+			const next = await createOrgKey();
+			const replaced = {
+				keyId: 2,
+				publicKey: next.publicKey,
+				vouches: await vouchesFor([mia]),
+			};
+			expect(await put(olga, replaced)).toBe(204);
+			expect(await stale()).toMatchObject({ org: false });
+			expect(await renewVault(mia, 'v', [mia])).toBe(204);
+
+			// The org gets the new vault key by a request
+			const res = await call(
+				'GET',
+				`orgs/${org}/key-requests`,
+				mia.headers
+			);
+			const [request] =
+				res.json<
+					{ id: string; keyVersion: number; publicKey: string }[]
+				>();
+			expect(request).toMatchObject({
+				keyVersion: 2,
+				publicKey: next.publicKey,
+			});
+			const { raw } = await createSharedVault('', id('v'));
+			const sent = await sealFor.vault(
+				me,
+				{ id: id('v'), raw },
+				2,
+				request!.publicKey
+			);
+			expect(
+				await result(
+					call(
+						'POST',
+						`key-requests/${request!.id}/fulfill`,
+						mia.headers,
+						{
+							keyId: 2,
+							keyVersion: 2,
+							...sent,
+						}
+					)
+				)
+			).toBe(204);
+			const grant = await prisma.vaultGrant.findFirstOrThrow({
+				where: { granteeType: 'org' },
+			});
+			const open = (recipient: KeyPair) =>
+				openVaultKey(
+					id('v'),
+					{ from: grant.from, version: 2, key: grant.wrap },
+					recipient
+				);
+			expect((await open(next)).raw).toEqual(raw);
+			await expect(open(old)).rejects.toThrow();
+		}
+	);
 });
 
 it('keeps another organisation of the same person as it is', async () => {

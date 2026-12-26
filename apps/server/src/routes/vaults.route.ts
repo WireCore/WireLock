@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import prisma from '../database.js';
 import { ApiError } from '../lib/errors.js';
 import {
 	id,
@@ -13,7 +14,11 @@ import { requireSession } from '../lib/fresh.js';
 import { RIGHTS } from '../services/access.js';
 import * as grants from '../services/GrantService.js';
 import type { Caller } from '../services/OrgKeyService.js';
-import { renewVault } from '../services/RenewService.js';
+import {
+	forVault,
+	renewVault,
+	requireManager,
+} from '../services/RenewService.js';
 import { callerOf } from './orgKeys.route.js';
 
 const version = z.int().positive();
@@ -68,14 +73,18 @@ const renewed = z.strictObject({
 });
 const newRight = z.strictObject({ right });
 const own = z.strictObject(sent);
+/// In ms, as the caller has seen it
+const exposure = z.strictObject({ exposedAt: z.int().nonnegative() });
 
-/// Renewals whose body is being read or worked on, by account: one of 16 MiB each.
+/// Renewals whose body is being read or worked on, by account: 16 MiB each, one per
+/// account and `MAX_RENEWALS` in all.
 /// shortcut: in the memory of this process, like the queue of `inTurn`; a shared store
 /// once there are several.
 const renewals = new Map<
 	string,
 	{ request: FastifyRequest; caller: Caller; isRunning: boolean }
 >();
+const MAX_RENEWALS = 2;
 
 type Params = { Params: { id: string } };
 type Grant = { Params: { id: string; granteeId: string } };
@@ -118,6 +127,11 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 		}
 	);
 
+	app.get<Params>('/api/v1/vaults/:id/renew', async (request) => {
+		const caller = callerOf(await requireSession(request));
+		return forVault(caller, id.parse(request.params.id));
+	});
+
 	app.post<Params>(
 		'/api/v1/vaults/:id/renew',
 		{
@@ -126,7 +140,10 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 			preParsing: async (request, reply) => {
 				const caller = callerOf(await requireSession(request));
 				const { userId } = caller;
-				if (renewals.has(userId)) throw new ApiError(429, 'RL');
+				const vaultId = id.parse(request.params.id);
+				await requireManager(prisma, userId, vaultId);
+				if (renewals.has(userId) || renewals.size >= MAX_RENEWALS)
+					throw new ApiError(429, 'RL');
 				// Gone meanwhile: `close` would not come any more.
 				if (reply.raw.destroyed) throw new ApiError(400, 'V-IP');
 				const renewal = { request, caller, isRunning: false };
@@ -159,7 +176,9 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 		'/api/v1/vaults/:id/exposure',
 		async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
-			await grants.clearExposure(caller, id.parse(request.params.id));
+			const vaultId = id.parse(request.params.id);
+			const { exposedAt } = exposure.parse(request.body);
+			await grants.clearExposure(caller, vaultId, exposedAt);
 			return reply.status(204).send();
 		}
 	);

@@ -6,6 +6,7 @@ import {
 	changeAccess,
 	dropGrants,
 	heldKey,
+	orgWraps,
 	teamWraps,
 	type MemberWithKeys,
 } from './access.js';
@@ -13,12 +14,12 @@ import { record } from './AuditService.js';
 import { inserted } from './ChangeService.js';
 import { withProof } from './KeyProofService.js';
 import {
+	askForOrg,
 	askTeamKeys,
 	dropTeamKeys,
 	heldTeams,
 	keepForOthers,
 	keepTeamHolder,
-	orgWraps,
 } from './KeyRequestService.js';
 import {
 	changeOrg,
@@ -29,6 +30,7 @@ import {
 	type SentTo,
 } from './OrgKeyService.js';
 import { change, requireMember } from './OrgService.js';
+import { requireNew } from './recipients.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -162,6 +164,7 @@ async function storeKey(
 	});
 	await keepTeamHolder(tx, organizationId, [teamId]);
 	await askTeamKeys(tx, organizationId, { teamId });
+	if (!forOrg) await askForOrg(tx, organizationId);
 }
 
 /// The organisation of a team, if the person is one of its members; else 404 `NF`.
@@ -247,6 +250,7 @@ export const putKey = async (
 		const old = await tx.teamKey.findUnique({ where });
 		const { keyId } = key;
 		if (keyId !== (old?.keyId ?? 0) + 1) throw new ApiError(409, 'T-VER');
+		requireNew(key.publicKey, old);
 		await tx.teamKeyGrant.deleteMany({ where });
 		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
 		// Nobody reached a vault by them. After an event of WireCloud there can be

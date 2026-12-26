@@ -15,6 +15,7 @@ import {
 	holders,
 	requireRight,
 	touch,
+	vaultsOfTeams,
 	type MemberWithKeys,
 } from './access.js';
 import { record } from './AuditService.js';
@@ -33,6 +34,7 @@ import {
 } from './KeyRequestService.js';
 import { requireMember } from './OrgService.js';
 import {
+	requireNew,
 	requireRenewed,
 	requireSet,
 	storeVouches,
@@ -95,9 +97,10 @@ export async function requireSender(
 }
 
 /// Checks the wraps of a new key that the caller sends along: `own`, if there has to be
-/// one, for their membership key, `forOrg` exactly while managers see all vaults, for
-/// the org key. 409 `O-VER` if that is missing or not wanted: the caller does not know
-/// the current org key or policy.
+/// one, for their membership key, `forOrg` exactly while managers see all vaults and the
+/// org key is not stale, for the org key. 409 `O-VER` if that is missing or not wanted:
+/// the caller does not know the current org key or policy. Without `forOrg` call
+/// `askForOrg` afterwards.
 export async function requireWraps(
 	tx: Tx,
 	member: MemberWithKeys,
@@ -111,7 +114,8 @@ export async function requireWraps(
 	if (own && own.granteeId !== memberId) throw new ApiError(400, 'V-IP');
 	if (own && own.keyId !== keyId) throw new ApiError(409, 'M-VER');
 	const { orgKey } = organization;
-	const wanted = orgKey?.adminsSeeAll ? orgKey.keyId : undefined;
+	const wanted =
+		orgKey?.adminsSeeAll && !orgKey.stale ? orgKey.keyId : undefined;
 	if (forOrg?.keyId !== wanted) throw new ApiError(409, 'O-VER');
 	if (forOrg && forOrg.granteeId !== organizationId)
 		throw new ApiError(400, 'V-IP');
@@ -177,6 +181,7 @@ export const createOrgKey = (
 			throw new ApiError(409, 'O-KE');
 		if (keyId !== (old?.keyId ?? 0) + 1) throw new ApiError(409, 'O-VER');
 		requireRenewed(own);
+		requireNew(publicKey, old);
 		// Nobody has a pin for the first one.
 		const subject = { subject: 'org', keyId, from };
 		if (old) await storeVouches(tx, member, vouches, subject);
@@ -212,7 +217,7 @@ async function dropOldKey(tx: Tx, organizationId: string): Promise<void> {
 }
 
 /// New public keys that others have sealed for the caller, in the order in which they
-/// count: a chain of them leads from the pinned key to the current one.
+/// were made: a chain of them leads from the pinned key to the current one.
 export const listVouches = (
 	{ userId, sessionId }: Caller,
 	organizationId: string
@@ -228,7 +233,7 @@ export const listVouches = (
 				from: true,
 				wrap: true,
 			},
-			orderBy: [{ keyId: 'asc' }, { subject: 'asc' }],
+			orderBy: { number: 'asc' },
 		});
 	});
 
@@ -397,6 +402,7 @@ async function giveTeamKey(
 		const current = caller.organization.orgKey?.keyId;
 		if (request.keyId !== current || keyId !== current)
 			throw new ApiError(409, 'O-VER');
+		requireRenewed(caller.organization.orgKey);
 	} else {
 		const target = await tx.member.findUnique({
 			where: { ...canJoin(teamId), id: memberId },
@@ -436,6 +442,7 @@ async function giveVault(
 	const current = caller.organization.orgKey?.keyId;
 	if (request.keyId !== current || keyId !== current)
 		throw new ApiError(409, 'O-VER');
+	requireRenewed(caller.organization.orgKey);
 	const vault = await tx.vault.findUniqueOrThrow({ where: { id: vaultId } });
 	if (vault.keyVersion !== keyVersion) throw new ApiError(409, 'V-VER');
 	const data = {
@@ -489,14 +496,16 @@ async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	const grants = await tx.vaultGrant.findMany({ where });
 	const ids = grants.map(({ vaultId }) => vaultId);
 	await tx.vaultGrant.deleteMany({ where });
-	await touch(tx, ids, 'stale');
 	const ofOrg = {
 		where: { granteeType: 'org', granteeId: organizationId },
 	};
 	const wraps = await tx.teamKeyGrant.findMany(ofOrg);
 	const teamIds = wraps.map(({ teamId }) => teamId);
 	await tx.teamKeyGrant.deleteMany(ofOrg);
-	await markTeams(tx, organizationId, teamIds);
+	await markTeams(tx, teamIds);
+	// Those of the teams could be opened too, by who holds the org key.
+	const opened = [...ids, ...(await vaultsOfTeams(tx, teamIds))];
+	await touch(tx, opened, 'stale');
 	// Without a holder nobody could use them anyway.
 	if (!(await holders(tx, organizationId)).length) return;
 	await keepTeamHolder(tx, organizationId, teamIds);

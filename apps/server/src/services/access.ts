@@ -72,6 +72,7 @@ interface TeamWrap {
 	teamId: string;
 	memberId: string;
 	keyId: number;
+	publicKey: string;
 	from: string;
 	wrap: string;
 }
@@ -87,7 +88,8 @@ export async function teamWraps(
 	if (!ids.length) return [];
 	const column = Prisma.raw(by === 'memberId' ? 'g.granteeId' : 'g.teamId');
 	return tx.$queryRaw<TeamWrap[]>`
-		SELECT g.teamId, g.granteeId AS memberId, g.keyId, g.\`from\`, g.wrap
+		SELECT g.teamId, g.granteeId AS memberId, g.keyId, k.publicKey,
+			g.\`from\`, g.wrap
 		FROM TeamKeyGrant g
 		JOIN TeamKey k ON k.teamId = g.teamId AND k.keyId = g.keyId
 		JOIN Team t ON t.id = g.teamId
@@ -96,6 +98,15 @@ export async function teamWraps(
 		JOIN TeamMember tm ON tm.teamId = g.teamId AND tm.userId = m.userId
 		WHERE g.granteeType = 'member' AND ${column} IN (${Prisma.join(ids)})
 		ORDER BY g.teamId`;
+}
+
+/// The wraps of the current team keys for the org.
+export async function orgWraps(tx: Tx, organizationId: string) {
+	const grants = await tx.teamKeyGrant.findMany({
+		where: { granteeType: 'org', granteeId: organizationId },
+		include: { team: { include: { key: true } } },
+	});
+	return grants.filter(({ keyId, team }) => team.key?.keyId === keyId);
 }
 
 /// The memberships that give access now: neither resting nor, with WireCloud, in a
@@ -201,6 +212,23 @@ export async function accessible(
 	return access;
 }
 
+/// The vaults that are shared with one of these teams, or only those of `vaultIds`.
+export async function vaultsOfTeams(
+	tx: Tx,
+	teamIds: string[],
+	vaultIds?: string[]
+): Promise<string[]> {
+	const grants = await tx.vaultGrant.findMany({
+		where: {
+			granteeType: 'team',
+			granteeId: { in: teamIds },
+			vaultId: { in: vaultIds },
+		},
+		select: { vaultId: true },
+	});
+	return grants.map(({ vaultId }) => vaultId);
+}
+
 /// What the loss of an access leaves. `stale`: the vault should get a new key.
 /// `exposed`: that too, and somebody who has to stay out may have kept the old one.
 type Mark = 'stale' | 'exposed';
@@ -221,9 +249,10 @@ export async function touch(tx: Tx, ids: string[], mark?: Mark): Promise<void> {
 
 /// Runs `work`, which changes what these members reach: a grant, the role, the org
 /// key, a team or its key, or the membership itself. What they could read before and
-/// not after gets `mark`; where only the right or the way is another one, the devices
-/// learn of it. 409 `O-LM` if a vault loses the last one who can manage it, except
-/// without `refuse`. `vaultIds`: the only ones it can concern, if that is known.
+/// not after gets `mark`, also what they could only open, by the wrap of a team key for
+/// the org, which gives no access. Where only the right or the way is another one, the
+/// devices learn of it. 409 `O-LM` if a vault loses the last one who can manage it,
+/// except without `refuse`. `vaultIds`: the only ones it can concern, if that is known.
 export async function changeAccess(
 	tx: Tx,
 	memberIds: string[],
@@ -238,7 +267,18 @@ export async function changeAccess(
 		const where = { id: { in: memberIds } };
 		const include = WITH_KEYS;
 		const members = await tx.member.findMany({ where, include });
-		return reach(tx, members, vaultIds);
+		const reached = await reach(tx, members, vaultIds);
+		// All are of the same organisation.
+		const holding = members.filter(heldKey);
+		const wraps = holding[0]
+			? await orgWraps(tx, holding[0].organizationId)
+			: [];
+		const teamIds = wraps.map(({ teamId }) => teamId);
+		return {
+			reached,
+			holding: new Set(holding.map(({ id }) => id)),
+			openable: new Set(await vaultsOfTeams(tx, teamIds, vaultIds)),
+		};
 	};
 	const before = await find();
 	await work();
@@ -246,9 +286,17 @@ export async function changeAccess(
 	const lost = new Set<string>();
 	const changed = new Set<string>();
 	const unmanaged = new Set<string>();
-	for (const [memberId, vaults] of before) {
+	for (const [memberId, vaults] of before.reached) {
+		const left = after.reached.get(memberId);
+		if (before.holding.has(memberId))
+			for (const id of before.openable)
+				if (
+					!left?.has(id) &&
+					!(after.holding.has(memberId) && after.openable.has(id))
+				)
+					lost.add(id);
 		for (const [id, { right, via, grant }] of vaults) {
-			const now = after.get(memberId)?.get(id);
+			const now = left?.get(id);
 			if (!now) lost.add(id);
 			else if (
 				now.right !== right ||

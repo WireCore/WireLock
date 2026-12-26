@@ -910,7 +910,7 @@ describe('DELETE keys/me', () => {
 		expect(await log('orgkey.lose')).toHaveLength(1);
 	});
 
-	it('leaves an org key that nobody holds unmarked', async () => {
+	it('marks an org key that nobody holds any more, too', async () => {
 		await newPerson('mia', 'member');
 		await addKey(olga);
 		await addOrgKey(olga);
@@ -918,7 +918,7 @@ describe('DELETE keys/me', () => {
 		expect(await state()).toEqual({
 			holders: [],
 			waiting: [],
-			stale: false,
+			stale: true,
 		});
 	});
 

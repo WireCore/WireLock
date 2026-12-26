@@ -29,6 +29,21 @@ export function requireRenewed(
 	if (keys.some((key) => key?.stale)) throw new ApiError(409, 'R-ORD');
 }
 
+/// 400 `V-IP` if a new key is the one it replaces, which others may have.
+export function requireNew(
+	publicKey: string,
+	old: { publicKey: string } | null
+): void {
+	if (publicKey === old?.publicKey) throw new ApiError(400, 'V-IP');
+}
+
+/// The other members with a key, also while the membership rests: who gets a vouch.
+export const othersOf = (tx: Tx, { id, organizationId }: MemberWithKeys) =>
+	tx.membershipKey.findMany({
+		where: { member: { organizationId, id: { not: id } } },
+		select: { memberId: true, keyId: true, publicKey: true },
+	});
+
 /// A new public key for one of the other members, by their membership key `keyId`.
 export interface SentVouch {
 	memberId: string;
@@ -36,18 +51,15 @@ export interface SentVouch {
 	wrap: string;
 }
 
-/// Keeps the vouches for a new key of `subject`: for all other members with a key, also
-/// while the membership rests. `from`: the membership key that they have pinned.
+/// Keeps the vouches for a new key of `subject`, for exactly those of `othersOf`. `from`:
+/// the membership key that they have pinned.
 export async function storeVouches(
 	tx: Tx,
-	{ id, organizationId }: MemberWithKeys,
+	member: MemberWithKeys,
 	sent: SentVouch[],
 	key: { subject: string; keyId: number; from: string }
 ): Promise<void> {
-	const others = await tx.membershipKey.findMany({
-		where: { member: { organizationId, id: { not: id } } },
-		select: { memberId: true, keyId: true },
-	});
+	const others = await othersOf(tx, member);
 	requireSet<Omit<SentVouch, 'wrap'>>(sent, others, (one) => [
 		one.memberId,
 		one.keyId,
@@ -55,7 +67,7 @@ export async function storeVouches(
 	await tx.keyVouch.createMany({
 		data: sent.map(({ memberId, wrap }) => ({
 			...key,
-			organizationId,
+			organizationId: member.organizationId,
 			recipientId: memberId,
 			wrap,
 		})),

@@ -826,19 +826,22 @@ describe('the last one with the key of a team', () => {
 		call('PATCH', `orgs/${org}/policy`, olga.headers, {
 			adminsSeeAll: false,
 		});
+	/// As if the key had been: nothing is shared with a team whose key is stale.
+	const renewed = () => prisma.teamKey.updateMany({ data: { stale: false } });
 	/// `mia` alone has the key, `max` is in the team too.
 	async function withMax() {
 		const max = await newMember('max', org);
 		await newTeam(olga, 't', [mia]);
 		await addToTeam(olga, 't', max);
 		expect(await removeFromTeam(olga, 't', olga)).toBe(204);
+		await renewed();
 		return max;
 	}
 
 	it('stays while others are in it', async () => {
 		const max = await withMax();
 		await newVault(mia, 'v');
-		await shareTeam(mia, 'v', 't', 'manage');
+		expect(await shareTeam(mia, 'v', 't', 'manage')).toBe(204);
 		await give(mia, 'v', olga, 'manage');
 		expect(await refusal(leaveTeam(mia))).toEqual(refused);
 		expect(await refusal(leaveOrg(mia))).toEqual(refused);
@@ -882,6 +885,7 @@ describe('the last one with the key of a team', () => {
 		await removeFromTeam(olga, 't', olga);
 		await newVault(olga, 'v', true);
 		await prisma.vaultGrant.deleteMany({ where: { granteeType: 'org' } });
+		await renewed();
 		await shareTeam(olga, 'v', 't', 'manage');
 		expect(await withdraw(olga, 'v', olga)).toBe(204);
 		// The org has the team key, but that gives nobody the vault
@@ -959,12 +963,12 @@ describe('the last one with the key of a team', () => {
 		expect(await shareTeam(max, 'v', 't', 'read')).toBe('409 T-VER');
 	});
 
-	it('marks the key when others hold it after a reset', async () => {
+	it('marks the key after a reset, whoever still holds it', async () => {
 		await newTeam(olga, 't', [mia]);
 		await newTeam(olga, 'u');
 		expect(await reset(olga)).toBe(204);
-		// Nobody is left who could renew it
-		expect(await keyOf('u')).toMatchObject({ holders: [], stale: false });
+		// Also where nobody is left who could renew it
+		expect(await keyOf('u')).toMatchObject({ holders: [], stale: true });
 		expect(await keyOf('t')).toEqual({
 			holders: ['mia'],
 			waiting: [],
@@ -972,17 +976,17 @@ describe('the last one with the key of a team', () => {
 		});
 	});
 
-	it('marks no key when one person held the org key and that of the team', async () => {
+	it('marks both when one person held the org key and that of the team', async () => {
 		await addOrgKey(olga);
 		await newTeam(olga, 't', [], true);
 		expect(await reset(olga)).toBe(204);
 		expect(await keyOf('t')).toEqual({
 			holders: ['org'],
 			waiting: [],
-			stale: false,
+			stale: true,
 		});
 		const { stale } = await prisma.orgKey.findFirstOrThrow();
-		expect(stale).toBe(false);
+		expect(stale).toBe(true);
 	});
 
 	it('is the org for an empty team, which the policy cannot take', async () => {

@@ -19,6 +19,7 @@ import {
 	askOrgKey,
 	dropOrgKey,
 	dropTeamKeys,
+	markSentBy,
 	keepForOthers,
 	keepHolder,
 } from './KeyRequestService.js';
@@ -202,6 +203,9 @@ export const removeMember = (
 			if (target.role === 'owner') requireRole(actor, ['owner']);
 			await keepOwner(tx, target);
 			await keepHolder(tx, target);
+			const key = await tx.membershipKey.findUnique({
+				where: { memberId },
+			});
 			await changeAccess(tx, [memberId], async () => {
 				await dropOrgKey(tx, target, userId);
 				const teamIds = await dropTeamKeys(tx, target, userId);
@@ -210,6 +214,7 @@ export const removeMember = (
 				await removeAccess(tx, [target.userId], [actor.organizationId]);
 				await keepForOthers(tx, actor.organizationId, teamIds);
 			});
+			if (key) await markSentBy(tx, actor.organizationId, key.publicKey);
 			await record(
 				tx,
 				actor.organizationId,

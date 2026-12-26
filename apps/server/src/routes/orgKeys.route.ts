@@ -10,6 +10,7 @@ import {
 	wrappedKey as wrap,
 } from '../lib/format.js';
 import { requireFresh, requireSession } from '../lib/fresh.js';
+import { limit } from '../lib/limit.js';
 import * as orgKeys from '../services/OrgKeyService.js';
 import * as renewals from '../services/RenewService.js';
 
@@ -69,6 +70,14 @@ export const callerOf = ({
 
 /// Also in the mode `wirecloud`: keys are always WireLock's own.
 export function registerOrgKeyRoutes(app: FastifyInstance): void {
+	/// Each one leaves work for all others.
+	const renewed = limit(
+		app,
+		10,
+		'1 hour',
+		async (request) => (await requireSession(request)).user.id
+	);
+
 	app.put<Params>(
 		'/api/v1/orgs/:id/membership-key',
 		async (request, reply) => {
@@ -86,11 +95,20 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 		return { revision: await orgKeys.putPins(caller, id, body) };
 	});
 
+	app.get<Params>(
+		'/api/v1/orgs/:id/membership-key/renew',
+		async (request) => {
+			const caller = callerOf(await requireSession(request));
+			return renewals.forMembershipKey(caller, request.params.id);
+		}
+	);
+
 	app.post<Params>(
 		'/api/v1/orgs/:id/membership-key/renew',
 		async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
 			const key = renewedMembershipKey.parse(request.body);
+			await renewed(request, reply);
 			await renewals.renewMembershipKey(caller, request.params.id, key);
 			return reply.status(204).send();
 		}
@@ -110,6 +128,11 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 			return reply.status(204).send();
 		}
 	);
+
+	app.get<Params>('/api/v1/orgs/:id/keys/renew', async (request) => {
+		const caller = callerOf(await requireSession(request));
+		return renewals.forOrgKey(caller, request.params.id);
+	});
 
 	app.post<Params>('/api/v1/orgs/:id/keys/renew', async (request, reply) => {
 		const caller = callerOf(await requireSession(request));
