@@ -8,7 +8,14 @@ import {
 	utf8,
 	type Bytes,
 } from './bytes.ts';
-import { checkRecord, hasShape, isString, isVersion } from './check.ts';
+import {
+	asId,
+	asVersion,
+	checkRecord,
+	hasShape,
+	isString,
+	isVersion,
+} from './check.ts';
 import {
 	importAesKey,
 	open,
@@ -76,10 +83,10 @@ const normalize = (kind: Kind, secret: string) =>
 		: normalizeRecoveryKey(secret);
 
 const userKeyAad = (id: string, keyId: number, kind: Kind) =>
-	aad('wirelock/user-key/v1', id, keyId, kind);
+	aad('wirelock/user-key/v1', asId(id), asVersion(keyId), kind);
 // Bound to the recovery wrap, so that an older one does not pass for the current
 const pendingAad = (id: string, keyId: number, salt: string) =>
-	aad('wirelock/recovery-pending/v1', id, keyId, salt);
+	aad('wirelock/recovery-pending/v1', asId(id), asVersion(keyId), salt);
 
 async function wrapUserKey(
 	id: string,

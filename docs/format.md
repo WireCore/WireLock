@@ -41,8 +41,15 @@ Apart from the recipient, only the holder of the sender's private key can make
 an envelope which opens. The expected sender comes from trusted context,
 **never from the record**. For the user's own vault keys and the pending
 recovery key, sender and recipient are the user's own key. So nobody without
-that key can plant a vault whose key they know. Who sends the wraps of an
-organisation is in [Organisations and teams](#organisations-and-teams).
+that key can plant a vault whose key they know.
+
+Whoever holds the recipient's private key can also make an envelope which seems
+to come from any sender. That is no matter for a key of one person. But a wrap to
+a team key or an org key does not prove its sender to the other holders of that
+key: each of them could have made it.
+
+Who sends the wraps of an organisation is in
+[Organisations and teams](#organisations-and-teams).
 
 ## AAD domains
 
@@ -107,6 +114,12 @@ stores it could name themselves. The caller has to compare the public key of
 the sender with its pin first, and passes only a pinned one. A vault key comes
 as `{ from, key, version }`, where `from` is that public key.
 
+A new public key moves a pin without a question only if it comes from the sender
+in the table, as pinned, and if its `keyId` is higher than the pinned one.
+Otherwise an old one could be sent again to bring back an old key. One for
+`org` counts only from an owner or admin. `openVouch` checks the sender it is
+given; the rest is up to the caller. `org` is reserved and no valid member ID.
+
 The pins are the public keys a person has seen of the other members and of the
 organisation. The plaintext is JSON, by member ID and `org`:
 
@@ -121,7 +134,11 @@ organisations and teams come from the server and have no fixed form.
 A shared vault has a random key like a private one, which is not bound to a
 person. Its name and item keys are sealed as in a private vault, with the
 version of its key. When the vault gets a new key, the version rises and every
-item key is sealed anew under it; the contents stay as they are.
+item key is sealed anew under it; the item keys and the contents stay as they
+are. So a new vault key alone does not shut out someone who was removed, has kept
+item keys and works together with the server: they can still read those entries
+as they are, and replace their content, until each one is saved again, which
+gives it a new item key. They cannot read what is saved after the renewal.
 
 The fingerprint of a public key, for people to compare, is the first 16 bytes of
 `SHA-256("wirelock/fingerprint/v1" || 0x00 || public_key)`, shown as 32

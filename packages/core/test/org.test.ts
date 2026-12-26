@@ -82,6 +82,20 @@ beforeAll(async () => {
 	)) as [KeyPair, KeyPair, KeyPair, KeyPair, KeyPair];
 });
 
+const BAD_IDS = [undefined, null, 1];
+// u32 makes 1 of 2^32+1, and '\0\0\0\x01' has the bytes of 1
+const BAD_VERSIONS = [
+	undefined,
+	null,
+	0,
+	1.5,
+	-1,
+	NaN,
+	2 ** 32 + 1,
+	'1',
+	'\0\0\0\x01',
+];
+
 interface Case {
 	name: string;
 	// The good arguments, the wrap among them
@@ -90,7 +104,6 @@ interface Case {
 	wrap: number;
 	// Places of what the wrap is bound to and of its sender
 	bound: number[];
-	version: number;
 	recipient: number;
 	sender: number;
 	publicKey?: number;
@@ -110,7 +123,6 @@ const cases: Case[] = [
 		],
 		open: openOrgKey,
 		bound: [0, 1, 2],
-		version: 1,
 		wrap: 3,
 		recipient: 4,
 		sender: 5,
@@ -129,7 +141,6 @@ const cases: Case[] = [
 		],
 		open: openRecovery,
 		bound: [0, 1, 2, 3],
-		version: 1,
 		wrap: 4,
 		recipient: 5,
 		sender: 6,
@@ -147,7 +158,6 @@ const cases: Case[] = [
 		],
 		open: openReleased,
 		bound: [0, 1, 2],
-		version: 2,
 		wrap: 3,
 		recipient: 4,
 		sender: 5,
@@ -200,16 +210,14 @@ describe.each(cases)('$name', (c) => {
 				core('format')
 			);
 		}
-		// u32 would make 1 of the last one
-		for (const bad of [undefined, null, 0, 1.5, -1, NaN, 2 ** 32 + 1]) {
-			await expect(
-				open(await change(c.version, bad))
-			).rejects.toMatchObject(core('format'));
-		}
+		const args = await c.args();
 		for (const index of c.bound) {
-			await expect(
-				open(await change(index, undefined))
-			).rejects.toMatchObject(core('format'));
+			const isId = typeof args[index] === 'string';
+			for (const bad of isId ? BAD_IDS : BAD_VERSIONS) {
+				await expect(open(args.with(index, bad))).rejects.toMatchObject(
+					core('format')
+				);
+			}
 		}
 		for (const bad of [undefined, null, 5, 'AAAA', '!']) {
 			await expect(
@@ -394,6 +402,17 @@ describe('team key', () => {
 			() => open(0, grantee, wrap),
 			() => open(1, null, wrap),
 			() => open(1, { type: 'member' }, wrap),
+			() => open(1, { type: 'member', id: 1 }, wrap),
+			() => open(1, { type: 'team', id: MEMBER }, wrap),
+			() =>
+				wrapTeamKey(
+					TEAM,
+					1,
+					{ type: 'team', id: MEMBER } as never,
+					secret,
+					admin,
+					me.publicKey
+				),
 			() => open(1, grantee, 'x'),
 		]) {
 			await expect(call()).rejects.toMatchObject(core('format'));
@@ -440,10 +459,29 @@ describe('shared vault', () => {
 			{ ...grant, version: 0 },
 			{ ...grant, version: '1' },
 			{ ...grant, version: 2 ** 32 + 1 },
-			await grantTo(new Uint8Array(16)),
 		]) {
 			await expect(
 				openVaultKey(VAULT, bad as never, me)
+			).rejects.toMatchObject(core('format'));
+		}
+	});
+
+	it('neither wraps nor opens a key of another length', async () => {
+		for (const length of [0, 16, 31, 33]) {
+			const raw = new Uint8Array(length);
+			await expect(grantTo(raw)).rejects.toMatchObject(core('format'));
+			const key = await sealTo(
+				admin,
+				me.publicKey,
+				raw,
+				aad('wirelock/vault-key/v1', VAULT, 1)
+			);
+			await expect(
+				openVaultKey(
+					VAULT,
+					{ from: admin.publicKey, key, version: 1 },
+					me
+				)
 			).rejects.toMatchObject(core('format'));
 		}
 	});
@@ -490,6 +528,110 @@ describe('shared vault', () => {
 	});
 
 	const aesKey = async () => (await createSharedVault('x')).key;
+});
+
+describe('what goes into the AAD', () => {
+	// Each call takes its ids, then its versions, from untrusted JSON
+	const pub = () => me.publicKey;
+	const raw = new Uint8Array(32);
+	const key = async () => (await createSharedVault('x')).key;
+	const to = (memberId: string) => ({ memberId, publicKey: pub() });
+	type Call = (...args: never[]) => Promise<unknown>;
+	const calls: [string, number, unknown[], Call][] = [
+		[
+			'wrapMembershipKey',
+			2,
+			[USER, ORG, 1],
+			(u, o, k) => wrapMembershipKey(u, o, k, secret, me),
+		],
+		[
+			'createMembershipKey',
+			2,
+			[USER, ORG, 1],
+			(u, o, k) => createMembershipKey(u, o, me, k),
+		],
+		[
+			'wrapOrgKey',
+			2,
+			[ORG, MEMBER, 1],
+			(o, m, k) => wrapOrgKey(o, k, m, secret, admin, pub()),
+		],
+		[
+			'wrapTeamKey',
+			2,
+			[TEAM, MEMBER, 1],
+			(t, id, k) =>
+				wrapTeamKey(t, k, { type: 'member', id }, secret, admin, pub()),
+		],
+		[
+			'wrapRecovery',
+			2,
+			[ORG, MEMBER, 1, 1],
+			(o, m, k, n) => wrapRecovery(o, k, m, n, secret, pub()),
+		],
+		[
+			'releaseMembershipKey',
+			2,
+			[USER, ORG, 1],
+			(u, o, k) => releaseMembershipKey(u, o, k, secret, org, pub()),
+		],
+		[
+			'vouch',
+			3,
+			[ORG, 'org', MEMBER, 1],
+			(o, s, m, k) => vouch(o, s, k, secret.publicKey, admin, to(m)),
+		],
+		['sealPins', 2, [USER, ORG], (u, o) => sealPins(u, o, {}, me)],
+		[
+			'wrapVaultKey',
+			1,
+			[VAULT, 1],
+			(v, n) => wrapVaultKey(v, n, raw, admin, pub()),
+		],
+		[
+			'sealVaultName',
+			1,
+			[VAULT, 1],
+			async (v, n) => sealVaultName(v, n, await key(), 'x'),
+		],
+		[
+			'sealItem',
+			2,
+			[VAULT, 'i', 1],
+			async (v, i, n) => sealItem(v, await key(), i, content, n),
+		],
+		[
+			'rewrapItemKey',
+			2,
+			[VAULT, 'i', 1],
+			async (vault, i, version) => {
+				const from = { vault: VAULT, version: 1, key: await key() };
+				const { k } = await sealItem(VAULT, from.key, 'i', content);
+				const next = { vault, version, key: from.key };
+				return rewrapItemKey(i, k, from, next);
+			},
+		],
+		[
+			'createAccount',
+			1,
+			['a', 1],
+			(id, k) => createAccount('password', k, id),
+		],
+	];
+
+	it.each(calls)('%s checks ids and versions', async (_, ids, good, run) => {
+		const call = (args: unknown[]) => run(...(args as never[]));
+		await expect(call(good)).resolves.toBeDefined();
+		for (const index of good.keys()) {
+			// `undefined` stands for a default in some of them
+			const bad = (index < ids ? BAD_IDS : BAD_VERSIONS).slice(1);
+			for (const value of bad) {
+				await expect(
+					call(good.with(index, value))
+				).rejects.toMatchObject(core('format'));
+			}
+		}
+	});
 });
 
 describe('vouch', () => {

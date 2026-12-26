@@ -30,6 +30,18 @@ export const isVersion: Check = (value) =>
 	(value as number) >= 1 &&
 	(value as number) <= 0xffffffff;
 
+// For the fields of an AAD, which may come from a record: the text "1" or
+// "\0\0\0\x01" must not pass for the number 1, nor a number for an id
+export function asId(value: string): string {
+	if (!isString(value)) throw new CoreError('format');
+	return value;
+}
+
+export function asVersion(value: number): number {
+	if (!isVersion(value)) throw new CoreError('format');
+	return value;
+}
+
 // The last time a `Date` can hold
 export const MAX_TIME = 8.64e15;
 

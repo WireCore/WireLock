@@ -1,7 +1,14 @@
 import { aad } from './aad.ts';
 import { fromUtf8, random, utf8 } from './bytes.ts';
 import { importAesKey, open, seal } from './envelope.ts';
-import { checkRecord, hasShape, isOptionalString, isString } from './check.ts';
+import {
+	asId,
+	asVersion,
+	checkRecord,
+	hasShape,
+	isOptionalString,
+	isString,
+} from './check.ts';
 import { CoreError } from './errors.ts';
 
 interface Base {
@@ -48,8 +55,14 @@ export interface ItemRecord {
 }
 
 const keyAad = (vaultId: string, version: number, itemId: string) =>
-	aad('wirelock/item-key/v1', vaultId, version, itemId);
-const contentAad = (itemId: string) => aad('wirelock/item/v1', itemId, 1, 1);
+	aad(
+		'wirelock/item-key/v1',
+		asId(vaultId),
+		asVersion(version),
+		asId(itemId)
+	);
+const contentAad = (itemId: string) =>
+	aad('wirelock/item/v1', asId(itemId), 1, 1);
 
 const isTags = (value: unknown) =>
 	value === undefined || (Array.isArray(value) && value.every(isString));

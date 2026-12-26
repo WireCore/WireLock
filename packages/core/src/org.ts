@@ -8,7 +8,14 @@ import {
 	utf8,
 	type Bytes,
 } from './bytes.ts';
-import { checkRecord, hasShape, isString, isVersion } from './check.ts';
+import {
+	asId,
+	asVersion,
+	checkRecord,
+	hasShape,
+	isString,
+	isVersion,
+} from './check.ts';
 import { openWith, sealTo, type UserKey } from './envelope.ts';
 import { CoreError } from './errors.ts';
 
@@ -30,12 +37,26 @@ export interface Grantee {
 export type Pins = Record<string, { keyId: number; publicKey: string }>;
 
 const membershipAad = (userId: string, orgId: string, keyId: number) =>
-	aad('wirelock/membership-key/v1', userId, orgId, keyId);
+	aad(
+		'wirelock/membership-key/v1',
+		asId(userId),
+		asId(orgId),
+		asVersion(keyId)
+	);
 const orgKeyAad = (orgId: string, keyId: number, memberId: string) =>
-	aad('wirelock/org-key/v1', orgId, keyId, memberId);
+	aad('wirelock/org-key/v1', asId(orgId), asVersion(keyId), asId(memberId));
 const teamKeyAad = (teamId: string, keyId: number, grantee: Grantee) => {
-	checkRecord(grantee, { type: isString, id: isString });
-	return aad('wirelock/team-key/v1', teamId, keyId, grantee.type, grantee.id);
+	checkRecord(grantee, {
+		type: (type) => type === 'member' || type === 'org',
+		id: isString,
+	});
+	return aad(
+		'wirelock/team-key/v1',
+		asId(teamId),
+		asVersion(keyId),
+		grantee.type,
+		grantee.id
+	);
 };
 const recoveryAad = (
 	orgId: string,
@@ -45,21 +66,33 @@ const recoveryAad = (
 ) =>
 	aad(
 		'wirelock/membership-recovery/v1',
-		orgId,
-		orgKeyId,
-		memberId,
-		membershipKeyId
+		asId(orgId),
+		asVersion(orgKeyId),
+		asId(memberId),
+		asVersion(membershipKeyId)
 	);
 const releaseAad = (userId: string, orgId: string, keyId: number) =>
-	aad('wirelock/membership-release/v1', userId, orgId, keyId);
+	aad(
+		'wirelock/membership-release/v1',
+		asId(userId),
+		asId(orgId),
+		asVersion(keyId)
+	);
 const vouchAad = (
 	orgId: string,
 	subject: string,
 	keyId: number,
 	memberId: string
-) => aad('wirelock/key-change/v1', orgId, subject, keyId, memberId);
+) =>
+	aad(
+		'wirelock/key-change/v1',
+		asId(orgId),
+		asId(subject),
+		asVersion(keyId),
+		asId(memberId)
+	);
 const pinsAad = (userId: string, orgId: string) =>
-	aad('wirelock/pins/v1', userId, orgId);
+	aad('wirelock/pins/v1', asId(userId), asId(orgId));
 
 const wrapKeyPair = async (
 	key: KeyPair,
@@ -281,7 +314,8 @@ export async function openReleased(
 }
 
 // Tells a member the new public key of `subject`, a member id or `org`, so that
-// a renewed key does not look like a swapped one. `keyId` is the new one.
+// a renewed key does not look like a swapped one. `keyId` is the new one: a vouch
+// counts only if it is higher than the pinned one, which the caller checks
 export async function vouch(
 	orgId: string,
 	subject: string,

@@ -8,7 +8,8 @@ import {
 	sealTo,
 	type UserKey,
 } from './envelope.ts';
-import { checkRecord, isString, isVersion } from './check.ts';
+import { asId, asVersion, checkRecord, isString, isVersion } from './check.ts';
+import { CoreError } from './errors.ts';
 
 export interface VaultRecord {
 	account: string;
@@ -28,9 +29,9 @@ export interface Grant {
 }
 
 const keyAad = (id: string, version: number) =>
-	aad('wirelock/vault-key/v1', id, version);
+	aad('wirelock/vault-key/v1', asId(id), asVersion(version));
 const nameAad = (id: string, version: number) =>
-	aad('wirelock/vault-name/v1', id, version);
+	aad('wirelock/vault-name/v1', asId(id), asVersion(version));
 
 export async function sealVaultName(
 	vaultId: string,
@@ -57,6 +58,8 @@ export async function wrapVaultKey(
 	sender: UserKey,
 	recipient: string
 ): Promise<string> {
+	// It would open for nobody
+	if (raw.length !== 32) throw new CoreError('format');
 	return sealTo(sender, recipient, raw, keyAad(vaultId, version));
 }
 
