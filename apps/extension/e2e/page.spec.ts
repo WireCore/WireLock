@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
 	alertOf,
 	createVault,
+	holdReading,
 	launchExtension,
 	openApp,
 	openPopup,
@@ -1827,4 +1828,40 @@ test('keeps the header in one line on a phone', async () => {
 	// As far from the edge as the menu on the other side
 	const last = (await button('Neu').boundingBox())!;
 	expect(last.x + last.width).toBeLessThanOrEqual(360 - 16);
+});
+
+test.describe('while the list is read again after adding an entry', () => {
+	let release: () => Promise<void>;
+	const add = async (title: string) => {
+		release = await holdReading(page);
+		await addBookmark(title, 'example.com');
+	};
+	const finish = async () => {
+		await release();
+		await expect(side('Lesezeichen')).toContainText('1');
+		// Can only miss that something still moves, never fail wrongly
+		await page.waitForTimeout(500);
+	};
+
+	test('stays in a section which was opened', async () => {
+		await add('Example');
+		await button('Einstellungen', nav()).click();
+		await finish();
+		await expect(heading('Einstellungen')).toBeVisible();
+		await expect(page).toHaveURL(/#settings$/);
+	});
+
+	test('stays with the kind which was chosen', async () => {
+		await add('Example');
+		await side('Notizen').click();
+		await finish();
+		await expect(heading('Notizen')).toBeVisible();
+	});
+
+	test('leaves the section in which it was added', async () => {
+		await button('Einstellungen', nav()).click();
+		await add('Example');
+		await release();
+		await expect(row('Example')).toBeFocused();
+	});
 });

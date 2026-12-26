@@ -342,9 +342,12 @@
 		} else reach(indexOf(item.id));
 	}
 	async function created(item: ReadableItem) {
+		const [from, place] = [section.value, current.value];
 		await load().catch(() => {});
-		// An import was started meanwhile: its view stays
-		if (busy.value) return;
+		// The user has gone somewhere else meanwhile, or started an import: that
+		// view stays
+		if (busy.value || section.value !== from || current.value !== place)
+			return;
 		setView(null);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {

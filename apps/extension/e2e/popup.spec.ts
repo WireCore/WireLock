@@ -8,6 +8,7 @@ import {
 	contents,
 	createVault,
 	failOnPageError,
+	holdReading,
 	launchExtension,
 	openApp,
 	seed as seedVault,
@@ -1147,4 +1148,17 @@ test('says that a vault is missing and leads to the full page', async () => {
 	const app = await opened;
 	await expect(button('Neuer Tresor', app)).toBeVisible();
 	await expect(app).toHaveURL(/app\.html$/);
+});
+
+test('keeps the note which was begun while the list is read again', async () => {
+	const release = await holdReading(popup);
+	await button('Diese Seite speichern').click();
+	await button('Speichern').click();
+	// Only once it is saved
+	await button('Zurück').click();
+	await button('Neue Notiz').click();
+	await field('Notiz').fill('Do not lose me');
+	await release();
+	await expect(text('Gespeichert')).toBeVisible();
+	await expect(field('Notiz')).toHaveValue('Do not lose me');
 });

@@ -436,17 +436,20 @@
 			shown.name === 'save' || (shown.name === 'note' && !shown.item);
 		await load().catch(() => {});
 		const stored = latest(item);
-		const at = rows.value.findIndex((i) => i.id === stored.id);
-		// A new one beyond the limit is only in the toast: every save would
-		// otherwise render the whole list
-		left = isNew && at >= limit.value ? '' : stored.id;
-		if (view.value.name === 'entry')
-			view.value = {
-				name: 'entry',
-				item: stored as Bookmark,
-				editing: false,
-			};
-		else showList();
+		// What the user has opened meanwhile stays, with its input
+		if (view.value === shown) {
+			const at = rows.value.findIndex((i) => i.id === stored.id);
+			// A new one beyond the limit is only in the toast: every save would
+			// otherwise render the whole list
+			left = isNew && at >= limit.value ? '' : stored.id;
+			if (shown.name === 'entry')
+				view.value = {
+					name: 'entry',
+					item: stored as Bookmark,
+					editing: false,
+				};
+			else showList();
+		}
 		// After the watcher which closes toasts
 		await nextTick();
 		if (gone) return;

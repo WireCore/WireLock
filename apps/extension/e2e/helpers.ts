@@ -224,3 +224,26 @@ export async function seed(
 		Object.fromEntries(records) as Record<string, unknown>
 	);
 }
+
+// Once the next entry is written, every read waits for the returned function: what
+// follows on a save is then under way as long as a test needs
+export async function holdReading(page: Page): Promise<() => Promise<void>> {
+	await page.evaluate(() => {
+		const { local } = chrome.storage;
+		const [get, set] = [local.get.bind(local), local.set.bind(local)];
+		const held = Promise.withResolvers<void>();
+		Object.assign(window, { release: held.resolve });
+		local.set = async (data: Record<string, unknown>) => {
+			await set(data);
+			if (Object.keys(data).some((key) => key.startsWith('wl1:item:')))
+				local.get = (async (keys: null) => {
+					await held.promise;
+					return get(keys);
+				}) as unknown as typeof local.get;
+		};
+	});
+	return () =>
+		page.evaluate(() =>
+			(window as unknown as { release(): void }).release()
+		);
+}
