@@ -2,6 +2,7 @@ import { clearSessions, endOldSessions } from './lib/auth.js';
 import { env } from './lib/env.js';
 import { startDaily, startEvery } from './lib/scheduler.js';
 import { buildApp } from './server.js';
+import { clearAudit } from './services/AuditService.js';
 import { purgeTrash } from './services/ChangeService.js';
 import { clearSignIns } from './services/WireCloudAuthService.js';
 import { clearEvents } from './wirecloud/events.js';
@@ -20,6 +21,9 @@ startDaily(purgeTrash, (error) =>
 );
 startDaily(clearSessions, (error) =>
 	app.log.error({ err: error }, 'sessions not cleared')
+);
+startDaily(clearAudit, (error) =>
+	app.log.error({ err: error }, 'log of organisations not cleared')
 );
 if (env.AUTH_MODE === 'wirecloud') {
 	startEvery(10 * 60_000, clearSignIns, (error) =>

@@ -880,6 +880,16 @@ describe('the mirror', () => {
 		expect(await prisma.teamMember.count()).toBe(2);
 	});
 
+	it('gives a membership an id, which stays', async () => {
+		const ids = async () =>
+			(await prisma.member.findMany()).map((member) => member.id);
+		await signIn(withCompanies([company('c1')]));
+		const before = await ids();
+		expect(before).toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{22}$/)]);
+		await signIn(withCompanies([company('c1', { tool_role: 'admin' })]));
+		expect(await ids()).toEqual(before);
+	});
+
 	it('changes nothing for the others of a company', async () => {
 		const c1 = company('c1', { teams: teams('t1') });
 		await signIn(withCompanies([c1]));

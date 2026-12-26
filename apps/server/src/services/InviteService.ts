@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
+type Tx = Prisma.TransactionClient;
+
 const TTL_MS = 14 * 86_400_000;
 /// How long the list still shows a code which has expired.
 const SHOWN_MS = 30 * 86_400_000;
@@ -14,65 +16,131 @@ const PUBLIC = {
 	expiresAt: true,
 	usedAt: true,
 } as const;
+const OF_ORG = { ...PUBLIC, role: true } as const;
 
 const group = (code: string) => code.replace(/(.{4})(?=.)/g, '$1-');
 
 /// What can still be used, for everyone or for one address.
 const open = () => ({ usedAt: null, expiresAt: { gt: new Date() } });
 
-/// Also what was used or has expired, so that the admin sees what became of it.
+/// Also what was used or has expired, so that one sees what became of it.
+const shown = () => ({
+	expiresAt: { gt: new Date(Date.now() - SHOWN_MS) },
+});
+
+const fresh = () => ({
+	code: group(
+		[...randomBytes(12)].map((byte) => ALPHABET[byte & 31]).join('')
+	),
+	expiresAt: new Date(Date.now() + TTL_MS),
+});
+
+/// Those of the server, without the ones of organisations.
 export function list() {
 	return prisma.instanceInvite.findMany({
-		where: { expiresAt: { gt: new Date(Date.now() - SHOWN_MS) } },
+		where: { ...shown(), organizationId: null },
 		select: PUBLIC,
 		orderBy: { expiresAt: 'asc' },
 	});
 }
 
+export function listOf(organizationId: string) {
+	return prisma.instanceInvite.findMany({
+		where: { ...shown(), organizationId },
+		select: OF_ORG,
+		orderBy: { expiresAt: 'asc' },
+	});
+}
+
 export function create(email?: string) {
-	const code = [...randomBytes(12)].map((byte) => ALPHABET[byte & 31]);
 	return prisma.instanceInvite.create({
-		data: {
-			code: group(code.join('')),
-			email,
-			expiresAt: new Date(Date.now() + TTL_MS),
-		},
+		data: { ...fresh(), email },
 		select: PUBLIC,
 	});
 }
 
-/// False if there is no such code to withdraw.
-export async function remove(id: string): Promise<boolean> {
-	const where = { id, usedAt: null };
-	return (await prisma.instanceInvite.deleteMany({ where })).count === 1;
-}
-
-/// The invitation that `typed` names, if `email` may use it. Reads what people
-/// mistype: lower case, other separators, O for 0, I and L for 1.
-export function find(
-	tx: Prisma.TransactionClient,
-	typed: string,
-	email: string
+export function createOf(
+	tx: Tx,
+	data: { organizationId: string; email: string; role: string }
 ) {
-	const code = typed
-		.toUpperCase()
-		.replace(/[^0-9A-Z]/g, '')
-		.replace(/O/g, '0')
-		.replace(/[IL]/g, '1');
-	return tx.instanceInvite.findFirst({
-		where: {
-			...open(),
-			code: group(code),
-			OR: [{ email: null }, { email }],
-		},
-		select: { id: true },
+	return tx.instanceInvite.create({
+		data: { ...fresh(), ...data },
+		select: OF_ORG,
 	});
 }
 
-export async function use(
-	tx: Prisma.TransactionClient,
+/// Of this organisation, null for those of the server. False if it has no such
+/// code to withdraw.
+export async function remove(
+	tx: Tx,
+	organizationId: string | null,
 	id: string
-): Promise<void> {
+): Promise<boolean> {
+	const where = { id, organizationId, usedAt: null };
+	return (await tx.instanceInvite.deleteMany({ where })).count === 1;
+}
+
+/// The code that `typed` means. Reads what people mistype: lower case, other
+/// separators, O for 0, I and L for 1.
+const codeOf = (typed: string) =>
+	group(
+		typed
+			.toUpperCase()
+			.replace(/[^0-9A-Z]/g, '')
+			.replace(/O/g, '0')
+			.replace(/[IL]/g, '1')
+	);
+
+/// The invitation that `typed` names, if `email` may register with it.
+export function find(tx: Tx, typed: string, email: string) {
+	return tx.instanceInvite.findFirst({
+		where: {
+			...open(),
+			code: codeOf(typed),
+			OR: [{ email: null }, { email }],
+		},
+		select: { id: true, organizationId: true },
+	});
+}
+
+/// The invitation to an organisation that `typed` names, with `email` only if it
+/// is for that address.
+export async function findOf(tx: Tx, typed: string, email?: string) {
+	const invite = await tx.instanceInvite.findFirst({
+		where: {
+			...open(),
+			code: codeOf(typed),
+			organizationId: { not: null },
+			email,
+		},
+		select: { id: true, role: true, organization: true },
+	});
+	if (!invite?.organization || !invite.role) return null;
+	const { id, role, organization } = invite;
+	return { id, role, organization };
+}
+
+export async function use(tx: Tx, id: string): Promise<void> {
 	const data = { usedAt: new Date() };
 	await tx.instanceInvite.update({ where: { id }, data });
+}
+
+/// Uses up an invitation to an organisation, and drops the others that the address
+/// has there: nobody comes back with one after being removed. False if it was used
+/// or withdrawn meanwhile.
+export async function useOf(
+	tx: Tx,
+	organizationId: string,
+	id: string,
+	email: string
+): Promise<boolean> {
+	const { count } = await tx.instanceInvite.updateMany({
+		where: { ...open(), id },
+		data: { usedAt: new Date() },
+	});
+	if (count !== 1) return false;
+	await tx.instanceInvite.deleteMany({
+		where: { organizationId, email, usedAt: null },
+	});
+	return true;
 }

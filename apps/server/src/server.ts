@@ -14,6 +14,7 @@ import { registerAuthRoutes } from './routes/auth.route.js';
 import { registerInstanceRoutes } from './routes/instance.route.js';
 import { registerInviteRoutes } from './routes/invites.route.js';
 import { registerKeyRoutes } from './routes/keys.route.js';
+import { registerOrgRoutes } from './routes/orgs.route.js';
 import { registerSyncRoutes } from './routes/sync.route.js';
 import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
 
@@ -60,6 +61,7 @@ export async function buildApp(
 	else registerInviteRoutes(app);
 	registerKeyRoutes(app);
 	registerSyncRoutes(app);
+	registerOrgRoutes(app);
 	return app;
 }
 
@@ -88,10 +90,13 @@ function sendError(
 	}
 }
 
-/// Never the body, the headers or the query string.
+/// Never the body, the headers, the query string or the code of an invitation.
 const logRequest = (request: FastifyRequest) => ({
 	method: request.method,
-	url: request.url.split('?')[0],
+	// The pattern instead of the path: the code can be written in many ways.
+	url: request.routeOptions.url?.includes(':code')
+		? request.routeOptions.url
+		: request.url.split('?')[0],
 	remoteAddress: request.ip,
 });
 

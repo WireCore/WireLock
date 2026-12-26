@@ -7,7 +7,7 @@ How a client talks to the WireLock server (`apps/server`). The server stores wha
 ## Basics
 
 - JSON over HTTPS. A field the server does not know makes the request invalid.
-- IDs of accounts, vaults and entries are 22 characters, `^[A-Za-z0-9_-]{22}$`,
+- IDs of accounts, vaults, entries and memberships are 22 characters, `^[A-Za-z0-9_-]{22}$`,
   and differ in upper and lower case.
 - Binary values are base64url without padding.
 - An error is `{ "code": "…" }` with a status other than 2xx.
@@ -73,9 +73,13 @@ what this server is:
 | -------- | ------ | ------------------------------------------------------------------ |
 | `A-UA`   | 401    | no valid session, or no valid token of WireCloud for its events    |
 | `A-RA`   | 403    | needs a session younger than 10 minutes: sign in again             |
-| `A-NATR` | 403    | only for the admin                                                 |
+| `A-NATR` | 403    | only for the admin, or the role in the organisation is too weak    |
 | `I-RQ`   | 403    | signing up needs an invitation                                     |
 | `I-IV`   | 403    | the invitation is wrong, used, expired or for another address      |
+| `O-LO`   | 409    | the organisation would have no owner left                          |
+| `O-MB`   | 409    | the person is a member already                                     |
+| `O-FL`   | 409    | the organisation has 500 members already                           |
+| `WC-MG`  | 403    | in the mode `wirecloud` this is changed in WireCloud only          |
 | `WC-CD`  | 401    | the code of a sign-in through WireCloud is wrong, used or expired  |
 | `K-NF`   | 404    | the user has no keys on the server                                 |
 | `K-EX`   | 409    | the user has keys already                                          |
@@ -100,6 +104,7 @@ What belongs to someone else is answered like something that does not exist.
 | Each `POST /api/auth/…` per client address | 20 per minute                             |
 | `auth/wirecloud/start`, per client address | 20 per minute                             |
 | `auth/wirecloud/token`, per client address | 20 per minute                             |
+| `GET org-invites/…`, per client address    | 20 per minute                             |
 | Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
@@ -111,6 +116,9 @@ What belongs to someone else is answered like something that does not exist.
 | Other envelopes (`k`, `key`, `name`, …)    | 4,096 characters                          |
 | Entries per account                        | 50,000, the trash included                |
 | Vaults per account                         | 200                                       |
+| Members per organisation                   | 500                                       |
+| Name of an organisation                    | 1 to 255 characters                       |
+| Events per answer of `audit`               | 100, kept for 90 days                     |
 
 **Answers can be larger than requests.** An answer of `sync` has at most 1,000
 entries and takes no further one once their `d` have 4 MiB. The entry which
@@ -352,7 +360,118 @@ Only for the admin, else `A-NATR`. Not in the mode `wirecloud`.
 
 An invitation works once, for 14 days, and with `email` only for that address. The
 list also has the used ones (`usedAt` is not `null`) and the expired ones, until 30
-days after `expiresAt`.
+days after `expiresAt`. The codes of [organisations](#inviting) are neither listed
+nor withdrawn here, but the invited address can sign up with them too.
+
+## Organisations
+
+All routes begin with `/api/v1` and need a session, except where noted. Someone who
+is no member gets 404 `NF`, as for an organisation that does not exist; that goes
+for the admin of the server too. A role that is too weak is 403 `A-NATR`.
+
+```ts
+type Role = 'owner' | 'admin' | 'member'; // owners and admins are managers
+
+interface Joined {
+	id: string; // of the organisation
+	name: string;
+	role: Role;
+	memberId: Id; // of the own membership; who comes back gets another one
+}
+
+interface MemberDto {
+	id: Id; // of the membership
+	userId: string;
+	name: string; // empty on a server with its own accounts
+	email: string;
+	role: Role;
+	resting: boolean; // no access for now
+	key: { keyId: number; publicKey: string } | null; // null: none yet
+}
+
+interface InviteDto {
+	id: string;
+	code: string;
+	email: string;
+	role: 'admin' | 'member';
+	expiresAt: string;
+	usedAt: string | null;
+}
+```
+
+| Route                             | For                    | Body and answer                               |
+| --------------------------------- | ---------------------- | --------------------------------------------- |
+| `POST /orgs`                      | see below              | `{ name }`; 201 `Joined`, as `owner`          |
+| `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                               |
+| `DELETE /orgs/<id>`               | owners                 | 204                                           |
+| `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                 |
+| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`                       |
+| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`                                   |
+| `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                             |
+| `POST /orgs/<id>/invites`         | managers               | `{ email, role }`; 201 `InviteDto`, `O-MB`    |
+| `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                 |
+| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`               |
+| `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL` |
+| `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)   |
+
+¹ Only owners make somebody an owner, change the role of an owner or remove one.
+
+- **Creating** is for the admin of the server; with `REGISTRATION=open` for everyone
+  with an account. Else it is `A-NATR`.
+- Deleting an organisation deletes its memberships, teams and invitations. Its log is
+  kept until it is 90 days old, but nobody can read it any more.
+- The last owner can neither leave, nor be removed, nor get another role: `O-LO`.
+  An owner whose membership rests does not count.
+- Who leaves or is removed also leaves the teams of the organisation.
+- **In the mode `wirecloud`** only `members` and `audit` work. The other routes are
+  403 `WC-MG`: companies, members and roles come from WireCloud.
+
+### Inviting
+
+An invitation is for one address, works once and for 14 days. `role` is never
+`owner`. The list keeps used and expired ones like that of the [server](#invitations).
+
+- The code is typed like that of the server. With `REGISTRATION=invite` the invited
+  address can sign up with it (`inviteCode`). That neither uses it up nor joins the
+  organisation: `accept` does both, and works for an account that was there before
+  as well.
+- `I-IV` for a code that is wrong, used, withdrawn, expired or, in `accept`, for
+  another address. A refused `accept` does not use the code up.
+- Joining withdraws all other invitations of the address to this organisation. So
+  whoever is removed needs a new one.
+- An invitation stays valid if the person who made it leaves.
+
+### The log
+
+`GET /orgs/<id>/audit?before=…&actor=…&action=…`, all three optional: the newest 100
+events first. `before` is the `id` of the last event of the page before, `actor` a
+`userId`, `action` one of the table. An unknown action is `V-IP`.
+
+```ts
+interface AuditEvent {
+	id: number; // rises
+	at: string;
+	actorId: string | null; // the `userId` of who did it, null: the server
+	action: string;
+	data: object;
+}
+```
+
+| `action`        | `data`                           | What happened                |
+| --------------- | -------------------------------- | ---------------------------- |
+| `org.create`    | `{}`                             | the organisation was created |
+| `org.rename`    | `{}`                             | it got another name          |
+| `org.delete`    | `{}`                             | it was deleted               |
+| `invite.create` | `{ inviteId, role }`             | somebody was invited         |
+| `invite.delete` | `{ inviteId }`                   | an invitation was withdrawn  |
+| `member.join`   | `{ memberId, inviteId, role }`   | the actor joined             |
+| `member.role`   | `{ memberId, userId, from, to }` | a member got another role    |
+| `member.leave`  | `{ memberId, role }`             | the actor left               |
+| `member.remove` | `{ memberId, userId, role }`     | a member was removed         |
+
+An event is stored together with what it tells of, or not at all, and deleted after
+90 days. It has only ids, roles and rights, never a name, an address or a code. A
+client adds the names it knows, and must accept actions it does not know.
 
 ## Keys
 

@@ -125,6 +125,74 @@ async function check(mode: string) {
 	}
 }
 
+it('keeps names, addresses and codes out of the log of an organisation', async () => {
+	const { dump, buildApp, headers } = await start('local');
+	const { default: prisma } = await import('../src/database.js');
+	const { bearerOf, signUp } = await import('./helpers/auth.js');
+	const lines: string[] = [];
+	const app = await buildApp({ log: { write: (l) => lines.push(l) } });
+	const call = async (
+		method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+		path: string,
+		payload?: object,
+		as: Record<string, string> = headers
+	) => {
+		const url = `/api/v1/${path}`;
+		const res = await app.inject({ method, url, headers: as, payload });
+		expect(res.statusCode).toBeLessThan(300);
+		return (res.body && res.json()) as Record<string, string>;
+	};
+
+	const org = await call('POST', 'orgs', { name: 'org-name-1' });
+	const url = `orgs/${org.id}`;
+	await call('PATCH', url, { name: 'org-name-2' });
+	const email = 'invited@example.com';
+	const guest = bearerOf(await signUp(email));
+	const role = 'member';
+	const gone = await call('POST', `${url}/invites`, { email, role });
+	await call('DELETE', `${url}/invites/${gone.id}`);
+	const codes = [gone.code!];
+	for (const leaver of [guest, headers]) {
+		const { code } = await call('POST', `${url}/invites`, { email, role });
+		codes.push(code!);
+		await call('GET', `org-invites/${code}`, undefined, {});
+		// However it is written
+		const path = `org%2Dinvites/${code}`;
+		await call('GET', path, undefined, {});
+		const joined = await call('POST', `${path}/accept`, undefined, guest);
+		const member = `${url}/members/${joined.memberId}`;
+		await call('PATCH', member, { role: 'admin' });
+		await call('DELETE', member, undefined, leaver);
+	}
+	await call('DELETE', url);
+
+	const events = JSON.stringify(
+		await prisma.auditEvent.findMany(),
+		(_, value: unknown) => (typeof value === 'bigint' ? 0 : value)
+	);
+	for (const action of [
+		'org.create',
+		'org.rename',
+		'org.delete',
+		'invite.create',
+		'invite.delete',
+		'member.join',
+		'member.role',
+		'member.leave',
+		'member.remove',
+	]) {
+		expect(events).toContain(action);
+	}
+	const log = lines.join('');
+	expect(log).toContain('/org-invites/');
+	for (const secret of ['org-name', 'example.com', ...codes]) {
+		expect(events).not.toContain(secret);
+		expect(log).not.toContain(secret);
+	}
+	// With the organisation its invitations are gone too.
+	expect(await dump()).not.toContain(codes[1]);
+}, 30_000);
+
 it.each(['local', 'wirecloud'])(
 	'stores and logs nothing that a user has typed, mode %s',
 	check,

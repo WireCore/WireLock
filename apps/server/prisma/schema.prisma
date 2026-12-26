@@ -26,7 +26,8 @@ model InstanceSetting {
   updatedAt DateTime @updatedAt
 }
 
-/// An invitation to register. The code stays readable for the admin's list.
+/// An invitation to register, or to join an organisation. The code stays readable
+/// for the list of those who may invite.
 model InstanceInvite {
   id        String    @id @default(uuid())
   /// `XXXX-XXXX-XXXX`
@@ -34,7 +35,16 @@ model InstanceInvite {
   /// Set: only this address can use it.
   email     String?   @db.VarChar(255)
   expiresAt DateTime
+  /// When it let someone register or, with an organisation, join it.
   usedAt    DateTime?
+  /// Set, with `email` and `role`: it belongs to this organisation. The person
+  /// may also register with it, which does not use it up.
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// `admin` or `member`
+  role           String?       @db.VarChar(16)
+
+  @@index([organizationId])
 }
 
 // The next five models are the tables better-auth reads and writes
@@ -207,27 +217,31 @@ model ResetAccount {
   @@id([userId, accountId])
 }
 
-// The mirror of WireCloud, only in the mode `wirecloud`. A sign-in and the events
-// write it, and everything in it can be taken away without touching keys,
-// vaults or entries.
+// Organisations. In the mode `wirecloud` they are the mirror of WireCloud: a
+// sign-in and the events write it, and everything in it can be taken away without
+// touching keys, vaults or entries.
 
-/// A company of WireCloud.
 model Organization {
-  id        String    @id
+  id        String    @id @default(uuid())
   name      String    @db.Text
   /// When WireCloud deleted it: what it granted there before is out of date.
   deletedAt DateTime?
   members   Member[]
   teams     Team[]
+  invites   InstanceInvite[]
 }
 
 model Member {
+  /// Of this membership: whoever comes back gets another one.
+  id             String       @unique @default(nanoid(22)) @db.Char(22)
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId         String
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// `owner`, `admin` or `member`
   role           String       @db.VarChar(16)
+  /// Set: the membership rests and gives no access.
+  restingAt      DateTime?
 
   @@id([organizationId, userId])
   @@index([userId])
@@ -251,6 +265,21 @@ model TeamMember {
 
   @@id([teamId, userId])
   @@index([userId])
+}
+
+/// The log of an organisation, see `AuditService`. Without foreign keys: it outlasts
+/// the organisation and its people.
+model AuditEvent {
+  id             BigInt   @id @default(autoincrement())
+  organizationId String
+  at             DateTime @default(now())
+  /// `User.id`, null for the server itself
+  actorId        String?
+  action         String   @db.VarChar(64)
+  data           Json
+
+  @@index([organizationId, id])
+  @@index([at])
 }
 
 /// Which row here is which one of WireCloud. A person is found by this only,

@@ -1,0 +1,63 @@
+import prisma from '../database.js';
+import type { Prisma } from '../generated/prisma/client.js';
+
+const KEEP_MS = 90 * 24 * 60 * 60_000;
+const PAGE = 100;
+
+/// What the log of an organisation tells of. docs/protocol.md has the `data` of
+/// each: only ids, roles and rights, never a name, an address or a code.
+export const ACTIONS = [
+	'org.create',
+	'org.rename',
+	'org.delete',
+	'invite.create',
+	'invite.delete',
+	'member.join',
+	'member.role',
+	'member.leave',
+	'member.remove',
+] as const;
+type Action = (typeof ACTIONS)[number];
+
+/// Adds an event with `tx`, the transaction of the change it tells of, so that
+/// both are stored or neither. `actorId` is the `User.id`, null for the server.
+export async function record(
+	tx: Prisma.TransactionClient,
+	organizationId: string,
+	actorId: string | null,
+	action: Action,
+	data: Record<string, string | number | boolean> = {}
+): Promise<void> {
+	await tx.auditEvent.create({
+		data: { organizationId, actorId, action, data },
+	});
+}
+
+/// One page, the newest first; `before` is the last id of the page before it.
+export async function list(
+	organizationId: string,
+	{
+		before,
+		actor,
+		action,
+	}: { before?: number; actor?: string; action?: Action }
+) {
+	const events = await prisma.auditEvent.findMany({
+		where: {
+			organizationId,
+			id: { lt: before },
+			actorId: actor,
+			action,
+		},
+		select: { id: true, at: true, actorId: true, action: true, data: true },
+		orderBy: { id: 'desc' },
+		take: PAGE,
+	});
+	// JSON has no BigInt.
+	return events.map((event) => ({ ...event, id: Number(event.id) }));
+}
+
+export const clearAudit = () =>
+	prisma.auditEvent.deleteMany({
+		where: { at: { lt: new Date(Date.now() - KEEP_MS) } },
+	});

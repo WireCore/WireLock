@@ -43,9 +43,9 @@ export const registration = new AsyncLocalStorage<{
 }>();
 
 /// Runs `signUp` in a transaction, one at a time: the first account becomes the
-/// admin, the others need an invitation unless the registration is open. The
-/// invitation is used up only if an account was created; an answer other than
-/// 2xx leaves nothing behind.
+/// admin, the others need an invitation unless the registration is open. An
+/// invitation of the server is used up only if an account was created; an answer
+/// other than 2xx leaves nothing behind.
 export async function register(
 	email: string,
 	inviteCode: string | undefined,
@@ -71,7 +71,7 @@ export async function register(
 					WHERE \`key\` = 'registration-lock' FOR UPDATE`;
 				if (lock.length !== 1) throw new Error('no registration lock');
 				const user = await tx.user.findFirst(anyone);
-				let invite: { id: string } | null = null;
+				let invite: Awaited<ReturnType<typeof invites.find>> = null;
 				if (needed(user)) {
 					if (!inviteCode) throw new ApiError(403, 'I-RQ');
 					invite = await invites.find(tx, inviteCode, email);
@@ -87,7 +87,9 @@ export async function register(
 					refused = response;
 					throw rollback;
 				}
-				if (invite && scope.created) await invites.use(tx, invite.id);
+				// One of an organisation is used up by joining it.
+				if (invite && !invite.organizationId && scope.created)
+					await invites.use(tx, invite.id);
 				return response;
 			},
 			{ timeout: 15_000 }
