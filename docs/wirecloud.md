@@ -217,27 +217,44 @@ Until then the copy on the device stays usable, but is not synced.
 
 **Second factor.** A company can demand it in WireCloud. Someone who signs in without one
 gets no access through this company. If it was the only one, the sign-in is refused. If
-there is another, it works, and the server drops the person from the company that demands
-the second factor, until they sign in with one. No data is lost by that.
+there is another, it works, but the membership in the company that demands the second factor
+**rests** until they sign in with one.
+
+**A membership that rests** gives no access to the vaults of the company, but keeps
+everything: role, teams, keys and shares are there again after the next sign-in with
+access. That goes for every company that WireCloud leaves out at a sign-in. For the others
+nothing changes meanwhile. One thing can wait for the person: if nobody else holds the key
+of the organisation, no other owner or admin can replace it. So give it to at least two
+people. Who will not come back has to lose the access in WireCloud, which ends the
+membership for good.
 
 ### What a change in WireCloud does
 
 WireCloud reports changes to the server within seconds. They take access, **never data**:
-keys, vaults and entries stay on the server, and are there again once the person may sign
-in again. A device learns it at the next sync. Its copy stays too, and it opens with the
-master password.
+vaults and entries stay on the server, and private vaults are there again once the person
+may sign in again. A device learns it at the next sync. Its copy stays too, and it opens
+with the master password.
 
 | In WireCloud                                         | On the server                                                                                                    |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Access through a company is taken, or it is left     | The person leaves the company and its teams. Without other access, all their sessions end.                       |
-| The role in WireLock changes                         | The new role counts.                                                                                             |
-| Someone joins a team or leaves it, a team is deleted | The same here. Sessions stay.                                                                                    |
-| A company no longer uses the server                  | The company is marked as suspended, and its people lose the access through it. Once it does again, they sign in. |
+| Access through a company is taken, or it is left     | The person leaves the company and its teams, and loses the keys. Without other access, all their sessions end.   |
+| The role in WireLock changes                         | The new role counts. Who becomes `member` loses the key of the organisation, a new owner or admin asks for it.   |
+| Someone joins a team or leaves it, a team is deleted | The same here, with the key of the team. Sessions stay.                                                          |
+| A company no longer uses the server                  | The company is suspended: nobody reaches its vaults. Once it uses the server again, its people sign in.          |
 | A company is deleted                                 | Everyone leaves it. Without other access, their sessions end.                                                    |
 | Private access is taken                              | Without a company, all sessions of the person end.                                                               |
 | An account is suspended or deleted                   | All sessions of the person end at once. After the suspension is lifted, they sign in again.                      |
 | New access                                           | Counts from the next sign-in.                                                                                    |
 | Once a day, or by the `resync` of an administrator   | Everything is compared for the companies that use the server: who is no longer listed leaves, and roles are set. |
+
+**Keys and shared vaults.** Who has lost the access may have kept the keys they had. So the
+server marks those keys and the vaults they opened, until owners, admins and those who
+manage the vaults have renewed them. Who gets access again later is a new member: others
+have to give them the keys and vaults again. WireLock cannot refuse a change in WireCloud.
+If it takes the last one who holds the key of the organisation or of a team, another owner or
+admin makes a new key, but **what only the old one opened is lost**. So give the key to a
+second person first. The same goes for a vault that only one person can open. The changes are
+in the log of the organisation, without a name for who made them.
 
 If the server cannot be reached, WireCloud repeats the reports, in the same order, until
 they have arrived; after an outage that can take up to about five minutes. If no report

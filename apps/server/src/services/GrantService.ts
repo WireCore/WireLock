@@ -6,7 +6,6 @@ import { nextRevision } from '../lib/revision.js';
 import { lockOrg } from '../wirecloud/access.js';
 import {
 	accessible,
-	activeMembers,
 	changeAccess,
 	orgWraps,
 	requireRight,
@@ -56,10 +55,7 @@ export const create = (
 	vault: { id: string; name: string; grants: [RightGrant, SentGrant?] }
 ) =>
 	changeOrg(caller, organizationId, undefined, async (tx, member) => {
-		const { id: memberId, organizationId, userId } = member;
-		const active = await activeMembers(tx, userId);
-		if (!active.some(({ id }) => id === memberId))
-			throw new ApiError(404, 'NF');
+		const { organizationId, userId } = member;
 		const [own, forOrg] = vault.grants;
 		if (own.right !== 'manage') throw new ApiError(400, 'V-IP');
 		await requireWraps(tx, member, own, forOrg);
@@ -146,8 +142,7 @@ export const list = (userId: string, vaultId: string) =>
 			};
 			return (
 				vault.grants
-					// An event of WireCloud can end a membership or a team and
-					// leave its grants.
+					// Only to be safe: grants go with their member or team.
 					.filter((g) =>
 						known[g.granteeType as keyof typeof known].some(
 							({ id }) => id === g.granteeId
@@ -205,7 +200,7 @@ export const share = (
 	});
 
 /// The memberships that reach something by a grant for this member or team
-async function peopleOf(
+export async function peopleOf(
 	tx: Tx,
 	{ granteeType, granteeId }: Grantee
 ): Promise<string[]> {
@@ -268,7 +263,7 @@ export const withdraw = (
 
 /// After a team has lost a vault: who holds the org key could open it by the key of the
 /// team, if the org has that, and can not any more without a grant for the org.
-async function markOpenedByOrg(
+export async function markOpenedByOrg(
 	tx: Tx,
 	organizationId: string,
 	vaultId: string,

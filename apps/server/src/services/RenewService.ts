@@ -285,8 +285,8 @@ async function teamSet(tx: Tx, member: MemberWithKeys, teamId: string) {
 	};
 }
 
-/// Who has a grant for the vault, with their right and current key. Without those that an
-/// event of WireCloud has left behind, whose member, team or key is gone.
+/// Who has a grant for the vault, with their right and current key. To be safe without
+/// those whose member, team or key is gone.
 async function vaultSet(tx: Tx, member: MemberWithKeys, vaultId: string) {
 	const { organizationId, organization } = member;
 	const own = await ownKey(tx, member);

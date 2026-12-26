@@ -18,9 +18,12 @@ export async function lockUser(tx: Tx, ...userIds: string[]): Promise<void> {
 
 /// Whatever changes an organisation, its members, invitations or who has which
 /// right to its vaults does this first, so that it happens one after the other. Lock people before it, never after.
-export async function lockOrg(tx: Tx, id: string): Promise<void> {
+/// Several are locked in the order of their ids.
+export async function lockOrg(tx: Tx, ...ids: string[]): Promise<void> {
+	if (!ids.length) return;
 	await tx.$queryRaw`
-		SELECT id FROM Organization WHERE id = ${id} FOR UPDATE`;
+		SELECT id FROM Organization FORCE INDEX (PRIMARY)
+		WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 }
 
 /// Before writing into vaults of these organisations: many can do that at once, but
@@ -31,24 +34,10 @@ export async function shareOrgs(tx: Tx, ids: string[]): Promise<void> {
 		WHERE id IN (${Prisma.join(ids)}) ORDER BY id LOCK IN SHARE MODE`;
 }
 
-/// Takes the access of these people to these companies: memberships and teams,
-/// never data. Lock the people first.
-export async function removeAccess(
-	tx: Tx,
-	userIds: string[],
-	organizationIds: string[]
-): Promise<void> {
-	const userId = { in: userIds };
-	const organizationId = { in: organizationIds };
-	await tx.teamMember.deleteMany({
-		where: { userId, team: { organizationId } },
-	});
-	await tx.member.deleteMany({ where: { userId, organizationId } });
-}
-
 /// After access, a role or a team of these people was taken: a sign-in under way
 /// with what WireCloud granted before fails, and who has neither a company nor
-/// private access left is signed out, except for `spared`. Lock the people first.
+/// private access left is signed out, except for `spared`. A membership that rests gives
+/// no access. Lock the people first.
 export async function accessTaken(
 	tx: Tx,
 	userIds: string[],
@@ -60,7 +49,11 @@ export async function accessTaken(
 		data: { accessEndedAt: new Date() },
 	});
 	const lost = await tx.user.findMany({
-		where: { id, privateAccess: false, members: { none: {} } },
+		where: {
+			id,
+			privateAccess: false,
+			members: { none: { restingAt: null } },
+		},
 		select: { id: true },
 	});
 	const ids = lost.map((user) => user.id);

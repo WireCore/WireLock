@@ -1,5 +1,5 @@
 import prisma from '../database.js';
-import type { Prisma, Team } from '../generated/prisma/client.js';
+import type { Member, Prisma, Team } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { lockOrg, lockUser, MANAGERS } from '../wirecloud/access.js';
 import {
@@ -8,10 +8,12 @@ import {
 	heldKey,
 	orgWraps,
 	teamWraps,
+	vaultsOfTeams,
 	type MemberWithKeys,
 } from './access.js';
 import { record } from './AuditService.js';
 import { inserted } from './ChangeService.js';
+import { markOpenedByOrg, peopleOf } from './GrantService.js';
 import { withProof } from './KeyProofService.js';
 import {
 	askForOrg,
@@ -223,14 +225,32 @@ export const remove = (userId: string, id: string) =>
 		});
 		const vaultIds = shared.map(({ vaultId }) => vaultId);
 		if (vaultIds.length) throw new ApiError(409, 'T-VG', { vaultIds });
-		// Those of deleted vaults, which nobody has to hear of by this team any more
-		await dropGrants(tx, { id, organizationId }, userId, 'team');
-		await tx.keyRequest.deleteMany({
-			where: { organizationId, teamId: id },
-		});
-		await tx.team.delete({ where: { id } });
-		await record(tx, organizationId, userId, 'team.delete', { teamId: id });
+		await dropTeam(tx, { id, organizationId }, userId);
 	});
+
+/// Deletes a team, also while vaults are shared with it: they lose the grant. Those that
+/// are deleted already have grants too, which nobody has to hear of by this team any more.
+/// Lock the organisation first.
+export async function dropTeam(
+	tx: Tx,
+	team: Pick<Team, 'id' | 'organizationId'>,
+	actorId: string | null
+): Promise<void> {
+	const { id: teamId, organizationId } = team;
+	const vaultIds = await vaultsOfTeams(tx, [teamId]);
+	const grantee = { granteeType: 'team', granteeId: teamId } as const;
+	await changeAccess(
+		tx,
+		await peopleOf(tx, grantee),
+		() => dropGrants(tx, team, actorId, 'team'),
+		{ refuse: false, vaultIds }
+	);
+	for (const vaultId of vaultIds)
+		await markOpenedByOrg(tx, organizationId, vaultId, teamId);
+	await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
+	await tx.team.delete({ where: { id: teamId } });
+	await record(tx, organizationId, actorId, 'team.delete', { teamId });
+}
 
 /// The first key of a team from WireCloud, or another one after nobody holds the
 /// current one any more, 409 `T-KE` before that. What was wrapped for the old one goes.
@@ -275,7 +295,7 @@ async function dropOldKey(
 			await dropTeamKeys(tx, { id, organizationId }, userId, teamId);
 		await tx.teamKeyGrant.deleteMany({ where: { teamId } });
 		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
-		// After an event of WireCloud there can be some without a key.
+		// They are wrapped for the old key.
 		await dropGrants(tx, { id: teamId, organizationId }, userId, 'team');
 	};
 	await changeAccess(tx, left, work, { mark: 'stale', refuse: false });
@@ -317,17 +337,28 @@ export const addMember = (userId: string, teamId: string, memberId: string) =>
 			const where = { id: memberId, organizationId };
 			const target = await tx.member.findUnique({ where });
 			if (!target) throw new ApiError(404, 'NF');
-			const { count } = await tx.teamMember.createMany({
-				data: { teamId, userId: target.userId },
-				skipDuplicates: true,
-			});
-			if (!count) return;
-			await askTeamKeys(tx, organizationId, { teamId, memberId });
-			const data = { teamId, memberId };
-			await record(tx, organizationId, userId, 'team.add', data);
+			await enterTeam(tx, target, teamId, userId);
 		},
 		memberId
 	);
+
+/// Puts a member into a team, unless they are in it, and asks for its key. Lock the person
+/// and the organisation first.
+export async function enterTeam(
+	tx: Tx,
+	{ id: memberId, organizationId, userId }: Member,
+	teamId: string,
+	actorId: string | null
+): Promise<void> {
+	const { count } = await tx.teamMember.createMany({
+		data: { teamId, userId },
+		skipDuplicates: true,
+	});
+	if (!count) return;
+	await askTeamKeys(tx, organizationId, { teamId, memberId });
+	const data = { teamId, memberId };
+	await record(tx, organizationId, actorId, 'team.add', data);
+}
 
 /// Takes a member out of the team, or lets the person leave it.
 export const removeMember = (
@@ -346,17 +377,33 @@ export const removeMember = (
 			const where = { id: memberId, organizationId };
 			const target = await tx.member.findUnique({ where });
 			if (!target) throw new ApiError(404, 'NF');
-			await changeAccess(tx, [memberId], async () => {
-				// While they are still in the team
-				const held = await dropTeamKeys(tx, target, userId, teamId);
-				const { count } = await tx.teamMember.deleteMany({
-					where: { teamId, userId: target.userId },
-				});
-				if (!count) throw new ApiError(404, 'NF');
-				await keepForOthers(tx, organizationId, held);
-			});
-			const data = { teamId, memberId };
-			await record(tx, organizationId, userId, 'team.remove', data);
+			if (!(await leaveTeam(tx, target, teamId, userId)))
+				throw new ApiError(404, 'NF');
 		},
 		memberId
 	);
+
+/// Takes a member out of a team, with its key; false if they are not in it. 409 `T-LK` or
+/// `O-LM` if others would lose a key or a manager by it, except without `refuse`, as for
+/// WireCloud. Lock the person and the organisation first.
+export async function leaveTeam(
+	tx: Tx,
+	member: Member,
+	teamId: string,
+	actorId: string | null,
+	refuse = true
+): Promise<boolean> {
+	const { id: memberId, organizationId, userId } = member;
+	const where = { teamId, userId, team: { organizationId } };
+	if (!(await tx.teamMember.count({ where }))) return false;
+	const work = async () => {
+		// While they are still in the team
+		const held = await dropTeamKeys(tx, member, actorId, teamId);
+		await tx.teamMember.deleteMany({ where });
+		if (refuse) await keepForOthers(tx, organizationId, held);
+	};
+	await changeAccess(tx, [memberId], work, { refuse });
+	const data = { teamId, memberId };
+	await record(tx, organizationId, actorId, 'team.remove', data);
+	return true;
+}

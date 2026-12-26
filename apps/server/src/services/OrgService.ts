@@ -1,16 +1,12 @@
 import prisma from '../database.js';
 import type { Member, Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
-import {
-	lockOrg,
-	lockUser,
-	MANAGERS,
-	removeAccess,
-} from '../wirecloud/access.js';
-import { record } from './AuditService.js';
+import { lockOrg, lockUser, MANAGERS } from '../wirecloud/access.js';
+import { record, recordAll } from './AuditService.js';
 import {
 	changeAccess,
 	dropGrants,
+	suspendedOf,
 	WITH_KEYS,
 	type MemberWithKeys,
 } from './access.js';
@@ -32,8 +28,8 @@ const MAX_OPEN_INVITES = 500;
 /// How many organisations one account may own when it creates another.
 const MAX_OWNED = 20;
 
-/// The membership of the person. 404 `NF` without one or while it rests, 403
-/// `A-NATR` if its role is not one of `roles`.
+/// The membership of the person. 404 `NF` without one, while it rests or while the
+/// company is suspended, 403 `A-NATR` if its role is not one of `roles`.
 export async function requireMember(
 	db: Tx,
 	userId: string,
@@ -47,7 +43,8 @@ export async function requireMember(
 		},
 		include: WITH_KEYS,
 	});
-	if (!member) throw new ApiError(404, 'NF');
+	if (!member || (await suspendedOf(db, [member.organizationId])).size)
+		throw new ApiError(404, 'NF');
 	if (roles) requireRole(member, roles);
 	return member;
 }
@@ -160,30 +157,35 @@ export const changeRole = (
 				requireRole(actor, ['owner']);
 			if (target.role === role) return;
 			await keepOwner(tx, target);
-			const manages = MANAGERS.includes(role);
-			if (!manages) await keepHolder(tx, target);
-			await changeAccess(tx, [memberId], async () => {
-				await tx.member.update({
-					where: { id: memberId },
-					data: { role },
-				});
-				// The membership key stays: vaults can be shared with it.
-				if (!manages) await dropOrgKey(tx, target, userId);
-			});
-			await record(tx, actor.organizationId, userId, 'member.role', {
-				memberId,
-				userId: target.userId,
-				from: target.role,
-				to: role,
-			});
-			if (manages) {
-				await askOrgKey(tx, actor.organizationId, memberId);
-			} else {
-				await managerGone(tx, actor, target);
-			}
+			if (!MANAGERS.includes(role)) await keepHolder(tx, target);
+			await setRole(tx, target, role, userId);
 		},
 		memberId
 	);
+
+/// Gives a member another role, with what that means for the org key. 409 `O-LM` if a
+/// vault loses its last manager, except without `refuse`, as for WireCloud. Lock the
+/// person and the organisation first.
+export async function setRole(
+	tx: Tx,
+	target: Member,
+	role: string,
+	actorId: string | null,
+	refuse = true
+): Promise<void> {
+	const { id: memberId, organizationId, userId } = target;
+	const manages = MANAGERS.includes(role);
+	const work = async () => {
+		await tx.member.update({ where: { id: memberId }, data: { role } });
+		// The membership key stays: vaults can be shared with it.
+		if (!manages) await dropOrgKey(tx, target, actorId);
+	};
+	await changeAccess(tx, [memberId], work, { refuse });
+	const data = { memberId, userId, from: target.role, to: role };
+	await record(tx, organizationId, actorId, 'member.role', data);
+	if (manages) await askOrgKey(tx, organizationId, memberId);
+	else await managersGone(tx, [target], actorId);
+}
 
 /// Removes a member, or lets the person leave.
 export const removeMember = (
@@ -203,33 +205,60 @@ export const removeMember = (
 			if (target.role === 'owner') requireRole(actor, ['owner']);
 			await keepOwner(tx, target);
 			await keepHolder(tx, target);
-			const key = await tx.membershipKey.findUnique({
-				where: { memberId },
-			});
-			await changeAccess(tx, [memberId], async () => {
-				await dropOrgKey(tx, target, userId);
-				const teamIds = await dropTeamKeys(tx, target, userId);
-				await dropGrants(tx, target, userId);
-				// With the membership key
-				await removeAccess(tx, [target.userId], [actor.organizationId]);
-				await keepForOthers(tx, actor.organizationId, teamIds);
-			});
-			if (key) await markSentBy(tx, actor.organizationId, key.publicKey);
-			await record(
-				tx,
-				actor.organizationId,
-				userId,
-				leaves ? 'member.leave' : 'member.remove',
-				{
-					memberId,
-					...(!leaves && { userId: target.userId }),
-					role: target.role,
-				}
-			);
-			await managerGone(tx, actor, target);
+			await endMembers(tx, [target], userId);
 		},
 		memberId
 	);
+
+/// Ends these memberships of one organisation, with all their keys and grants. 409 `T-LK`
+/// or `O-LM` if others would lose a key or a manager by it, except without `refuse`, as
+/// for WireCloud. Lock the people and the organisation first.
+export async function endMembers(
+	tx: Tx,
+	members: Member[],
+	actorId: string | null,
+	refuse = true
+): Promise<void> {
+	if (!members[0]) return;
+	const { organizationId } = members[0];
+	const keys = await tx.membershipKey.findMany({
+		where: { memberId: { in: members.map(({ id }) => id) } },
+	});
+	// All others have neither grants nor wraps nor requests.
+	const having = new Set(keys.map(({ memberId }) => memberId));
+	const work = async () => {
+		const teamIds: string[] = [];
+		for (const member of members) {
+			if (!having.has(member.id)) continue;
+			await dropOrgKey(tx, member, actorId);
+			teamIds.push(...(await dropTeamKeys(tx, member, actorId)));
+			await dropGrants(tx, member, actorId);
+		}
+		// With the membership keys
+		const userId = { in: members.map((member) => member.userId) };
+		await tx.teamMember.deleteMany({
+			where: { userId, team: { organizationId } },
+		});
+		await tx.member.deleteMany({ where: { userId, organizationId } });
+		if (refuse) await keepForOthers(tx, organizationId, teamIds);
+	};
+	await changeAccess(tx, [...having], work, { refuse });
+	for (const { publicKey } of keys)
+		await markSentBy(tx, organizationId, publicKey);
+	await recordAll(
+		tx,
+		members.map(({ id: memberId, userId, role }) => {
+			const leaves = userId === actorId;
+			return {
+				organizationId,
+				actorId,
+				action: leaves ? 'member.leave' : 'member.remove',
+				data: { memberId, ...(!leaves && { userId }), role },
+			};
+		})
+	);
+	await managersGone(tx, members, actorId);
+}
 
 const find = (
 	tx: Tx,
@@ -237,21 +266,21 @@ const find = (
 	id: string
 ) => tx.member.findUnique({ where: { id, organizationId } });
 
-/// After `target` was removed or became a member: a manager has seen every open code
+/// After these were removed or became a member: a manager has seen every open code
 /// and could come back with one or let others in, so all are withdrawn.
-async function managerGone(
+async function managersGone(
 	tx: Tx,
-	actor: Member,
-	target: Member
+	gone: Member[],
+	actorId: string | null
 ): Promise<void> {
-	if (!MANAGERS.includes(target.role)) return;
-	await withdrawOpen(tx, actor.organizationId, actor.userId);
+	if (gone.some(({ role }) => MANAGERS.includes(role)))
+		await withdrawOpen(tx, gone[0]!.organizationId, actorId);
 }
 
 async function withdrawOpen(
 	tx: Tx,
 	organizationId: string,
-	actorId: string,
+	actorId: string | null,
 	email?: string
 ): Promise<void> {
 	const ids = await invites.removeOpen(tx, organizationId, email);

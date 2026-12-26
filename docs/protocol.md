@@ -309,6 +309,12 @@ a code, never a token of WireCloud.
 Where the access ends, so do all sessions of the person. Keys, vaults and entries
 stay, and are there again when the person may sign in again.
 
+**A membership rests** when a sign-in does not name the company, or ends the access as
+above. The reason can be a second factor that is missing, so nothing is lost: role, teams,
+keys and grants stay, the vaults of the company get no mark, and the next sign-in that
+names it brings all back. Until then the membership gives no access, see
+[keys](#keys-of-an-organisation), and keeps no session. Only an event ends it.
+
 A person is known by the issuer and the `sub` of WireCloud only, never by the
 e-mail address. Name and address follow WireCloud at each sign-in. If an address has
 moved to another person there, the account that had it keeps everything, with
@@ -354,14 +360,14 @@ request again.
 
 | `type`                    | Fields                                    | Effect                                                        |
 | ------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
-| `membership.revoked`      | `company`, `account`                      | the person leaves the company and its teams                   |
+| `membership.revoked`      | `company`, `account`                      | the membership ends, also one that rests                      |
 | `membership.role_changed` | `company`, `account`, `role`              | sets the role of a member                                     |
-| `org.deleted`             | `company`                                 | everyone leaves the company and its teams                     |
+| `org.deleted`             | `company`                                 | all memberships in the company end                            |
 | `org.suspended`           | `company` or `account`                    | company: marked as suspended; person: private access ends too |
 | `org.resumed`             | `company` or `account`                    | the mark goes; person: private access begins                  |
 | `account.suspended`       | `account`                                 | all companies, teams and private access end                   |
 | `account.deleted`         | `account`                                 | the same                                                      |
-| `team.deleted`            | `company`, `team`                         | the team goes                                                 |
+| `team.deleted`            | `company`, `team`                         | the team goes, also while vaults are shared with it           |
 | `team.member_added`       | `company`, `account`, `team`, `team_name` | a member of the company joins the team, which can be new      |
 | `team.member_removed`     | `company`, `account`, `team`              | the person leaves the team                                    |
 | `membership.snapshot`     | see below                                 | all memberships as they should be                             |
@@ -382,14 +388,27 @@ In the companies that it names, in either list, memberships that are not listed 
 and roles are set; it adds no membership. Other companies stay as they are. Each of
 `companies` gets its plan (`null`: none, so no limits) and is no longer suspended.
 Whoever is in `private_accounts` keeps the sessions when this snapshot ends the last
-membership. A snapshot neither gives nor takes private access. One invalid entry makes
-the whole snapshot `rejected`.
+membership. A snapshot neither gives nor takes private access, and a membership that rests
+goes on resting. A suspended company that is only in `memberships` stays suspended. One
+invalid entry makes the whole snapshot `rejected`.
 
-Events take access, never data: keys, vaults, entries and the account stay.
+Events take access, never data: vaults, entries, the account and its keys stay.
 `account.suspended` and `account.deleted` end all sessions of the person and codes not
 yet redeemed. The others do so only if neither a company nor private access is left; a
-suspended company still counts as one. The suspension of a person also ends with a
-sign-in that has private access, that of a company only by an event.
+suspended company still counts as one, a membership that rests does not. The suspension of
+a person also ends with a sign-in that has private access, that of a company only by an
+event.
+
+**What an event does to keys** of the company is what the same step does in an organisation
+of the server's own: see [Who goes](#keys-of-an-organisation) and [Teams](#teams). When a
+membership ends, its keys and grants go, and a new one starts without them. But an event is
+**never refused**: where a person would get `O-LK`, `T-LK`, `O-LM` or `T-VG`, the key is
+stale and the vaults are marked, and a key can be left that nobody holds. Another manager
+replaces it with `PUT …/keys`. A vault that nobody can manage any more stays. A team that
+WireCloud deletes and names again later has another `id` here, and starts without a key.
+
+**While a company is suspended**, all routes for it, its teams, its vaults and their grants
+answer 404 `NF`, also `members`, `audit` and `policy`. Everything stays as it is.
 
 A sign-in under way for which WireCloud issued its token before an event ends with
 `failed` if the event took a company, a team or private access from the person or
@@ -486,7 +505,8 @@ interface InviteDto {
   the keys is in [Keys of an organisation](#keys-of-an-organisation) and [Teams](#teams),
   and of the vaults in [Vaults of an organisation](#vaults-of-an-organisation).
 - **In the mode `wirecloud`** only `members` and `audit` work of these. The other
-  routes above are 403 `WC-MG`: companies, members and roles come from WireCloud.
+  routes above are 403 `WC-MG`: companies, members and roles come from WireCloud. Its
+  changes are in [the log](#the-log) too, except names and the end of a company.
 
 ### Inviting
 
@@ -520,7 +540,7 @@ events first. `before` is the `id` of the last event of the page before, `actor`
 interface AuditEvent {
 	id: number; // rises
 	at: string;
-	actorId: string | null; // the `userId` of who did it, null: the server
+	actorId: string | null; // the `userId` of who did it, null: the server, or WireCloud
 	action: string;
 	data: object;
 }
@@ -531,9 +551,11 @@ interface AuditEvent {
 | `org.create`        | `{}`                                        | the organisation was created                                                  |
 | `org.rename`        | `{}`                                        | it got another name                                                           |
 | `org.delete`        | `{}`                                        | it was deleted                                                                |
+| `org.suspend`       | `{}`                                        | WireCloud suspended it                                                        |
+| `org.resume`        | `{}`                                        | WireCloud ended that                                                          |
 | `invite.create`     | `{ inviteId, role, teamId? }`               | somebody was invited                                                          |
 | `invite.delete`     | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
-| `member.join`       | `{ memberId, inviteId, role }`              | the actor joined                                                              |
+| `member.join`       | `{ memberId, inviteId, role }`              | the actor joined; from WireCloud with `userId` instead of `inviteId`          |
 | `member.role`       | `{ memberId, userId, from, to }`            | a member got another role                                                     |
 | `member.leave`      | `{ memberId, role }`                        | the actor left                                                                |
 | `member.remove`     | `{ memberId, userId, role }`                | a member was removed                                                          |
@@ -548,7 +570,7 @@ interface AuditEvent {
 | `recovery.withdraw` | `{ memberId }`                              | they withdrew it, also by a new record, cancelling it, `mine` or `restore`    |
 | `recovery.deny`     | `{ memberId }`                              | the actor denied it to a member                                               |
 | `recovery.approve`  | `{ memberId, keyId }`                       | the actor gave a member the membership key again                              |
-| `team.create`       | `{ teamId, keyId }`                         | the actor made a team with its first key                                      |
+| `team.create`       | `{ teamId, keyId? }`                        | the actor made a team with its first key; from WireCloud without one          |
 | `team.rename`       | `{ teamId }`                                | it got another name                                                           |
 | `team.delete`       | `{ teamId }`                                | it was deleted                                                                |
 | `team.add`          | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
@@ -573,7 +595,7 @@ interface AuditEvent {
 
 A grantee is `{ vaultId, granteeType, granteeId }`, see
 [Vaults of an organisation](#vaults-of-an-organisation). A change that is sent again and
-changes nothing has no event. The grants for the org and its wraps of team keys that come with
+changes nothing has no event, nor has a membership that rests or comes back. The grants for the org and its wraps of team keys that come with
 a new vault or team or go with the policy have none of their own.
 
 An event is stored together with what it tells of, or not at all, and deleted after
@@ -590,7 +612,11 @@ envelope opens.
 All these routes need a [proof of possession](#proof-of-possession) of the same session
 that is at most 10 minutes old, else `K-PR`, and keys of the account, else `K-NF`. They
 work in the mode `wirecloud` too. While a membership rests they are 404 `NF`, but its
-keys stay.
+keys stay. **The others go on as if it did not rest**: it is among the recipients of what
+they renew, and they can give it keys and grants, which count once it is back. It also still
+holds what it has: while it is the only one with the org key, nobody else can replace that
+(`O-KE`), and what needs a new one stays `R-ORD`. That lasts until the person signs in with
+access again or WireCloud ends the membership.
 
 | Route                             | For       | Body and answer                                                                                                                  |
 | --------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -731,9 +757,12 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
   password, and everything is as before. Or a manager replaces the key with `PUT …/keys`.
   **That loses for good what only the old key opened**, such as vaults with a grant for the org
   or that team alone, and the person loses the wraps as in a reset: a client must ask before.
-  The server cannot know whether the wrap of a recovery (`releasedBy`) opens. Somebody whose
-  wrap does not open counts as a holder until they ask again and that is approved, or give the
-  key up.
+  The server cannot know whether the wrap of a recovery (with `key.from` in the sync) opens.
+  Somebody whose wrap does not open counts as a holder until they ask again and that is
+  approved, or give the key up.
+- The recovery wraps of all members are sealed to the org key. When the last one who has it goes
+  without being able to open it, or another key replaces it with `PUT …/keys`, they are lost:
+  nobody can approve a request until the members have stored new ones.
 - A reset of the account takes the membership key, the org key and the requests in all
   organisations, and the vouches that wait for the person; the memberships stay. All
   other account records and requests for [recovery](#recovery) go too. This is never
@@ -994,6 +1023,7 @@ interface NewTeamKey {
   nobody holds its key. Members, key and requests go along.
 - **In the mode `wirecloud`** teams, names and members come from WireCloud: creating, renaming,
   deleting, adding and removing are 403 `WC-MG`. Keys, wraps and grants work like elsewhere.
+  What WireCloud changes is never refused, see [its events](#post-wcv1events).
 
 ### Vaults of an organisation
 

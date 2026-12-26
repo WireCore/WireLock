@@ -318,14 +318,15 @@ export function remove(
 				});
 			if (!isSame) throw new ApiError(409, 'S-CF');
 		}
-		const ofUser = { where: { session: { userId } } };
-		await tx.keyChallenge.deleteMany(ofUser);
-		await tx.sessionKeyProof.deleteMany(ofUser);
 		// Only private ones. `UserKeys` guards them, so they can come before `User`
 		// in the order of the locks.
 		await tx.vault.deleteMany({ where: { userId } });
 		// After the entries, which can take long: others wait for these locks.
 		await removeOrgKeys(tx, userId);
+		// These lock the sessions, as an event of WireCloud does after `User`.
+		const ofUser = { where: { session: { userId } } };
+		await tx.keyChallenge.deleteMany(ofUser);
+		await tx.sessionKeyProof.deleteMany(ofUser);
 		await tx.userKeys.delete({ where: { userId } });
 		// Not there yet: `create` removes it.
 		await tx.resetAccount.create({ data: { userId, accountId } });

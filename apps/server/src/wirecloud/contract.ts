@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma, type Member } from '../generated/prisma/client.js';
+import { record } from '../services/AuditService.js';
 import { transaction } from '../services/KeyService.js';
-import { removeAccess } from './access.js';
+import { setRole } from '../services/OrgService.js';
+import { enterTeam, leaveTeam } from '../services/TeamService.js';
+import { lockOrg } from './access.js';
 import { externalId, settings } from './oidc.js';
 
 type Tx = Prisma.TransactionClient;
@@ -139,25 +142,27 @@ export async function repeated<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
 	}
 }
 
-/// Adds the person to a team, which is new or gets this name. Returns its id
-/// here.
+/// Puts the member into a team, which is new or gets this name. Returns its id here. A
+/// team never changes the company: one that is in another stays as it is. Lock the person
+/// and the organisation first.
 export async function joinTeam(
 	tx: Tx,
-	userId: string,
-	organizationId: string,
+	member: Member,
 	{ id, name }: { id: string; name: string }
 ): Promise<string> {
+	const { organizationId } = member;
 	const teamId = await ensureLocalId(tx, 'team', id);
-	await tx.team.upsert({
-		where: { id: teamId },
-		create: { id: teamId, organizationId, name },
-		update: { organizationId, name },
-	});
-	await tx.teamMember.upsert({
-		where: { teamId_userId: { teamId, userId } },
-		create: { teamId, userId },
-		update: {},
-	});
+	const team = await tx.team.findUnique({ where: { id: teamId } });
+	if (team && team.organizationId !== organizationId) return teamId;
+	const data = { teamId };
+	if (!team) {
+		await tx.team.create({ data: { id: teamId, organizationId, name } });
+		await record(tx, organizationId, null, 'team.create', data);
+	} else if (team.name !== name) {
+		await tx.team.update({ where: { id: teamId }, data: { name } });
+		await record(tx, organizationId, null, 'team.rename', data);
+	}
+	await enterTeam(tx, member, teamId, null);
 	return teamId;
 }
 
@@ -183,7 +188,8 @@ export async function setPlan(
 }
 
 /// Makes companies, role, teams, private access and plans of this one person
-/// what the contract says, for which WireCloud was asked at `askedAt`. Fails if a
+/// what the contract says, for which WireCloud was asked at `askedAt`. A membership that
+/// it does not name rests with all its keys: only an event ends it. Fails if a
 /// company or team in it was deleted since. Lock the person first.
 export async function applyContract(
 	tx: Tx,
@@ -191,70 +197,38 @@ export async function applyContract(
 	contract: Contract,
 	askedAt: Date
 ): Promise<void> {
-	const organizationIds: string[] = [];
 	// In the order of the ids, so that two sign-ins do not wait for each other.
-	const memberships = contract.memberships.toSorted((a, b) =>
+	const sorted = contract.memberships.toSorted((a, b) =>
 		a.company < b.company ? -1 : 1
 	);
-	for (const membership of memberships) {
-		const { company, name, role } = membership;
-		const organizationId = await ensureLocalId(tx, 'company', company);
-		organizationIds.push(organizationId);
-		// Waits for an event that deletes it right now.
-		const { deletedAt } = await tx.organization.upsert({
-			where: { id: organizationId },
-			create: { id: organizationId, name },
-			update: { name },
-		});
-		if (deletedAt && deletedAt >= askedAt)
-			throw new Error('company deleted meanwhile');
-		await tx.member.upsert({
-			where: { organizationId_userId: { organizationId, userId } },
-			create: { organizationId, userId, role },
-			update: { role },
-		});
-		await setPlan(tx, `o:${organizationId}`, membership.plan);
-		const teamIds: string[] = [];
-		const teams = membership.teams.toSorted((a, b) =>
-			a.id < b.id ? -1 : 1
+	const named = new Map<string, Contract['memberships'][number]>();
+	for (const membership of sorted)
+		named.set(
+			await ensureLocalId(tx, 'company', membership.company),
+			membership
 		);
-		for (const team of teams) {
-			teamIds.push(await joinTeam(tx, userId, organizationId, team));
-		}
-		// After joining, which waits for an event like the company above.
-		const deleted = await tx.externalRef.findFirst({
-			where: {
-				kind: 'team',
-				localId: { in: teamIds },
-				deletedAt: { gte: askedAt },
-			},
-		});
-		if (deleted) throw new Error('team deleted meanwhile');
-		if (!contract.teamsTruncated) {
-			await tx.teamMember.deleteMany({
-				where: {
-					userId,
-					teamId: { notIn: teamIds },
-					team: { organizationId },
-				},
-			});
-		}
-	}
-
-	// WireCloud leaves a suspended company out; its members stay.
-	const others = await tx.member.findMany({
-		where: { userId, organizationId: { notIn: organizationIds } },
-	});
-	const ids = others.map(({ organizationId }) => organizationId);
-	const suspended = await tx.suspension.findMany({
-		where: { ownerKey: { in: ids.map((id) => `o:${id}`) } },
-	});
-	const kept = new Set(suspended.map(({ ownerKey }) => ownerKey.slice(2)));
-	await removeAccess(
+	const own = await tx.member.findMany({ where: { userId } });
+	const organizationIds = [...named.keys()];
+	await lockOrg(
 		tx,
-		[userId],
-		ids.filter((id) => !kept.has(id))
+		...organizationIds,
+		...own.map((member) => member.organizationId)
 	);
+	const { teamsTruncated } = contract;
+	for (const [organizationId, membership] of named)
+		await applyMembership(tx, userId, organizationId, {
+			...membership,
+			teamsTruncated,
+			askedAt,
+		});
+	await tx.member.updateMany({
+		where: {
+			userId,
+			organizationId: { notIn: organizationIds },
+			restingAt: null,
+		},
+		data: { restingAt: new Date() },
+	});
 
 	await setPlan(tx, `u:${userId}`, contract.privatePlan);
 	const { privateAccess } = contract;
@@ -263,4 +237,59 @@ export async function applyContract(
 		await tx.suspension.deleteMany({ where: { ownerKey } });
 	}
 	await tx.user.update({ where: { id: userId }, data: { privateAccess } });
+}
+
+async function applyMembership(
+	tx: Tx,
+	userId: string,
+	organizationId: string,
+	{
+		name,
+		role,
+		plan,
+		teams,
+		teamsTruncated,
+		askedAt,
+	}: Contract['memberships'][number] & {
+		teamsTruncated: boolean;
+		askedAt: Date;
+	}
+): Promise<void> {
+	const { deletedAt } = await tx.organization.upsert({
+		where: { id: organizationId },
+		create: { id: organizationId, name },
+		update: { name },
+	});
+	if (deletedAt && deletedAt >= askedAt)
+		throw new Error('company deleted meanwhile');
+	const where = { organizationId_userId: { organizationId, userId } };
+	let member = await tx.member.findUnique({ where });
+	if (!member) {
+		const data = { organizationId, userId, role };
+		member = await tx.member.create({ data });
+		const joined = { memberId: member.id, userId, role };
+		await record(tx, organizationId, null, 'member.join', joined);
+	} else {
+		if (member.restingAt)
+			await tx.member.update({ where, data: { restingAt: null } });
+		if (member.role !== role) await setRole(tx, member, role, null, false);
+	}
+	await setPlan(tx, `o:${organizationId}`, plan);
+
+	const teamIds: string[] = [];
+	for (const team of teams) teamIds.push(await joinTeam(tx, member, team));
+	const deleted = await tx.externalRef.findFirst({
+		where: {
+			kind: 'team',
+			localId: { in: teamIds },
+			deletedAt: { gte: askedAt },
+		},
+	});
+	if (deleted) throw new Error('team deleted meanwhile');
+	if (teamsTruncated) return;
+	const others = await tx.teamMember.findMany({
+		where: { userId, teamId: { notIn: teamIds }, team: { organizationId } },
+	});
+	for (const { teamId } of others)
+		await leaveTeam(tx, member, teamId, null, false);
 }

@@ -637,8 +637,12 @@ describe('a refusal', () => {
 		expect(error).toBe(reason);
 		expect(await userOf(headers)).toBeUndefined();
 		expect((await redeem(code)).statusCode).toBe(401);
-		expect(await prisma.member.count()).toBe(0);
-		expect(await prisma.teamMember.count()).toBe(0);
+		// The membership rests, which gives no access.
+		expect(await prisma.member.count()).toBe(1);
+		expect(await prisma.member.count({ where: { restingAt: null } })).toBe(
+			0
+		);
+		expect(await prisma.teamMember.count()).toBe(1);
 		expect(await userBySub('acc-1')).toMatchObject({
 			id: user.id,
 			email: user.email,
@@ -826,11 +830,11 @@ describe('the mirror', () => {
 	const withCompanies = (memberships: object[], over: object = {}) =>
 		person({ wc: contract({ memberships, ...over }) });
 
-	/// Companies with role and teams of the person, by name.
+	/// Companies with role and teams of the person, by name, without those that rest.
 	async function mirror() {
 		const { id: userId } = await userBySub('acc-1');
 		const members = await prisma.member.findMany({
-			where: { userId },
+			where: { userId, restingAt: null },
 			select: {
 				role: true,
 				organization: {
@@ -874,10 +878,11 @@ describe('the mirror', () => {
 		);
 		expect(await mirror()).toEqual(['New: member Renamed,Team t4']);
 		expect(await localId('company', 'c1')).toBe(id);
-		// Only the access is gone.
+		// Only the access is gone: the other membership rests with its team.
 		expect(await prisma.organization.count()).toBe(2);
 		expect(await prisma.team.count()).toBe(4);
-		expect(await prisma.teamMember.count()).toBe(2);
+		expect(await prisma.member.count()).toBe(2);
+		expect(await prisma.teamMember.count()).toBe(3);
 	});
 
 	it('gives a membership an id, which stays', async () => {
@@ -915,7 +920,7 @@ describe('the mirror', () => {
 		]);
 	});
 
-	it('keeps the members of a suspended company', async () => {
+	it('lets the membership in a suspended company rest', async () => {
 		await signIn(
 			withCompanies([
 				company('c1', { teams: teams('t1') }),
@@ -925,7 +930,9 @@ describe('the mirror', () => {
 		const ownerKey = `o:${await localId('company', 'c1')}`;
 		await prisma.suspension.create({ data: { ownerKey } });
 		await signIn(withCompanies([]));
-		expect(await mirror()).toEqual(['Company c1: member Team t1']);
+		expect(await mirror()).toEqual([]);
+		expect(await prisma.member.count()).toBe(2);
+		expect(await prisma.teamMember.count()).toBe(1);
 	});
 
 	it('leaves a company with an unknown role out', async () => {

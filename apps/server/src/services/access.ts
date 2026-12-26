@@ -148,13 +148,24 @@ export async function activeMembers(
 		where: { userId, restingAt: null },
 		include: WITH_KEYS,
 	});
-	if (env.AUTH_MODE !== 'wirecloud' || !members.length) return members;
-	const keyOf = (member: MemberWithKeys) => `o:${member.organizationId}`;
+	const suspended = await suspendedOf(
+		tx,
+		members.map((member) => member.organizationId)
+	);
+	return members.filter((member) => !suspended.has(member.organizationId));
+}
+
+/// Those of these organisations that WireCloud has suspended. None in the mode `local`.
+export async function suspendedOf(
+	tx: Tx,
+	organizationIds: string[]
+): Promise<Set<string>> {
+	if (env.AUTH_MODE !== 'wirecloud' || !organizationIds.length)
+		return new Set();
 	const suspended = await tx.suspension.findMany({
-		where: { ownerKey: { in: members.map(keyOf) } },
+		where: { ownerKey: { in: organizationIds.map((id) => `o:${id}`) } },
 	});
-	const keys = new Set(suspended.map(({ ownerKey }) => ownerKey));
-	return members.filter((member) => !keys.has(keyOf(member)));
+	return new Set(suspended.map(({ ownerKey }) => ownerKey.slice(2)));
 }
 
 /// Never the id alone: whoever makes a team chooses its id, which could be that of a
@@ -381,7 +392,7 @@ export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 export async function dropGrants(
 	tx: Tx,
 	{ id: granteeId, organizationId }: { id: string; organizationId: string },
-	actorId: string,
+	actorId: string | null,
 	granteeType: 'member' | 'team' = 'member'
 ): Promise<void> {
 	const where = { granteeType, granteeId };

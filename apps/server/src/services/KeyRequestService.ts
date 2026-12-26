@@ -271,7 +271,7 @@ export async function keepHolder(
 export async function dropOrgKey(
 	tx: Tx,
 	{ id: memberId, organizationId }: OfMember,
-	actorId: string
+	actorId: string | null
 ): Promise<void> {
 	const where = { organizationId, memberId };
 	await tx.keyRequest.deleteMany({ where: { ...where, kind: 'org_key' } });
@@ -370,7 +370,7 @@ export async function markSentBy(
 export async function dropTeamKeys(
 	tx: Tx,
 	{ id: memberId, organizationId }: OfMember,
-	actorId: string,
+	actorId: string | null,
 	teamId?: string
 ): Promise<string[]> {
 	await tx.keyRequest.deleteMany({

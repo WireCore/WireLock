@@ -1,4 +1,4 @@
-import { cloud, ISSUER } from './helpers/cloudEnv.js';
+import { cloud } from './helpers/cloudEnv.js';
 import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import {
@@ -17,10 +17,18 @@ import { lockUser } from '../src/wirecloud/access.js';
 import { clearEvents } from '../src/wirecloud/events.js';
 import { bearerOf, userOf } from './helpers/auth.js';
 import {
+	deliver,
+	event,
+	localId,
+	resetEvents,
+	snapshot,
+	URL_PATH,
+	who,
+} from './helpers/cloudEvents.js';
+import {
 	atCloud,
 	comeBack,
 	company,
-	contract,
 	cookieOf,
 	open,
 	person,
@@ -34,11 +42,9 @@ import { epochsOf, id, item, post, send, sealed } from './helpers/sync.js';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 
 const DAY = 86_400_000;
-const URL_PATH = '/wc/v1/events';
 
-let sequence = 0;
 beforeEach(async () => {
-	sequence = 0;
+	resetEvents();
 	await resetDb();
 });
 afterEach(() => {
@@ -46,34 +52,6 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 afterAll(() => cloud.stop());
-
-const event = (type: string, fields: object = {}) => {
-	sequence++;
-	return { id: `e${sequence}`, type, sequence, at: 'now', ...fields };
-};
-const snapshot = (rows: [string, string, string?][], fields: object = {}) =>
-	event('membership.snapshot', {
-		memberships: rows.map(([company, account, role = 'member']) => ({
-			company,
-			account,
-			role,
-		})),
-		...fields,
-	});
-
-const deliver = async (
-	events: unknown,
-	changes?: AdminTokenChanges,
-	scope = 'events:write'
-) => {
-	const token = await cloud.adminToken(scope, changes);
-	return inject({
-		method: 'POST',
-		url: URL_PATH,
-		headers: { authorization: `Bearer ${token}` },
-		payload: { events },
-	});
-};
 
 /// Everything that events must never touch.
 const data = async () => ({
@@ -107,17 +85,6 @@ const APPLIED = { applied: 1, ignored: 0, rejected: 0 };
 const IGNORED = { applied: 0, ignored: 1, rejected: 0 };
 const REJECTED = { applied: 0, ignored: 0, rejected: 1 };
 
-/// Someone with these companies, of WireCloud's id `sub`.
-const who = (sub: string, companies: object[], over: object = {}) =>
-	person({
-		sub,
-		email: `${sub}@example.com`,
-		wc: contract({
-			memberships: companies,
-			private_access: false,
-			...over,
-		}),
-	});
 const team = (name: string) => ({ id: name, name: `Team ${name}` });
 const c1 = company('c1', { teams: [team('t1'), team('t2')] });
 const c2 = company('c2', { teams: [team('t3')] });
@@ -154,15 +121,6 @@ async function newPerson(...args: Parameters<typeof who>) {
 	await send(user, item(`item-${sub}`, `vault-${sub}`));
 	return user;
 }
-
-const localId = async (kind: string, externalId: string) =>
-	(
-		await prisma.externalRef.findUniqueOrThrow({
-			where: {
-				issuer_kind_externalId: { issuer: ISSUER, kind, externalId },
-			},
-		})
-	).localId;
 
 /// `company:role:teams` of the person, all by WireCloud's ids.
 async function access(sub: string) {

@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { record } from '../services/AuditService.js';
 import { inTurn } from '../services/KeyService.js';
-import { accessTaken, endSessions, lockUser, removeAccess } from './access.js';
+import { endMembers, setRole } from '../services/OrgService.js';
+import { dropTeam, leaveTeam } from '../services/TeamService.js';
+import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
 import {
 	joinTeam,
 	localIdOf,
@@ -75,7 +79,8 @@ type Snapshot = Extract<Event, { type: 'membership.snapshot' }>;
 
 /// Applies the events in this order, each as a whole or not at all. If one
 /// fails, those before it stay, and WireCloud sends all of them again. Events
-/// take access, never data: keys, vaults and entries are not touched.
+/// take access and what others have wrapped for it, never data: the keys of the person,
+/// vaults and entries stay.
 /// `rejected`: not a valid event, `ignored`: applied before or out of date.
 /// WireCloud does not look at these numbers, so the log tells of them.
 export function applyEvents(events: unknown[], log: FastifyBaseLogger) {
@@ -155,62 +160,76 @@ function scopeOf(event: Event): string {
 	return account ? `account:${account}` : 'snapshot';
 }
 
-/// What WireCloud names and this server does not know yet stays unknown.
+/// What WireCloud names and this server does not know yet stays unknown. Locks the
+/// people, then the companies, as everything does that changes keys and access. Nothing
+/// is refused because of keys that get lost: they are stale then.
 async function apply(tx: Tx, event: Event): Promise<void> {
 	if (event.type === 'membership.snapshot') return applySnapshot(tx, event);
 	const { company, account } = ownerOf(event);
 	const organizationId = company && (await localIdOf(tx, 'company', company));
 	const userId = account && (await localIdOf(tx, 'user', account));
 	if (userId) await lockUser(tx, userId);
+	const memberHere = async () => {
+		if (!organizationId || !userId) return null;
+		await lockOrg(tx, organizationId);
+		return tx.member.findUnique({
+			where: { organizationId_userId: { organizationId, userId } },
+		});
+	};
 
 	switch (event.type) {
-		case 'membership.revoked':
+		case 'membership.revoked': {
 			if (!organizationId || !userId) return;
-			await removeAccess(tx, [userId], [organizationId]);
+			const member = await memberHere();
+			if (member) await endMembers(tx, [member], null, false);
 			return accessTaken(tx, [userId]);
+		}
 		case 'membership.role_changed': {
-			if (!organizationId || !userId) return;
-			const { role } = event;
-			const { count } = await tx.member.updateMany({
-				where: { organizationId, userId, role: { not: role } },
-				data: { role },
-			});
-			if (count) await accessTaken(tx, [userId]);
-			return;
+			const member = await memberHere();
+			if (!member || member.role === event.role) return;
+			await setRole(tx, member, event.role, null, false);
+			return accessTaken(tx, [member.userId]);
 		}
 		case 'org.deleted': {
 			if (!organizationId) return;
-			const removeAll = async () => {
-				const members = await tx.member.findMany({
-					where: { organizationId },
-				});
-				for (const userIds of chunks(members.map((m) => m.userId))) {
-					await lockUser(tx, ...userIds);
-					await removeAccess(tx, userIds, [organizationId]);
-					await accessTaken(tx, userIds);
-				}
+			const where = { organizationId };
+			const lockAll = async () => {
+				const members = await tx.member.findMany({ where });
+				await lockUsers(
+					tx,
+					members.map((m) => m.userId)
+				);
+				return members;
 			};
-			await removeAll();
+			await lockAll();
 			// Waits for sign-ins that name it; later ones see the mark.
+			await lockOrg(tx, organizationId);
+			// Who came in meanwhile, too. Only here people are locked after the company.
+			for (const some of chunks(await lockAll())) {
+				await endMembers(tx, some, null, false);
+				await accessTaken(
+					tx,
+					some.map((m) => m.userId)
+				);
+			}
 			await tx.organization.updateMany({
 				where: { id: organizationId },
 				data: { deletedAt: new Date() },
 			});
-			// Who came in meanwhile. Only here people are locked after the company.
-			await removeAll();
 			return;
 		}
 		case 'org.suspended':
 		case 'org.resumed': {
 			const suspended = event.type === 'org.suspended';
-			const ownerKey = organizationId
-				? `o:${organizationId}`
-				: userId && `u:${userId}`;
-			if (!ownerKey) return;
+			// The members of a company stay: WireCloud revokes them one by one.
+			if (organizationId) {
+				await lockOrg(tx, organizationId);
+				return setSuspended(tx, organizationId, suspended);
+			}
+			if (!userId) return;
+			const ownerKey = `u:${userId}`;
 			await tx.suspension.deleteMany({ where: { ownerKey } });
 			if (suspended) await tx.suspension.create({ data: { ownerKey } });
-			// The members of a company stay: WireCloud revokes them one by one.
-			if (!userId) return;
 			await tx.user.updateMany({
 				where: { id: userId },
 				data: { privateAccess: !suspended },
@@ -219,70 +238,86 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 			return;
 		}
 		case 'account.suspended':
-		case 'account.deleted':
+		case 'account.deleted': {
 			if (!userId) return;
-			await tx.teamMember.deleteMany({ where: { userId } });
-			await tx.member.deleteMany({ where: { userId } });
+			const members = await tx.member.findMany({ where: { userId } });
+			await lockOrg(tx, ...members.map((m) => m.organizationId));
+			for (const member of members)
+				await endMembers(tx, [member], null, false);
 			await tx.user.updateMany({
 				where: { id: userId },
 				data: { privateAccess: false },
 			});
 			return endSessions(tx, userId);
+		}
 		case 'team.deleted': {
 			const id = await localIdOf(tx, 'team', event.team);
 			if (!organizationId || !id) return;
-			const inTeam = { teamId: id, team: { organizationId } };
-			const members = await tx.teamMember.findMany({ where: inTeam });
-			for (const userIds of chunks(members.map((m) => m.userId))) {
-				await lockUser(tx, ...userIds);
-				await accessTaken(tx, userIds);
-			}
-			// With its members. Waits for sign-ins that name it; later ones see
-			// the mark.
-			const { count } = await tx.team.deleteMany({
-				where: { id, organizationId },
+			const members = await tx.teamMember.findMany({
+				where: { teamId: id, team: { organizationId } },
 			});
-			if (!count) return;
+			const userIds = members.map((m) => m.userId);
+			await lockUsers(tx, userIds);
+			// Waits for sign-ins that name it; later ones see the mark.
+			await lockOrg(tx, organizationId);
+			const team = { id, organizationId };
+			if (!(await tx.team.count({ where: team }))) return;
+			await dropTeam(tx, team, null);
+			// If it comes back it is another one: no wrap of this one fits.
 			await tx.externalRef.updateMany({
 				where: { kind: 'team', localId: id },
-				data: { deletedAt: new Date() },
+				data: { deletedAt: new Date(), localId: randomUUID() },
 			});
+			for (const some of chunks(userIds)) await accessTaken(tx, some);
 			return;
 		}
 		case 'team.member_added': {
-			if (!organizationId || !userId) return;
 			// A new membership comes with the next sign-in.
-			const member = await tx.member.findUnique({
-				where: { organizationId_userId: { organizationId, userId } },
-			});
+			const member = await memberHere();
 			if (!member) return;
 			const { team: id, team_name: name } = event;
-			await joinTeam(tx, userId, organizationId, { id, name });
+			await joinTeam(tx, member, { id, name });
 			return;
 		}
 		case 'team.member_removed': {
+			const member = await memberHere();
 			const teamId = await localIdOf(tx, 'team', event.team);
-			if (!organizationId || !userId || !teamId) return;
-			const { count } = await tx.teamMember.deleteMany({
-				where: { teamId, userId, team: { organizationId } },
-			});
-			if (count) await accessTaken(tx, [userId]);
+			if (!member || !teamId) return;
+			if (await leaveTeam(tx, member, teamId, null, false))
+				await accessTaken(tx, [member.userId]);
 			return;
 		}
 	}
 }
 
-function chunks(userIds: string[]): string[][] {
-	const sorted = userIds.toSorted();
-	return Array.from({ length: Math.ceil(sorted.length / CHUNK) }, (_, i) =>
-		sorted.slice(i * CHUNK, (i + 1) * CHUNK)
+const chunks = <T>(all: T[]): T[][] =>
+	Array.from({ length: Math.ceil(all.length / CHUNK) }, (_, i) =>
+		all.slice(i * CHUNK, (i + 1) * CHUNK)
 	);
+
+/// Any number of people, always in the same order.
+async function lockUsers(tx: Tx, userIds: string[]): Promise<void> {
+	for (const some of chunks(userIds.toSorted())) await lockUser(tx, ...some);
+}
+
+/// Lock the organisation first.
+async function setSuspended(
+	tx: Tx,
+	organizationId: string,
+	suspended: boolean
+): Promise<void> {
+	const ownerKey = `o:${organizationId}`;
+	const { count } = await tx.suspension.deleteMany({ where: { ownerKey } });
+	if (suspended) await tx.suspension.create({ data: { ownerKey } });
+	if (suspended === count > 0) return;
+	const action = suspended ? 'org.suspend' : 'org.resume';
+	await record(tx, organizationId, null, action);
 }
 
 /// All memberships in the companies it names, as they should be. A membership
-/// that is not listed ends, a missing one comes with the next sign-in. Companies
-/// it does not name stay as they are. Locks only people for whom something
-/// changes.
+/// that is not listed ends, a missing one comes with the next sign-in. One that rests
+/// goes on resting. Companies it does not name stay as they are. Locks only people and
+/// companies for whom something changes.
 async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	const refs = await tx.externalRef.findMany({
 		where: { issuer: settings().WIRECLOUD_ISSUER, kind: { not: 'team' } },
@@ -308,58 +343,65 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 			.get(organizationIds.get(company))!
 			.set(userIds.get(account), role);
 	}
-	const changes = (await tx.member.findMany()).flatMap((member) => {
-		const { organizationId, userId } = member;
-		const roles = wanted.get(organizationId);
-		const role = roles?.get(userId);
-		if (!roles || role === member.role) return [];
-		return [{ organizationId, userId, role }];
-	});
-	// Only spared: the list does not regard bans and subscriptions.
-	const spared = new Set(event.private_accounts.map((a) => userIds.get(a)));
-
-	const people = new Set(changes.map((c) => c.userId));
-	for (const chunk of chunks([...people])) {
-		await lockUser(tx, ...chunk);
-		const inChunk = new Set(chunk);
-		const here = changes.filter((c) => inChunk.has(c.userId));
-		const keyOf = (c: (typeof here)[number]) =>
-			`${c.organizationId} ${c.role}`;
-		for (const key of new Set(here.map(keyOf))) {
-			const group = here.filter((c) => keyOf(c) === key);
-			const { organizationId, role } = group[0]!;
-			const ids = group.map((c) => c.userId);
-			if (role === undefined) {
-				await removeAccess(tx, ids, [organizationId]);
-			} else {
-				await tx.member.updateMany({
-					where: { organizationId, userId: { in: ids } },
-					data: { role },
-				});
-			}
-		}
-		await accessTaken(tx, chunk, spared);
-	}
-
-	// Companies after the people and in the order of a sign-in
-	const owners = event.companies
-		.toSorted((a, b) => (a.company < b.company ? -1 : 1))
-		.flatMap(({ company, plan }) => {
-			const id = organizationIds.get(company);
-			return id ? [{ ownerKey: `o:${id}`, plan }] : [];
+	const changesNow = async () =>
+		(await tx.member.findMany()).flatMap((member) => {
+			const roles = wanted.get(member.organizationId);
+			const role = roles?.get(member.userId);
+			return !roles || role === member.role ? [] : [{ member, role }];
 		});
+	const planned = await changesNow();
+
+	const owners = event.companies.flatMap(({ company, plan }) => {
+		const id = organizationIds.get(company);
+		return id ? [{ id, ownerKey: `o:${id}`, plan }] : [];
+	});
 	const ownerKey = { in: owners.map((owner) => owner.ownerKey) };
-	await tx.suspension.deleteMany({ where: { ownerKey } });
+	const suspended = new Set(
+		(await tx.suspension.findMany({ where: { ownerKey } })).map(
+			(row) => row.ownerKey
+		)
+	);
 	const plans = new Map(
 		(await tx.planLimit.findMany({ where: { ownerKey } })).map((row) => [
 			row.ownerKey,
 			{ key: row.planKey, limits: row.limits },
 		])
 	);
-	for (const { ownerKey, plan } of owners) {
-		if (!isDeepStrictEqual(plans.get(ownerKey), plan ?? undefined))
-			await setPlan(tx, ownerKey, plan);
+	const resumed = owners.filter((owner) => suspended.has(owner.ownerKey));
+	const replanned = owners.filter(
+		({ ownerKey, plan }) =>
+			!isDeepStrictEqual(plans.get(ownerKey), plan ?? undefined)
+	);
+
+	const people = new Set(planned.map(({ member }) => member.userId));
+	const orgs = new Set([
+		...planned.map(({ member }) => member.organizationId),
+		...[...resumed, ...replanned].map(({ id }) => id),
+	]);
+	await lockUsers(tx, [...people]);
+	for (const some of chunks([...orgs].toSorted())) await lockOrg(tx, ...some);
+
+	// Again under the locks: keys, roles and memberships may be others by now.
+	const changes = (await changesNow()).filter(
+		({ member }) =>
+			people.has(member.userId) && orgs.has(member.organizationId)
+	);
+	for (const id of orgs) {
+		const here = changes.filter((c) => c.member.organizationId === id);
+		const gone = here.filter(({ role }) => role === undefined);
+		for (const some of chunks(gone.map(({ member }) => member)))
+			await endMembers(tx, some, null, false);
+		for (const { member, role } of here)
+			if (role !== undefined)
+				await setRole(tx, member, role, null, false);
 	}
+	// Only spared: the list does not regard bans and subscriptions.
+	const spared = new Set(event.private_accounts.map((a) => userIds.get(a)));
+	for (const some of chunks([...people])) await accessTaken(tx, some, spared);
+
+	for (const { id } of resumed) await setSuspended(tx, id, false);
+	for (const { ownerKey, plan } of replanned)
+		await setPlan(tx, ownerKey, plan);
 }
 
 /// Deletes events older than 90 days, but of each company and person the latest

@@ -10,6 +10,8 @@ export const ACTIONS = [
 	'org.create',
 	'org.rename',
 	'org.delete',
+	'org.suspend',
+	'org.resume',
 	'invite.create',
 	'invite.delete',
 	'member.join',

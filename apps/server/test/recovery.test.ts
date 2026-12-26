@@ -794,6 +794,27 @@ describe('an approval', () => {
 		expect(await prisma.membershipKey.count()).toBe(2);
 	});
 
+	it('is given up by who then leaves, and nothing stays behind', async () => {
+		await newVault(olga, 'v', true);
+		await give(olga, 'v', adam, 'write');
+		await lockOut(adam);
+		expect(await giveUp(adam)).toBe(204);
+		expect(await orgKeyOf()).toMatchObject({ stale: true });
+		const { exposedAt } = await vaultOf('v');
+		expect(exposedAt).toBeNull();
+		expect(await removeMember(adam, adam)).toBe(204);
+		expect(await prisma.member.count({ where: { id: adam.id } })).toBe(0);
+		const granteeId = adam.id;
+		for (const left of [
+			prisma.vaultGrant.count({ where: { granteeId } }),
+			prisma.teamKeyGrant.count({ where: { granteeId } }),
+			prisma.orgKeyGrant.count({ where: { memberId: granteeId } }),
+			prisma.membershipKey.count({ where: { memberId: granteeId } }),
+			prisma.keyRequest.count({ where: { memberId: granteeId } }),
+		])
+			expect(await left).toBe(0);
+	});
+
 	it('is never given by oneself', async () => {
 		await putWrap(adam);
 		await putNext(adam, (await newRecord()).record);
