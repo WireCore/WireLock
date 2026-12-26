@@ -17,10 +17,9 @@
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { moveFailureOf } from '@@/utils/moveFailures';
 	import { report } from '@@/utils/report';
-	import { hostOf } from '@@/utils/server';
+	import { hostOf, ownerOf } from '@@/utils/server';
 	import type { Failure } from '@@/utils/serverErrors';
 	import { ownerName } from '@@/utils/serverMove';
-	import { ownerOf } from '@@/utils/syncRunner';
 	import { notify } from '@@/utils/toast';
 
 	const open = defineModel<boolean>('open', { required: true });

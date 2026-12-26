@@ -12,7 +12,7 @@ import {
 import { storage } from 'wxt/utils/storage';
 import { ITEM, VAULT, StorageError } from './records';
 import { report } from './report';
-import { currentLogin, expireToken, loginItem, type Login } from './server';
+import { currentLogin, expireToken, loginItem, ownerOf } from './server';
 import {
 	changedRecords,
 	copyAccountId,
@@ -81,14 +81,6 @@ export const updateStatus = (
 	withItemsLock(async () =>
 		statusItem.setValue(change(await statusItem.getValue()))
 	);
-
-export const ownerOf = ({
-	origin,
-	email = '',
-	cloud,
-	id,
-}: Pick<Login, 'origin' | 'email' | 'cloud' | 'id'>) =>
-	`${cloud && id ? id : email} ${origin}`;
 
 // The clock may have been set back since
 const pauseOf = ({ retryAt = 0 }: SyncStatus): number => {

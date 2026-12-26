@@ -185,7 +185,9 @@ async function launch(
 					await new Promise((done) => setTimeout(done, PAUSE_MS));
 					const isClash =
 						BUSY.test(String(error)) ||
-						(CLOSED.test(String(error)) && (await isLeft(id)));
+						(import.meta.env.BROWSER === 'firefox' &&
+							CLOSED.test(String(error)) &&
+							(await isLeft(id)));
 					if (!isClash || until.aborted) throw error;
 				}
 				const old = await changeNote((now) =>

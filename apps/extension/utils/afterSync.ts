@@ -28,9 +28,9 @@ import {
 import type { Opened } from '../composables/useAuth';
 import { ACCOUNT, ITEM, VAULT } from './records';
 import { report } from './report';
-import { createKeys, loginItem } from './server';
+import { createKeys, loginItem, ownerOf } from './server';
 import { conflictKey, createReplicaStore } from './serverArea';
-import { ownerOf, statusItem, syncInUse, type SyncStatus } from './syncRunner';
+import { statusItem, syncInUse, type SyncStatus } from './syncRunner';
 
 interface Seen {
 	record: StoredRecord;

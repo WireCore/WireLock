@@ -432,6 +432,26 @@ describe('the token', () => {
 		expect((await loginItem.getValue())?.token).toBe('next');
 	});
 
+	it('is replaced also if the address has changed in WireCloud', async () => {
+		const login = {
+			origin: ORIGIN,
+			id: 'person-1',
+			email: LOGIN.email,
+			cloud: true,
+		} as const;
+		await loginItem.setValue({ ...login, token: server.token() });
+		server.intercept = () =>
+			Response.json({}, { headers: { 'set-auth-token': 'next' } });
+		server.after = () =>
+			loginItem.setValue({
+				...login,
+				email: 'new@example.com',
+				token: 'x',
+			});
+		await request('GET', '/api/v1/keys/me');
+		expect((await loginItem.getValue())?.token).toBe('next');
+	});
+
 	it('goes once the server refuses it, but not a newer one', async () => {
 		await signIn(server);
 		server.expire();

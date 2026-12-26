@@ -31,6 +31,15 @@ export interface Login {
 
 export const loginItem = storage.defineItem<Login>('local:srv:session');
 
+// Whose login it is, also after a new address in WireCloud
+export const ownerOf = ({
+	origin,
+	email = '',
+	cloud,
+	id,
+}: Pick<Login, 'origin' | 'email' | 'cloud' | 'id'>) =>
+	`${cloud && id ? id : email} ${origin}`;
+
 export interface Instance {
 	wirelock: 'server';
 	version: string;
@@ -212,7 +221,8 @@ export async function request<T = unknown>(
 	check: (answer: unknown) => answer is T = anything as never,
 	login?: Login & { token: string }
 ): Promise<T> {
-	const { origin, email, token } = login ?? (await currentLogin());
+	const used = login ?? (await currentLogin());
+	const { origin, token } = used;
 	let next: string | null = null;
 	const call = createCall(
 		origin,
@@ -229,7 +239,7 @@ export async function request<T = unknown>(
 		// The old one is dead then
 		if (next !== null)
 			await updateLogin((now) =>
-				now?.origin === origin && now.email === email
+				now && ownerOf(now) === ownerOf(used)
 					? { ...now, token: next }
 					: now
 			);

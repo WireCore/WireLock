@@ -52,6 +52,7 @@ import {
 	currentLogin,
 	deleteKeys,
 	expireToken,
+	ownerOf,
 	readKeys,
 	type Login,
 	type SeenAccount,
@@ -65,7 +66,7 @@ import {
 	removeCopy,
 	storeAccount,
 } from './serverArea';
-import { ownerOf, withSyncLock, type SyncStatus } from './syncRunner';
+import { withSyncLock, type SyncStatus } from './syncRunner';
 import {
 	areaOf,
 	storedMethod,

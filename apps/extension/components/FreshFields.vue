@@ -45,7 +45,7 @@
 				? t('fresh.cloud', { host: hostOf(origin.value) })
 				: '');
 	onMounted(tell);
-	watch(asks, tell);
+	watch([asks, origin], tell);
 
 	const root = useTemplateRef<HTMLElement>('root');
 	watch(failure, async () => {

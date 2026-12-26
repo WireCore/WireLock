@@ -180,6 +180,18 @@ describe('the window', () => {
 		expect(await browser.storage.session.get(null)).toEqual({});
 	});
 
+	it('opens no second one in Chrome after the user has closed it', async () => {
+		cloud.during = () => {
+			// Still listed for a moment
+			setTimeout(() => cloud.pages.set(101, 'https://example.com/'), 9);
+			throw new Error('The user did not approve access.');
+		};
+		await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject(
+			code('cancelled')
+		);
+		expect(cloud.opened).toHaveLength(1);
+	});
+
 	it('fails with a code which does not count any more', async () => {
 		cloud.answer = (query) => backWith(query, { code: 'used' });
 		await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject({
@@ -347,6 +359,7 @@ describe('while the page of an earlier attempt still loads', () => {
 	});
 
 	it('goes on after a clash with one whose page is gone, in Firefox', async () => {
+		vi.stubEnv('BROWSER', 'firefox');
 		cloud.isFirefox = true;
 		// Its window comes only after the click
 		cloud.loads = (count) => pause([0, 40, 80][count] ?? 0);
