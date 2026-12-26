@@ -196,7 +196,7 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 				where: { id: organizationId },
 				data: { deletedAt: new Date() },
 			});
-			// Who came in meanwhile
+			// Who came in meanwhile. Only here people are locked after the company.
 			await removeAll();
 			return;
 		}
