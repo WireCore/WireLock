@@ -227,7 +227,7 @@ companies of somebody whose account is suspended. For the others nothing changes
 meanwhile. One thing can wait for the person: if nobody else holds the key of the
 organisation, no other owner or admin can replace it. So give it to at least two people.
 Who will not come back has to lose the access in WireCloud, which ends the membership for
-good, 24 hours later.
+good, 48 hours later.
 
 ### What a change in WireCloud does
 
@@ -238,7 +238,7 @@ with the master password.
 
 | In WireCloud                                         | On the server                                                                                                                                                |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Access through a company is taken, or it is left     | The person has no access from then on; without other access, all their sessions end. 24 hours later they leave the company and its teams, and lose the keys. |
+| Access through a company is taken, or it is left     | The person has no access from then on; without other access, all their sessions end. 48 hours later they leave the company and its teams, and lose the keys. |
 | The role in WireLock changes                         | The new role counts. Who becomes `member` loses the key of the organisation, a new owner or admin asks for it.                                               |
 | Someone joins a team or leaves it, a team is deleted | The same here, with the key of the team. Sessions stay.                                                                                                      |
 | A company no longer uses the server                  | The company is suspended: nobody reaches its vaults, but all keys stay. Once it uses the server again, its people sign in and have all back.                 |
@@ -249,16 +249,21 @@ with the master password.
 | New access                                           | Counts from the next sign-in.                                                                                                                                |
 | Once a day, or by the `resync` of an administrator   | Everything is compared for the companies that use the server: who is no longer listed loses the access as above, and roles are set.                          |
 
-**The 24 hours.** When a company stops using the server, WireCloud first takes the access of
+**The 48 hours.** When a company stops using the server, WireCloud first takes the access of
 each person and then reports the company. Therefore nobody loses keys at once. If somebody
-gets the access back within 24 hours, they sign in and have everything as before; if a key
+gets the access back within 48 hours, they sign in and have everything as before; if a key
 was renewed meanwhile, others have to give them the new one. Until then they get no new keys,
-and the log shows that they left only when the 24 hours are over. What this cannot cover: if
-WireCloud itself fails for more than 24 hours after it took the access of the people, and
-reports the end of the booking only after that, the keys are gone.
+and the log shows that they left only when the 48 hours are over. If the report about the
+company gets lost, the daily comparison no longer names it, and the keys stay too. Two cases
+remain in which they can be lost at the end of a booking:
+
+- The report gets lost and **no company uses the server any more**: then WireCloud sends no
+  comparison either.
+- **The connection between the two servers is broken for longer** than the 48 hours, after
+  the access of the people was taken and before the report about the company arrived.
 
 **Keys and shared vaults.** Who has lost the access may have kept the keys they had. So the
-server marks those keys and the vaults they opened when the 24 hours are over, until owners,
+server marks those keys and the vaults they opened when the 48 hours are over, until owners,
 admins and those who manage the vaults have renewed them. Who gets access again after that is a
 new member: others have to give them the keys and vaults again. WireLock cannot refuse a change
 in WireCloud. If it takes the last one who holds the key of the organisation or of a team,

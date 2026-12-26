@@ -44,9 +44,9 @@ const KEEP_MS = 90 * 24 * 60 * 60_000;
 /// How many people one statement changes.
 const CHUNK = 1000;
 /// When WireCloud takes the access, the keys stay for a while: at the end of a booking it
-/// takes that of each person first and suspends the company after it. A server or a
-/// network that is down for a night may lie in between.
-const END_MS = 24 * 60 * 60_000;
+/// takes that of each person first and suspends the company after it. If a report of it
+/// gets lost, the next daily snapshot still comes in time.
+const END_MS = 48 * 60 * 60_000;
 /// How many memberships end in one transaction.
 const END_CHUNK = 100;
 /// WireCloud dates a snapshot when it is ready. Whoever signed in while it was made, person
@@ -396,8 +396,9 @@ async function setSuspended(
 
 /// All memberships in the companies it names, as they should be. A membership that is not
 /// listed ends later (`endLater`), a missing one comes with the next sign-in. One that
-/// rests goes on resting, but does not end if it is listed. Companies it does not name stay
-/// as they are. Locks only people and companies for whom something changes.
+/// rests goes on resting, but does not end if it is listed. In companies that it does not
+/// name nothing ends, and all else stays as it is. Locks only people and companies for
+/// whom something changes.
 async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	const refs = await tx.externalRef.findMany({
 		where: { issuer: settings().WIRECLOUD_ISSUER, kind: { not: 'team' } },
@@ -423,17 +424,6 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 			.get(organizationIds.get(company))!
 			.set(userIds.get(account), role);
 	}
-	const changesNow = async () =>
-		(await tx.member.findMany()).flatMap((member) => {
-			const roles = wanted.get(member.organizationId);
-			if (!roles || isConfirmed(member, event.at, SNAPSHOT_MS)) return [];
-			const role = roles.get(member.userId);
-			const isSame = role
-				? role === member.role && !member.endsAt
-				: member.endsAt;
-			return isSame ? [] : [{ member, role }];
-		});
-	const planned = await changesNow();
 
 	const owners = event.companies.flatMap(({ company, plan }) => {
 		const id = organizationIds.get(company);
@@ -457,6 +447,21 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 			!isDeepStrictEqual(plans.get(ownerKey), plan ?? undefined)
 	);
 
+	const resumedIds = new Set(resumed.map(({ id }) => id));
+	const changesNow = async () =>
+		(await tx.member.findMany()).flatMap((member) => {
+			const roles = wanted.get(member.organizationId);
+			// The end of a suspension clears it.
+			const ends =
+				member.endsAt && !resumedIds.has(member.organizationId);
+			// Without a booking any more: like a suspended company
+			if (!roles) return ends ? [{ member, role: member.role }] : [];
+			if (isConfirmed(member, event.at, SNAPSHOT_MS)) return [];
+			const role = roles.get(member.userId);
+			const isSame = role ? role === member.role && !ends : ends;
+			return isSame ? [] : [{ member, role }];
+		});
+	const planned = await changesNow();
 	const people = new Set(planned.map(({ member }) => member.userId));
 	const orgs = new Set([
 		...planned.map(({ member }) => member.organizationId),
@@ -465,6 +470,8 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	await lockUsers(tx, [...people]);
 	for (const some of chunks([...orgs].toSorted())) await lockOrg(tx, ...some);
 
+	// First, because it clears the dates of all.
+	for (const { id } of resumed) await setSuspended(tx, id, false);
 	// Again under the locks: keys, roles and memberships may be others by now.
 	const changes = (await changesNow()).filter(
 		({ member }) =>
@@ -487,7 +494,6 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	const lost = new Set(taken.map(({ member }) => member.userId));
 	for (const some of chunks([...lost])) await accessTaken(tx, some, spared);
 
-	for (const { id } of resumed) await setSuspended(tx, id, false);
 	for (const { ownerKey, plan } of replanned)
 		await setPlan(tx, ownerKey, plan);
 }

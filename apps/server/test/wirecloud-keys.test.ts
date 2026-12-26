@@ -183,12 +183,10 @@ const rests = async (who: Member) =>
 const endOf = async (who: Member) => (await membership(who.id))!.endsAt;
 const failed = vi.fn();
 const endNow = () => endDue({ error: failed } as never);
-/// What the job does when more than 24 hours have passed.
-async function dayLater() {
-	await prisma.member.updateMany({
-		where: { endsAt: { not: null } },
-		data: { endsAt: new Date(Date.now() - 1000) },
-	});
+/// So much time passes, then the job runs. Without `hours` it is enough for the end.
+async function later(hours = 49) {
+	await prisma.$executeRaw`
+		UPDATE Member SET endsAt = endsAt - INTERVAL ${hours} HOUR`;
 	await endNow();
 	expect(failed).not.toHaveBeenCalled();
 }
@@ -431,10 +429,10 @@ describe('a sign-in that does not name the company', () => {
 			)
 		).toBe('409 R-ORD');
 
-		// Nor in the day after WireCloud took the access. Then another manager may.
+		// Nor in the 48 hours after WireCloud took the access. Then another manager may.
 		await apply(event('membership.revoked', one('olga')));
 		expect(await result(putOrgKey(adam, next))).toBe('409 O-KE');
-		await dayLater();
+		await later();
 		const vouches = await vouchesOf(adam);
 		expect(await result(putOrgKey(adam, { keyId: 2, vouches }))).toBe(204);
 		expect(await orgKeyOf(org)).toEqual({
@@ -557,7 +555,7 @@ describe('the end of a membership', () => {
 			// Not before its time
 			await endNow();
 			expect(await stored()).toEqual(unchanged);
-			await dayLater();
+			await later();
 		}
 		expect(await membership(adam.id)).toBeNull();
 		expect(await orgKeyOf(org)).toEqual({
@@ -621,7 +619,7 @@ describe('the end of a membership', () => {
 			event('membership.revoked', one('adam')),
 			event('membership.revoked', one('olga'))
 		);
-		await dayLater();
+		await later();
 		expect(await orgKeyOf(org)).toEqual({ stale: true, holders: [] });
 		expect(await markOf('z')).toBe('exposed');
 		expect(await markOf('m')).toBeNull();
@@ -634,7 +632,7 @@ describe('the end of a membership', () => {
 	it('takes who rests, too', async () => {
 		await signIn('adam', [at('c2')]);
 		await apply(snapshot(others));
-		await dayLater();
+		await later();
 		expect(await membership(adam.id)).toBeNull();
 		expect(await orgKeyOf(org)).toMatchObject({ holders: [olga.id] });
 		expect(await markOf('o')).toBe('exposed');
@@ -642,7 +640,7 @@ describe('the end of a membership', () => {
 
 	it('gives another membership to who comes back', async () => {
 		await apply(event('membership.revoked', one('mia')));
-		await dayLater();
+		await later();
 		mia.headers = await signIn('mia', [at('c1', 'member', 't1')]);
 		const again = await prisma.member.findFirstOrThrow({
 			where: { userId: mia.userId },
@@ -716,7 +714,7 @@ const resume = () => event('org.resumed', { company: 'c1' });
 const revoked = (account: string, fields: object = {}) =>
 	event('membership.revoked', one(account, fields));
 
-describe('the day before the end', () => {
+describe('before a membership ends', () => {
 	beforeEach(async () => {
 		await setUp();
 		await newVault(olga, 'v', true);
@@ -756,9 +754,9 @@ describe('the day before the end', () => {
 			});
 		await apply(suspend());
 		expect(await prisma.member.count({ where: { endsAt: null } })).toBe(3);
-		await dayLater();
+		await later();
 		await apply(resume());
-		await dayLater();
+		await later();
 		await backAgain();
 		const { log, ...others } = await stored();
 		const { log: logBefore, ...othersBefore } = before;
@@ -775,7 +773,7 @@ describe('the day before the end', () => {
 
 	it('spares a suspended company, also what is taken in it', async () => {
 		await apply(suspend(), revoked('mia'));
-		await dayLater();
+		await later();
 		expect(await membership(mia.id)).not.toBeNull();
 		// Nor before anybody could sign in again
 		await apply(resume());
@@ -783,7 +781,7 @@ describe('the day before the end', () => {
 		expect(await rests(mia)).toBe(true);
 		expect(await endOf(mia)).toBeNull();
 		await apply(snapshot([['c1', 'olga', 'owner']]));
-		await dayLater();
+		await later();
 		expect(await membership(mia.id)).toBeNull();
 	});
 
@@ -791,9 +789,9 @@ describe('the day before the end', () => {
 		const from = Date.now();
 		await apply(revoked('mia'));
 		const end = await endOf(mia);
-		const day = 24 * 60 * 60_000;
-		expect(+end!).toBeGreaterThanOrEqual(from + day);
-		expect(+end!).toBeLessThanOrEqual(Date.now() + day);
+		const period = 48 * 60 * 60_000;
+		expect(+end!).toBeGreaterThanOrEqual(from + period);
+		expect(+end!).toBeLessThanOrEqual(Date.now() + period);
 		await apply(
 			revoked('mia'),
 			snapshot([
@@ -815,7 +813,7 @@ describe('the day before the end', () => {
 		await apply(revoked('mia'));
 		mia.headers = await signIn('mia', [at('c1', 'member', 't1')]);
 		expect([await rests(mia), await endOf(mia)]).toEqual([false, null]);
-		await dayLater();
+		await later();
 		expect(await stored()).toEqual(before);
 		expect(await sharedOf(mia)).toMatchObject([
 			{ id: id('v'), shared: { right: 'write' } },
@@ -825,8 +823,77 @@ describe('the day before the end', () => {
 	it('is over with a snapshot, but gives no access', async () => {
 		await apply(revoked('mia'), all());
 		expect([await rests(mia), await endOf(mia)]).toEqual([true, null]);
-		await dayLater();
+		await later();
 		expect(await membership(mia.id)).not.toBeNull();
+	});
+
+	/// Of a company that this server knows, or not
+	const without = (company = 'c2') => snapshot([[company, 'zoe']]);
+
+	it('keeps all keys if a booking ends without its event', async () => {
+		await throughWindow(who('zoe', [at('c2')]));
+		const before = await stored();
+		for (const who of [mia, adam, olga]) await apply(revoked(who.name));
+		await later(25);
+		await apply(without());
+		expect(await prisma.member.count({ where: { restingAt: null } })).toBe(
+			1
+		);
+		expect(await userOf(mia.headers)).toBeFalsy();
+		await later();
+		await backAgain();
+		expect(await stored()).toEqual(before);
+		const [written] = await send(mia, item('x', 'v'));
+		expect(written).toMatchObject({ ok: true });
+	});
+
+	it('is over with the snapshot of the next day', async () => {
+		const before = await stored();
+		await apply(revoked('mia'));
+		await later(25);
+		expect(await endOf(mia)).not.toBeNull();
+		await apply(all());
+		await later();
+		expect(await stored()).toEqual(before);
+		expect(await rests(mia)).toBe(true);
+	});
+
+	it.each(['c2', 'never-seen'])(
+		'locks nothing if a snapshot names only %s and nothing ends',
+		async (company) => {
+			await throughWindow(who('zoe', [at('c2')]));
+			await signIn('mia', [at('c2')]);
+			const before = await stored();
+			// Would wait for the lock
+			await whileLocked('Organization', org, () =>
+				apply(without(company))
+			);
+			expect(await stored()).toEqual(before);
+			expect([await rests(adam), await rests(mia)]).toEqual([
+				false,
+				true,
+			]);
+		}
+	);
+
+	it('begins with a snapshot that ends a suspension', async () => {
+		await apply(suspend(), revoked('mia'));
+		await later(47);
+		const from = Date.now();
+		await apply(
+			snapshot([['c1', 'olga', 'owner']], {
+				companies: [{ company: 'c1', plan: null }],
+			})
+		);
+		for (const who of [adam, mia]) {
+			expect(await rests(who)).toBe(true);
+			expect(+(await endOf(who))!).toBeGreaterThanOrEqual(
+				from + 48 * 60 * 60_000
+			);
+		}
+		expect(await endOf(olga)).toBeNull();
+		await later();
+		expect(await prisma.member.count()).toBe(1);
 	});
 
 	it('goes on for other companies if one fails', async () => {
@@ -933,7 +1000,7 @@ describe('the day before the end', () => {
 		});
 
 		it('ends with nothing left of them', async () => {
-			await dayLater();
+			await later();
 			const memberId = { in: [adam.id, mia.id] };
 			expect(await prisma.member.count({ where: { id: memberId } })).toBe(
 				0
@@ -1590,25 +1657,22 @@ describe('at the same moment', () => {
 		expect(await deadlocks()).toBe(before);
 	});
 
-	it('the end and the suspension of the company', async () => {
+	it.each<[string, () => object]>([
+		['the suspension of the company', suspend],
+		['a snapshot without the company', () => snapshot([['c2', 'zoe']])],
+	])('the end and %s', async (_, make) => {
 		await apply(revoked('mia'), revoked('adam'));
 		await due();
 		const before = await deadlocks();
 		expect(
-			await queued<string | number>(
-				{ id: org },
-				() => send1(suspend),
-				job
-			)
+			await queued<string | number>({ id: org }, () => send1(make), job)
 		).toEqual([200, 'job']);
 		expect(await prisma.member.count({ where: { endsAt: null } })).toBe(3);
 
 		await apply(resume(), revoked('mia'), revoked('adam'));
 		await due();
 		expect(
-			await queued<string | number>({ id: org }, job, () =>
-				send1(suspend)
-			)
+			await queued<string | number>({ id: org }, job, () => send1(make))
 		).toEqual(['job', 200]);
 		expect(await prisma.member.count()).toBe(1);
 		expect(failed).not.toHaveBeenCalled();
@@ -1660,7 +1724,7 @@ describe('at the same moment', () => {
 		expect((await orgKeyOf(org)).holders.sort()).toEqual(
 			[...both, max.id].sort()
 		);
-		await dayLater();
+		await later();
 		expect((await orgKeyOf(org)).holders.sort()).toEqual(both.sort());
 		expect(await deadlocks()).toBe(before);
 	});
