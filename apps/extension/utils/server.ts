@@ -27,6 +27,9 @@ export interface Login {
 	// address can change and go to somebody else.
 	cloud?: true;
 	id?: string;
+	// Connected elsewhere since, not signed in there yet: the person of WireCloud
+	// whose copy is here
+	left?: Omit<Login, 'left'>;
 }
 
 export const loginItem = storage.defineItem<Login>('local:srv:session');

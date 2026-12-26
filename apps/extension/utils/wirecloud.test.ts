@@ -483,6 +483,76 @@ describe('with a copy on this device', () => {
 		expect(ended()).toHaveLength(1);
 	});
 
+	describe('after another address', () => {
+		const ELSEWHERE = 'https://other.example.com';
+		const goBack = async (...before: string[]) => {
+			Object.assign(fakeBrowser.permissions, {
+				request: async () => true,
+				remove: async () => true,
+			});
+			const { useServer } = await import('../composables/useServer');
+			for (const address of [...before, ORIGIN])
+				await useServer().connect(address);
+		};
+
+		it.each([
+			['none', []],
+			['one', [ELSEWHERE]],
+			['two', [ELSEWHERE, `${ORIGIN}:8443`]],
+		])('knows the person of the copy: %s', async (_, addresses) => {
+			await openCloudVault();
+			await expireToken((await loginItem.getValue())!.token!);
+			const before = await loginItem.getValue();
+			await goBack(...addresses);
+			expect(await loginItem.getValue()).toEqual(before);
+			server.data.data.keys = null;
+			cloud.id = 'person-2';
+			cloud.email = 'b@example.com';
+			await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject(
+				code('otherAccount')
+			);
+			expect(await loginItem.getValue()).toEqual(before);
+			cloud.id = 'person-1';
+			await signInWithCloud(ORIGIN);
+			expect(await loginItem.getValue()).toMatchObject({
+				id: 'person-1',
+				token: expect.any(String) as string,
+			});
+		});
+
+		it('knows nobody without a copy', async () => {
+			await signInWithCloud(ORIGIN);
+			await goBack(ELSEWHERE);
+			expect(await loginItem.getValue()).toEqual({
+				origin: ORIGIN,
+				token: null,
+			});
+		});
+
+		it('takes a password if the server has turned to own accounts', async () => {
+			await openCloudVault();
+			await goBack(ELSEWHERE);
+			server.authMode = 'local';
+			const { useServer } = await import('../composables/useServer');
+			await useServer().signIn(ORIGIN, LOGIN.email, LOGIN.password);
+			expect(await loginItem.getValue()).toEqual({
+				origin: ORIGIN,
+				email: LOGIN.email,
+				token: expect.any(String) as string,
+			});
+		});
+
+		it('starts anew with a login by password', async () => {
+			await signIn(server);
+			await openVault('server');
+			await goBack(ELSEWHERE);
+			expect(await loginItem.getValue()).toEqual({
+				origin: ORIGIN,
+				token: null,
+			});
+		});
+	});
+
 	it('takes another person once the copy is gone', async () => {
 		await signInWithCloud(ORIGIN);
 		cloud.id = 'person-2';

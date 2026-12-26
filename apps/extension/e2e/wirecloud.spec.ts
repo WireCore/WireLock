@@ -936,6 +936,33 @@ test.describe('with a vault from the server', () => {
 			.toEqual([]);
 	});
 
+	test('refuses another account without vaults also after another address', async () => {
+		await expire();
+		await addBookmark('Meins');
+		const before = [await login(), await copy()];
+		const other = await Line.open(CLOUD_PORT);
+		lines.push(other);
+		await button('Anmelden').click();
+		for (const { origin } of [other, line]) {
+			await inDialog('Adresse ändern').click();
+			await dialog().getByLabel('Server-Adresse').fill(origin);
+			await inDialog('Weiter').click();
+			await expect(inDialog('Mit WireCloud anmelden')).toBeVisible();
+		}
+		await welcome(newPerson());
+		await enter();
+		await expect(
+			alert().filter({ hasText: 'passt nicht zu diesem Gerät' })
+		).toBeFocused();
+		expect([await login(), await copy()]).toEqual(before);
+
+		await welcome();
+		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await expect(dialog()).toBeHidden();
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		await expect(row('Meins')).toBeVisible();
+	});
+
 	test('refuses another account and leaves the copy alone', async () => {
 		await addBookmark('Meins');
 		await askForSync();

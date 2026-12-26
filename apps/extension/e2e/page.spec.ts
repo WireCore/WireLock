@@ -1939,9 +1939,9 @@ test.describe('while the list is read again', () => {
 		await expect(field('Titel', detail())).toBeFocused();
 	});
 
-	test('after deleting and undoing, keeps the focus where the user has gone', async () => {
+	test('after deleting, keeps the focus where the user has gone', async () => {
 		await row('First').click();
-		let release = await holdReading(page);
+		const release = await holdReading(page);
 		await button('Löschen', detail()).click();
 		await expect.poll(hasTrash).toBe(true);
 		await search().fill('Second');
@@ -1949,8 +1949,13 @@ test.describe('while the list is read again', () => {
 		await expect(button('Rückgängig')).toBeVisible();
 		await settle();
 		await expect(search()).toBeFocused();
+	});
 
-		release = await holdReading(page);
+	test('after undoing, keeps the focus where the user has gone', async () => {
+		await row('First').click();
+		await button('Löschen', detail()).click();
+		await expect(button('Rückgängig')).toBeVisible();
+		const release = await holdReading(page);
 		await button('Rückgängig').click();
 		await expect.poll(hasTrash).toBe(false);
 		await button('Einstellungen', nav()).click();

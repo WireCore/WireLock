@@ -89,9 +89,12 @@ async function connect(address: string): Promise<Instance> {
 	);
 	if (before?.origin === origin) return instance;
 	let old: Login | null = null;
-	await updateLogin((now) => {
+	await updateLogin(async (now) => {
 		old = now;
-		return { origin, token: null };
+		const left = now?.cloud ? { ...now, token: null } : now?.left;
+		if (!left || !(await copyAccountId())) return { origin, token: null };
+		// Back at its server, nobody else may take the copy over
+		return left.origin === origin ? left : { origin, token: null, left };
 	});
 	// Not awaited: that server may be gone
 	if (old) void leave(old).catch(report);
