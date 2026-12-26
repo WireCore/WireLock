@@ -177,9 +177,10 @@ model Vault {
   key            String?       @db.Text
   name           String?       @db.Text
   keyVersion     Int           @default(1)
-  /// Somebody who could read it no longer can: it has to get a new key.
+  /// Somebody who could read it no longer can: it should get a new key.
   keyStale       Boolean       @default(false)
-  /// When that happened last.
+  /// When that last was somebody who lost the right to it, not by a reset or the
+  /// policy: those stay members or managers.
   exposedAt      DateTime?
   revision       Int           @default(1)
   /// Counts every change of the vault and its items.

@@ -122,13 +122,16 @@ const compare = (a: Access, b: Access) =>
 	rank(b.right) - rank(a.right) || WAYS.indexOf(a.via) - WAYS.indexOf(b.via);
 
 /// Every vault the person has access to, private and of organisations, or only those
-/// of `vaultIds`. Deleted ones too: they had it.
+/// of `vaultIds`. Deleted ones too: they had it. `members`: the active ones, if the
+/// caller has them.
 export async function accessible(
 	tx: Tx,
 	userId: string,
-	vaultIds?: string[]
+	vaultIds?: string[],
+	members?: MemberWithKeys[]
 ): Promise<Map<string, Access>> {
-	const access = await reach(tx, await activeMembers(tx, userId), vaultIds);
+	members ??= await activeMembers(tx, userId);
+	const access = await reach(tx, members, vaultIds);
 	const own = await tx.vault.findMany({
 		where: { userId, id: { in: vaultIds } },
 		select: { id: true },
@@ -137,17 +140,18 @@ export async function accessible(
 	return access;
 }
 
+/// What the loss of an access leaves. `stale`: the vault should get a new key.
+/// `exposed`: that too, and somebody who has to stay out may have kept the old one.
+type Mark = 'stale' | 'exposed';
+
 /// Raises `revision` and `seq` of these vaults, so that every device gets them
-/// again. `exposed`: somebody lost them, who may have kept the key.
-export async function touch(
-	tx: Tx,
-	ids: string[],
-	exposed = false
-): Promise<void> {
+/// again.
+export async function touch(tx: Tx, ids: string[], mark?: Mark): Promise<void> {
 	if (!ids.length) return;
+	const exposed = mark === 'exposed';
 	await tx.$executeRaw`
 		UPDATE Vault SET
-			keyStale = keyStale OR ${exposed},
+			keyStale = keyStale OR ${mark !== undefined},
 			exposedAt = IF(${exposed}, ${new Date()}, exposedAt),
 			revision = GREATEST(revision + 1, ${clockRevision()}),
 			seq = seq + 1
@@ -155,20 +159,25 @@ export async function touch(
 }
 
 /// Runs `work`, which changes what a member reaches: a grant, the role, the org key
-/// or the membership itself. What they could read before and not after gets a stale
-/// key; where only the right or the way is another one, the devices learn of it. 409
+/// or the membership itself. What they could read before and not after gets `mark`;
+/// where only the right or the way is another one, the devices learn of it. 409
 /// `O-LM` if a vault loses the last one who can manage it, except without `refuse`.
+/// `vaultIds`: the only ones it can concern, if that is known.
 export async function changeAccess(
 	tx: Tx,
 	memberId: string,
 	work: () => Promise<void>,
-	{ refuse = true } = {}
+	{
+		mark = 'exposed',
+		refuse = true,
+		vaultIds,
+	}: { mark?: Mark; refuse?: boolean; vaultIds?: string[] } = {}
 ): Promise<void> {
 	const find = async () => {
 		const where = { id: memberId };
 		const include = WITH_KEYS;
 		const member = await tx.member.findUnique({ where, include });
-		return reach(tx, member ? [member] : []);
+		return reach(tx, member ? [member] : [], vaultIds);
 	};
 	const before = await find();
 	await work();
@@ -182,7 +191,7 @@ export async function changeAccess(
 		else if (now.right !== right || now.via !== via) changed.push(id);
 		if (right === 'manage' && now?.right !== 'manage') unmanaged.push(id);
 	}
-	await touch(tx, lost, true);
+	await touch(tx, lost, mark);
 	await touch(tx, changed);
 	if (refuse) await keepManager(tx, unmanaged);
 }

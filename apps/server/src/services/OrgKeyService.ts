@@ -305,8 +305,9 @@ export const setPolicy = (
 		);
 	});
 
-/// Takes the grants of the org and the requests for them. No key is stale then: those
-/// who had it are still managers. 409 `O-LM` if a vault has no other manager.
+/// Takes the grants of the org and the requests for them. The keys are stale then, but
+/// not exposed: those who had them are still managers. 409 `O-LM` if a vault has no
+/// other manager.
 async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	await tx.keyRequest.deleteMany({
 		where: { organizationId, kind: 'vault_org' },
@@ -320,7 +321,7 @@ async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	const grants = await tx.vaultGrant.findMany({ where });
 	const ids = grants.map(({ vaultId }) => vaultId);
 	await tx.vaultGrant.deleteMany({ where });
-	await touch(tx, ids);
+	await touch(tx, ids, 'stale');
 	// Without a holder nobody could manage them by it anyway.
 	if ((await holders(tx, organizationId)).length) await keepManager(tx, ids);
 }

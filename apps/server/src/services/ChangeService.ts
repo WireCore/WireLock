@@ -373,8 +373,15 @@ export function apply(
 			await writeVault(vault, { key: null, name: null });
 			if (vault.organizationId !== null) {
 				const { organizationId } = vault;
+				// With all of the unique index up to the vault, so that it locks
+				// no request of another one.
 				await tx.keyRequest.deleteMany({
-					where: { organizationId, kind: 'vault_org', vaultId: id },
+					where: {
+						organizationId,
+						kind: 'vault_org',
+						memberId: '',
+						vaultId: id,
+					},
 				});
 				// The grants stay, for those who have to hear of it.
 				await tx.vaultGrant.updateMany({

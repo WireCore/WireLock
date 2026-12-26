@@ -586,7 +586,8 @@ type KeyRequest =
   the current org key.
 - **The policy** `adminsSeeAll` begins as `true` with the org key. While it is on, every
   vault gets a grant for the org. Switching it off deletes these grants and the requests for
-  them; it is `O-LM` if a vault has no other manager. No key is stale then.
+  them; it is `O-LM` if a vault has no other manager. The vaults are
+  [`stale`](#vaults-of-organisations) then.
 
 **Requests.** `org_key` asks for the org key for every manager who has a membership key but
 not the org key: when the org key is made, when a manager makes a membership key and when a
@@ -684,9 +685,15 @@ interface OrgGrant {
   `member`, switching the policy off. A member with `manage` counts, also a resting one, and the
   grant for the org while somebody holds the org key. Only a reset of the account
   (`DELETE /api/v1/keys/me`) is never refused.
-- **Who loses access** by being removed, leaving, a withdrawn grant, the loss of the org key as
-  a `member` or a reset may have kept the key. Every vault they could read before and not after
-  is `stale` from then on: it should get a new key. A lower right does not do that.
+- **Who loses access** may have kept the key. Every vault they could read before and not after
+  is `stale` from then on: it should get a new key. The server also notes when a vault was
+  last `exposed`, to somebody who has to stay out; no answer names that yet.
+    - `stale` and exposed: a member is removed or leaves, a grant is withdrawn, a manager is
+      made a `member` and loses the org key with that.
+    - `stale` only: a reset of the account, because the person stays a member; the policy is
+      switched off, for every vault with a grant for the org, because those who had it are
+      still managers.
+    - Neither: a lower right, or another way to the same vault.
 - Every grant that is new, changed or gone raises `revision` and `seq` of the vault when it
   changes something for somebody, so that all devices get the vault again.
 - Private vaults are created, renamed and deleted by [changes](#post-apiv1changes); vaults of
@@ -864,7 +871,10 @@ interface OrgDto {
   beginning. Only its first page has `full: true`, the following ones do not.
 - If a client names a higher `seq` than the server has, with the `epoch` of the
   server, the server has an older backup. It gives the vault a new `epoch`, and
-  every device gets it in full.
+  every device gets it in full. In a vault of an organisation that takes the right
+  `write`. Who may only read gets the vault in full, with `full: true` and the same
+  `epoch`, and nothing changes for others; take the `seq` of the answer, though it is
+  lower.
 
 - `orgs` comes with every answer, about 1 KB for each organisation. Pins can have 256 KB:
   name the revision the device has, so that they come only when they are others. A suspended

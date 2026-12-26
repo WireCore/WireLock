@@ -77,13 +77,20 @@ async function grantsOf(vault: string) {
 		.sort();
 }
 
-/// Which of these vaults have to get a new key.
-async function stale() {
+/// Which vaults have to get a new key, and which of them somebody may have the key
+/// of who is out.
+async function marked() {
 	const vaults = await prisma.vault.findMany({ orderBy: { id: 'asc' } });
-	for (const { keyStale, exposedAt } of vaults)
-		expect(exposedAt !== null).toBe(keyStale);
-	return vaults.filter((v) => v.keyStale).map((v) => v.id);
+	const ids = (those: typeof vaults) => those.map((v) => v.id);
+	return {
+		stale: ids(vaults.filter((v) => v.keyStale)),
+		exposed: ids(vaults.filter((v) => v.exposedAt)),
+	};
 }
+const marks = (stale: string[], exposed = stale) => ({
+	stale: stale.map(id),
+	exposed: exposed.map(id),
+});
 
 /// Refused with `O-LM`, which names these vaults.
 async function refusedFor(
@@ -523,7 +530,7 @@ describe('sharing', () => {
 		expect((await vaultOf('v')).seq).toBe(seq + 1);
 		expect(await setRight(olga, 'v', mia, 'read')).toBe(204);
 		// Not for a lowered right
-		expect(await stale()).toEqual([]);
+		expect(await marked()).toEqual(marks([]));
 		const max = await newMember('max', org);
 		expect(await setRight(olga, 'v', max, 'read')).toBe('404 NF');
 		expect(await withdraw(olga, 'v', max)).toBe('404 NF');
@@ -615,7 +622,7 @@ describe('the last one who can manage a vault', () => {
 		expect(await setRight(mia, 'v', max, 'manage')).toBe(204);
 		await refusedFor(removal(olga, mia), 'w');
 		expect(await grantsOf('v')).toEqual(['max manage', 'mia manage']);
-		expect(await stale()).toEqual([]);
+		expect(await marked()).toEqual(marks([]));
 		expect(await prisma.member.count({ where: { id: mia.id } })).toBe(1);
 
 		// One who rests counts, and a deleted vault needs nobody
@@ -746,7 +753,7 @@ describe('who loses access', () => {
 			const seqs = [(await vaultOf('a')).seq, (await vaultOf('d')).seq];
 			const by = how === 'leaving' ? adam : olga;
 			expect(await removeMember(by, adam)).toBe(204);
-			expect(await stale()).toEqual(['a', 'b', 'c'].map(id));
+			expect(await marked()).toEqual(marks(['a', 'b', 'c']));
 			expect(await grantsOf('a')).toEqual(['olga manage']);
 			expect([
 				(await vaultOf('a')).seq,
@@ -760,15 +767,15 @@ describe('who loses access', () => {
 		const adam = await withAdam();
 		// Still through the org
 		expect(await withdraw(olga, 'c', adam)).toBe(204);
-		expect(await stale()).toEqual([]);
+		expect(await marked()).toEqual(marks([]));
 		await give(olga, 'c', adam, 'write');
 		const { seq } = await vaultOf('c');
 		expect(await setRole(olga, adam, 'member')).toBe(204);
-		expect(await stale()).toEqual([id('b')]);
+		expect(await marked()).toEqual(marks(['b']));
 		// The way to it is another one, which a device has to learn
 		expect((await vaultOf('c')).seq).toBe(seq + 1);
 		expect(await withdraw(adam, 'a', adam)).toBe(204);
-		expect(await stale()).toEqual([id('a'), id('b')]);
+		expect(await marked()).toEqual(marks(['a', 'b']));
 	});
 
 	it('is never kept by a vault when the account is reset', async () => {
@@ -781,7 +788,8 @@ describe('who loses access', () => {
 		expect(await result(call('DELETE', path, mia.headers))).toBe(204);
 		expect(await grantsOf('v')).toEqual(['olga read']);
 		expect(await grantsOf('w')).toEqual([]);
-		expect(await stale()).toEqual([id('v'), id('w')]);
+		// They are still a member
+		expect(await marked()).toEqual(marks(['v', 'w'], []));
 		const names = await prisma.vault.findMany({ select: { id: true } });
 		// The private one is gone
 		expect(names.map((v) => v.id).sort()).toEqual(
@@ -847,8 +855,8 @@ describe('requests for the org', () => {
 		expect(await setPolicy(olga, false)).toBe(204);
 		expect(await asked()).toEqual([]);
 		expect(await grantsOf('x')).toEqual(['olga manage']);
-		// Not in the list of what makes a key stale
-		expect(await stale()).toEqual([]);
+		// The managers could read it, but none of them has left
+		expect(await marked()).toEqual(marks(['x'], []));
 		expect(await setPolicy(olga, true)).toBe(204);
 		expect(await asked()).toEqual([id('v'), id('x')]);
 		const left = await vaultOf('x');

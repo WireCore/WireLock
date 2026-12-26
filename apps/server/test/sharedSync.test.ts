@@ -595,7 +595,7 @@ describe('sync', () => {
 	});
 
 	it('gives an org vault a new epoch after a restored backup', async () => {
-		await give(olga, 'v', mia, 'read');
+		await give(olga, 'v', mia, 'write');
 		const device = new Device(mia);
 		await device.sync();
 		const { epoch, seq } = await vaultOf('v');
@@ -613,6 +613,62 @@ describe('sync', () => {
 		expect(vault).toMatchObject([{ full: true }]);
 		expect((await vaultOf('v')).epoch).not.toBe(epoch);
 		expect(vault![0]!.epoch).toBe((await vaultOf('v')).epoch);
+	});
+
+	it('leaves the epoch to who can write, and a reader catches up', async () => {
+		await give(olga, 'v', mia, 'read');
+		// More than one answer
+		await prisma.item.createMany({
+			data: Array.from({ length: 1_100 }, (_, i) => ({
+				id: id(`e${i}`),
+				vaultId: id('v'),
+				seq: i + 10,
+				revision: 1,
+				k: sealed(),
+				d: sealed(),
+			})),
+		});
+		await prisma.vault.update({
+			where: { id: id('v') },
+			data: { seq: 1_109 },
+		});
+		const before = await vaultOf('v');
+		const { epoch, seq } = before;
+		const device = new Device(mia);
+		for (let i = 1; i <= 3; i++) {
+			device.vaults[id('v')] = { seq: seq + i, epoch };
+			device.items.clear();
+			const answers = await device.sync();
+			expect(answers.map((a) => shared(a)[0]!.full)).toEqual([
+				true,
+				false,
+			]);
+			expect(device.live()).toHaveLength(1_100);
+			expect(device.vaults[id('v')]).toEqual({ seq, epoch });
+			// It is done
+			expect(shared(await device.page())).toEqual([]);
+		}
+		expect(await vaultOf('v')).toEqual(before);
+
+		expect(await codes(olga, item('x', 'v'))).toEqual(['ok']);
+		expect(shared(await device.page())).toMatchObject([
+			{ full: false, epoch, items: [{ id: id('x') }] },
+		]);
+	});
+
+	it('gives no new epoch to who may only read by the time of the lock', async () => {
+		await give(olga, 'v', mia, 'write');
+		const device = new Device(mia);
+		await device.sync();
+		const { epoch, seq } = await vaultOf('v');
+		device.vaults[id('v')] = { seq: seq + 5, epoch };
+		const [, answer] = await queued<unknown>(
+			{ id: org },
+			() => setRight(olga, 'v', mia, 'read'),
+			async () => shared(await device.page())
+		);
+		expect(answer).toMatchObject([{ full: true, epoch }]);
+		expect((await vaultOf('v')).epoch).toBe(epoch);
 	});
 });
 

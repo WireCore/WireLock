@@ -10,6 +10,7 @@ import {
 	userOf,
 } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
+import { newMember, newOrg, newVault, vaultOf } from './helpers/orgs.js';
 import { Device, epochsOf, id, item, newUser, send } from './helpers/sync.js';
 
 beforeEach(resetDb);
@@ -86,6 +87,18 @@ describe('scripts', { timeout: 30_000 }, () => {
 			{ id: id('a'), full: true, items: [{ id: id('x') }] },
 			{ id: id('b'), full: true },
 		]);
+	});
+
+	it('after-restore gives vaults of organisations a new epoch, too', async () => {
+		const olga = await newMember('olga', await newOrg(), 'owner');
+		await newVault(olga, 'v');
+		const { epoch } = await vaultOf('v');
+		const { code, out } = await run('after-restore');
+		expect([code, out]).toEqual([
+			0,
+			expect.stringMatching(/^2 vaults /) as string,
+		]);
+		expect((await vaultOf('v')).epoch).not.toBe(epoch);
 	});
 
 	it.each(['reset-password', 'reset-2fa'])(

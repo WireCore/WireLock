@@ -4,9 +4,11 @@ import { newEpoch } from '../lib/format.js';
 import {
 	accessible,
 	activeMembers,
+	allows,
 	heldKey,
 	WITH_KEYS,
 	type Access,
+	type MemberWithKeys,
 } from './access.js';
 import {
 	MAX_ANSWER,
@@ -100,7 +102,8 @@ export async function sync(userId: string, known: Known): Promise<SyncAnswer> {
 
 /// A client that has seen more than the server ever counted: the server has an
 /// older backup. A new epoch lets every device compare the whole vault. The
-/// first device does that; for the others the epoch is not the stored one.
+/// first device does that; for the others the epoch is not the stored one. Only
+/// with the right to write: `read` gives the vault to others in full as it is.
 async function renewEpochs(
 	userId: string,
 	known: Map<string, { seq: number; epoch: string }>
@@ -112,7 +115,11 @@ async function renewEpochs(
 	});
 	const ahead = stored.filter(({ id, seq, epoch }) => {
 		const vault = known.get(id);
-		return vault && vault.epoch === epoch && vault.seq > seq;
+		return (
+			vault?.epoch === epoch &&
+			vault.seq > seq &&
+			allows(access.get(id)!.right, 'write')
+		);
 	});
 	if (!ahead.length) return;
 	const concerned = { vaults: ahead.map(({ id }) => id) };
@@ -120,7 +127,9 @@ async function renewEpochs(
 		for (const { id, epoch } of ahead) {
 			// Not `seq` again: another device may have raised it by now, and
 			// it never falls within an epoch.
-			if (vaults.get(id)?.epoch !== epoch) continue;
+			const vault = vaults.get(id);
+			if (vault?.epoch !== epoch || !allows(vault.right, 'write'))
+				continue;
 			await tx.vault.updateMany({
 				where: { id },
 				data: { epoch: newEpoch() },
@@ -139,7 +148,8 @@ async function read(
 	const reset =
 		accountId !== undefined &&
 		(await tx.resetAccount.count({ where: { userId, accountId } })) > 0;
-	const access = await accessible(tx, userId);
+	const active = await activeMembers(tx, userId);
+	const access = await accessible(tx, userId, undefined, active);
 	const stored = await tx.vault.findMany({
 		where: { id: { in: [...access.keys()] } },
 		orderBy: { id: 'asc' },
@@ -150,7 +160,7 @@ async function read(
 		select: { id: true },
 	});
 	const lostIds = new Set(lost.map(({ id }) => id));
-	const orgs = await orgsOf(tx, userId, access, pins);
+	const orgs = await orgsOf(tx, userId, active, access, pins);
 	const answer: SyncAnswer = {
 		...(reset && { reset }),
 		...((keys?.revision !== revision || keys.accountId !== accountId) && {
@@ -174,7 +184,8 @@ async function read(
 			if (client) answer.deletedVaults.push(id);
 			continue;
 		}
-		const full = client?.epoch !== epoch;
+		// `seq`: see `renewEpochs`
+		const full = client?.epoch !== epoch || client.seq > seq;
 		let reached = full ? 0 : client.seq;
 		if (reached >= seq) continue;
 		if (count >= MAX_ITEMS || size >= MAX_ANSWER) {
@@ -229,6 +240,7 @@ function sharedOf(
 async function orgsOf(
 	tx: Tx,
 	userId: string,
+	active: MemberWithKeys[],
 	access: Map<string, Access>,
 	pins: Known['pins'] = {}
 ): Promise<OrgDto[]> {
@@ -238,7 +250,6 @@ async function orgsOf(
 		orderBy: { organizationId: 'asc' },
 	});
 	if (!members.length) return [];
-	const active = await activeMembers(tx, userId);
 	const known = new Map(Object.entries(pins));
 	const orgs: OrgDto[] = [];
 	for (const member of members) {

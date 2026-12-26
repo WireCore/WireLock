@@ -120,28 +120,39 @@ const change = <T>(
 	});
 
 /// With whom a vault is shared, for everyone with access.
-export async function list(userId: string, vaultId: string) {
-	const access = (await accessible(prisma, userId, [vaultId])).get(vaultId);
-	const where = { id: vaultId, name: { not: null } };
-	const include = { grants: true };
-	const vault = await prisma.vault.findUnique({ where, include });
-	if (!access?.grant || !vault) throw new ApiError(404, 'NF');
-	const members = await prisma.member.findMany({
-		where: { id: { in: vault.grants.map((grant) => grant.granteeId) } },
-		select: { id: true },
-	});
-	const known = new Set(members.map(({ id }) => id));
-	return (
-		vault.grants
-			// An event of WireCloud can end a membership and leave its grants.
-			.filter((g) => g.granteeType !== 'member' || known.has(g.granteeId))
-			.map(({ granteeType, granteeId, right }) => ({
-				granteeType,
-				granteeId,
-				right,
-			}))
+export const list = (userId: string, vaultId: string) =>
+	prisma.$transaction(
+		async (tx) => {
+			const access = (await accessible(tx, userId, [vaultId])).get(
+				vaultId
+			);
+			const where = { id: vaultId, name: { not: null } };
+			const include = { grants: true };
+			const vault = await tx.vault.findUnique({ where, include });
+			if (!access?.grant || !vault) throw new ApiError(404, 'NF');
+			const ids = vault.grants.map((grant) => grant.granteeId);
+			const members = await tx.member.findMany({
+				where: { id: { in: ids } },
+				select: { id: true },
+			});
+			const known = new Set(members.map(({ id }) => id));
+			return (
+				vault.grants
+					// An event of WireCloud can end a membership and leave its grants.
+					.filter(
+						(g) =>
+							g.granteeType !== 'member' || known.has(g.granteeId)
+					)
+					.map(({ granteeType, granteeId, right }) => ({
+						granteeType,
+						granteeId,
+						right,
+					}))
+			);
+		},
+		// One view of the database for all three
+		{ isolationLevel: 'RepeatableRead' }
 	);
-}
 
 /// Gives a member access. 409 `G-EX` if they have a grant.
 export const share = (
@@ -193,9 +204,10 @@ export const changeRight = (
 		const grant = await tx.vaultGrant.findUnique({ where });
 		if (!grant) throw new ApiError(404, 'NF');
 		if (grant.right === right) return;
-		await changeAccess(tx, memberId, async () => {
+		const work = async () => {
 			await tx.vaultGrant.update({ where, data: { right } });
-		});
+		};
+		await changeAccess(tx, memberId, work, { vaultIds: [vaultId] });
 		const data = {
 			...grantee(vaultId, memberId),
 			from: grant.right,
@@ -214,10 +226,11 @@ export const withdraw = (
 	change(caller, vaultId, async (tx, _vault, member, access) => {
 		if (memberId !== member.id) requireRight(access, 'manage');
 		const where = grantee(vaultId, memberId);
-		await changeAccess(tx, memberId, async () => {
+		const work = async () => {
 			const { count } = await tx.vaultGrant.deleteMany({ where });
 			if (!count) throw new ApiError(404, 'NF');
-		});
+		};
+		await changeAccess(tx, memberId, work, { vaultIds: [vaultId] });
 		const { organizationId } = member;
 		await record(
 			tx,

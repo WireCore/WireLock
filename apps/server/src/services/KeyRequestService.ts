@@ -87,6 +87,10 @@ export async function openRequests(
 ) {
 	const { organizationId, organization } = member;
 	if (!organization.orgKey) return [];
+	const manages = [...access.values()].some(
+		({ right, via }) => right === 'manage' && via !== 'user'
+	);
+	if (!manages && !heldKey(member)) return [];
 	const found = await tx.keyRequest.findMany({
 		where: {
 			organizationId,
