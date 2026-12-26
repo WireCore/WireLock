@@ -23,8 +23,10 @@ export interface Login {
 	origin: string;
 	email?: string;
 	token: string | null;
-	// Through WireCloud: there is no login password
+	// Through WireCloud: there is no login password, and `id` is the person. The
+	// address can change and go to somebody else.
 	cloud?: true;
+	id?: string;
 }
 
 export const loginItem = storage.defineItem<Login>('local:srv:session');
@@ -281,24 +283,28 @@ export async function redeemCode(
 	origin: string,
 	code: string,
 	verifier: string
-): Promise<{ email: string; token: string }> {
+): Promise<{ id: string; email: string; token: string }> {
 	let token: string | null = null;
 	const call = createCall(
 		origin,
 		async () => null,
 		send({}, (headers) => (token = headers.get('set-auth-token')))
 	);
-	const { email } = await call(
+	const { id, email } = await call(
 		'POST',
 		'/api/v1/auth/wirecloud/token',
 		{ code, verifier },
 		isPerson
 	);
 	if (!token) throw new Unreachable();
-	return { email, token };
+	return { id, email, token };
 }
-const isPerson = (value: unknown): value is { email: string } =>
-	isObject(value) && typeof Reflect.get(value, 'email') === 'string';
+const isPerson = (value: unknown): value is { id: string; email: string } =>
+	isObject(value) &&
+	['id', 'email'].every((name) => {
+		const text: unknown = Reflect.get(value, name);
+		return typeof text === 'string' && /^\S{1,320}$/.test(text);
+	});
 
 // Signs in once more, as the server wants it before it changes an account.
 // 'code': it also needs one of the second factor, nothing has changed. Also signs

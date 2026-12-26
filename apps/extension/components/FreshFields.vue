@@ -1,6 +1,13 @@
 <script lang="ts" setup>
 	// What the server wants to know once more, at the end of a form: `useFresh`
-	import { computed, nextTick, useTemplateRef, watch } from 'vue';
+	import {
+		computed,
+		nextTick,
+		onMounted,
+		ref,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Field, Input, PasswordInput } from '@wirecore/wirelayer-vue';
 	import ServerFailure from './page/server/ServerFailure.vue';
@@ -30,6 +37,16 @@
 			(failure.value?.field === 'code' && asks.value === 'code')
 	);
 
+	// Filled once it is in the page: screen readers tell only of a change
+	const cloudText = ref('');
+	const tell = () =>
+		(cloudText.value =
+			asks.value === 'cloud'
+				? t('fresh.cloud', { host: hostOf(origin.value) })
+				: '');
+	onMounted(tell);
+	watch(asks, tell);
+
 	const root = useTemplateRef<HTMLElement>('root');
 	watch(failure, async () => {
 		if (!isAtField.value) return;
@@ -43,9 +60,7 @@
 
 <template>
 	<div ref="root" class="contents">
-		<p v-if="asks === 'cloud'" class="text-pretty" role="status">
-			{{ t('fresh.cloud', { host: hostOf(origin) }) }}
-		</p>
+		<p class="text-pretty empty:sr-only" role="status">{{ cloudText }}</p>
 		<Field
 			v-if="asks && asks !== 'cloud' && !own"
 			:label="t('server.password')"

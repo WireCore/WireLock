@@ -24,13 +24,13 @@ import {
 	type NewItem,
 	type Page,
 } from '../test/pages';
-import { LOGIN, TestServer, signIn } from '../test/server';
+import { LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
 import type { SavingMethod } from '../types/items';
 import { plan } from './movePlan';
 import { loginItem } from './server';
 import { createReplicaStore, readPending } from './serverArea';
-import { moveItem, type MoveProgress } from './serverMove';
+import { moveItem, ownerName, type MoveProgress } from './serverMove';
 import { runSync, startSyncing, statusItem } from './syncRunner';
 
 let server: TestServer;
@@ -512,6 +512,43 @@ describe('to the server', () => {
 		await expect(go(page)).rejects.toMatchObject({ code: 'otherLogin' });
 		expect(server.calls).toHaveLength(count);
 		expect(await place()).toBe('local');
+	});
+
+	it.each([
+		['goes on for the same person with a new address', {}, 'c@example.com'],
+		['stops for another one with the address', { id: 'person-2' }, null],
+	])('through WireCloud %s', async (_, other, email) => {
+		const page = await filled();
+		const first = (await loginItem.getValue())!;
+		await loginItem.setValue({ ...first, id: 'person-1', cloud: true });
+		server.after = async ({ path }) => {
+			if (!path.endsWith('/changes')) return;
+			const login = (await loginItem.getValue())!;
+			const changed = { ...login, ...other };
+			await loginItem.setValue(email ? { ...changed, email } : changed);
+		};
+		if (email) {
+			await go(page);
+			expect(await place()).toBe('server');
+			return;
+		}
+		await expect(go(page)).rejects.toMatchObject({ code: 'otherLogin' });
+		expect(await place()).toBe('local');
+		// Neither can that person cancel it, and it is shown with the address
+		const move = (await moveItem.getValue())!;
+		expect(move.owner).toBe(`person-1 ${ORIGIN}`);
+		expect(ownerName(move)).toBe(`${first.email} ${ORIGIN}`);
+		server.after = () => {};
+		await expect(page.move.cancel()).rejects.toMatchObject({
+			code: 'otherLogin',
+		});
+		await loginItem.setValue({
+			...first,
+			id: 'person-1',
+			email: 'c@example.com',
+			cloud: true,
+		});
+		await expect(page.move.cancel()).resolves.toBe('removed');
 	});
 
 	describe('with a recovery key there which nobody has written down', () => {

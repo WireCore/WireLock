@@ -4,7 +4,7 @@ import { StorageError } from './records';
 import { report } from './report';
 import { endToken, readKeys, updateLogin, type Login } from './server';
 import { copyAccountId } from './serverArea';
-import { askForSync, ownerOf, updateStatus, withSyncLock } from './syncRunner';
+import { askForSync, updateStatus, withSyncLock } from './syncRunner';
 
 // The user goes on without the login: until the next one, or until the browser
 // is closed
@@ -14,15 +14,13 @@ export const withoutLogin = storage.defineItem<boolean>(
 );
 
 // Takes the new session, or ends it if the copy here is of another account.
-// `check` throws if it must not take the place of `now` either. `isMine`: the
-// account there is surely the one of the copy.
+// `check` throws if it must not take the place of `now` either.
 export async function enter(
 	login: Login & { token: string },
-	check: (now: Login, isMine: boolean) => Promise<void> = async () => {}
+	check: (now: Login) => Promise<void> = async () => {}
 ): Promise<void> {
 	const { origin, token } = login;
 	let old: string | null = null;
-	let isMine = false;
 	// A sync must not fetch a copy between the check and the change
 	await withSyncLock(async () => {
 		try {
@@ -30,11 +28,10 @@ export async function enter(
 			const keys = mine && (await readKeys(login));
 			if (keys && keys.accountId !== mine)
 				throw new StorageError('otherAccount');
-			isMine = !!keys;
 			await updateLogin(async (now) => {
 				// Another window has connected elsewhere
 				if (now?.origin !== origin) throw new Error('Not connected');
-				await check(now, isMine);
+				await check(now);
 				old = now.token;
 				return login;
 			});
@@ -48,9 +45,7 @@ export async function enter(
 	if (old) void endToken(origin, old).catch(report);
 	// What failed before counts no more
 	await updateStatus(({ owner, toConfirm, lostVaults, keys, stopped }) => ({
-		// An address of WireCloud can go to another person: it does not tell whose
-		// the copy is
-		owner: !login.cloud ? owner : isMine ? ownerOf(login) : undefined,
+		owner,
 		stopped,
 		toConfirm,
 		lostVaults,

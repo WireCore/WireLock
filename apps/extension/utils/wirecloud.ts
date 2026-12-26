@@ -6,8 +6,13 @@ import { storage } from 'wxt/utils/storage';
 import { enter } from './enter';
 import { StorageError } from './records';
 import { report } from './report';
-import { confirmFresh, loginItem, redeemCode, type Login } from './server';
-import { copyAccountId } from './serverArea';
+import {
+	ConnectError,
+	confirmFresh,
+	loginItem,
+	redeemCode,
+	type Login,
+} from './server';
 import { syncInUse } from './syncRunner';
 
 const REASONS = [
@@ -31,19 +36,42 @@ export class CloudError extends Error {
 	}
 }
 
-// The attempt with a window which counts, in whatever page. Never the verifier.
-const attemptItem = storage.defineItem<{ id: string; window?: number }>(
-	'session:srv:attempt'
-);
-
-// Chrome allows one window at a time, and it outlives the page which opened it
-async function endAttempt(): Promise<void> {
-	const { window } = (await attemptItem.getValue()) ?? {};
-	await attemptItem.removeValue();
-	if (window !== undefined) await closeWindow(window);
+// The attempt with a window which counts, in whatever page, and its window. Never
+// the verifier.
+interface Note {
+	id: string;
+	at: number;
+	window?: number;
 }
-// The user may have closed it
-const closeWindow = (id: number) => browser.windows.remove(id).catch(() => {});
+const noteItem = storage.defineItem<Note>('session:srv:attempt');
+// The server gives an attempt no longer
+const NOTE_MS = 10 * 60_000;
+
+// Returns what was there
+const changeNote = (
+	change: (now: Note | null) => Note | null
+): Promise<Note | null> =>
+	navigator.locks.request('wirelock-attempt', async () => {
+		const now = await noteItem.getValue();
+		const next = change(now);
+		if (next !== now) await noteItem.setValue(next);
+		return now;
+	});
+
+// The popup for a page to save is a window like that, too
+async function isOwnPage(windowId: number): Promise<boolean> {
+	const own = browser.runtime.getURL('/');
+	const tabs = await browser.tabs.query({ windowId });
+	return tabs.some(({ url, pendingUrl }) =>
+		[url, pendingUrl].some((address) => address?.startsWith(own))
+	);
+}
+
+async function closeWindow(id: number | undefined): Promise<void> {
+	if (id === undefined || (await isOwnPage(id))) return;
+	// The user may have closed it
+	await browser.windows.remove(id).catch(() => {});
+}
 
 // What the browsers say of a closed window. Everything else is a failure.
 const CLOSED = /did not approve access|cancelled or denied access/i;
@@ -66,18 +94,114 @@ function readCode(back: string | undefined, state: string): string {
 	);
 }
 
+// Another flow still runs, whose page is gone. Chrome says so. Firefox ends both and
+// leaves the window of the earlier one open.
+const BUSY = /only one web auth flow/i;
+const WAIT_MS = 30_000;
+const PAUSE_MS = 250;
+
+const isLeft = async (id: string): Promise<boolean> => {
+	const now = await noteItem.getValue();
+	if (now?.id !== id || now.window === undefined) return false;
+	const isOpen = await browser.windows.get(now.window).then(
+		() => true,
+		() => false
+	);
+	return isOpen && !(await isOwnPage(now.window));
+};
+
 interface Pass {
-	interactive: boolean;
+	// None for the silent one
+	id?: string;
 	// Asked after each wait
 	isWanted: () => Promise<boolean>;
-	// Only for the login which is stored
+	signal?: AbortSignal;
+	// Only for the person of the login which is stored
 	again?: boolean;
 }
 
-async function pass(
-	origin: string,
-	{ interactive, isWanted, again }: Pass
-): Promise<void> {
+const stopUnless = async (isWanted: Pass['isWanted']) => {
+	if (!(await isWanted())) throw new CloudError('cancelled');
+};
+
+// Notes the window of the attempt `id` as soon as it is there, or closes it if
+// another one counts by then. Returns what ends that.
+function watchWindows(id: string): () => Promise<void> {
+	let noted = Promise.resolve();
+	const note = async (window: number) => {
+		if (await isOwnPage(window)) return;
+		const known = (await noteItem.getValue())?.window;
+		const isFree = known === undefined || (await isOwnPage(known));
+		const now = await changeNote((now) =>
+			now?.id === id && isFree ? { ...now, window } : now
+		);
+		if (now?.id !== id) await closeWindow(window);
+	};
+	const opened = (window: { id?: number; type?: string }) => {
+		if (window.type === 'popup')
+			noted = noted.then(() => note(window.id!)).catch(report);
+	};
+	browser.windows.onCreated.addListener(opened);
+	return () => {
+		browser.windows.onCreated.removeListener(opened);
+		return noted;
+	};
+}
+
+// One at a time, in all pages and the background: the browsers and the cookie of
+// the server allow no more. The one before ends as soon as its window can be closed.
+async function launch(
+	url: string,
+	{ id, isWanted, signal }: Pass
+): Promise<string | undefined> {
+	const until = AbortSignal.timeout(WAIT_MS);
+	const waits = signal ? AbortSignal.any([signal, until]) : until;
+	const run = async () => {
+		await stopUnless(isWanted);
+		if (id === undefined)
+			return browser.identity.launchWebAuthFlow({
+				url,
+				interactive: false,
+				// A click may wait for it
+				timeoutMsForNonInteractive: 10_000,
+			});
+		const unwatch = watchWindows(id);
+		try {
+			for (;;) {
+				await stopUnless(isWanted);
+				try {
+					const back = await browser.identity.launchWebAuthFlow({
+						url,
+						interactive: true,
+					});
+					await unwatch();
+					// Closed by the browser: what is noted now is another one
+					await changeNote((now) =>
+						now?.id === id ? { id, at: now.at } : now
+					);
+					return back;
+				} catch (error) {
+					// A window which the user has closed is gone by then
+					await new Promise((done) => setTimeout(done, PAUSE_MS));
+					const isClash =
+						BUSY.test(String(error)) ||
+						(CLOSED.test(String(error)) && (await isLeft(id)));
+					if (!isClash || until.aborted) throw error;
+				}
+				const old = await changeNote((now) =>
+					now?.id === id ? { id, at: now.at } : now
+				);
+				if (old?.id === id) await closeWindow(old.window);
+			}
+		} finally {
+			await unwatch();
+		}
+	};
+	return navigator.locks.request('wirelock-window', { signal: waits }, run);
+}
+
+async function pass(origin: string, options: Pass): Promise<void> {
+	const { isWanted, again } = options;
 	const newSecret = () =>
 		toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 	const [verifier, state] = [newSecret(), newSecret()];
@@ -90,23 +214,17 @@ async function pass(
 		challenge: toBase64Url(new Uint8Array(hash)),
 		state,
 	});
-	const stopIfUnwanted = async () => {
-		if (!(await isWanted())) throw new CloudError('cancelled');
-	};
-	await stopIfUnwanted();
-	const back = await browser.identity
-		.launchWebAuthFlow({
-			url: `${origin}/api/v1/auth/wirecloud/start?${query}`,
-			interactive,
-		})
-		.catch(async (error: unknown) => {
-			await stopIfUnwanted();
-			throw new CloudError(
-				CLOSED.test(String(error)) ? 'cancelled' : 'failed'
-			);
-		});
-	await stopIfUnwanted();
-	const { email, token } = await redeemCode(
+	const back = await launch(
+		`${origin}/api/v1/auth/wirecloud/start?${query}`,
+		options
+	).catch(async (error: unknown) => {
+		await stopUnless(isWanted);
+		throw new CloudError(
+			CLOSED.test(String(error)) ? 'cancelled' : 'failed'
+		);
+	});
+	await stopUnless(isWanted);
+	const { id, email, token } = await redeemCode(
 		origin,
 		readCode(back, state),
 		verifier
@@ -115,20 +233,18 @@ async function pass(
 			? new CloudError('failed')
 			: error;
 	});
-	await enter({ origin, email, token, cloud: true }, async (now, isMine) => {
-		await stopIfUnwanted();
+	await enter({ origin, id, email, token, cloud: true }, async (now) => {
+		await stopUnless(isWanted);
 		// The user has signed out or in meanwhile
-		if (!interactive && !isExpired(now)) throw new CloudError('cancelled');
-		if (!again || isMine) return;
-		// Without a click, the server has to know the copy as well
-		if (now.email !== email || (!interactive && (await copyAccountId())))
-			throw new StorageError('otherAccount');
+		if (options.id === undefined && !isExpired(now))
+			throw new CloudError('cancelled');
+		if (again && now.id !== id) throw new StorageError('otherAccount');
 	});
 }
 
 // Call in a click. `origin`: the server which the user saw. Ends an attempt which
 // is still open. `signal`: the user does not wait any longer. `again`: only for
-// the login which is stored.
+// the person of the login which is stored.
 export async function signInWithCloud(
 	origin: string,
 	{ signal, again }: { signal?: AbortSignal; again?: boolean } = {}
@@ -136,43 +252,26 @@ export async function signInWithCloud(
 	if ((await loginItem.getValue())?.origin !== origin)
 		throw new Error('Not connected');
 	const id = randomId();
-	await endAttempt();
-	await attemptItem.setValue({ id });
+	const before = await changeNote(() => ({ id, at: Date.now() }));
+	await closeWindow(before?.window);
 	const isWanted = async () =>
-		!signal?.aborted && (await attemptItem.getValue())?.id === id;
-	let recorded = Promise.resolve();
+		!signal?.aborted && (await noteItem.getValue())?.id === id;
 	const end = async () => {
-		await recorded;
-		if ((await attemptItem.getValue())?.id === id) await endAttempt();
+		const now = await changeNote((now) => (now?.id === id ? null : now));
+		if (now?.id === id) await closeWindow(now.window);
 	};
 	const abort = () => void end().catch(report);
-	const { onCreated } = browser.windows;
-	const opened = (window: { id?: number; type?: string }) => {
-		if (window.type !== 'popup') return;
-		onCreated.removeListener(opened);
-		recorded = attemptItem
-			.getValue()
-			.then(async (now) => {
-				if (now?.id === id)
-					await attemptItem.setValue({ id, window: window.id });
-				// Overtaken before it was there
-				else await closeWindow(window.id!);
-			})
-			.catch(report);
-	};
 	signal?.addEventListener('abort', abort);
-	onCreated.addListener(opened);
 	try {
-		await pass(origin, { interactive: true, isWanted, again });
+		await pass(origin, { id, isWanted, signal, again });
 	} finally {
-		onCreated.removeListener(opened);
 		signal?.removeEventListener('abort', abort);
 		await end();
 	}
 }
 
 // As `confirmFresh`, for either way of signing in: through WireCloud there is
-// nothing to type, but it has to be the same login again
+// nothing to type, but it has to be the same person again
 export async function confirmLogin(
 	origin: string,
 	password: string,
@@ -181,7 +280,14 @@ export async function confirmLogin(
 	const login = await loginItem.getValue();
 	if (!login?.cloud || login.origin !== origin)
 		return confirmFresh(origin, password, code);
-	await signInWithCloud(origin, { again: true });
+	try {
+		await signInWithCloud(origin, { again: true });
+	} catch (error) {
+		// Another window has signed out or connected elsewhere
+		if ((await loginItem.getValue())?.origin !== origin)
+			throw new ConnectError('changed');
+		throw error;
+	}
 	return 'done';
 }
 
@@ -209,8 +315,12 @@ export function startRenewing(): void {
 
 async function renew(origin: string): Promise<void> {
 	// It would replace the attempt of an open window at the server
-	const isWanted = async () => (await attemptItem.getValue()) === null;
-	await pass(origin, { interactive: false, isWanted, again: true });
+	const isWanted = async () => {
+		const age = Date.now() - ((await noteItem.getValue())?.at ?? 0);
+		// A page which was closed has left its note
+		return age < 0 || age > NOTE_MS;
+	};
+	await pass(origin, { isWanted, again: true });
 	// `enter` asks the background, which does not hear itself
 	await syncInUse();
 }

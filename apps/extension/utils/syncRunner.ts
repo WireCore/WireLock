@@ -12,7 +12,7 @@ import {
 import { storage } from 'wxt/utils/storage';
 import { ITEM, VAULT, StorageError } from './records';
 import { report } from './report';
-import { currentLogin, expireToken, loginItem } from './server';
+import { currentLogin, expireToken, loginItem, type Login } from './server';
 import {
 	changedRecords,
 	copyAccountId,
@@ -85,10 +85,10 @@ export const updateStatus = (
 export const ownerOf = ({
 	origin,
 	email = '',
-}: {
-	origin: string;
-	email?: string;
-}) => `${email} ${origin}`;
+	cloud,
+	id,
+}: Pick<Login, 'origin' | 'email' | 'cloud' | 'id'>) =>
+	`${cloud && id ? id : email} ${origin}`;
 
 // The clock may have been set back since
 const pauseOf = ({ retryAt = 0 }: SyncStatus): number => {

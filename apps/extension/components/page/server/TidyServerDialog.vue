@@ -19,6 +19,7 @@
 	import { report } from '@@/utils/report';
 	import { hostOf } from '@@/utils/server';
 	import type { Failure } from '@@/utils/serverErrors';
+	import { ownerName } from '@@/utils/serverMove';
 	import { ownerOf } from '@@/utils/syncRunner';
 	import { notify } from '@@/utils/toast';
 
@@ -115,7 +116,7 @@
 					<span class="wrap-anywhere">
 						{{
 							t('serverMove.startedWith', {
-								login: openMove?.owner ?? '',
+								login: openMove ? ownerName(openMove) : '',
 							})
 						}}
 					</span>

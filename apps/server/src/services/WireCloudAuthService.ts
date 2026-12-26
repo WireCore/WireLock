@@ -222,7 +222,7 @@ export async function redeem(
 	code: string,
 	verifier: string,
 	log: FastifyBaseLogger
-): Promise<{ email: string; token: string }> {
+): Promise<{ id: string; email: string; token: string }> {
 	const id = hash(code);
 	const found = await prisma.cloudSignIn.findUnique({ where: { id } });
 	const userId = found?.userId;
@@ -252,7 +252,7 @@ export async function redeem(
 			);
 			const token = headers.get('set-auth-token');
 			if (!token) throw new Error('no token');
-			return { email: response.email, token };
+			return { id: userId, email: response.email, token };
 		}));
 	// Only now: thrown above, it would bring the code back.
 	if (!session) throw new ApiError(401, 'WC-CD');

@@ -217,9 +217,11 @@ a code, never a token of WireCloud.
     POST /api/v1/auth/wirecloud/token   { code, verifier }
     ```
 
-    200 `{ email }`, with the session in `set-auth-token`, or 401 `WC-CD`. A code
-    is valid for 60 seconds and for one try: a wrong `verifier` uses it up. It
-    is also worthless once the access was withdrawn.
+    200 `{ id, email }`, with the session in `set-auth-token`, or 401 `WC-CD`. `id`
+    is the person on this server and never changes. `email` is only to be shown:
+    it can change and later belong to someone else. A code is valid for 60 seconds
+    and for one try: a wrong `verifier` uses it up. It is also worthless once the
+    access was withdrawn.
 
 `start` too can lead back with `error=failed`, if WireCloud cannot be reached.
 

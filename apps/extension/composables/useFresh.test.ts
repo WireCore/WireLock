@@ -127,6 +127,7 @@ describe('signed in through WireCloud', () => {
 		cloud = new CloudWindow(server);
 		await loginItem.setValue({
 			...(await loginItem.getValue())!,
+			id: cloud.id,
 			cloud: true,
 		});
 	});
@@ -171,6 +172,28 @@ describe('signed in through WireCloud', () => {
 		expect(fresh.failure.value).toEqual({ text: 'server.otherAccount' });
 		expect(task).not.toHaveBeenCalled();
 		expect(await loginItem.getValue()).toEqual(before);
+	});
+
+	it('does nothing for the next person with that address', async () => {
+		const { fresh } = await open();
+		server.data.data.keys = null;
+		cloud.id = 'person-2';
+		fresh.ask();
+		const task = vi.fn(async () => {});
+		await expect(fresh.run(task)).resolves.toBe(false);
+		expect(fresh.failure.value).toEqual({ text: 'server.otherAccount' });
+		expect(task).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['signed out', null],
+		['connected elsewhere', { origin: 'https://b.example', token: null }],
+	])('says so if another window has %s', async (_, now) => {
+		const { fresh } = await open();
+		fresh.ask();
+		cloud.during = () => loginItem.setValue(now);
+		await expect(fresh.run(vi.fn())).resolves.toBe(false);
+		expect(fresh.failure.value).toEqual({ text: 'fresh.changed' });
 	});
 
 	it('resets the vault without a password', async () => {

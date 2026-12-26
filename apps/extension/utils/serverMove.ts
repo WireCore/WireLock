@@ -82,6 +82,8 @@ export type ServerMove = {
 	// The login it belongs to, as `ownerOf`, and its server
 	owner: string;
 	origin: string;
+	// To show it, if `owner` has the id of a person of WireCloud
+	email?: string;
 } & (
 	| {
 			// `undo`: the user has cancelled it, and what arrived has to go
@@ -104,6 +106,11 @@ export type ServerMove = {
 	| ({ step: 'erase' } & SeenAccount)
 );
 export type Sending = Extract<ServerMove, { from: Source }>;
+
+// The login a move belongs to, as the user knows it
+export const ownerName = ({ owner, origin, email }: ServerMove): string =>
+	email === undefined ? owner : ownerOf({ origin, email });
+const emailOf = ({ cloud, email }: Login) => (cloud ? { email } : {});
 
 export const moveItem = storage.defineItem<ServerMove>('local:srv:move');
 
@@ -711,6 +718,7 @@ async function begin({ accountId }: Opened, login: Login): Promise<Sending> {
 		accountId,
 		owner,
 		origin,
+		...emailOf(login),
 		from,
 		...(known?.step === 'erase' && {
 			erase: { revision: known.revision, vaults: known.vaults },
@@ -884,14 +892,15 @@ async function moveLocked(
 export async function eraseLater(
 	accountId: string
 ): Promise<{ [MOVE]: ServerMove }> {
-	const { origin, email } = await currentLogin();
+	const login = await currentLogin();
 	const now = await createReplicaStore().read();
 	return {
 		[MOVE]: {
 			step: 'erase',
 			accountId,
-			origin,
-			owner: ownerOf({ origin, email }),
+			origin: login.origin,
+			owner: ownerOf(login),
+			...emailOf(login),
 			...seenAccount(accountId, now),
 		},
 	};

@@ -44,9 +44,10 @@ export async function cancelMove(): Promise<'removed' | 'kept' | 'done'> {
 			await forgetMove();
 			return result === 'gone' ? 'removed' : result;
 		}
-		const { accountId, owner, origin, erase } = move;
+		const { accountId, owner, origin, email, erase } = move;
 		const step = 'erase' as const;
-		await forgetMove({ step, accountId, owner, origin, ...erase });
+		const known = { accountId, owner, origin, ...(email && { email }) };
+		await forgetMove({ step, ...known, ...erase });
 		return 'kept';
 	});
 }

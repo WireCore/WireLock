@@ -437,10 +437,24 @@ describe('the ID token', async () => {
 });
 
 describe('token', () => {
-	it('gives a session and the address, not to be cached', async () => {
+	it('names a person by the same id after a change of the address', async () => {
+		const idOf = async (who: ReturnType<typeof person>) => {
+			const { code } = await throughWindow(who);
+			return (await redeem(code)).json<{ id: string }>().id;
+		};
+		const olga = await idOf(person());
+		expect(await idOf(person({ email: 'new@example.com' }))).toBe(olga);
+		// The address belongs to somebody else now
+		expect(await idOf(person({ sub: 'acc-2' }))).not.toBe(olga);
+	});
+
+	it('gives a session and who it is, not to be cached', async () => {
 		const { code } = await throughWindow(person());
 		const res = await redeem(code);
-		expect(res.json()).toEqual({ email: 'olga@example.com' });
+		const { id } = await prisma.user.findUniqueOrThrow({
+			where: { email: 'olga@example.com' },
+		});
+		expect(res.json()).toEqual({ id, email: 'olga@example.com' });
 		expect(res.headers['cache-control']).toBe('no-store');
 		expect(res.headers['set-cookie']).toBeUndefined();
 		expect(await userOf(bearerOf(res))).toMatchObject({

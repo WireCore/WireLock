@@ -40,7 +40,7 @@ export class TestServer {
 	// By code: who signs in at WireCloud, and for which `challenge`
 	readonly cloudCodes = new Map<
 		string,
-		{ email: string; challenge: string }
+		{ id: string; email: string; challenge: string }
 	>();
 	private tokens = new Map<string, { fresh: boolean; proven: boolean }>();
 	private count = 0;
@@ -118,7 +118,7 @@ export class TestServer {
 			const found = this.cloudCodes.get(code);
 			this.cloudCodes.delete(code);
 			return found && (await challengeOf(verifier)) === found.challenge
-				? answer(200, { email: found.email }, signedIn())
+				? answer(200, { id: found.id, email: found.email }, signedIn())
 				: answer(401, { code: 'WC-CD' });
 		}
 		if (!session) return answer(401, { code: 'A-UA' });
@@ -224,58 +224,126 @@ export async function signIn(server: TestServer): Promise<void> {
 
 export const REDIRECT = 'https://extension.example.org/';
 
-// The window of the browser with WireCloud in it. The server of the tests stands
-// for both.
+// The windows of the browser with WireCloud in it, one at a time as in Chrome. The
+// server of the tests stands for both.
 export class CloudWindow {
+	id = 'person-1';
 	email = LOGIN.email;
 	// The browser is still signed in there: no window is needed
 	remembers = false;
 	readonly opened: { query: URLSearchParams; interactive?: boolean }[] = [];
 	readonly closed: number[] = [];
+	// In every window which is open
+	readonly pages = new Map<number, string>();
+	// A second window ends both attempts, and the first one stays open
+	isFirefox = false;
 	// What comes back instead
 	answer?: (query: URLSearchParams) => string;
+	// Called before the window is there, while its page loads
+	loads: (count: number) => unknown = () => {};
 	// Called while the window is open
 	during: () => unknown = () => {};
 	private readonly waiting = new Map<number, (error: Error) => void>();
+	private readonly left = new Set<number>();
+	private running?: { interactive?: boolean; spoiled?: boolean };
 
 	constructor(private readonly server: TestServer) {
 		Object.assign(fakeBrowser.identity, {
 			getRedirectURL: () => REDIRECT,
 			launchWebAuthFlow: this.launch,
 		});
-		Object.assign(fakeBrowser.windows, { remove: this.close });
+		Object.assign(fakeBrowser.windows, {
+			remove: this.close,
+			get: async (id: number) => {
+				if (!this.pages.has(id)) throw new Error('No window');
+				return { id };
+			},
+		});
+		Object.assign(fakeBrowser.tabs, {
+			query: async ({ windowId }: { windowId: number }) =>
+				this.pages.has(windowId)
+					? [{ windowId, url: this.pages.get(windowId) }]
+					: [],
+		});
 	}
 
 	private launch = async (details: {
 		url: string;
 		interactive?: boolean;
 	}): Promise<string> => {
+		const { interactive } = details;
+		if (this.isFirefox) return this.run(details);
+		if (this.running?.interactive && interactive)
+			throw new Error('Only one web auth flow is allowed at a time.');
+		// The server keeps one attempt per browser: the one with a window loses
+		if (this.running && !interactive) this.running.spoiled = true;
+		const own: typeof this.running = {
+			interactive,
+			spoiled: !!this.running,
+		};
+		this.running = own;
+		try {
+			const back = await this.run(details);
+			if (own.spoiled)
+				throw new Error('Authorization page could not be loaded.');
+			return back;
+		} finally {
+			if (this.running === own) this.running = undefined;
+		}
+	};
+
+	private async run(details: { url: string; interactive?: boolean }) {
 		const { origin, pathname, searchParams: query } = new URL(details.url);
 		expect(origin + pathname).toBe(`${ORIGIN}/api/v1/auth/wirecloud/start`);
-		this.opened.push({ query, interactive: details.interactive });
+		const count = this.opened.push({
+			query,
+			interactive: details.interactive,
+		});
+		await this.loads(count);
 		if (!details.interactive && !this.remembers)
 			throw new Error('User interaction required.');
-		const id = 100 + this.opened.length;
-		const { promise, reject } = Promise.withResolvers<never>();
-		this.waiting.set(id, reject);
-		if (details.interactive)
-			await fakeBrowser.windows.onCreated.trigger({
-				id,
-				type: 'popup',
-			} as never);
-		await Promise.race([promise, this.during()]);
+		if (details.interactive) {
+			const id = 100 + count;
+			if (this.waiting.size > 0) {
+				const error = new Error('User cancelled or denied access.');
+				for (const [other, reject] of this.waiting) {
+					this.left.add(other);
+					reject(error);
+				}
+				throw error;
+			}
+			const { promise, reject } = Promise.withResolvers<never>();
+			this.waiting.set(id, reject);
+			await this.open(id);
+			try {
+				await Promise.race([promise, this.during()]);
+			} finally {
+				this.waiting.delete(id);
+				if (!this.left.has(id)) this.pages.delete(id);
+			}
+		} else await this.during();
 		return (this.answer ?? this.signIn)(query);
+	}
+
+	open = (id: number, page = 'https://cloud.example.com/login') => {
+		this.pages.set(id, page);
+		return fakeBrowser.windows.onCreated.trigger({
+			id,
+			type: 'popup',
+		} as never);
 	};
 
 	readonly signIn = (query: URLSearchParams): string => {
 		const code = `code${this.opened.length}`;
 		const challenge = query.get('challenge')!;
-		this.server.cloudCodes.set(code, { email: this.email, challenge });
+		const { id, email } = this;
+		this.server.cloudCodes.set(code, { id, email, challenge });
 		return backWith(query, { code });
 	};
 
 	private close = async (id: number): Promise<void> => {
 		this.closed.push(id);
+		this.pages.delete(id);
 		// As Chrome says it
 		this.waiting.get(id)?.(new Error('The user did not approve access.'));
 	};

@@ -49,7 +49,8 @@ async function openCloudVault() {
 	await signIn(server);
 	const page = await openVault('server');
 	const login = (await loginItem.getValue())!;
-	await loginItem.setValue({ ...login, cloud: true });
+	await loginItem.setValue({ ...login, id: cloud.id, cloud: true });
+	await syncInUse();
 	return page;
 }
 
@@ -69,6 +70,7 @@ describe('the window', () => {
 		await keep();
 		expect(await loginItem.getValue()).toEqual({
 			origin: ORIGIN,
+			id: 'person-1',
 			email: LOGIN.email,
 			token: 'token1',
 			cloud: true,
@@ -193,6 +195,19 @@ describe('the window', () => {
 		expect(cloud.opened).toEqual([]);
 	});
 
+	it.each([
+		['no id', { id: '' }],
+		['no address', { email: '' }],
+		['an address with spaces', { email: 'a b@example.com' }],
+		['a long address', { email: `${'a'.repeat(320)}@example.com` }],
+	])('takes no session for %s', async (_, person) => {
+		Object.assign(cloud, person);
+		await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject(
+			code('invalid')
+		);
+		expect((await loginItem.getValue())?.token).toBeNull();
+	});
+
 	it.each<[string, Login | null]>([
 		['connected elsewhere', { origin: 'https://other.org', token: null }],
 		['signed out', null],
@@ -258,6 +273,137 @@ describe('several attempts', () => {
 	);
 });
 
+describe('while the page of an earlier attempt still loads', () => {
+	const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+	const failure = (attempt: Promise<void>) =>
+		attempt.then(
+			() => 'done',
+			(error: unknown) => error
+		);
+
+	it.each([0, 60])('the last one counts, after %i ms', async (ms) => {
+		cloud.loads = (count) => count === 1 && pause(120);
+		const first = failure(signInWithCloud(ORIGIN));
+		await pause(ms);
+		const second = failure(signInWithCloud(ORIGIN));
+		expect(await first).toMatchObject(code('cancelled'));
+		expect(await second).toBe('done');
+		expect((await loginItem.getValue())?.token).toBe('token1');
+		expect(redeemed()).toHaveLength(1);
+		expect(await browser.storage.session.get(null)).toEqual({});
+	});
+
+	it('the last of three counts', async () => {
+		cloud.loads = (count) => count === 1 && pause(80);
+		const all = [1, 2, 3].map(() => failure(signInWithCloud(ORIGIN)));
+		await pause(0);
+		const last = failure(signInWithCloud(ORIGIN));
+		for (const attempt of all)
+			expect(await attempt).toMatchObject(code('cancelled'));
+		expect(await last).toBe('done');
+		expect(redeemed()).toHaveLength(1);
+	});
+
+	it('one after a cancelled one counts', async () => {
+		cloud.loads = (count) => count === 1 && pause(80);
+		const stop = new AbortController();
+		const first = failure(signInWithCloud(ORIGIN, { signal: stop.signal }));
+		await vi.waitFor(() => expect(cloud.opened).toHaveLength(1));
+		stop.abort();
+		const second = failure(signInWithCloud(ORIGIN));
+		expect(await first).toMatchObject(code('cancelled'));
+		expect(await second).toBe('done');
+	});
+
+	it('does not wait for ever', async () => {
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(50));
+		const { promise, resolve } = Promise.withResolvers<void>();
+		cloud.loads = () => promise;
+		const first = failure(signInWithCloud(ORIGIN));
+		await vi.waitFor(() => expect(cloud.opened).toHaveLength(1));
+		await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject(
+			code('failed')
+		);
+		expect(await browser.storage.session.get(null)).toEqual({});
+		resolve();
+		expect(await first).toMatchObject(code('cancelled'));
+	});
+
+	it('waits for one whose page is gone', async () => {
+		// Nobody hears of it any more, and Chrome still shows its window
+		cloud.loads = (count) => count === 1 && pause(80);
+		const orphan = failure(
+			browser.identity.launchWebAuthFlow({
+				url: `${ORIGIN}/api/v1/auth/wirecloud/start?`,
+				interactive: true,
+			}) as Promise<never>
+		);
+		cloud.during = () => cloud.opened.length === 1 && new Promise(() => {});
+		await signInWithCloud(ORIGIN);
+		await orphan;
+		expect(cloud.closed).toEqual([101]);
+		expect((await loginItem.getValue())?.token).toBe('token1');
+	});
+
+	it('goes on after a clash with one whose page is gone, in Firefox', async () => {
+		cloud.isFirefox = true;
+		// Its window comes only after the click
+		cloud.loads = (count) => pause([0, 40, 80][count] ?? 0);
+		const orphan = failure(
+			browser.identity.launchWebAuthFlow({
+				url: `${ORIGIN}/api/v1/auth/wirecloud/start?`,
+				interactive: true,
+			}) as Promise<never>
+		);
+		cloud.during = () => cloud.opened.length < 3 && new Promise(() => {});
+		await signInWithCloud(ORIGIN);
+		await orphan;
+		expect(cloud.closed).toEqual([101]);
+		expect((await loginItem.getValue())?.token).toBe('token1');
+	});
+
+	it('a click during the silent attempt brings one session', async () => {
+		await openCloudVault();
+		startRenewing();
+		cloud.remembers = true;
+		cloud.loads = (count) => count === 1 && pause(80);
+		await expireToken((await loginItem.getValue())!.token!);
+		await vi.waitFor(() => expect(cloud.opened).toHaveLength(1));
+		await signInWithCloud(ORIGIN);
+		await pause(50);
+		expect(cloud.opened.map(({ interactive }) => interactive)).toEqual([
+			false,
+			true,
+		]);
+		expect(redeemed().length - ended().length).toBe(1);
+		expect((await loginItem.getValue())?.token).toEqual(expect.any(String));
+	});
+});
+
+describe('other windows', () => {
+	it('stay open after a sign-in', async () => {
+		cloud.during = () => cloud.open(900, 'https://example.com/');
+		await signInWithCloud(ORIGIN);
+		expect(cloud.closed).toEqual([]);
+	});
+
+	it('of the extension stay open, and the right one is closed', async () => {
+		const page = browser.runtime.getURL('/popup.html');
+		cloud.loads = () => cloud.open(900, page);
+		const stop = new AbortController();
+		cloud.during = async () => {
+			await cloud.open(901, page);
+			stop.abort();
+			return new Promise(() => {});
+		};
+		await expect(
+			signInWithCloud(ORIGIN, { signal: stop.signal })
+		).rejects.toMatchObject(code('cancelled'));
+		expect(cloud.closed).toEqual([101]);
+	});
+});
+
 describe('with a copy on this device', () => {
 	it('refuses another account, leaves the copy and ends the session', async () => {
 		const page = await openCloudVault();
@@ -275,26 +421,29 @@ describe('with a copy on this device', () => {
 		expect(ended()).toHaveLength(1);
 	});
 
-	it('goes on with the same account under a new address', async () => {
+	it('knows the person by the id, not by the address', async () => {
 		await openCloudVault();
-		await syncInUse();
-		await expireToken((await loginItem.getValue())!.token!);
+		const { owner } = await statusItem.getValue();
+		expect(owner).toBe(`person-1 ${ORIGIN}`);
 		cloud.email = 'new@example.com';
 		await signInWithCloud(ORIGIN);
-		expect((await statusItem.getValue()).owner).toBe(
-			`new@example.com ${ORIGIN}`
-		);
+		await syncInUse();
+		expect((await statusItem.getValue()).owner).toBe(owner);
 	});
 
-	it('does not tell by the address whose the copy is', async () => {
-		await openCloudVault();
-		await syncInUse();
-		expect((await statusItem.getValue()).owner).toBeDefined();
-		await expireToken((await loginItem.getValue())!.token!);
+	it('sends the vaults to nobody who has got the address since', async () => {
+		const page = await openCloudVault();
 		server.data.data.keys = null;
+		cloud.id = 'person-2';
 		await signInWithCloud(ORIGIN);
-		// Else an unlocked page would send the vaults there by itself
-		expect((await statusItem.getValue()).owner).toBeUndefined();
+		await syncInUse();
+		expect((await statusItem.getValue()).keys).toBe('missing');
+		const { finishSync } = await import('./afterSync');
+		await finishSync({
+			accountId: page.auth.accountId.value!,
+			userKey: page.auth.userKey.value!,
+		});
+		expect(server.data.data.keys).toBeNull();
 	});
 
 	it('works on after the session is over, and sends the rest later', async () => {
@@ -376,19 +525,51 @@ describe('once the session is over', () => {
 		expect((await login())?.token ?? null).toBeNull();
 	});
 
-	it.each<[string, () => void]>([
-		['another address', () => (cloud.email = 'b@example.com')],
-		['no vaults for the copy', () => (server.data.data.keys = null)],
-	])('takes no login without a click with %s', async (_, change) => {
+	it('takes the same person under a new address', async () => {
 		await openCloudVault();
-		// Not the account of the copy in either case
+		startRenewing();
+		cloud.remembers = true;
+		cloud.email = 'new@example.com';
+		await expire();
+		await vi.waitFor(async () =>
+			expect(await loginItem.getValue()).toMatchObject({
+				id: 'person-1',
+				email: 'new@example.com',
+				token: expect.any(String) as string,
+			})
+		);
+	});
+
+	it.each<[string, () => void]>([
+		// With the address of the first
+		['another person', () => (cloud.id = 'person-2')],
+		[
+			'another account',
+			() => (server.data.data.keys!.accountId = randomId()),
+		],
+	])('takes no login without a click of %s', async (_, change) => {
+		await openCloudVault();
 		startRenewing();
 		cloud.remembers = true;
 		change();
-		if (server.data.data.keys) server.data.data.keys.accountId = randomId();
 		await expire();
 		await vi.waitFor(() => expect(ended()).toHaveLength(1));
 		expect((await loginItem.getValue())?.token).toBeNull();
+	});
+
+	it.each([
+		[9, 0],
+		[11, 1],
+	])('%i minutes after a page was closed: %i', async (minutes, count) => {
+		await openCloudVault();
+		startRenewing();
+		const at = Date.now() - minutes * 60_000;
+		await browser.storage.session.set({
+			'srv:attempt': { id: 'x', at },
+		});
+		await expire();
+		await settled();
+		expect(cloud.opened).toHaveLength(count);
 	});
 
 	it('does not disturb an open window', async () => {

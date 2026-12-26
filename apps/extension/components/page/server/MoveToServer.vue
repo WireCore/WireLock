@@ -22,6 +22,7 @@
 		readProgress,
 		type MoveProgress,
 		type Source,
+		ownerName,
 	} from '@@/utils/serverMove';
 	import { notify } from '@@/utils/toast';
 
@@ -328,7 +329,7 @@
 					>
 						{{
 							t('serverMove.startedWith', {
-								login: openMove.owner,
+								login: ownerName(openMove),
 							})
 						}}
 					</p>

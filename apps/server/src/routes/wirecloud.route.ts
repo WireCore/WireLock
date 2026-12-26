@@ -115,7 +115,7 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 		{ ...limited, bodyLimit: 16 * 1024 },
 		async (request, reply) => {
 			const { code, verifier } = tokenBody.parse(request.body);
-			const { email, token } = await signIns.redeem(
+			const { id, email, token } = await signIns.redeem(
 				code,
 				verifier,
 				request.log
@@ -123,7 +123,7 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 			reply
 				.header('cache-control', 'no-store')
 				.header('set-auth-token', token);
-			return { email };
+			return { id, email };
 		}
 	);
 }
