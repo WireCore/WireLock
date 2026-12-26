@@ -468,6 +468,29 @@ describe('with a copy on this device', () => {
 		expect(server.data.data.keys).toBeNull();
 	});
 
+	it('refuses another person who has no vaults yet', async () => {
+		const page = await openCloudVault();
+		await page.add(bookmark(randomId()));
+		await expireToken((await loginItem.getValue())!.token!);
+		const before = await local();
+		server.data.data.keys = null;
+		cloud.id = 'person-2';
+		cloud.email = 'b@example.com';
+		await expect(signInWithCloud(ORIGIN)).rejects.toMatchObject(
+			code('otherAccount')
+		);
+		expect(await local()).toEqual(before);
+		expect(ended()).toHaveLength(1);
+	});
+
+	it('takes another person once the copy is gone', async () => {
+		await signInWithCloud(ORIGIN);
+		cloud.id = 'person-2';
+		cloud.email = 'b@example.com';
+		await signInWithCloud(ORIGIN);
+		expect(await loginItem.getValue()).toMatchObject({ id: 'person-2' });
+	});
+
 	it('works on after the session is over, and sends the rest later', async () => {
 		const page = await openCloudVault();
 		await syncInUse();
@@ -566,6 +589,14 @@ describe('once the session is over', () => {
 	it.each<[string, () => void]>([
 		// With the address of the first
 		['another person', () => (cloud.id = 'person-2')],
+		[
+			'another person without vaults',
+			() => {
+				server.data.data.keys = null;
+				cloud.id = 'person-2';
+				cloud.email = 'b@example.com';
+			},
+		],
 		[
 			'another account',
 			() => (server.data.data.keys!.accountId = randomId()),

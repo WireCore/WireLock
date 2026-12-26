@@ -624,6 +624,31 @@ test.describe('with the recovery key', () => {
 		await signInAt(await openWindow('Entsperren und ändern'));
 		await expect(heading('Dein neuer Recovery-Key')).toBeVisible();
 	});
+
+	test('goes from the popup to the page, however early the click is', async () => {
+		const popup = await context.newPage();
+		await popup.addInitScript(() => {
+			const { local } = chrome.storage;
+			const get = local.get.bind(local) as (
+				keys: unknown
+			) => Promise<Record<string, unknown>>;
+			const held = Promise.withResolvers<void>();
+			Object.assign(window, { release: held.resolve });
+			local.get = async (keys: unknown) => {
+				if (JSON.stringify(keys)?.includes('srv:session'))
+					await held.promise;
+				return get(keys);
+			};
+		});
+		await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+		await button('Recovery-Key verwenden', popup).click();
+		const closed = popup.waitForEvent('close');
+		await popup.evaluate(() =>
+			(window as unknown as { release(): void }).release()
+		);
+		await closed;
+		await expect(heading('Recovery-Key eingeben')).toBeVisible();
+	});
 });
 
 test.describe('with a vault from the server', () => {
@@ -857,6 +882,58 @@ test.describe('with a vault from the server', () => {
 		await expect(dialog()).toBeHidden();
 		await button('Sperren').click();
 		await unlock('battery staple 2');
+	});
+
+	test('refuses another account without vaults, and keeps what was not sent', async () => {
+		await addBookmark('Vorher');
+		await askForSync();
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		const stored = () =>
+			page.evaluate(async () => {
+				const all = await chrome.storage.local.get(null);
+				return Object.fromEntries(
+					Object.entries(all).filter(
+						([key]) =>
+							key.startsWith('srv:') && key !== 'srv:status'
+					)
+				);
+			});
+		const ended = () =>
+			line.paths.filter((path) => path.endsWith('/sign-out')).length;
+
+		// The browser is signed in there as somebody else: the background is
+		// refused, and says nothing
+		await asks(false);
+		await welcome(newPerson());
+		await expire();
+		await expect.poll(ended).toBe(1);
+		await addBookmark('Danach');
+		await expect(dialog()).toHaveCount(0);
+		const before = await stored();
+
+		await asks(true);
+		await button('Anmelden').click();
+		await enter();
+		await expect(
+			alert().filter({ hasText: 'passt nicht zu diesem Gerät' })
+		).toBeFocused();
+		await expect.poll(ended).toBe(2);
+		expect(await stored()).toEqual(before);
+		await expect(inDialog('Auf diesem Gerät abmelden')).toBeVisible();
+
+		await welcome();
+		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await expect(dialog()).toBeHidden();
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		for (const title of ['Vorher', 'Danach'])
+			await expect(row(title)).toBeVisible();
+		await expect
+			.poll(async () =>
+				Object.keys(await stored()).filter((key) =>
+					key.startsWith('srv:mark:')
+				)
+			)
+			.toEqual([]);
 	});
 
 	test('refuses another account and leaves the copy alone', async () => {

@@ -18,7 +18,7 @@
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
 	const { enteredHere } = useAuth();
-	const { login } = useServer();
+	const { login, start: startServer } = useServer();
 
 	// What the context menu or the shortcut wants saved. Unlocking in this window
 	// goes on with it. Anything else drops it, also before it has arrived: this
@@ -44,7 +44,9 @@
 	});
 
 	// It may need the window of WireCloud, which closes the popup
-	function recover() {
+	async function recover() {
+		// This view shows before the login is read
+		await startServer().catch(report);
 		if (login.value?.cloud) void openPage('recover');
 		else recovering.value = true;
 	}

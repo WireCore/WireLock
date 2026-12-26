@@ -14,6 +14,7 @@ import {
 	redeemCode,
 	type Login,
 } from './server';
+import { copyAccountId } from './serverArea';
 import { syncInUse } from './syncRunner';
 
 const REASONS = [
@@ -244,7 +245,12 @@ async function pass(origin: string, options: Pass): Promise<void> {
 		// The user has signed out or in meanwhile
 		if (options.id === undefined && !isExpired(now))
 			throw new CloudError('cancelled');
-		if (again && now.id !== id) throw new StorageError('otherAccount');
+		if (now.id === id) return;
+		// With the same address it is the same person: a server which was restored
+		// from an old backup gives them a new id
+		const isOther = now.id && now.email !== email;
+		if (again || (isOther && (await copyAccountId())))
+			throw new StorageError('otherAccount');
 	});
 }
 

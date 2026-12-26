@@ -24,7 +24,8 @@ export async function requireSession(
 	return found;
 }
 
-/// A session younger than 10 minutes: the password was entered just now.
+/// A session younger than 10 minutes. With WireCloud nobody may have typed anything
+/// for it: the browser can still be signed in there.
 export async function requireFresh(request: FastifyRequest): Promise<SignedIn> {
 	const found = await requireSession(request);
 	if (Date.now() - found.session.createdAt.getTime() >= FRESH_MS) {
