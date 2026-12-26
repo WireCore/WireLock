@@ -133,9 +133,15 @@ These are known; a report that goes beyond them is welcome.
   and their entries. Entries whose vault is not known stay, for example damaged
   ones. A reset from the lock screen deletes every account there, in the browser
   cloud also those of other devices. Both act only on the storage location which
-  this device uses. With a server, a reset asks for the login password and
-  deletes the vaults, entries and keys there, for all devices. The sign-in
-  itself stays.
+  this device uses. With a server, a reset deletes the vaults, entries and keys
+  there, for all devices. A server with accounts of its own asks for the login
+  password before. The sign-in itself stays.
+- With WireCloud there is no login password, and a reset opens the window of
+  WireCloud instead. While the browser is still signed in there, this window
+  closes by itself. So whoever sits at your unlocked browser can delete all your
+  vaults, entries and keys on the server **without your master password**, also
+  while WireLock is locked. They cannot read anything that way. Lock your
+  computer when you leave it, and keep an encrypted backup.
 - The recovery key file that you can download is plain text.
 - The HTML file with exported bookmarks is plain text too: titles, addresses,
   notes, tags and the names of folders and vaults. WireLock asks for the master

@@ -23,21 +23,44 @@ So start with an empty database:
 
 1. Everyone moves their vaults off the server, on a device that is in sync: in the
    extension under **Settings**, **Move**, to _Only in this browser_. An
-   [encrypted backup](../README.md#features) does as well.
+   [encrypted backup](../README.md#features) does as well, but takes
+   [more steps](#with-an-encrypted-backup-instead-of-the-move).
 2. Make a [backup](self-hosting.md#backup) of the server.
 3. Delete its database, **with everything in it**: `docker compose down -v`.
 4. Set the server up as described below.
 5. Everyone moves their vaults back to the server and signs in with WireCloud.
 
-Whoever took the encrypted backup instead of the move is still connected to the old
-accounts afterwards. They sign out of the server in the extension, which removes the copy
-on this device, so only with the backup at hand. Then they set WireLock up anew with this
-server, sign in with WireCloud, create a new vault and restore the backup in it under
-**Import and export**.
-
 If you go back to accounts of its own later, do the same. A server that is switched
 back without that ends the sessions of all WireCloud people each time it starts, and
 nobody becomes its admin, because it already has accounts.
+
+### With an encrypted backup instead of the move
+
+Whoever did not move their vaults is still connected to the old accounts after the
+switch, and what they added last may only be on their devices. An older backup does not
+have it either, so do it in this order, **one device after the other**:
+
+1. While the old server still runs, let every device sync once more. Do not change any
+   entries from then on until all devices are through.
+2. Once the server runs with WireCloud, make a **new encrypted backup on this device**
+   under **Import and export**, right before the next step, even if there is an older one.
+   All vaults have to be unlocked: a backup leaves out vaults that are locked and entries
+   that cannot be read, and says how many of these entries there are.
+3. Sign out of the server under **Settings**. This removes the copy on this device.
+   WireLock warns that it cannot check whether the server has everything, and names changes
+   that were never sent. That is expected here: the new server has nothing yet, and the
+   backup has these changes. Choose **Sign out anyway**, but only with the backup at hand.
+4. Connect to this server again and sign in with WireCloud. **Only on the first device**
+   you create a new vault, with a new recovery key. On every other device you unlock this
+   vault with its master password.
+5. Restore the backup of this device under **Import and export**, and wait until it is in
+   sync before you go on with the next device.
+
+Restore the backup of every device, even if they seem to be the same: each may have
+entries that were never sent. What is there already is not added twice. If the same entry
+was changed on two devices, the version of the first device stays. To get the other one
+too, choose **Keep both** when restoring. That adds every entry of this backup once more;
+**Import and export** then shows the duplicates and merges them.
 
 ## Setting it up
 
@@ -184,7 +207,9 @@ to teams or to single people, with the role `owner`, `admin` or `member`.
 A session lasts 12 hours and is not extended. After that,
 
 - **Chrome** renews it without a question while the browser is signed in at WireCloud with
-  one account. With several, the person chooses one, as in Firefox after a click.
+  one account. It tries this once. If that fails, for example because the server cannot be
+  reached at that moment, one click is needed as in Firefox. With several accounts, the
+  person chooses one after the click.
 - **Firefox** needs a click: **Sign in**, then **Sign in with WireCloud**. While the browser
   is signed in at WireCloud, nothing has to be typed.
 
@@ -234,6 +259,7 @@ latest.
 | WireCloud refused the sign-in                               | Cancelled there. Try again.                                                                                                                                                                                                                                                                                                                                                                   |
 | That did not work                                           | Look for `sign-in through WireCloud failed` in the log, see below.                                                                                                                                                                                                                                                                                                                            |
 | `{"code":"V-IP"}` in the window                             | The address of this build of the extension is [not known](#other-builds-of-the-extension), or the window was open for more than 10 minutes.                                                                                                                                                                                                                                                   |
+| `{"code":"RL"}` in the window                               | More than 20 attempts within a minute from one address. Firefox makes two for each sign-in, so there ten sign-ins are enough. Wait a minute and try again. If it happens to several people, look at [`TRUST_PROXY`](self-hosting.md#trust_proxy): with a wrong value everybody shares one address.                                                                                            |
 | An error page in WireCloud's window, "Something went wrong" | WireCloud does not accept the request, and the log of WireLock says nothing. The page names the reason. `invalid_client`: `WIRECLOUD_CLIENT_ID` is wrong, perhaps still `later`. `client_disabled`: the client is switched off in WireCloud. `invalid_redirect`: the client does not have the [redirect address](#2-make-it-known-to-wirecloud) of this server. The person closes the window. |
 | "The sign-in has expired" on WireCloud's page               | WireCloud gives about a minute for typing password and code. Choose **Open the window again** in WireLock.                                                                                                                                                                                                                                                                                    |
 

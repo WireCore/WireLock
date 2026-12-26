@@ -102,6 +102,16 @@ The same goes for someone who gets into a person's WireCloud account, so protect
 a second factor. The server never connects a WireCloud account to one that was there
 before by its e-mail address.
 
+**Deleting everything needs no password.** Before a reset, a server with accounts of its
+own asks for the login password. With WireCloud there is none: the server only wants a
+sign-in that is at most 10 minutes old, and while the browser is signed in at WireCloud,
+that happens without typing anything. Whoever sits at such a browser can delete the
+vaults, entries and keys of this person on the server, for all devices, without the
+master password. Copies on other devices go too, except for one with changes that were
+never sent. A [backup](self-hosting.md#backup) of the server or an encrypted backup of
+the person brings them back. A new master password or recovery key still needs the proof
+that the device holds the user key.
+
 The sign-in runs in a window of the browser. What comes back to the extension is a code
 of the server, valid for 60 seconds and once, and only for the extension that started the
 sign-in. For that, the server sets its only cookie, for 10 minutes. The extension accepts
