@@ -29,6 +29,7 @@
 	import { useAuth } from '@@/composables/useAuth';
 	import { report } from '@@/utils/report';
 	import {
+		ConnectError,
 		hostOf,
 		loginItem,
 		normalizeAddress,
@@ -214,6 +215,8 @@
 	});
 
 	function arrive(now: Instance) {
+		// It takes no password, and no form here is for it
+		if (now.authMode === 'wirecloud') throw new ConnectError('foreign');
 		instance.value = now;
 		show(now.registration === 'setup' ? 'signUp' : 'signIn', notice.value);
 	}

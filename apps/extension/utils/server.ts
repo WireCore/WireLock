@@ -23,6 +23,8 @@ export interface Login {
 	origin: string;
 	email?: string;
 	token: string | null;
+	// Through WireCloud: there is no login password
+	cloud?: true;
 }
 
 export const loginItem = storage.defineItem<Login>('local:srv:session');
@@ -65,6 +67,9 @@ export class ConnectError extends Error {
 // The user waits for these answers, and other windows for the vault lock
 const TIMEOUT = 20_000;
 
+const isThisDevice = (hostname: string) =>
+	['localhost', '127.0.0.1'].includes(hostname);
+
 export function normalizeAddress(input: string): string {
 	const text = input.trim();
 	const url = URL.parse(
@@ -78,10 +83,7 @@ export function normalizeAddress(input: string): string {
 		!/^([a-z\d.-]+|\[[a-f\d:.]+\])$/.test(url.hostname)
 	)
 		throw new ConnectError('address');
-	if (
-		url.protocol === 'http:' &&
-		!['localhost', '127.0.0.1'].includes(url.hostname)
-	)
+	if (url.protocol === 'http:' && !isThisDevice(url.hostname))
 		throw new ConnectError('insecure');
 	return url.origin;
 }
@@ -130,16 +132,31 @@ const isObject = (value: unknown): value is object =>
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- names the type
 const anything = (value: unknown): value is unknown => true;
 
+// It is opened as a link
+function isLink(value: unknown): boolean {
+	const url = typeof value === 'string' ? URL.parse(value) : null;
+	return (
+		!!url &&
+		!url.username &&
+		!url.password &&
+		(url.protocol === 'https:' ||
+			(url.protocol === 'http:' && isThisDevice(url.hostname)))
+	);
+}
+
 function isInstance(value: unknown): value is Instance {
 	if (!isObject(value)) return false;
-	const { wirelock, version, authMode, registration, mail } =
+	const { wirelock, version, authMode, registration, mail, wirecloudUrl } =
 		value as Partial<Instance>;
 	return (
 		wirelock === 'server' &&
 		typeof version === 'string' &&
-		authMode === 'local' &&
-		['setup', 'invite', 'open'].includes(registration!) &&
-		typeof mail === 'boolean'
+		(authMode === 'wirecloud'
+			? registration === 'closed'
+			: authMode === 'local' &&
+				['setup', 'invite', 'open'].includes(registration!)) &&
+		typeof mail === 'boolean' &&
+		(wirecloudUrl === undefined || isLink(wirecloudUrl))
 	);
 }
 
@@ -160,11 +177,11 @@ export async function readInstance(origin: string): Promise<Instance> {
 
 // Changes the login as it is stored now
 export async function updateLogin(
-	change: (now: Login | null) => Login | null
+	change: (now: Login | null) => Login | null | Promise<Login | null>
 ): Promise<void> {
 	await withSessionLock(async () => {
 		const now = await loginItem.getValue();
-		const next = change(now);
+		const next = await change(now);
 		if (next !== now) await loginItem.setValue(next);
 	});
 }
@@ -258,6 +275,30 @@ export async function verifyCode(
 	if (!token) throw new Unreachable();
 	return token;
 }
+
+// The end of a sign-in through WireCloud: the code counts once
+export async function redeemCode(
+	origin: string,
+	code: string,
+	verifier: string
+): Promise<{ email: string; token: string }> {
+	let token: string | null = null;
+	const call = createCall(
+		origin,
+		async () => null,
+		send({}, (headers) => (token = headers.get('set-auth-token')))
+	);
+	const { email } = await call(
+		'POST',
+		'/api/v1/auth/wirecloud/token',
+		{ code, verifier },
+		isPerson
+	);
+	if (!token) throw new Unreachable();
+	return { email, token };
+}
+const isPerson = (value: unknown): value is { email: string } =>
+	isObject(value) && typeof Reflect.get(value, 'email') === 'string';
 
 // Signs in once more, as the server wants it before it changes an account.
 // 'code': it also needs one of the second factor, nothing has changed. Also signs

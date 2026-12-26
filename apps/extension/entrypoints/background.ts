@@ -12,6 +12,7 @@ import { report } from '@@/utils/report';
 import { SESSION_ALARM, onSessionAlarm } from '@@/utils/session';
 import { startSyncing } from '@@/utils/syncRunner';
 import { TRASH_ALARM, purgeExpired } from '@@/utils/trash';
+import { startRenewing } from '@@/utils/wirecloud';
 
 // An alarm which is there keeps its time: the background starts often
 async function setTrashAlarm(): Promise<void> {
@@ -87,6 +88,7 @@ async function quickSave(
 
 export default defineBackground(() => {
 	startSyncing();
+	startRenewing();
 	browser.alarms.onAlarm.addListener((alarm) => {
 		// Session expired: lock the vault
 		if (alarm.name === SESSION_ALARM) void onSessionAlarm();

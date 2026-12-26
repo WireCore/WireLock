@@ -1,18 +1,15 @@
 import { computed, ref, shallowRef } from 'vue';
-import { storage } from 'wxt/utils/storage';
 import type { SyncResult } from '@wirelock/client';
-import { StorageError } from '../utils/records';
+import { enter as takeLogin, withoutLogin } from '../utils/enter';
 import { report } from '../utils/report';
 import {
 	ConnectError,
 	authRequest,
-	confirmFresh as confirmLogin,
 	endToken,
 	loginItem,
 	normalizeAddress,
 	permissionOf,
 	readInstance,
-	readKeys,
 	updateLogin,
 	verifyCode,
 	type Instance,
@@ -24,20 +21,13 @@ import {
 	askForSync,
 	runSync,
 	statusItem,
-	updateStatus,
 	withSyncLock,
 	type SyncStatus,
 } from '../utils/syncRunner';
 import { storedMethod, withItemsLock, withVaultLock } from '../utils/vault';
+import { confirmLogin, signInWithCloud } from '../utils/wirecloud';
 
 export type ServerState = 'connected' | 'offline' | 'signedOut';
-
-// The user goes on without the login: until the next one, or until the browser
-// is closed
-export const withoutLogin = storage.defineItem<boolean>(
-	'session:srv:withoutLogin',
-	{ fallback: false }
-);
 
 // Singletons per page
 const _login = shallowRef<Login | null>(null);
@@ -127,41 +117,8 @@ async function checkOrigin(origin: string): Promise<void> {
 }
 
 async function enter(origin: string, email: string, token: string) {
-	let old: string | null = null;
-	// A sync must not fetch a copy between the check and the change
-	await withSyncLock(async () => {
-		const login = { origin, email, token };
-		try {
-			const mine = await copyAccountId();
-			const keys = mine && (await readKeys(login));
-			if (keys && keys.accountId !== mine)
-				throw new StorageError('otherAccount');
-			await updateLogin((now) => {
-				// Another window has connected elsewhere
-				if (now?.origin !== origin) throw new Error('Not connected');
-				old = now.token;
-				return login;
-			});
-		} catch (error) {
-			await endToken(origin, token).catch(report);
-			throw error;
-		}
-	});
+	await takeLogin({ origin, email, token });
 	step = undefined;
-	await withoutLogin.removeValue();
-	// Nobody waits for it, and the server forgets the session after 30 days
-	if (old) void endToken(origin, old).catch(report);
-	// What failed before counts no more
-	await updateStatus(({ owner, toConfirm, lostVaults, keys, stopped }) => ({
-		owner,
-		stopped,
-		toConfirm,
-		lostVaults,
-		// Until the next sync has an answer, which may never come. The account
-		// is the right one, as just checked.
-		keys: keys === 'other' ? undefined : keys,
-	}));
-	await askForSync(true);
 }
 
 // 'code': goes on with `verifyTotp`
@@ -238,7 +195,7 @@ const resetPassword = (
 	password: string
 ) => post(origin, 'reset-password', { email, otp, password });
 
-// As in `utils/server.ts`, and what waited for a login goes on
+// As in `utils/wirecloud.ts`, and what waited for a login goes on
 async function confirmFresh(
 	...proof: Parameters<typeof confirmLogin>
 ): Promise<'done' | 'code'> {
@@ -357,6 +314,7 @@ export function useServer() {
 		status: _status as Readonly<typeof _status>,
 		connect,
 		signIn,
+		signInWithCloud,
 		verifyTotp,
 		signUp,
 		sendCode,

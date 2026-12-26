@@ -1,7 +1,15 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { randomId } from '@wirelock/core';
 import { closePages, openVault } from '../test/pages';
-import { CODE, LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
+import {
+	CODE,
+	CloudWindow,
+	LOGIN,
+	ORIGIN,
+	TestServer,
+	signIn,
+} from '../test/server';
 import { keepNull } from '../test/storage';
 import { loginItem } from '../utils/server';
 
@@ -111,4 +119,70 @@ it('throws what is not about the session', async () => {
 	await expect(
 		fresh.run(() => Promise.reject(new Error('other')))
 	).rejects.toThrow('other');
+});
+
+describe('signed in through WireCloud', () => {
+	let cloud: CloudWindow;
+	beforeEach(async () => {
+		cloud = new CloudWindow(server);
+		await loginItem.setValue({
+			...(await loginItem.getValue())!,
+			cloud: true,
+		});
+	});
+	const passwords = () =>
+		server.paths().filter((path) => path.includes('sign-in/email'));
+
+	it.each([
+		['too old', () => server.age()],
+		['over', () => server.expire()],
+	])('asks for the window if it is %s, then goes on', async (_, end) => {
+		const { page, fresh } = await open();
+		end();
+		const run = () => fresh.run(page.auth.createRecoveryKey);
+		await expect(run()).resolves.toBe(false);
+		expect(fresh.asks.value).toBe('cloud');
+		expect(fresh.isFilled()).toBe(true);
+		// Not before the click
+		expect(cloud.opened).toEqual([]);
+
+		cloud.during = () =>
+			Promise.reject(new Error('The user did not approve access.'));
+		await expect(run()).resolves.toBe(false);
+		expect(fresh.asks.value).toBe('cloud');
+		expect(fresh.failure.value).toBeUndefined();
+		expect(page.app.state.value).toBe('open');
+
+		cloud.during = () => {};
+		await expect(run()).resolves.toBe(true);
+		expect(cloud.opened).toHaveLength(2);
+		expect(fresh.asks.value).toBeUndefined();
+		expect(page.app.state.value).toBe('recoveryKey');
+		expect(passwords()).toEqual([]);
+	});
+
+	it('does nothing with another account', async () => {
+		const { fresh } = await open();
+		const before = await loginItem.getValue();
+		server.data.data.keys!.accountId = randomId();
+		fresh.ask();
+		const task = vi.fn(async () => {});
+		await expect(fresh.run(task)).resolves.toBe(false);
+		expect(fresh.failure.value).toEqual({ text: 'server.otherAccount' });
+		expect(task).not.toHaveBeenCalled();
+		expect(await loginItem.getValue()).toEqual(before);
+	});
+
+	it('resets the vault without a password', async () => {
+		const { page, fresh } = await open();
+		fresh.ask();
+		await expect(
+			fresh.confirm(undefined, (origin, password, code) =>
+				page.auth.resetVault({ origin, password, code })
+			)
+		).resolves.toBe(true);
+		expect(cloud.opened).toHaveLength(1);
+		expect(server.data.data.keys).toBeNull();
+		expect(passwords()).toEqual([]);
+	});
 });

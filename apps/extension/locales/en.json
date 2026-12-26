@@ -753,6 +753,7 @@
 		"title": "New recovery key"
 	},
 	"fresh": {
+		"cloud": "{host} wants to know once more that it is you before this change. Going on opens the window of WireCloud.",
 		"why": "{host} asks for it again before this change. It is not your master password.",
 		"code": "Two-factor code",
 		"codeHint": "Six digits from your app, or a backup code.",

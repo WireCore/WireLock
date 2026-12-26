@@ -145,6 +145,34 @@ describe('connect', () => {
 		expect(await loginItem.getValue()).toBeNull();
 	});
 
+	it.each<[string, object, boolean]>([
+		['with an app', { wirecloudUrl: 'https://cloud.example.com' }, true],
+		['without one', {}, true],
+		['on this device', { wirecloudUrl: 'http://localhost:8106' }, true],
+		['by http', { wirecloudUrl: 'http://cloud.example.com' }, false],
+		['by a script', { wirecloudUrl: 'javascript:alert(1)' }, false],
+		['with a name', { wirecloudUrl: 'https://a:b@example.com' }, false],
+		['with no address', { wirecloudUrl: 1 }, false],
+		['open to all', { registration: 'open' }, false],
+		['local and closed', { authMode: 'local' }, false],
+	])('knows a server with WireCloud: %s', async (_, over, isKnown) => {
+		const instance = {
+			wirelock: 'server',
+			version: '0.3.0',
+			authMode: 'wirecloud',
+			registration: 'closed',
+			mail: false,
+			...over,
+		};
+		server.intercept = () => Response.json(instance);
+		const { connect } = await page();
+		if (isKnown) await expect(connect(ORIGIN)).resolves.toEqual(instance);
+		else
+			await expect(connect(ORIGIN)).rejects.toMatchObject(
+				code('foreign')
+			);
+	});
+
 	it('never takes the token along to another address', async () => {
 		await signIn(server);
 		const { connect } = await page();

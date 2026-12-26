@@ -44,7 +44,6 @@ import {
 import {
 	changeKeys,
 	clearPending,
-	confirmFresh,
 	createKeys,
 	deleteKeys,
 	readKeys,
@@ -58,6 +57,7 @@ import {
 	storeAccount,
 } from '../utils/serverArea';
 import { moveItem } from '../utils/serverMove';
+import { confirmLogin } from '../utils/wirecloud';
 import { statusItem, updateStatus, withSyncLock } from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
@@ -532,7 +532,7 @@ export function useAuth() {
 		password,
 		code,
 	}: LoginProof): Promise<'done' | 'code'> {
-		if ((await confirmFresh(origin, password, code)) === 'code')
+		if ((await confirmLogin(origin, password, code)) === 'code')
 			return 'code';
 		await withSyncLock(async () => {
 			const there = await readKeys();

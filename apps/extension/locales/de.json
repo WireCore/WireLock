@@ -753,6 +753,7 @@
 		"title": "Neuer Recovery-Key"
 	},
 	"fresh": {
+		"cloud": "{host} will vor dieser Änderung noch einmal wissen, dass du es bist. Beim Fortfahren öffnet sich das Fenster von WireCloud.",
 		"why": "{host} fragt vor dieser Änderung noch einmal danach. Es ist nicht dein Master-Passwort.",
 		"code": "Code der Zwei-Faktor-Anmeldung",
 		"codeHint": "Sechs Ziffern aus deiner App oder ein Ersatzcode.",

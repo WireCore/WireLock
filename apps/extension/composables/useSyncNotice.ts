@@ -1,8 +1,9 @@
 import { computed, effectScope, ref, watch } from 'vue';
+import { withoutLogin } from '../utils/enter';
 import { report } from '../utils/report';
 import { askForSync } from '../utils/syncRunner';
 import { useApp } from './useApp';
-import { useServer, withoutLogin } from './useServer';
+import { useServer } from './useServer';
 import { useStorageMove } from './useStorageMove';
 import { useSync } from './useSync';
 

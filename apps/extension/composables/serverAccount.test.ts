@@ -624,7 +624,7 @@ it('keeps a permission which the new server needs too', async () => {
 
 it('ends "without login" with the next sign-in', async () => {
 	await openVault('server');
-	const { withoutLogin } = await import('./useServer');
+	const { withoutLogin } = await import('../utils/enter');
 	await withoutLogin.setValue(true);
 	const { signIn: enter } = await useServer();
 	await enter(ORIGIN, LOGIN.email, LOGIN.password);

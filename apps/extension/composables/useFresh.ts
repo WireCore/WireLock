@@ -1,5 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import { ApiError } from '@wirelock/client';
+import { CloudError } from '../utils/wirecloud';
 import { failureOf, type Failure } from '../utils/serverErrors';
 import { useAuth } from './useAuth';
 import { useServer } from './useServer';
@@ -10,7 +11,8 @@ export const needsLogin = (error: unknown): boolean =>
 
 // For a dialog whose request may want the login password once more: it asks in
 // the same dialog (`FreshFields.vue`) and then goes on with `task`. One per
-// opened dialog. `isMaster`: what to say to the master password of the open
+// opened dialog. A login through WireCloud has no password: 'cloud' asks for its
+// window, which the next `run` or `confirm` opens. `isMaster`: what to say to the master password of the open
 // account, which then never leaves this device.
 export function useFresh(isMaster?: string) {
 	const { checkPassword } = useAuth();
@@ -18,27 +20,27 @@ export function useFresh(isMaster?: string) {
 
 	// As shown, and the only one which gets what is typed here
 	const origin = ref(login.value?.origin ?? '');
-	const asks = ref<'password' | 'code'>();
+	const asks = ref<'password' | 'code' | 'cloud'>();
 	const password = ref('');
 	const code = ref('');
 	const failure = shallowRef<Failure>();
 	// `own` as in `run`
 	const isFilled = (own = password.value) =>
-		(!asks.value || !!own) &&
+		(!asks.value || asks.value === 'cloud' || !!own) &&
 		(asks.value !== 'code' || !!code.value.trim());
 
 	function ask() {
 		origin.value = login.value?.origin ?? '';
 		password.value = code.value = '';
 		failure.value = undefined;
-		asks.value = 'password';
+		asks.value = login.value?.cloud ? 'cloud' : 'password';
 	}
 
 	// Before anything is sent. `failure` says why not.
 	async function maySend(sent: string): Promise<boolean> {
 		failure.value = undefined;
 		try {
-			if (isMaster && (await checkPassword(sent)))
+			if (sent && isMaster && (await checkPassword(sent)))
 				failure.value = { text: isMaster, field: 'password' };
 		} catch (error) {
 			failure.value = failureOf(error);
@@ -69,6 +71,9 @@ export function useFresh(isMaster?: string) {
 			asks.value = result === 'code' ? 'code' : undefined;
 			return result === 'done';
 		} catch (error) {
+			// The user has closed the window
+			if (error instanceof CloudError && error.code === 'cancelled')
+				return false;
 			const isWrong =
 				error instanceof ApiError &&
 				error.code === 'INVALID_EMAIL_OR_PASSWORD';
@@ -97,7 +102,7 @@ export function useFresh(isMaster?: string) {
 		} catch (error) {
 			if (!needsLogin(error)) throw error;
 		}
-		if (own === undefined) {
+		if (own === undefined || login.value?.cloud) {
 			ask();
 			return false;
 		}

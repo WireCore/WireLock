@@ -26,6 +26,8 @@ export default defineConfig({
 			'contextMenus',
 			// Chrome stops at 10 MB otherwise, less than a full account needs
 			'unlimitedStorage',
+			// The sign-in window of WireCloud
+			'identity',
 			...(browser === 'firefox' ? [] : ['favicon']),
 		],
 		// Asked for only when importing from the browser

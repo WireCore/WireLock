@@ -1,5 +1,6 @@
-import { vi } from 'vitest';
-import type { AccountRecord } from '@wirelock/core';
+import { expect, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { toBase64Url, type AccountRecord } from '@wirelock/core';
 import type { SeenAccount } from '../utils/server';
 import { FakeServer } from '../../../packages/client/test/fakeServer.ts';
 
@@ -15,6 +16,16 @@ interface Call {
 	headers: Headers;
 }
 
+const challengeOf = async (verifier: string) =>
+	toBase64Url(
+		new Uint8Array(
+			await crypto.subtle.digest(
+				'SHA-256',
+				new TextEncoder().encode(verifier)
+			)
+		)
+	);
+
 // The server of the tests of the client, with one login and its keys. The browser
 // tests have the real one.
 export class TestServer {
@@ -26,6 +37,11 @@ export class TestServer {
 	intercept: (call: Call) => Response | undefined | void = () => {};
 	// Called after a request was handled: throws to lose the answer, or holds it
 	after: (call: Call) => unknown = () => {};
+	// By code: who signs in at WireCloud, and for which `challenge`
+	readonly cloudCodes = new Map<
+		string,
+		{ email: string; challenge: string }
+	>();
 	private tokens = new Map<string, { fresh: boolean; proven: boolean }>();
 	private count = 0;
 
@@ -56,12 +72,13 @@ export class TestServer {
 		};
 		if (this.isDown) throw new TypeError('Failed to fetch');
 		this.calls.push(call);
-		const response = this.intercept(call) ?? this.handle(call);
+		const response = this.intercept(call) ?? (await this.handle(call));
 		await this.after(call);
 		return response;
 	};
 
-	private handle({ method, path, body, headers }: Call): Response {
+	private async handle(call: Call): Promise<Response> {
+		const { method, path, body, headers } = call;
 		const answer = (status: number, body?: unknown, token?: object) =>
 			new Response(body === undefined ? null : JSON.stringify(body), {
 				status,
@@ -96,6 +113,14 @@ export class TestServer {
 				(body as { code: string }).code === CODE
 				? answer(200, {}, signedIn())
 				: answer(401, { code: 'INVALID_CODE' });
+		if (path === '/api/v1/auth/wirecloud/token') {
+			const { code, verifier } = body as Record<string, string>;
+			const found = this.cloudCodes.get(code);
+			this.cloudCodes.delete(code);
+			return found && (await challengeOf(verifier)) === found.challenge
+				? answer(200, { email: found.email }, signedIn())
+				: answer(401, { code: 'WC-CD' });
+		}
 		if (!session) return answer(401, { code: 'A-UA' });
 		if (path === '/api/auth/sign-out') {
 			this.tokens.delete(bearer!);
@@ -196,3 +221,68 @@ export async function signIn(server: TestServer): Promise<void> {
 	const login = { origin: ORIGIN, email, token: server.token() };
 	await browser.storage.local.set({ 'srv:session': login });
 }
+
+export const REDIRECT = 'https://extension.example.org/';
+
+// The window of the browser with WireCloud in it. The server of the tests stands
+// for both.
+export class CloudWindow {
+	email = LOGIN.email;
+	// The browser is still signed in there: no window is needed
+	remembers = false;
+	readonly opened: { query: URLSearchParams; interactive?: boolean }[] = [];
+	readonly closed: number[] = [];
+	// What comes back instead
+	answer?: (query: URLSearchParams) => string;
+	// Called while the window is open
+	during: () => unknown = () => {};
+	private readonly waiting = new Map<number, (error: Error) => void>();
+
+	constructor(private readonly server: TestServer) {
+		Object.assign(fakeBrowser.identity, {
+			getRedirectURL: () => REDIRECT,
+			launchWebAuthFlow: this.launch,
+		});
+		Object.assign(fakeBrowser.windows, { remove: this.close });
+	}
+
+	private launch = async (details: {
+		url: string;
+		interactive?: boolean;
+	}): Promise<string> => {
+		const { origin, pathname, searchParams: query } = new URL(details.url);
+		expect(origin + pathname).toBe(`${ORIGIN}/api/v1/auth/wirecloud/start`);
+		this.opened.push({ query, interactive: details.interactive });
+		if (!details.interactive && !this.remembers)
+			throw new Error('User interaction required.');
+		const id = 100 + this.opened.length;
+		const { promise, reject } = Promise.withResolvers<never>();
+		this.waiting.set(id, reject);
+		if (details.interactive)
+			await fakeBrowser.windows.onCreated.trigger({
+				id,
+				type: 'popup',
+			} as never);
+		await Promise.race([promise, this.during()]);
+		return (this.answer ?? this.signIn)(query);
+	};
+
+	readonly signIn = (query: URLSearchParams): string => {
+		const code = `code${this.opened.length}`;
+		const challenge = query.get('challenge')!;
+		this.server.cloudCodes.set(code, { email: this.email, challenge });
+		return backWith(query, { code });
+	};
+
+	private close = async (id: number): Promise<void> => {
+		this.closed.push(id);
+		// As Chrome says it
+		this.waiting.get(id)?.(new Error('The user did not approve access.'));
+	};
+}
+
+export const backWith = (
+	query: URLSearchParams,
+	params: Record<string, string>
+) =>
+	`${REDIRECT}?${new URLSearchParams({ ...params, state: query.get('state')! })}`;

@@ -43,8 +43,11 @@
 
 <template>
 	<div ref="root" class="contents">
+		<p v-if="asks === 'cloud'" class="text-pretty" role="status">
+			{{ t('fresh.cloud', { host: hostOf(origin) }) }}
+		</p>
 		<Field
-			v-if="asks && !own"
+			v-if="asks && asks !== 'cloud' && !own"
 			:label="t('server.password')"
 			:helper-text="t('fresh.why', { host: hostOf(origin) })"
 			:error="passwordError"
