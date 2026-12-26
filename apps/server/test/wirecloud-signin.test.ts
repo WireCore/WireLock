@@ -59,6 +59,8 @@ async function signIn(who = person()) {
 	return bearerOf(res);
 }
 
+const CHROME = 'https://kbfhfaiogldnljcdnbfbahdmadnckfob.chromiumapp.org/';
+
 const userBySub = async (externalId: string) => {
 	const ref = await prisma.externalRef.findFirstOrThrow({
 		where: { kind: 'user', externalId },
@@ -102,6 +104,11 @@ describe('start', () => {
 		}
 	});
 
+	it('takes the extension of the Chrome Web Store without a setting', async () => {
+		const res = await open({ ...startQuery, redirect_uri: CHROME });
+		expect(res.statusCode).toBe(302);
+	});
+
 	it('takes the addresses of the settings too', async () => {
 		const res = await open({ ...startQuery, redirect_uri: OTHER_REDIRECT });
 		expect(res.statusCode).toBe(302);
@@ -119,6 +126,8 @@ describe('start', () => {
 		{ redirect_uri: REDIRECT.replace('.org/', '.org:443/') },
 		{ redirect_uri: REDIRECT.replace('allizom.org', 'ALLIZOM.org') },
 		{ redirect_uri: `${OTHER_REDIRECT}/` },
+		{ redirect_uri: CHROME.replace('kbfh', 'kbfa') },
+		{ redirect_uri: CHROME.slice(0, -1) },
 		{ challenge: 'short' },
 		{ state: 'short' },
 		{ state: 'with space' },

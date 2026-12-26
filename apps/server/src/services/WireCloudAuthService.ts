@@ -34,6 +34,8 @@ const CODE_MS = 60_000;
 /// Where a sign-in may lead: the published extensions. Others only by
 /// `EXTENSION_REDIRECT_URIS`.
 const EXTENSIONS = [
+	// Chrome Web Store
+	'https://kbfhfaiogldnljcdnbfbahdmadnckfob.chromiumapp.org/',
 	// Firefox
 	'https://542ebe07c45afdc374231710ee9f3ace3588ddba.extensions.allizom.org/',
 ];
