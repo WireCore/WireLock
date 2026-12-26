@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { createAuthEndpoint } from 'better-auth/api';
+import { setSessionCookie } from 'better-auth/cookies';
 import { bearer, emailOTP, twoFactor } from 'better-auth/plugins';
 import type { FastifyBaseLogger } from 'fastify';
+import { z } from 'zod';
 import prisma from '../database.js';
 import { registration } from '../services/InstanceService.js';
 import { env } from './env.js';
@@ -12,7 +15,8 @@ import { languageOf, sendCode } from './mails.js';
 export const authLog = new AsyncLocalStorage<FastifyBaseLogger>();
 
 /// During a sign-up the transaction of `register`, so that the account and the
-/// used invitation land in one commit.
+/// used invitation land in one commit. The same for the session of a one-time
+/// code (`WireCloudAuthService`).
 const client = new Proxy(prisma, {
 	get(target, property): unknown {
 		const source = registration.getStore()?.tx ?? target;
@@ -24,6 +28,25 @@ const client = new Proxy(prisma, {
 });
 
 const mail = Boolean(env.SMTP_HOST);
+
+/// WireCloud says only at a sign-in what a person may do, so it has to be
+/// repeated: such a session is not extended.
+const CLOUD_SESSION_S = 12 * 3_600;
+const cloud = env.AUTH_MODE === 'wirecloud';
+
+/// `auth.api.startSession`: a session for someone who has signed in elsewhere,
+/// its token in `set-auth-token`. Without a path no request can reach it.
+const startSession = createAuthEndpoint(
+	{ method: 'POST', body: z.object({ userId: z.string() }) },
+	async (ctx) => {
+		const { internalAdapter } = ctx.context;
+		const user = await internalAdapter.findUserById(ctx.body.userId);
+		if (!user) throw new Error('no such account');
+		const session = await internalAdapter.createSession(user.id);
+		await setSessionCookie(ctx, { session, user });
+		return { email: user.email };
+	}
+);
 
 export const auth = betterAuth({
 	secret: env.BETTER_AUTH_SECRET,
@@ -46,7 +69,9 @@ export const auth = betterAuth({
 	// Else its router prints an unexpected error to the console, values of the
 	// query included. This way it reaches the error handler of the app.
 	onAPIError: { throw: true },
-	session: { expiresIn: 30 * 86_400, updateAge: 86_400 },
+	session: cloud
+		? { expiresIn: CLOUD_SESSION_S, disableSessionRefresh: true }
+		: { expiresIn: 30 * 86_400, updateAge: 86_400 },
 	user: {
 		additionalFields: {
 			role: { type: 'string', required: false, input: false },
@@ -72,6 +97,7 @@ export const auth = betterAuth({
 	},
 	plugins: [
 		bearer({ requireSignature: true }),
+		{ id: 'wirecloud', endpoints: { startSession } },
 		twoFactor({ issuer: 'WireLock' }),
 		emailOTP({
 			expiresIn: 600,
@@ -96,6 +122,16 @@ export const auth = betterAuth({
 	],
 });
 
-/// Expired ones only: better-auth deletes one just when it is used again.
-export const clearSessions = () =>
-	prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+/// The expired ones: better-auth deletes one just when it is used again. In the
+/// mode `wirecloud` also those that last longer than any of its own: they are
+/// from the mode `local`, before the server was switched.
+export const clearSessions = () => {
+	const now = Date.now();
+	const expiresAt = [
+		{ lt: new Date(now) },
+		...(cloud ? [{ gt: new Date(now + CLOUD_SESSION_S * 1000) }] : []),
+	];
+	return prisma.session.deleteMany({
+		where: { OR: expiresAt.map((range) => ({ expiresAt: range })) },
+	});
+};

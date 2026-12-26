@@ -14,7 +14,8 @@ datasource db {
 // Every `@db.Char(22)` is a random id and differs in upper and lower case.
 // Prisma cannot say so: each migration that creates or changes such a column
 // needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
-// `test/database.test.ts` checks it.
+// The same goes for ids of WireCloud and values that are compared exactly, in the
+// models at the end. `test/database.test.ts` checks both.
 
 /// The migration adds the row `registration-lock`, which a sign-up locks so
 /// that only one account can be the first.
@@ -48,12 +49,20 @@ model User {
   twoFactorEnabled Boolean        @default(false)
   /// Not better-auth's: `admin` for the instance admin, null for the others.
   role             String?        @db.VarChar(16)
+  /// May use WireLock without a company. Only in the mode `wirecloud`.
+  privateAccess    Boolean        @default(false)
+  /// When all access was last withdrawn: what WireCloud granted before that is
+  /// out of date.
+  accessEndedAt    DateTime?
   sessions         Session[]
   accounts         Account[]
   twoFactor        TwoFactor?
   keys             UserKeys?
   vaults           Vault[]
   resetAccounts    ResetAccount[]
+  members          Member[]
+  teamMembers      TeamMember[]
+  cloudSignIns     CloudSignIn[]
 }
 
 model Session {
@@ -195,4 +204,106 @@ model ResetAccount {
   accountId String   @db.Char(22)
 
   @@id([userId, accountId])
+}
+
+// The mirror of WireCloud, only in the mode `wirecloud`. A sign-in and the events
+// write it, and everything in it can be taken away without touching keys,
+// vaults or entries.
+
+/// A company of WireCloud.
+model Organization {
+  id      String   @id
+  name    String   @db.Text
+  members Member[]
+  teams   Team[]
+}
+
+model Member {
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `owner`, `admin` or `member`
+  role           String       @db.VarChar(16)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+}
+
+model Team {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String       @db.Text
+  members        TeamMember[]
+
+  @@index([organizationId])
+}
+
+model TeamMember {
+  teamId String
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+}
+
+/// Which row here is which one of WireCloud. A person is found by this only,
+/// never by the e-mail address.
+model ExternalRef {
+  /// `WIRECLOUD_ISSUER`
+  issuer     String @db.VarChar(255)
+  /// `user`, `company` or `team`
+  kind       String @db.VarChar(16)
+  externalId String @db.VarChar(255)
+  localId    String @db.VarChar(191)
+
+  @@id([issuer, kind, externalId])
+  @@index([kind, localId])
+}
+
+/// Whose subscription has ended. `ownerKey` is `o:<Organization.id>` or
+/// `u:<User.id>`, also in `PlanLimit`.
+model Suspension {
+  ownerKey String @id @db.VarChar(193)
+}
+
+model PlanLimit {
+  ownerKey String @id @db.VarChar(193)
+  planKey  String @db.VarChar(255)
+  limits   Json
+}
+
+/// An event of WireCloud that was applied. `sequence` counts within `scopeKey`,
+/// a company or a person.
+model ContractEvent {
+  issuer    String   @db.VarChar(255)
+  eventId   String   @db.VarChar(255)
+  scopeKey  String   @db.VarChar(255)
+  sequence  BigInt
+  createdAt DateTime @default(now())
+
+  @@id([issuer, eventId])
+  @@index([issuer, scopeKey, sequence])
+  @@index([createdAt])
+}
+
+/// A sign-in at WireCloud under way. Without `userId` an attempt, whose `id` is
+/// the SHA-256 of the cookie; with it a code for a session, whose `id` is the
+/// SHA-256 of the code.
+model CloudSignIn {
+  id          Bytes    @id @db.Binary(32)
+  /// SHA-256 of the verifier that only the extension knows
+  challenge   String   @db.VarChar(43)
+  expiresAt   DateTime
+  /// Where an attempt leads back to, and the extension's own `state`
+  redirectUri String?  @db.Text
+  state       String?  @db.VarChar(128)
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

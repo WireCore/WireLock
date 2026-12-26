@@ -9,7 +9,7 @@ const PROOF_MS = 2 * 60_000;
 
 /// One transaction, run once more if the database ended it to resolve a
 /// deadlock: nothing of it was kept then.
-async function transaction<T>(
+export async function transaction<T>(
 	work: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
 	const run = () =>

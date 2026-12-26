@@ -11,8 +11,10 @@ How a client talks to the WireLock server (`apps/server`). The server stores wha
   and differ in upper and lower case.
 - Binary values are base64url without padding.
 - An error is `{ "code": "…" }` with a status other than 2xx.
-- There are no cookies and no CORS headers: a web page cannot use the server, an
-  extension needs the permission for its address.
+- There are no CORS headers: a web page cannot use the server, an extension needs
+  the permission for its address. No request is signed in by a cookie; the only
+  one there is belongs to the window of
+  [WireCloud](#signing-in-through-wirecloud).
 - A client must not follow redirects, and must check everything the server sends.
 
 ```ts
@@ -74,6 +76,7 @@ what this server is:
 | `A-NATR` | 403    | only for the admin                                                 |
 | `I-RQ`   | 403    | signing up needs an invitation                                     |
 | `I-IV`   | 403    | the invitation is wrong, used, expired or for another address      |
+| `WC-CD`  | 401    | the code of a sign-in through WireCloud is wrong, used or expired  |
 | `K-NF`   | 404    | the user has no keys on the server                                 |
 | `K-EX`   | 409    | the user has keys already                                          |
 | `K-RS`   | 409    | this account was deleted on purpose, see [`reset`](#reset)         |
@@ -95,6 +98,8 @@ What belongs to someone else is answered like something that does not exist.
 | ------------------------------------------ | ----------------------------------------- |
 | Requests per client address                | 300 per minute                            |
 | Each `POST /api/auth/…` per client address | 20 per minute                             |
+| `auth/wirecloud/start`, per client address | 20 per minute                             |
+| `auth/wirecloud/token`, per client address | 20 per minute                             |
 | Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
@@ -141,7 +146,7 @@ mode `wirecloud` there are only `get-session` and `sign-out`.
 - **The token** of a session comes in the header `set-auth-token` and goes into
   `Authorization: Bearer <token>`, as it is. The `token` in the body is not
   signed and does not work. A session lasts 30 days and is extended when it is
-  used.
+  used; in the mode `wirecloud` it lasts 12 hours and is not extended.
 - `change-password`, `two-factor/disable` and the first `verify-totp` after
   `two-factor/enable` replace the session: take the new `set-auth-token`, the old
   one is dead. `change-password` also ends all other sessions.
@@ -179,6 +184,63 @@ These routes also have codes of better-auth:
 | `INVALID_TWO_FACTOR_COOKIE`                                   | `x-two-factor-token` missing, expired or used up: sign in again |
 | `INVALID_PASSWORD`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG` | login password wrong, below 8 or above 128 characters           |
 | `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                       | address taken; only if the server sends no mail                 |
+
+## Signing in through WireCloud
+
+Only in the mode `wirecloud`, else 404 `NF`. The server signs the person in at
+WireCloud as an OpenID Connect client. The extension opens a window for it and gets
+a code, never a token of WireCloud.
+
+1. The extension makes a random `verifier` (43 to 128 characters) and a random
+   `state`, and opens
+
+    ```
+    GET /api/v1/auth/wirecloud/start?redirect_uri=…&challenge=…&state=…
+    ```
+
+    `challenge` is the SHA-256 of `verifier` as base64url, `state` has 8 to 128
+    characters of base64url. `redirect_uri` is the address the browser gives the
+    extension, and has to be, character by character, one that the server knows:
+    that of a published extension or one of `EXTENSION_REDIRECT_URIS`. The answer
+    is a 302 to WireCloud with a cookie that ties the attempt to this browser. An
+    attempt is valid for 10 minutes and works once. An invalid request is 400
+    `V-IP` and leads nowhere.
+
+2. WireCloud sends the browser to `GET /api/v1/auth/wirecloud/callback`, which is
+   a 302 to `redirect_uri` with `code` and `state`, or with `error` and `state`.
+   If this browser has no such attempt (it is used, expired or was replaced by a
+   later one in the same browser), it is 400 `V-IP` without a redirect.
+3. The extension checks `state` and sends
+
+    ```
+    POST /api/v1/auth/wirecloud/token   { code, verifier }
+    ```
+
+    200 `{ email }`, with the session in `set-auth-token`, or 401 `WC-CD`. A code
+    is valid for 60 seconds and for one try: a wrong `verifier` uses it up. It
+    is also worthless once the access was withdrawn.
+
+`start` too can lead back with `error=failed`, if WireCloud cannot be reached.
+
+| `error`                 | Meaning                                                    | Ends the access |
+| ----------------------- | ---------------------------------------------------------- | --------------- |
+| `no_grant`              | the person may not use this server                         | yes             |
+| `app_not_available`     | WireLock is not open to this person                        | yes             |
+| `subscription_required` | there is no subscription                                   | yes             |
+| `account_suspended`     | the account at WireCloud is suspended                      | yes             |
+| `mfa_required`          | WireCloud asks for a second factor first                   | no              |
+| `unknown_audience`      | WireCloud does not serve this server now                   | no              |
+| `email_conflict`        | the address belongs to an account that is not of WireCloud | no              |
+| `access_denied`         | refused at WireCloud, for example by the person            | no              |
+| `failed`                | anything else: WireCloud unreachable, its answer not valid | no              |
+
+Where the access ends, so do all sessions of the person. Keys, vaults and entries
+stay, and are there again when the person may sign in again.
+
+A person is known by the issuer and the `sub` of WireCloud only, never by the
+e-mail address. Name and address follow WireCloud at each sign-in. If an address has
+moved to another person there, the account that had it keeps everything, with
+`<id>@wirecloud.invalid` as its address until its next sign-in.
 
 ## Invitations
 

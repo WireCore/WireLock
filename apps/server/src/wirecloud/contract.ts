@@ -1,0 +1,179 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyBaseLogger } from 'fastify';
+import { z } from 'zod';
+import type { Prisma } from '../generated/prisma/client.js';
+import { removeAccess } from './access.js';
+import { externalId, settings } from './oidc.js';
+
+type Tx = Prisma.TransactionClient;
+
+export const ROLES = ['owner', 'admin', 'member'] as const;
+const role = z.enum(ROLES);
+
+const name = z.string().transform((text) => text.trim().slice(0, 255));
+
+/// The claim `wc`, version 1: what the person may do here.
+const granted = z.object({
+	memberships: z.array(
+		z.object({
+			company: externalId,
+			name,
+			tool_role: z.string(),
+			teams: z.array(z.object({ id: externalId, name })).default([]),
+		})
+	),
+	private_access: z.boolean(),
+	/// Only some of the teams are listed.
+	teams_truncated: z.boolean().default(false),
+});
+const wc = z.object({ ver: z.literal(1), error: z.string().optional() });
+
+export interface Contract {
+	memberships: {
+		company: string;
+		name: string;
+		role: z.infer<typeof role>;
+		teams: { id: string; name: string }[];
+	}[];
+	privateAccess: boolean;
+	teamsTruncated: boolean;
+}
+
+export const NO_ACCESS: Contract = {
+	memberships: [],
+	privateAccess: false,
+	teamsTruncated: false,
+};
+
+/// Reads `wc`: what is granted, or why nothing is. Throws if it is not a valid
+/// contract. A company with a role we do not know is left out.
+export function parseContract(
+	value: unknown,
+	log: FastifyBaseLogger
+): Contract | { denied: string } {
+	const { error } = wc.parse(value);
+	if (error !== undefined) return { denied: error };
+	const contract = granted.parse(value);
+	const memberships = contract.memberships.flatMap(
+		({ tool_role, ...membership }) => {
+			const known = role.safeParse(tool_role);
+			if (known.success) return [{ ...membership, role: known.data }];
+			const { company } = membership;
+			log.warn({ code: 'WC-UR', company }, 'unknown role of WireCloud');
+			return [];
+		}
+	);
+	if (!memberships.length && !contract.private_access)
+		return { denied: 'no_grant' };
+	return {
+		memberships,
+		privateAccess: contract.private_access,
+		teamsTruncated: contract.teams_truncated,
+	};
+}
+
+type Kind = 'user' | 'company' | 'team';
+
+/// The id here of what has `externalId` at WireCloud, if it is known.
+export async function localIdOf(
+	tx: Tx,
+	kind: Kind,
+	externalId: string
+): Promise<string | undefined> {
+	const issuer = settings().WIRECLOUD_ISSUER;
+	const ref = await tx.externalRef.findUnique({
+		where: { issuer_kind_externalId: { issuer, kind, externalId } },
+	});
+	return ref?.localId;
+}
+
+/// Like `localIdOf`, with a new id for what is not known yet. Fails with P2002
+/// if someone else adds it at the same moment.
+export async function ensureLocalId(
+	tx: Tx,
+	kind: Kind,
+	externalId: string
+): Promise<string> {
+	const known = await localIdOf(tx, kind, externalId);
+	if (known) return known;
+	const localId = randomUUID();
+	const issuer = settings().WIRECLOUD_ISSUER;
+	await tx.externalRef.create({
+		data: { issuer, kind, externalId, localId },
+	});
+	return localId;
+}
+
+/// Makes companies, role, teams and private access of this one person what the
+/// contract says. Lock the person first.
+export async function applyContract(
+	tx: Tx,
+	userId: string,
+	contract: Contract
+): Promise<void> {
+	const organizationIds: string[] = [];
+	// In the order of the ids, so that two sign-ins do not wait for each other.
+	const memberships = contract.memberships.toSorted((a, b) =>
+		a.company < b.company ? -1 : 1
+	);
+	for (const membership of memberships) {
+		const { company, name, role } = membership;
+		const organizationId = await ensureLocalId(tx, 'company', company);
+		organizationIds.push(organizationId);
+		await tx.organization.upsert({
+			where: { id: organizationId },
+			create: { id: organizationId, name },
+			update: { name },
+		});
+		await tx.member.upsert({
+			where: { organizationId_userId: { organizationId, userId } },
+			create: { organizationId, userId, role },
+			update: { role },
+		});
+		const teamIds: string[] = [];
+		const teams = membership.teams.toSorted((a, b) =>
+			a.id < b.id ? -1 : 1
+		);
+		for (const { id, name } of teams) {
+			const teamId = await ensureLocalId(tx, 'team', id);
+			teamIds.push(teamId);
+			await tx.team.upsert({
+				where: { id: teamId },
+				create: { id: teamId, organizationId, name },
+				update: { organizationId, name },
+			});
+			await tx.teamMember.upsert({
+				where: { teamId_userId: { teamId, userId } },
+				create: { teamId, userId },
+				update: {},
+			});
+		}
+		if (!contract.teamsTruncated) {
+			await tx.teamMember.deleteMany({
+				where: {
+					userId,
+					teamId: { notIn: teamIds },
+					team: { organizationId },
+				},
+			});
+		}
+	}
+
+	// WireCloud leaves a suspended company out; its members stay.
+	const others = await tx.member.findMany({
+		where: { userId, organizationId: { notIn: organizationIds } },
+	});
+	const ids = others.map(({ organizationId }) => organizationId);
+	const suspended = await tx.suspension.findMany({
+		where: { ownerKey: { in: ids.map((id) => `o:${id}`) } },
+	});
+	const kept = new Set(suspended.map(({ ownerKey }) => ownerKey.slice(2)));
+	await removeAccess(
+		tx,
+		userId,
+		ids.filter((id) => !kept.has(id))
+	);
+
+	const { privateAccess } = contract;
+	await tx.user.update({ where: { id: userId }, data: { privateAccess } });
+}

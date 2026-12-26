@@ -7,6 +7,7 @@ import {
 	type JWTVerifyGetKey,
 } from 'jose';
 import { env } from '../lib/env.js';
+import { codeOf, fetchJson } from './http.js';
 
 const MAX_LIFETIME_S = 300;
 const REFRESH_MS = 10 * 60_000;
@@ -22,30 +23,11 @@ let loading: Promise<void> | undefined;
 
 async function load(url: string, log: FastifyBaseLogger): Promise<void> {
 	try {
-		const response = await fetch(url, {
-			redirect: 'error',
-			signal: AbortSignal.timeout(5_000),
-		});
-		if (!response.ok) throw new HttpError(response.status);
-		keys = createLocalJWKSet((await response.json()) as JSONWebKeySet);
+		keys = createLocalJWKSet((await fetchJson(url)) as JSONWebKeySet);
 		loadedAt = Date.now();
 	} catch (error) {
 		log.error({ code: codeOf(error) }, 'keys of WireCloud not loaded');
 	}
-}
-
-class HttpError extends Error {
-	constructor(status: number) {
-		super();
-		this.name = `HTTP ${status}`;
-	}
-}
-
-/// Such as `ECONNREFUSED`, which `fetch` hides in the cause.
-function codeOf(error: unknown): string {
-	const { name, code, cause } = error as Error & { code?: unknown };
-	const inner = (cause as { code?: unknown } | undefined)?.code;
-	return [inner, code].find((c) => typeof c === 'string') ?? name;
 }
 
 /// Loads the keys, at most every 30 seconds. Who comes meanwhile waits too.

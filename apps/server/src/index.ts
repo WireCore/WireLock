@@ -1,8 +1,9 @@
 import { clearSessions } from './lib/auth.js';
 import { env } from './lib/env.js';
-import { startDaily } from './lib/scheduler.js';
+import { startDaily, startEvery } from './lib/scheduler.js';
 import { buildApp } from './server.js';
 import { purgeTrash } from './services/ChangeService.js';
+import { clearSignIns } from './services/WireCloudAuthService.js';
 
 const app = await buildApp({ log: process.stdout });
 await app.listen({ port: env.PORT, host: '0.0.0.0' });
@@ -12,6 +13,11 @@ startDaily(purgeTrash, (error) =>
 startDaily(clearSessions, (error) =>
 	app.log.error({ err: error }, 'sessions not cleared')
 );
+if (env.AUTH_MODE === 'wirecloud') {
+	startEvery(10 * 60_000, clearSignIns, (error) =>
+		app.log.error({ err: error }, 'sign-ins not cleared')
+	);
+}
 
 // `docker stop` sends SIGTERM and kills after 10 s: finish open requests, then
 // exit. A second signal exits at once.

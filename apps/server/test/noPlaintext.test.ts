@@ -1,12 +1,29 @@
 import { createAccount, createVault, randomId, sealItem } from '@wirelock/core';
-import { expect, it } from 'vitest';
-import prisma from '../src/database.js';
-import { buildApp } from '../src/server.js';
-import { bearerOf, signUp } from './helpers/auth.js';
-import { resetDb } from './helpers/db.js';
+import { expect, it, vi } from 'vitest';
+
+/// The server in the given mode, and someone who is signed in.
+async function start(mode: string) {
+	vi.resetModules();
+	const cloud =
+		mode === 'wirecloud'
+			? (await import('./helpers/cloudEnv.js')).cloud
+			: undefined;
+	const { default: prisma } = await import('../src/database.js');
+	const { buildApp } = await import('../src/server.js');
+	const { resetDb } = await import('./helpers/db.js');
+	const { bearerOf, signUp } = await import('./helpers/auth.js');
+	await resetDb();
+	if (!cloud) return { prisma, buildApp, headers: bearerOf(await signUp()) };
+	const way = await import('./helpers/cloudSignIn.js');
+	const { code } = await way.throughWindow(way.person());
+	const headers = bearerOf(await way.redeem(code));
+	await cloud.stop();
+	return { prisma, buildApp, headers };
+}
+type Prisma = Awaited<ReturnType<typeof start>>['prisma'];
 
 /// Every row of every table as text, binary columns also as they are.
-async function dump() {
+async function dump(prisma: Prisma) {
 	const tables = await prisma.$queryRaw<{ name: string }[]>`
 		SELECT TABLE_NAME AS name FROM information_schema.TABLES
 		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
@@ -27,14 +44,18 @@ async function dump() {
 	);
 }
 
-it('stores and logs nothing that a user has typed', async () => {
-	await resetDb();
-	const headers = bearerOf(await signUp());
+async function check(mode: string) {
+	const { prisma, buildApp, headers } = await start(mode);
 	const lines: string[] = [];
 	const app = await buildApp({ log: { write: (l) => lines.push(l) } });
 	const call = async (path: string, payload: object) => {
 		const url = `/api/v1/${path}`;
-		const res = await app.inject({ method: 'POST', url, headers, payload });
+		const res = await app.inject({
+			method: 'POST',
+			url,
+			headers,
+			payload,
+		});
 		expect(res.statusCode).toBeLessThan(300);
 		return res;
 	};
@@ -66,7 +87,12 @@ it('stores and logs nothing that a user has typed', async () => {
 			url: 'https://bookmark-address.example/path',
 			note: 'bookmark-note',
 		},
-		{ ...base, type: 'note', title: 'note-title', content: 'note-text' },
+		{
+			...base,
+			type: 'note',
+			title: 'note-title',
+			content: 'note-text',
+		},
 	] as const;
 	const changes = await Promise.all(
 		contents.map(async (content) => {
@@ -98,7 +124,7 @@ it('stores and logs nothing that a user has typed', async () => {
 		'parentId',
 		'1766600000000',
 	];
-	const database = await dump();
+	const database = await dump(prisma);
 	const log = lines.join('');
 	// It does see what is there
 	expect(database).toContain(changes[3]!.d);
@@ -121,4 +147,10 @@ it('stores and logs nothing that a user has typed', async () => {
 	for (const id of [accountId, one.id, two.id, ...changes.map((c) => c.id)]) {
 		expect(log).not.toContain(id);
 	}
-}, 30_000);
+}
+
+it.each(['local', 'wirecloud'])(
+	'stores and logs nothing that a user has typed, mode %s',
+	check,
+	30_000
+);

@@ -47,6 +47,27 @@ describe('database', () => {
 		}
 	});
 
+	it('compares ids of WireCloud and exact values byte by byte', async () => {
+		const columns = await prisma.$queryRaw<{ name: string }[]>`
+			SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) AS name
+			FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+			AND COLLATION_NAME = 'ascii_bin' AND COLUMN_TYPE <> 'char(22)'`;
+		expect(columns.map(({ name }) => name).sort()).toEqual([
+			'CloudSignIn.challenge',
+			'CloudSignIn.state',
+			'ContractEvent.eventId',
+			'ContractEvent.issuer',
+			'ContractEvent.scopeKey',
+			'ExternalRef.externalId',
+			'ExternalRef.issuer',
+			'ExternalRef.kind',
+			'ExternalRef.localId',
+			'PlanLimit.ownerKey',
+			'PlanLimit.planKey',
+			'Suspension.ownerKey',
+		]);
+	});
+
 	it('holds 1 MB of content and any time of deletion', async () => {
 		await prisma.vault.create({
 			data: { id: LOWER, userId: 'u', epoch: LOWER },
