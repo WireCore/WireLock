@@ -49,9 +49,14 @@ export function useFresh(isMaster?: string) {
 			login.value.token === attempt.value?.token
 	);
 	const stop = () => attempt.value?.stop.abort();
-	// The next window asks which account
+	// The window which `submit` opens asks which account, and no later one: the
+	// form may refuse to go on
 	let isOther = false;
-	const useOther = () => (isOther = true);
+	function useOther(submit: () => void) {
+		isOther = true;
+		submit();
+		isOther = false;
+	}
 	let isGone = false;
 	if (getCurrentScope())
 		onScopeDispose(() => {
@@ -88,21 +93,20 @@ export function useFresh(isMaster?: string) {
 		sent = password.value,
 		check = confirmFresh
 	): Promise<boolean> {
-		const typed = typedCode();
-		return (await maySend(sent)) && send(sent, typed, check);
+		const [typed, other] = [typedCode(), isOther];
+		return (await maySend(sent)) && send(sent, typed, other, check);
 	}
 	const typedCode = () => (asks.value === 'code' ? code.value.trim() : '');
 
 	async function send(
 		sent: string,
 		typed: string,
+		other: boolean,
 		check = confirmFresh
 	): Promise<boolean> {
 		failure.value = undefined;
 		const controller = new AbortController();
 		attempt.value = { stop: controller, token: login.value?.token };
-		const other = isOther;
-		isOther = false;
 		try {
 			const result = await check(
 				origin.value,
@@ -145,10 +149,14 @@ export function useFresh(isMaster?: string) {
 		task: () => Promise<unknown>,
 		own?: string
 	): Promise<boolean> {
-		const [sent, typed] = [own ?? password.value, typedCode()];
+		const [sent, typed, other] = [
+			own ?? password.value,
+			typedCode(),
+			isOther,
+		];
 		if ((asks.value || own !== undefined) && !(await maySend(sent)))
 			return false;
-		if (asks.value && !(await send(sent, typed))) return false;
+		if (asks.value && !(await send(sent, typed, other))) return false;
 		failure.value = undefined;
 		try {
 			await task();
@@ -160,7 +168,7 @@ export function useFresh(isMaster?: string) {
 			ask();
 			return false;
 		}
-		if (!(await send(own, ''))) return false;
+		if (!(await send(own, '', false))) return false;
 		await task();
 		return true;
 	}

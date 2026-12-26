@@ -14,6 +14,7 @@ import {
 } from '../test/server';
 import { keepNull } from '../test/storage';
 import { loginItem } from '../utils/server';
+import type { Fresh } from './useFresh';
 
 let server: TestServer;
 beforeEach(async () => {
@@ -207,13 +208,29 @@ describe('signed in through WireCloud', () => {
 		fresh.ask();
 		const task = vi.fn(async () => {});
 		await expect(fresh.run(task)).resolves.toBe(false);
-		fresh.useOther();
-		await expect(fresh.run(task)).resolves.toBe(false);
+		let ran: Promise<boolean> | undefined;
+		fresh.useOther(() => {
+			ran = fresh.run(task);
+		});
+		await expect(ran).resolves.toBe(false);
 		cloud.id = id;
 		await expect(fresh.run(task)).resolves.toBe(true);
 		expect(cloud.opened.map(({ query }) => query.get('prompt'))).toEqual([
 			null,
 			'select_account',
+			null,
+		]);
+	});
+
+	it.each([
+		['the form refuses it', () => {}],
+		['it asks anew', (fresh: Fresh) => fresh.ask()],
+	])('forgets that wish if %s', async (_, submit) => {
+		const { fresh } = await open();
+		fresh.ask();
+		fresh.useOther(() => submit(fresh));
+		await expect(fresh.run(vi.fn(async () => {}))).resolves.toBe(true);
+		expect(cloud.opened.map(({ query }) => query.get('prompt'))).toEqual([
 			null,
 		]);
 	});

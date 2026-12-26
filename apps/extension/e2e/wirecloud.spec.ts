@@ -656,6 +656,7 @@ test.describe('with a vault from the server', () => {
 			await route.fallback();
 		});
 		const window = await openWindow(RESET);
+		await expect(dialog()).toContainText('brich sie ab');
 		await inDialog('Anmeldung abbrechen').focus();
 		await signInAt(window);
 		await expect(inDialog('Anmeldung abbrechen')).toHaveCount(0);
@@ -701,6 +702,11 @@ test.describe('with a vault from the server', () => {
 		// WireCloud remembers the wrong one, and asks all the same
 		await asks(false);
 		await welcome();
+		// It goes on with the form, so not before that is filled in
+		const word = dialog().getByLabel('Tippe zur Bestätigung: zurücksetzen');
+		await word.fill('');
+		await expect(inDialog('Anderes Konto verwenden')).toBeDisabled();
+		await word.fill('zurücksetzen');
 		await signInAt(await openWindow('Anderes Konto verwenden'));
 		await expect(dialog()).toBeHidden();
 		expect(await copy()).toEqual({});

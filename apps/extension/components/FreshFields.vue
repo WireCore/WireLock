@@ -28,10 +28,12 @@
 
 	// `own`: the dialog has a field for the login password, and shows what is
 	// wrong with it. `error`: what is wrong with the login password already.
+	// `invalid`: the rest of the form is not ready to go on.
 	const props = defineProps<{
 		fresh: Fresh;
 		own?: boolean;
 		error?: string;
+		invalid?: boolean;
 	}>();
 
 	const { t } = useI18n();
@@ -61,7 +63,11 @@
 	const cloudText = ref('');
 	const tell = () =>
 		(cloudText.value = waits.value
-			? `${t('fresh.waiting')} ${t('cloud.stillOpen')}`
+			? [
+					t('fresh.waiting'),
+					t('cloud.stillOpen'),
+					t('fresh.timedOut'),
+				].join(' ')
 			: asks.value === 'cloud' && !checks.value
 				? t('fresh.cloud', { host: hostOf(origin.value) })
 				: '');
@@ -88,6 +94,7 @@
 	});
 
 	const root = useTemplateRef<HTMLElement>('root');
+	const goOn = () => root.value?.closest('form')?.requestSubmit();
 	watch(failure, async () => {
 		if (!isAtField.value) return;
 		await nextTick();
@@ -153,13 +160,12 @@
 					{{ t('cloud.setUp') }}
 				</a>
 			</Button>
-			<!-- Goes on with the form -->
 			<Button
 				v-if="failure === OTHER_CLOUD_ACCOUNT"
-				type="submit"
 				size="sm"
 				variant="secondary"
-				@click="useOther"
+				:disabled="invalid"
+				@click="useOther(goOn)"
 			>
 				{{ t('cloud.other') }}
 			</Button>

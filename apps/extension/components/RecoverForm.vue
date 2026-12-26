@@ -97,7 +97,7 @@
 			>
 				<PasswordInput v-model="repeat" autocomplete="off" />
 			</Field>
-			<FreshFields :fresh="fresh" />
+			<FreshFields :fresh="fresh" :invalid="!valid" />
 			<Alert v-if="isCutOff" status="warn">
 				{{ t('server.needed') }}
 			</Alert>

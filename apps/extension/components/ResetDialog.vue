@@ -106,7 +106,7 @@
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">
 					<Input v-model="typed" autocomplete="off" />
 				</Field>
-				<FreshFields v-if="isServer" :fresh="fresh" />
+				<FreshFields v-if="isServer" :fresh="fresh" :invalid="!valid" />
 				<Alert v-if="failed" status="danger">
 					{{ t('reset.failed') }}
 				</Alert>

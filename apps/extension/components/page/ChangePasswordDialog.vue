@@ -135,6 +135,7 @@
 				<p class="text-muted text-pretty">{{ text }}</p>
 				<FreshFields
 					:fresh="fresh"
+					:invalid="!valid"
 					:error="isMaster ? t('fresh.isMaster') : undefined"
 				/>
 				<Alert v-if="isCutOff" status="warn">
