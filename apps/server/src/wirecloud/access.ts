@@ -1,22 +1,26 @@
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 type Tx = Prisma.TransactionClient;
 
-/// Everything that gives or takes access of a person does this first, so that
+/// Everything that gives or takes access of people does this first, so that
 /// it happens one after the other: a code issued before a withdrawal is deleted
 /// by it, and none is redeemed beside it. Take `UserKeys` never after it, that
 /// is the order of `withKeys`.
-export async function lockUser(tx: Tx, userId: string): Promise<void> {
-	await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
+export async function lockUser(tx: Tx, ...userIds: string[]): Promise<void> {
+	if (!userIds.length) return;
+	await tx.$queryRaw`
+		SELECT id FROM User WHERE id IN (${Prisma.join(userIds)})
+		ORDER BY id FOR UPDATE`;
 }
 
-/// Takes the person's access to these companies: memberships and teams, never
-/// data. Lock the person first.
+/// Takes the access of these people to these companies: memberships and teams,
+/// never data. Lock the people first.
 export async function removeAccess(
 	tx: Tx,
-	userId: string,
+	userIds: string[],
 	organizationIds: string[]
 ): Promise<void> {
+	const userId = { in: userIds };
 	const organizationId = { in: organizationIds };
 	await tx.teamMember.deleteMany({
 		where: { userId, team: { organizationId } },
@@ -24,9 +28,26 @@ export async function removeAccess(
 	await tx.member.deleteMany({ where: { userId, organizationId } });
 }
 
-/// Ends all sessions of the person, also those that a sign-in under way or a
-/// code not yet redeemed would start. Lock the person first.
-export async function endSessions(tx: Tx, userId: string): Promise<void> {
+/// After some access of these people was taken: a sign-in under way with what
+/// WireCloud granted before fails, and who has neither a company nor private
+/// access left is signed out. Lock the people first.
+export async function accessTaken(tx: Tx, userIds: string[]): Promise<void> {
+	const id = { in: userIds };
+	await tx.user.updateMany({
+		where: { id },
+		data: { accessEndedAt: new Date() },
+	});
+	const lost = await tx.user.findMany({
+		where: { id, privateAccess: false, members: { none: {} } },
+		select: { id: true },
+	});
+	await endSessions(tx, ...lost.map((user) => user.id));
+}
+
+/// Ends all sessions of these people, also those that a sign-in under way or a
+/// code not yet redeemed would start. Lock the people first.
+export async function endSessions(tx: Tx, ...userIds: string[]): Promise<void> {
+	const userId = { in: userIds };
 	await tx.cloudSignIn.deleteMany({ where: { userId } });
 	await tx.session.deleteMany({ where: { userId } });
 	await tx.user.updateMany({

@@ -1,16 +1,30 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
+import { transaction } from '../services/KeyService.js';
 import { removeAccess } from './access.js';
 import { externalId, settings } from './oidc.js';
 
 type Tx = Prisma.TransactionClient;
 
 export const ROLES = ['owner', 'admin', 'member'] as const;
-const role = z.enum(ROLES);
+export const role = z.enum(ROLES);
 
-const name = z.string().transform((text) => text.trim().slice(0, 255));
+export const name = z.string().transform((text) => text.trim().slice(0, 255));
+
+/// The plan of a company or a person for WireLock. Without one there are no
+/// limits, as on a server that somebody runs for themselves.
+export const plan = z
+	.object({
+		key: externalId,
+		limits: z
+			.record(z.string(), z.json())
+			.nullish()
+			.transform((limits) => limits ?? {}),
+	})
+	.nullish();
+type Plan = z.infer<typeof plan>;
 
 /// The claim `wc`, version 1: what the person may do here.
 const granted = z.object({
@@ -20,9 +34,11 @@ const granted = z.object({
 			name,
 			tool_role: z.string(),
 			teams: z.array(z.object({ id: externalId, name })).default([]),
+			plan,
 		})
 	),
 	private_access: z.boolean(),
+	private_plan: plan,
 	/// Only some of the teams are listed.
 	teams_truncated: z.boolean().default(false),
 });
@@ -34,8 +50,10 @@ export interface Contract {
 		name: string;
 		role: z.infer<typeof role>;
 		teams: { id: string; name: string }[];
+		plan?: Plan;
 	}[];
 	privateAccess: boolean;
+	privatePlan?: Plan;
 	teamsTruncated: boolean;
 }
 
@@ -68,6 +86,7 @@ export function parseContract(
 	return {
 		memberships,
 		privateAccess: contract.private_access,
+		privatePlan: contract.private_plan,
 		teamsTruncated: contract.teams_truncated,
 	};
 }
@@ -104,8 +123,67 @@ export async function ensureLocalId(
 	return localId;
 }
 
-/// Makes companies, role, teams and private access of this one person what the
-/// contract says. Lock the person first.
+/// Runs `work` again if it fails with P2002: of two that add the same person,
+/// company or team at the same moment, one does. It then finds what the other
+/// has added.
+export async function repeated<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+	for (let left = 3; ; left--) {
+		try {
+			return await transaction(work);
+		} catch (error) {
+			const taken =
+				error instanceof Prisma.PrismaClientKnownRequestError &&
+				error.code === 'P2002';
+			if (!taken || left === 0) throw error;
+		}
+	}
+}
+
+/// Adds the person to a team, which is new or gets this name. Returns its id
+/// here.
+export async function joinTeam(
+	tx: Tx,
+	userId: string,
+	organizationId: string,
+	{ id, name }: { id: string; name: string }
+): Promise<string> {
+	const teamId = await ensureLocalId(tx, 'team', id);
+	await tx.team.upsert({
+		where: { id: teamId },
+		create: { id: teamId, organizationId, name },
+		update: { organizationId, name },
+	});
+	await tx.teamMember.upsert({
+		where: { teamId_userId: { teamId, userId } },
+		create: { teamId, userId },
+		update: {},
+	});
+	return teamId;
+}
+
+/// Stores the plan of `ownerKey` (see `Suspension`), or that there is none.
+export async function setPlan(
+	tx: Tx,
+	ownerKey: string,
+	plan: Plan
+): Promise<void> {
+	if (!plan) {
+		await tx.planLimit.deleteMany({ where: { ownerKey } });
+		return;
+	}
+	const data = {
+		planKey: plan.key,
+		limits: plan.limits as Prisma.InputJsonObject,
+	};
+	await tx.planLimit.upsert({
+		where: { ownerKey },
+		create: { ownerKey, ...data },
+		update: data,
+	});
+}
+
+/// Makes companies, role, teams, private access and plans of this one person
+/// what the contract says. Lock the person first.
 export async function applyContract(
 	tx: Tx,
 	userId: string,
@@ -130,23 +208,13 @@ export async function applyContract(
 			create: { organizationId, userId, role },
 			update: { role },
 		});
+		await setPlan(tx, `o:${organizationId}`, membership.plan);
 		const teamIds: string[] = [];
 		const teams = membership.teams.toSorted((a, b) =>
 			a.id < b.id ? -1 : 1
 		);
-		for (const { id, name } of teams) {
-			const teamId = await ensureLocalId(tx, 'team', id);
-			teamIds.push(teamId);
-			await tx.team.upsert({
-				where: { id: teamId },
-				create: { id: teamId, organizationId, name },
-				update: { organizationId, name },
-			});
-			await tx.teamMember.upsert({
-				where: { teamId_userId: { teamId, userId } },
-				create: { teamId, userId },
-				update: {},
-			});
+		for (const team of teams) {
+			teamIds.push(await joinTeam(tx, userId, organizationId, team));
 		}
 		if (!contract.teamsTruncated) {
 			await tx.teamMember.deleteMany({
@@ -170,10 +238,11 @@ export async function applyContract(
 	const kept = new Set(suspended.map(({ ownerKey }) => ownerKey.slice(2)));
 	await removeAccess(
 		tx,
-		userId,
+		[userId],
 		ids.filter((id) => !kept.has(id))
 	);
 
+	await setPlan(tx, `u:${userId}`, contract.privatePlan);
 	const { privateAccess } = contract;
 	await tx.user.update({ where: { id: userId }, data: { privateAccess } });
 }

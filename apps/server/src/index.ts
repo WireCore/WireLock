@@ -4,6 +4,7 @@ import { startDaily, startEvery } from './lib/scheduler.js';
 import { buildApp } from './server.js';
 import { purgeTrash } from './services/ChangeService.js';
 import { clearSignIns } from './services/WireCloudAuthService.js';
+import { clearEvents } from './wirecloud/events.js';
 
 const app = await buildApp({ log: process.stdout });
 try {
@@ -23,6 +24,9 @@ startDaily(clearSessions, (error) =>
 if (env.AUTH_MODE === 'wirecloud') {
 	startEvery(10 * 60_000, clearSignIns, (error) =>
 		app.log.error({ err: error }, 'sign-ins not cleared')
+	);
+	startDaily(clearEvents, (error) =>
+		app.log.error({ err: error }, 'events not cleared')
 	);
 }
 

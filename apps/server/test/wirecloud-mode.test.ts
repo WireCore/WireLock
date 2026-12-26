@@ -257,6 +257,8 @@ describe('with a session', () => {
 		expect((await inject({ url: DESCRIPTION })).json()).toEqual({
 			code: 'NF',
 		});
+		const events = await inject({ method: 'POST', url: '/wc/v1/events' });
+		expect(events.statusCode).toBe(404);
 		const invites = await inject({ url: '/api/v1/invites', headers });
 		expect(invites.statusCode).toBe(200);
 		for (const path of AUTH_ROUTES) {

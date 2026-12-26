@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import prisma from '../database.js';
-import { Prisma } from '../generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { auth, authLog } from '../lib/auth.js';
 import { ApiError } from '../lib/errors.js';
 import { endSessions, lockUser } from '../wirecloud/access.js';
@@ -11,6 +11,7 @@ import {
 	localIdOf,
 	NO_ACCESS,
 	parseContract,
+	repeated,
 } from '../wirecloud/contract.js';
 import { codeOf } from '../wirecloud/http.js';
 import {
@@ -174,21 +175,6 @@ async function signIn(
 		});
 	});
 	return code;
-}
-
-/// Of two that add the same person, company or team at the same moment, one
-/// fails. It then finds what the other has added.
-async function repeated(work: (tx: Tx) => Promise<void>): Promise<void> {
-	for (let left = 3; ; left--) {
-		try {
-			return await transaction(work);
-		} catch (error) {
-			const taken =
-				error instanceof Prisma.PrismaClientKnownRequestError &&
-				error.code === 'P2002';
-			if (!taken || left === 0) throw error;
-		}
-	}
 }
 
 /// WireCloud says that the person has no access any more.

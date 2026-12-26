@@ -71,7 +71,7 @@ what this server is:
 
 | Code     | Status | Meaning                                                            |
 | -------- | ------ | ------------------------------------------------------------------ |
-| `A-UA`   | 401    | no valid session                                                   |
+| `A-UA`   | 401    | no valid session, or no valid token of WireCloud for its events    |
 | `A-RA`   | 403    | needs a session younger than 10 minutes: sign in again             |
 | `A-NATR` | 403    | only for the admin                                                 |
 | `I-RQ`   | 403    | signing up needs an invitation                                     |
@@ -105,6 +105,7 @@ What belongs to someone else is answered like something that does not exist.
 | Mails per e-mail address                   | 5 per hour                                |
 | `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
 | Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
+| Body of `/wc/v1/events`                    | 16 MiB, at most 100 events                |
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
 | Other envelopes (`k`, `key`, `name`, …)    | 4,096 characters                          |
@@ -241,6 +242,82 @@ A person is known by the issuer and the `sub` of WireCloud only, never by the
 e-mail address. Name and address follow WireCloud at each sign-in. If an address has
 moved to another person there, the account that had it keeps everything, with
 `<id>@wirecloud.invalid` as its address until its next sign-in.
+
+### `POST /wc/v1/events`
+
+Only in the mode `wirecloud`, else 404 `NF`. WireCloud reports here what has changed
+since the last sign-in of a person. The request has no session but a token of
+WireCloud itself as `Authorization: Bearer …`: signed with its keys, `typ`
+`wc-admin`, `aud` the address of this server, `scope` with `events:write`, valid for
+at most 5 minutes. It is checked before the body is read; without it the answer is
+401 `A-UA`.
+
+```ts
+interface Event {
+	id: string;
+	type: string;
+	sequence: number; // rises within a company, a person or the snapshots
+	// and the fields below; others are ignored
+}
+
+{ events: Event[] } // at most 100
+```
+
+200 `{ applied, ignored, rejected }`, how many of each:
+
+- `applied`, also if it is about someone or something this server does not know. It
+  then changes and creates nothing.
+- `ignored`: the `id` was applied before, or an event of the same company with a
+  greater `sequence`. Events without `company` count for their `account`, snapshots
+  for themselves.
+- `rejected`: an unknown `type`, a missing field or an unknown role. It does not hold
+  up the others.
+
+Events are applied in the order of the list, each as a whole or not at all. If one
+fails, the answer is 500 `IE`; those before it stay applied, and WireCloud sends the
+request again.
+
+| `type`                    | Fields                                    | Effect                                                        |
+| ------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| `membership.revoked`      | `company`, `account`                      | the person leaves the company and its teams                   |
+| `membership.role_changed` | `company`, `account`, `role`              | sets the role of a member                                     |
+| `org.deleted`             | `company`                                 | everyone leaves the company and its teams                     |
+| `org.suspended`           | `company` or `account`                    | company: marked as suspended; person: private access ends too |
+| `org.resumed`             | `company` or `account`                    | the mark goes; person: private access begins                  |
+| `account.suspended`       | `account`                                 | all companies, teams and private access end                   |
+| `account.deleted`         | `account`                                 | the same                                                      |
+| `team.deleted`            | `company`, `team`                         | the team goes                                                 |
+| `team.member_added`       | `company`, `account`, `team`, `team_name` | a member of the company joins the team, which can be new      |
+| `team.member_removed`     | `company`, `account`, `team`              | the person leaves the team                                    |
+| `membership.snapshot`     | see below                                 | all memberships as they should be                             |
+
+`company`, `account` and `team` are the ids of WireCloud, `account` is the `sub` of the
+person. A snapshot has
+
+```ts
+{
+	memberships: { company: string; account: string; role: string }[];
+	// the companies that use this server, with their plan
+	companies?: { company: string; plan?: { key: string; limits?: object } | null }[];
+	private_accounts?: string[]; // who has private access
+}
+```
+
+In the companies that it names, in either list, memberships that are not listed end
+and roles are set; it adds no membership. Other companies stay as they are. Each of
+`companies` gets its plan (`null`: none, so no limits) and is no longer suspended.
+Who is in `private_accounts` has private access; nobody loses it by a snapshot. One
+invalid entry makes the whole snapshot `rejected`.
+
+Events take access, never data: keys, vaults, entries and the account stay.
+`account.suspended` and `account.deleted` end all sessions of the person and codes not
+yet redeemed. The others do so only if neither a company nor private access is left; a
+suspended company still counts as one. A sign-in under way for which WireCloud issued
+its token before a company or private access was taken ends with `failed`. What remains
+is the first sign-in of a person or in a company that this server does not know yet: if
+the access is withdrawn while it is under way, the event finds nobody, and the older
+token still gives the access, until the next sign-in at the latest, which is needed
+after 12 hours. The same goes for a changed role or team during any sign-in.
 
 ## Invitations
 

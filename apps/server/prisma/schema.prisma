@@ -18,7 +18,8 @@ datasource db {
 // models at the end. `test/database.test.ts` checks both.
 
 /// The migration adds the row `registration-lock`, which a sign-up locks so
-/// that only one account can be the first.
+/// that only one account can be the first, and `events-lock`, which every event
+/// of WireCloud locks.
 model InstanceSetting {
   key       String   @id @db.VarChar(64)
   value     Json
@@ -276,8 +277,8 @@ model PlanLimit {
   limits   Json
 }
 
-/// An event of WireCloud that was applied. `sequence` counts within `scopeKey`,
-/// a company or a person.
+/// An event of WireCloud that was applied. `sequence` counts within `scopeKey`:
+/// `company:<id>` or `account:<id>` with the id of WireCloud, or `snapshot`.
 model ContractEvent {
   issuer    String   @db.VarChar(255)
   eventId   String   @db.VarChar(255)

@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
 import * as signIns from '../services/WireCloudAuthService.js';
+import { verifyAdminToken } from '../wirecloud/adminToken.js';
 import { ROLES } from '../wirecloud/contract.js';
+import { applyEvents } from '../wirecloud/events.js';
 
 /// The events of WireCloud that this server understands.
 const EVENTS = [
@@ -37,6 +39,8 @@ const tokenBody = z.strictObject({
 	code: z.string().max(128),
 	verifier: z.string().max(128),
 });
+/// Each event is checked on its own: a bad one must not hold up the others.
+const eventsBody = z.object({ events: z.array(z.unknown()).max(100) });
 
 /// The only cookie of the server: it ties a sign-in to the browser that started
 /// it. `__Host-` needs https.
@@ -71,6 +75,24 @@ export function registerWireCloudRoutes(app: FastifyInstance): void {
 		wirecloud_url:
 			(env.AUTH_MODE === 'wirecloud' && env.WIRECLOUD_APP_URL) || null,
 	}));
+
+	app.post(
+		'/wc/v1/events',
+		{
+			// All memberships at once
+			bodyLimit: 16 * 1024 * 1024,
+			// After the rate limit and before the body is read
+			preParsing: async (request) => {
+				const { authorization } = request.headers;
+				const scope = 'events:write';
+				if (
+					!(await verifyAdminToken(authorization, scope, request.log))
+				)
+					throw new ApiError(401, 'A-UA');
+			},
+		},
+		(request) => applyEvents(eventsBody.parse(request.body).events)
+	);
 
 	const limited = {
 		config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
