@@ -94,11 +94,11 @@ it('tells the member and who can help, and of the approval', async () => {
 		],
 	] as const) {
 		const { id } = (await ask(language)).json<{ id: string }>();
-		const mails = await mailed(3);
+		const mails = await mailed(2);
 		expect(mails.map(([to, subject]) => [to, subject])).toEqual([
 			['mia@example.com', subjects[0]],
+			// `adam` has no org key, so he could not help
 			['olga@example.com', subjects[1]],
-			['adam@example.com', subjects[1]],
 		]);
 		for (const [, , text] of mails) {
 			expect(text).toContain('mia@example.com');
@@ -110,8 +110,8 @@ it('tells the member and who can help, and of the approval', async () => {
 		await ask(language);
 		await call('DELETE', `recovery-requests/${id}`, mia.headers);
 	}
+	// The third one on a day works, without a mail
 	const { id } = (await ask()).json<{ id: string }>();
-	await mailed(3);
 	expect(await approve(id)).toBe(204);
 	const [mail, ...others] = await mailed(1);
 	expect(others).toEqual([]);
@@ -134,9 +134,9 @@ it('neither fails nor waits when the mail does', async () => {
 	});
 	expect(res.statusCode).toBe(201);
 	// The first one that fails does not keep the others from theirs
-	await mailed(3);
+	await mailed(2);
 	await vi.waitFor(() =>
-		expect(lines.join('').match(/mail not sent/g)).toHaveLength(3)
+		expect(lines.join('').match(/mail not sent/g)).toHaveLength(2)
 	);
 	expect(lines.join('')).not.toContain('example.com');
 	sendMail.mockReturnValue(new Promise(() => {}));

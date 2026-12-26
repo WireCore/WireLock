@@ -95,21 +95,41 @@ it too, neither record passes for the other, even with the same password.
 
 An organisation can switch recovery on. Each member then seals the own membership key
 to the org key, so that a manager can give it back to somebody who has lost master
-password and recovery key. **Whoever holds the org key can then open the membership key
-of every member** who has stored such a wrap, once they get hold of the wrap. With it
-they can
+password and recovery key. **Whoever holds the org key can open every such wrap that
+they get hold of.** With the membership key in it they can
 
 - read whatever is shared with that member, and what is sealed to the key of a team or
   the org that the member has,
 - make wraps, vouches and pins that seem to come from that member, and wraps for that
   member that seem to come from anybody else.
 
-The server hands a wrap out only to holders of the org key, while that member asks for
-recovery and when the org key is renewed. That is a rule of the server and not of the
-encryption: who holds the org key and can read the database needs neither. It never
-reaches private vaults: those are sealed to the user key, which nobody else gets. After
-a recovery they stay closed until the old master password or the old recovery key opens
-the old record.
+Which wraps a holder gets from the server, and when:
+
+- that of one member, while this member has an open request for recovery,
+- those of **all** members, while the org key is stale and has to be renewed. That is so
+  after somebody who held it has gone, but also after any holder has renewed the own
+  membership key, which everybody may do at any time. So a holder can bring it about
+  alone. The log of the organisation shows the renewal of the membership key, but not
+  who has fetched the wraps.
+
+This is a rule of the server and not of the encryption. **A holder with a copy of the
+database can open every membership key that has a recovery wrap, and nobody notices.**
+
+**A holder together with anybody who can sign in as the member** (who has the login
+password, or is that member's account at WireCloud) can replace the user key of the whole
+account: one stores a new account record and asks, the other approves. That
+
+- ends all other sessions of the member,
+- closes the member's other organisations, until they are recovered there or the old
+  password is used,
+- lets the owner of the new key delete the sealed private vaults, though not read them.
+
+The member sees a waiting request on every device and can cancel it with the master
+password, and is told by mail if the server sends any.
+
+Private vaults cannot be read by any of this: they are sealed to the user key, which
+nobody else gets. After a recovery they stay closed until the old master password or the
+old recovery key opens the old record.
 
 A membership key that ever had such a wrap has to be renewed when somebody who held the
 org key goes, also if recovery was switched off meanwhile.

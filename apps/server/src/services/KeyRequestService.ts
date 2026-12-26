@@ -2,7 +2,9 @@ import { Prisma, type Member } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { MANAGERS } from '../wirecloud/access.js';
 import {
+	canOpen,
 	heldKey,
+	heldWraps,
 	holders,
 	orgWraps,
 	teamWraps,
@@ -163,7 +165,8 @@ export async function openTeams(
 /// The requests that a member can fulfil, by id and after the id `after`: for the org
 /// key if they hold it, for the org if they manage the vault or have a wrap of the team
 /// key, for the key of a team if they can open it. None for the org while its key is
-/// stale: nothing new is wrapped for it. `access`: that of the person.
+/// stale: nothing new is wrapped for it. Nor any for who cannot open the own membership
+/// key. `access`: that of the person.
 export async function openRequests(
 	tx: Tx,
 	member: MemberWithKeys,
@@ -178,6 +181,7 @@ export async function openRequests(
 	);
 	const teams = await openTeams(tx, member);
 	if (!manages && !holds && !teams.size) return [];
+	if (!(await canOpen(tx, [member.id])).size) return [];
 	const found = await tx.keyRequest.findMany({
 		where: {
 			organizationId,
@@ -285,7 +289,7 @@ export async function heldTeams(
 	teamIds: string[]
 ): Promise<Set<string>> {
 	const wraps = [
-		...(await teamWraps(tx, 'teamId', teamIds)),
+		...(await heldWraps(tx, teamIds)),
 		...((await holders(tx, organizationId)).length
 			? await orgWraps(tx, organizationId)
 			: []),

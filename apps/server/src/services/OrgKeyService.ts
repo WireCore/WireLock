@@ -20,13 +20,14 @@ import {
 } from './access.js';
 import { record } from './AuditService.js';
 import { withProof } from './KeyProofService.js';
-import { dropMembershipKey } from './KeyService.js';
+import { dropMembershipKey, dropSealed } from './KeyService.js';
 import {
 	askForOrg,
 	askOrgKey,
 	askTeamKeys,
 	canJoin,
 	canReceive,
+	dropOrgKey,
 	keepTeamHolder,
 	markTeams,
 	openRequests,
@@ -34,6 +35,7 @@ import {
 	openTeams,
 } from './KeyRequestService.js';
 import { requireMember } from './OrgService.js';
+import { withdrawAll } from './RecoveryService.js';
 import {
 	requireNew,
 	requireRenewed,
@@ -180,20 +182,27 @@ export const adoptMembershipKey = (
 			where: { memberId: member.id },
 			data: { wrap, releasedBy: null },
 		});
+		// It opened, so a request for another one is over.
+		const { userKeyId } = own;
+		await withdrawAll(tx, caller.userId, {
+			memberId: member.id,
+			userKeyId,
+		});
 	});
 
-/// Gives up a membership key that is sealed to a user key from before a recovery, like a
-/// reset of the account in this organisation alone. 409 `M-KE` for one that the person can
-/// open.
+/// Gives up a membership key that is sealed to a user key from before a recovery, or whose
+/// wrap comes from a recovery and may not open, like a reset of the account in this
+/// organisation alone. 409 `M-KE` for one that the person has sealed themselves.
 export const giveUpMembershipKey = (
 	caller: Caller,
 	organizationId: string
 ): Promise<void> =>
 	changeOrg(caller, organizationId, undefined, async (tx, member) => {
-		const { userKeyId, publicKey } = await findKey(tx, member);
-		if (userKeyId === (await activeKeyId(tx, member)))
+		const { userKeyId, publicKey, releasedBy } = await findKey(tx, member);
+		if (!releasedBy && userKeyId === (await activeKeyId(tx, member)))
 			throw new ApiError(409, 'M-KE');
 		await dropMembershipKey(tx, member, publicKey);
+		await dropSealed(tx, caller.userId);
 	});
 
 /// Keeps the own membership key for the holders of the org key, while the policy
@@ -263,7 +272,8 @@ export const createOrgKey = (
 		const subject = { subject: 'org', keyId, from };
 		if (old) await storeVouches(tx, member, vouches, subject);
 		else requireSet(vouches, [], () => []);
-		await dropOldKey(tx, organizationId);
+		const { userId } = caller;
+		await dropOldKey(tx, organizationId, userId);
 		const key = { keyId, publicKey, stale: false };
 		await tx.orgKey.upsert({
 			where: { organizationId },
@@ -273,17 +283,27 @@ export const createOrgKey = (
 		await tx.orgKeyGrant.create({
 			data: { organizationId, keyId, memberId, from, wrap },
 		});
-		const { userId } = caller;
 		await record(tx, organizationId, userId, 'orgkey.create', { keyId });
 		await askOrgKey(tx, organizationId);
 		await askForOrg(tx, organizationId);
 	});
 
 /// Takes what is wrapped with or for an org key that nobody holds, and the requests for
-/// it. So nobody loses an access by it.
-async function dropOldKey(tx: Tx, organizationId: string): Promise<void> {
+/// it. Only who cannot open the own membership key can still have a wrap. They lose it as
+/// in a reset, because the old user key may come back.
+async function dropOldKey(
+	tx: Tx,
+	organizationId: string,
+	actorId: string
+): Promise<void> {
+	const grants = await tx.orgKeyGrant.findMany({ where: { organizationId } });
+	const left = [...new Set(grants.map(({ memberId }) => memberId))];
+	const work = async () => {
+		for (const id of left)
+			await dropOrgKey(tx, { id, organizationId }, actorId);
+	};
+	await changeAccess(tx, left, work, { mark: 'stale', refuse: false });
 	const ofOrg = { granteeType: 'org', granteeId: organizationId };
-	await tx.orgKeyGrant.deleteMany({ where: { organizationId } });
 	await tx.teamKeyGrant.deleteMany({ where: ofOrg });
 	// Those of a deleted one still tell who has to hear of it.
 	const living = { name: { not: null } };

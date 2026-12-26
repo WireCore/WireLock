@@ -92,6 +92,7 @@ what this server is:
 | `RC-D36`  | 409    | recovery needs that managers see all vaults                          |
 | `RC-NW`   | 409    | the membership key has no recovery wrap for the current org key      |
 | `RC-NK`   | 409    | there is no new user key that the membership key could be sealed to  |
+| `RC-NH`   | 409    | nobody else could approve the request                                |
 | `RC-SELF` | 403    | nobody approves the own recovery                                     |
 | `RC-GONE` | 409    | the request is not what the admin has seen any more                  |
 | `T-LK`    | 409    | nobody would hold the key of these teams, see `teamIds`              |
@@ -101,6 +102,7 @@ what this server is:
 | `T-FL`    | 409    | the organisation has 200 teams already                               |
 | `V-VER`   | 409    | the key of the vault has another version by now                      |
 | `R-VER`   | 409    | a renewed key does not have the number after the current one         |
+| `R-NS`    | 409    | the org key is not stale and needs no renewal                        |
 | `R-SET`   | 409    | a renewal does not name exactly the current recipients or entries    |
 | `R-ORD`   | 409    | a key is stale and gets nothing new, or vouches are not read yet     |
 | `EX`      | 409    | the ID of a new vault or team is taken                               |
@@ -652,7 +654,8 @@ type KeyRequest =
 - **Org key.** The first one has `keyId` 1, which counts if it is missing. Whoever makes it
   holds it. If two managers make one at once, the second gets `O-KE` and is given the first one
   like everybody else.
-- **An org key that nobody holds** any more, after a reset, is replaced the same way by any
+- **An org key that nobody [holds](#keys-of-an-organisation)** any more, after a reset or because
+  those with a wrap cannot open their own membership key, is replaced the same way by any
   manager with a membership key: `keyId` is the next number, else `O-VER`, and `vouches` are
   those of a [renewal](#renewing-keys). The first key has none. The wraps, grants and requests
   of the old key go; new requests are made as far as the policy asks for them.
@@ -716,6 +719,16 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
   check that sender. A wrap that its owner has replaced with `mine` does not count.
 - The only one who holds the org key can neither go nor become `member` while others stay:
   `O-LK`. Give it to another manager first. A resting membership counts as a holder.
+- **Who cannot open the own membership key holds no key.** That is so after a
+  [recovery](#recovery) in another organisation, as long as this membership key is still sealed
+  to the old user key (`userKeyId` in the sync). The wraps of the org key and of team keys stay,
+  but do not count: not for `O-LK`, `T-LK` and `O-LM`, for which a grant of the person themselves
+  does not count either. The recovery elsewhere is never refused for that, nor does this
+  organisation hear of it. So it can be left with an org key, a team key or a vault that nobody
+  can open for now. Then either the person comes back, by a recovery here or with the old
+  password, and everything is as before. Or a manager replaces the key with `PUT …/keys`.
+  **That loses for good what only the old key opened**, such as vaults with a grant for the org
+  or that team alone, and the person loses the wraps as in a reset: a client must ask before.
 - A reset of the account takes the membership key, the org key and the requests in all
   organisations, and the vouches that wait for the person; the memberships stay. All
   other account records and requests for [recovery](#recovery) go too. This is never
@@ -844,6 +857,9 @@ In a renewal `R-ORD` says that the own membership key is stale, or the org key o
 team that would receive something. If nobody holds that key any more, `PUT …/keys` replaces it.
 Stale membership keys of others do not count, or somebody who is offline would block everybody.
 
+**The org key is renewed only while it is stale**, else `GET` and `POST` are `R-NS`: the recovery
+wraps of all members come along with it.
+
 **`GET` first**: sync does not tell a device exactly who receives something. The server
 computes the answer like the check of the `POST`, so it is what would be accepted now. Compare
 each `publicKey` with the pins, or a server could name one of its own.
@@ -878,7 +894,7 @@ each `publicKey` with the pins, or a server could name one of its own.
   it, until the renewal is through.
 - **The body of a vault renewal** has to be there within 2 minutes, else the connection is
   closed without an answer, and nothing has happened. The renewal itself may take longer.
-- After a lost answer the same request is `R-VER`, `S-CF` or `R-ORD`: sync tells whether it was
+- After a lost answer the same request is `R-VER`, `R-NS`, `S-CF` or `R-ORD`: sync tells whether it was
   done.
 
 **Vouches** tell others the new public key of a member or of the org, so that it does not look
@@ -1078,7 +1094,8 @@ interface KeysDto {
 	accountId: Id;
 	record: AccountRecord;
 	revision: number;
-	// the records from before a recovery that something is still sealed to; missing: none
+	// the records from before a recovery that a private vault or a membership key is still
+	// sealed to; missing: none
 	sealed?: { keyId: number; record: AccountRecord }[];
 }
 ```
@@ -1157,21 +1174,22 @@ closed until the old master password or recovery key is there again. What this l
 of the org key do is in
 [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key).
 
-| Route                                    | For                                  | Body and answer                                                                                                          |
-| ---------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `PUT …/membership-key/recovery` ¹        | members                              | `{ keyId, orgKeyId, wrap }`; 204, `RC-OFF`, `M-NF`, `M-SL`, `M-VER`, `O-VER`, `R-ORD`                                    |
-| `PUT /keys/me/next`                      | oneself                              | `{ accountId, record }`; 204, `K-VER`, `A-RA`, `K-NF`, `RL`                                                              |
-| `DELETE /keys/me/next` ¹                 | oneself                              | 204, `NF`                                                                                                                |
-| `POST /orgs/<id>/recovery-requests`      | members                              | no body; 201 `{ id }`, `RC-OFF`, `M-NF`, `RC-NW`, `RC-NK`, `RL`                                                          |
-| `GET /orgs/<id>/recovery-requests` ¹     | who has the org key                  | 200 `RecoveryRequest[]`, those of others                                                                                 |
-| `POST /recovery-requests/<id>/approve` ¹ | who has the org key                  | `{ userKeyId, publicKey, membershipKeyId, orgKeyId, wrap }`; 204, `RC-SELF`, `M-SL`, `RC-GONE`, `NF`                     |
-| `DELETE /recovery-requests/<id>`         | the member, or ¹ who has the org key | 204, `NF`: withdrawn or denied                                                                                           |
-| `PUT …/membership-key/mine` ¹            | members                              | `{ keyId, publicKey, wrap }`; 204, `M-NF`, `M-SL`, `M-VER`                                                               |
-| `DELETE …/membership-key` ¹              | members                              | 204, `M-NF`, `M-KE` if the active user key opens it                                                                      |
-| `POST /keys/me/restore` ¹                | oneself                              | `{ keyId, vaults: { id, key }[], memberships: { orgId, keyId, wrap }[] }`; 200 `{ revision }` of the keys, `NF`, `R-SET` |
+| Route                                    | For                                  | Body and answer                                                                                                                  |
+| ---------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT …/membership-key/recovery` ¹        | members                              | `{ keyId, orgKeyId, wrap }`; 204, `RC-OFF`, `M-NF`, `M-SL`, `M-VER`, `O-VER`, `R-ORD`                                            |
+| `PUT /keys/me/next`                      | oneself                              | `{ accountId, record }`; 204, `K-VER`, `V-IP` for the current public key, `A-RA`, `K-NF`, `RL`                                   |
+| `DELETE /keys/me/next` ¹                 | oneself                              | 204, `NF`                                                                                                                        |
+| `POST /orgs/<id>/recovery-requests`      | members                              | no body; 201 `{ id }`, `RC-OFF`, `M-NF`, `RC-NW`, `RC-NK`, `RC-NH`, `K-NF`, `RL`                                                 |
+| `GET /orgs/<id>/recovery-requests` ¹     | who has the org key                  | 200 `RecoveryRequest[]`, those of others; `A-NATR`, `M-SL`                                                                       |
+| `POST /recovery-requests/<id>/approve` ¹ | who has the org key                  | `{ userKeyId, publicKey, membershipKeyId, orgKeyId, wrap }`; 204, `RC-SELF`, `A-NATR`, `M-SL`, `RC-GONE`, `NF`                   |
+| `DELETE /recovery-requests/<id>`         | the member, or ¹ who has the org key | 204: withdrawn, also while the membership rests, or denied; `NF`, `A-NATR`, `M-SL`                                               |
+| `PUT …/membership-key/mine` ¹            | members                              | `{ keyId, publicKey, wrap }`; 204, `M-NF`, `M-SL`, `M-VER`                                                                       |
+| `DELETE …/membership-key` ¹              | members                              | 204, `M-NF`, `M-KE` if the person has sealed it to the active user key themselves                                                |
+| `POST /keys/me/restore` ¹                | oneself                              | `{ keyId, vaults: { id, key }[], memberships: { orgId, keyId, wrap }[] }`; 200 `{ revision }` of the keys, `K-PR`, `NF`, `R-SET` |
 
 ¹ Needs a [proof](#proof-of-possession) of the active user key; `restore` also one of the old one.
-`…` is `/orgs/<id>`.
+Without it they are `K-PR`, and `K-NF` without keys. `…` is `/orgs/<id>`; who is no member there, or
+whose membership rests, gets `NF`.
 
 ```ts
 interface RecoveryRequest {
@@ -1189,15 +1207,21 @@ interface RecoveryRequest {
 
 1. **Before.** While the policy is on, `recoverable` in [sync](#post-apiv1sync) is `false` until
    the member has stored the own membership key, sealed to the current org key: compare that key
-   with the pin of the org first. Only somebody with the org key ever gets the wrap: while its
-   owner has an open request, and to renew the org key.
+   with the pin of the org first. The server gives it only to holders of the org key: that of one
+   member while they have an open request, and those of all members while the org key is stale, to
+   renew it. Any holder can make it stale by renewing the own membership key. What a holder can
+   do beyond that, with a copy of the database or with the login of a member, is in
+   [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key).
 2. **The new record.** The member signs in and chooses a new master password. The device makes a
    record for the same `accountId` with the next `keyId`, else `K-VER`, and stores it with
    `PUT /keys/me/next`. It waits there and changes nothing yet. Another one replaces it and ends
    the requests for it.
 3. **The request** can go to several organisations. Sent again, it gives the `id` of the open
-   one. With mail, the member and all owners and admins are told, in the language of
-   `Accept-Language`.
+   one. Somebody else has to be able to approve it, else `RC-NH`: an owner or admin who holds the
+   org key, does not rest and can open the own membership key. With mail, the member and those
+   who can approve are told, for at most two requests of a member in an organisation within 24
+   hours. More requests work without a mail. The server knows no language of the recipients: the
+   mails have that of `Accept-Language` of the request.
 4. **Every device** of the account shows `recovery` from the sync: somebody else could be behind
    it. Whoever has the old master password cancels it with `DELETE /keys/me/next`, which ends the
    requests too. Without it, the member can withdraw a request or store another record.
@@ -1210,7 +1234,8 @@ interface RecoveryRequest {
    of the member end except the one that stored the new record, and all proofs. The member
    is told by mail. The membership key comes with `from`, the org key that sealed it. Compare
    that with the pin, open it, seal it to the own user key and send that with
-   `membership-key/mine`.
+   `membership-key/mine`. If it does not open, ask again: until `mine` the member can have
+   another request there, for the active key, or give the membership key up.
 
 A request ends when it is approved, withdrawn or denied, after 7 days, when the policy is
 switched off, when the membership or its key is gone or renewed, and with the new record. A
@@ -1228,8 +1253,13 @@ renewal of the org key carries it over, with the new `orgKeyId`.
 - **The old password or recovery key** opens the record in `sealed`. Prove its key too, with its
   `keyId`, and send with `restore` everything that is sealed to it, sealed to the active one:
   exactly all private vaults, and the membership keys in all organisations where the membership
-  does not rest, else `R-SET`. Then the old record goes, or stays while the key of a resting
-  membership needs it: call `restore` for that one when it is back.
+  does not rest, else `R-SET`. The requests in these organisations end.
+- **The old record goes** when nothing is sealed to it any more: after `restore`, the last
+  recovery, giving up the last membership key or deleting the last sealed vault. While a sealed
+  vault or a membership key, also of a resting membership, needs it, it stays: call `restore`
+  for that one when it is back. The `revision` of the keys tells of it, except after deleting a
+  vault: then a device drops the record itself. If somebody else has removed the last
+  membership, the record goes within a day.
 
 ## Sync
 

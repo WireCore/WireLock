@@ -85,11 +85,11 @@ export function registerRecoveryRoutes(app: FastifyInstance): void {
 		async (request, reply) => {
 			const { user } = await requireSession(request);
 			await asked(request, reply);
-			const { id, memberId, isNew } = await recovery.request(
+			const { id, memberId, isTold } = await recovery.request(
 				user.id,
 				request.params.id
 			);
-			if (isNew) tell(request, 'request', memberId);
+			if (isTold) tell(request, 'request', memberId);
 			return reply.status(201).send({ id });
 		}
 	);

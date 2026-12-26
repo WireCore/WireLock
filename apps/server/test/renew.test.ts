@@ -170,6 +170,8 @@ async function orgBody(
 	{ teams = [], vaults = [] }: { teams?: string[]; vaults?: string[] } = {}
 ) {
 	const sent = () => ({ from: by.key, wrap: wrap() });
+	// Only then it can be renewed.
+	await prisma.orgKey.updateMany({ data: { stale: true } });
 	return {
 		keyId: (await orgKeyOf()).keyId + 1,
 		publicKey: base64(32),
@@ -734,7 +736,7 @@ describe('renewing the org key', () => {
 				() => postOrg(olga, first),
 				() => postOrg(adam, second)
 			)
-		).toEqual([204, '409 R-VER']);
+		).toEqual([204, '409 R-NS']);
 		expect((await orgKeyOf()).publicKey).toBe(first.publicKey);
 	});
 });
@@ -1889,6 +1891,7 @@ describe('what a renewal needs', () => {
 	});
 
 	it('of the org key: all managers, and what the org can open', async () => {
+		await prisma.orgKey.updateMany({ data: { stale: true } });
 		const path = `orgs/${org}/keys/renew`;
 		const set = await get<{
 			keyId: number;
@@ -1927,6 +1930,8 @@ describe('what a renewal needs', () => {
 			vouches: vouchesOf(set.vouches),
 		};
 		expect(await postOrg(adam, body)).toBe(204);
+		expect(await result(call('GET', path, adam.headers))).toBe('409 R-NS');
+		await prisma.orgKey.updateMany({ data: { stale: true } });
 		expect(await get(adam, path)).toMatchObject({ keyId: 3 });
 		// Whoever does not hold it cannot
 		const max = await newMember('max', org, 'admin');

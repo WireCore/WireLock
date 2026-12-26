@@ -154,6 +154,39 @@ export async function find(db: Prisma.TransactionClient, userId: string) {
 	};
 }
 
+/// Drops the records from before a recovery that neither a private vault nor a membership
+/// key, resting or not, is sealed to any more. The devices hear of it by the revision of
+/// the keys, which stays with `silent`.
+export async function dropSealed(
+	tx: Prisma.TransactionClient,
+	userId: string,
+	silent = false
+): Promise<void> {
+	const sealed = await tx.inactiveKeys.findMany({
+		where: { userId, state: 'sealed' },
+		select: { keyId: true },
+	});
+	let dropped = 0;
+	for (const { keyId } of sealed) {
+		const used =
+			(await tx.vault.count({
+				where: { userId, userKeyId: keyId, key: { not: null } },
+			})) ||
+			(await tx.membershipKey.count({
+				where: { userKeyId: keyId, member: { userId } },
+			}));
+		if (used) continue;
+		const where = { userId_keyId: { userId, keyId } };
+		await tx.inactiveKeys.delete({ where });
+		dropped++;
+	}
+	if (!dropped || silent) return;
+	const where = { userId };
+	const { revision } = await tx.userKeys.findUniqueOrThrow({ where });
+	const data = { revision: nextRevision(revision) };
+	await tx.userKeys.update({ where, data });
+}
+
 /// The keys and their vaults, or nothing at all. Returns the revision. An account that was deleted on
 /// purpose comes back only with `again`.
 export async function create(

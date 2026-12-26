@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
 	createAccount,
 	createMembershipKey,
@@ -24,7 +25,7 @@ import {
 	type KeyPair,
 	type UserKey,
 } from '@wirelock/core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
@@ -46,12 +47,14 @@ import {
 	newTeam,
 	newVault,
 	prove,
+	removeFromTeam,
 	removeMember,
 	result,
 	setRole,
 	shareTeam,
 	userKey,
 	vaultOf,
+	withdraw,
 	withdrawTeam,
 	wrap,
 	type Member,
@@ -89,6 +92,26 @@ afterEach(() => void Object.assign(env, { AUTH_MODE: undefined }));
 
 const setPolicy = (by: Member, body: object) =>
 	result(call('PATCH', `orgs/${by.org}/policy`, by.headers, body));
+/// Only a stale org key is renewed.
+const markOrgKey = () => prisma.orgKey.updateMany({ data: { stale: true } });
+const rest = (who: Member, restingAt: Date | null = new Date()) =>
+	prisma.member.update({ where: { id: who.id }, data: { restingAt } });
+/// As after a recovery in another organisation.
+const lockOut = (who: Member, userKeyId = 9) =>
+	prisma.membershipKey.update({
+		where: { memberId: who.id },
+		data: { userKeyId },
+	});
+const adopt = async (who: Member) =>
+	result(
+		call('PUT', `orgs/${who.org}/membership-key/mine`, who.headers, {
+			keyId: 1,
+			publicKey: who.key,
+			wrap: wrap(),
+		})
+	);
+const giveUp = (who: Member) =>
+	result(call('DELETE', `orgs/${who.org}/membership-key`, who.headers));
 const membershipKeyOf = (who: Member) =>
 	prisma.membershipKey.findUniqueOrThrow({ where: { memberId: who.id } });
 const orgKeyOf = (organizationId = org) =>
@@ -403,6 +426,83 @@ describe('a request', () => {
 		expect(await code(max)).toBe('M-NF');
 	});
 
+	it('needs somebody else who can approve it', async () => {
+		await putWrap(olga);
+		await putNext(olga, (await newRecord()).record);
+		const code = () => result(postRequest(olga));
+		// Waits for the org key only
+		await newMember('ann', org, 'admin');
+		await rest(adam);
+		expect(await code()).toBe('409 RC-NH');
+		await rest(adam, null);
+		await lockOut(adam);
+		expect(await code()).toBe('409 RC-NH');
+		await lockOut(adam, 1);
+		expect(await code()).toBe(201);
+		expect(await dropRequest(olga, (await requestsFor(adam))[0]!.id)).toBe(
+			204
+		);
+		expect(
+			await queued<unknown>(
+				{ id: org },
+				() => removeMember(adam, adam),
+				code
+			)
+		).toEqual([204, '409 RC-NH']);
+		expect(await prisma.recoveryRequest.count()).toBe(0);
+	});
+
+	it('is withdrawn also while the membership rests', async () => {
+		const { request } = await askForHelp(mia);
+		await rest(mia);
+		expect(await dropRequest(mia, request.id)).toBe(204);
+		expect(await prisma.recoveryRequest.count()).toBe(0);
+	});
+
+	it('is over after seven days, also before the daily job', async () => {
+		const { request } = await askForHelp(mia);
+		const old = { createdAt: new Date(Date.now() - 7 * DAY) };
+		const now = { createdAt: new Date() };
+		const isOver = async () => {
+			expect(await requestsFor(olga)).toEqual([]);
+			expect(await orgIn(olga)).not.toHaveProperty('recoveryRequests');
+			expect(await approve(olga, request)).toBe('404 NF');
+			expect(await membershipKeyOf(mia)).toMatchObject({ userKeyId: 1 });
+		};
+		await prisma.recoveryRequest.updateMany({ data: old });
+		await isOver();
+		expect((await syncOf(mia)).recovery).toMatchObject({ requests: [] });
+		// Another one takes its place
+		expect(await ask(mia)).not.toBe(request.id);
+		expect(await requestsFor(olga)).toHaveLength(1);
+
+		await prisma.recoveryRequest.updateMany({ data: now });
+		await prisma.inactiveKeys.updateMany({ data: old });
+		await isOver();
+		expect(await syncOf(mia)).not.toHaveProperty('recovery');
+		expect((await postRequest(mia)).json()).toEqual({ code: 'RC-NK' });
+	});
+
+	it('of one account does not keep the job from the others', async () => {
+		for (const who of [mia, adam]) {
+			await putWrap(who);
+			await putNext(who, (await newRecord()).record);
+			await ask(who);
+		}
+		await prisma.inactiveKeys.updateMany({
+			data: { createdAt: new Date(Date.now() - 7 * DAY) },
+		});
+		vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(
+			new Error('down')
+		);
+		await expect(clearRecoveries()).rejects.toThrow('down');
+		vi.restoreAllMocks();
+		expect(await prisma.inactiveKeys.count()).toBe(1);
+		await clearRecoveries();
+		expect(await prisma.inactiveKeys.count()).toBe(0);
+		expect(await prisma.recoveryRequest.count()).toBe(0);
+	});
+
 	it('is sent at most five times an hour to an organisation', async () => {
 		await putWrap(mia);
 		await putNext(mia, (await newRecord()).record);
@@ -640,8 +740,58 @@ describe('an approval', () => {
 		await prisma.inactiveKeys.updateMany({ data: { record: swapped } });
 		expect(await approve(olga, request)).toBe('409 RC-GONE');
 		await prisma.inactiveKeys.deleteMany();
-		expect(await approve(olga, request)).toBe('409 RC-GONE');
+		expect(await approve(olga, request)).toBe('404 NF');
 		expect(await requestsFor(olga)).toEqual([]);
+	});
+
+	it('ends sign-ins of WireCloud that are under way', async () => {
+		const { request } = await askForHelp(mia);
+		await prisma.cloudSignIn.create({
+			data: {
+				id: randomBytes(32),
+				challenge: base64(32),
+				userId: mia.userId,
+				expiresAt: new Date(Date.now() + 60_000),
+			},
+		});
+		expect(await approve(olga, request)).toBe(204);
+		expect(await prisma.cloudSignIn.count()).toBe(0);
+		expect(
+			(await prisma.user.findUniqueOrThrow({ where: { id: mia.userId } }))
+				.accessEndedAt
+		).not.toBeNull();
+	});
+
+	it('with a wrap that does not open can be asked for again', async () => {
+		const { key } = await recovered(mia);
+		await ask(mia);
+		const [again] = await requestsFor(olga);
+		expect(again).toMatchObject({
+			userKeyId: 2,
+			publicKey: key.publicKey,
+		});
+		const sent = wrap();
+		expect(await approve(olga, again!, { wrap: sent })).toBe(204);
+		expect(await membershipKeyOf(mia)).toMatchObject({
+			wrap: sent,
+			userKeyId: 2,
+			releasedBy: (await orgKeyOf()).publicKey,
+		});
+		// The user key is the same: the session goes on
+		await prove(mia.headers, key);
+		await ask(mia);
+		expect(await adopt(mia)).toBe(204);
+		// It opened, so there is nothing to ask for or to give up
+		expect(await requestsFor(olga)).toEqual([]);
+		expect((await postRequest(mia)).json()).toEqual({ code: 'RC-NK' });
+		expect(await giveUp(mia)).toBe('409 M-KE');
+	});
+
+	it('with a wrap that does not open can be given up', async () => {
+		const { key } = await recovered(mia);
+		await prove(mia.headers, key);
+		expect(await giveUp(mia)).toBe(204);
+		expect(await prisma.membershipKey.count()).toBe(2);
 	});
 
 	it('is never given by oneself', async () => {
@@ -792,6 +942,24 @@ describe('sealed private vaults', () => {
 		expect((await vaultOf('mia')).userKeyId).toBe(3);
 	});
 
+	it('keep the old record until the last of them is gone', async () => {
+		await send(mia, vault('second'));
+		mia.epochs[id('second')] = (await vaultOf('second')).epoch;
+		await recovered(mia);
+		const records = async () =>
+			(await syncOf(mia)).keys!.sealed?.length ?? 0;
+		for (const [name, left] of [
+			['second', 1],
+			['mia', 0],
+		] as const) {
+			const { revision, seq } = await vaultOf(name);
+			expect(await codes(mia, removeVault(name, revision, seq))).toEqual([
+				'ok',
+			]);
+			expect(await records()).toBe(left);
+		}
+	});
+
 	it('go with a reset, and all that waits', async () => {
 		const { key } = await recovered(mia);
 		await prove(mia.headers, key);
@@ -866,6 +1034,173 @@ describe('a membership key in another organisation', () => {
 		expect(await approve(there, request!)).toBe('409 M-SL');
 	});
 
+	it('makes nobody a holder there any more', async () => {
+		await newTeam(paul, 't', [there], true);
+		await newVault(paul, 'v', true);
+		expect(await shareTeam(paul, 'v', 't', 'manage')).toBe(204);
+		await newVault(paul, 'u', true);
+		await give(paul, 'u', there, 'manage');
+		const ofOrg = { granteeType: 'org' };
+		await prisma.teamKeyGrant.deleteMany({
+			where: { ...ofOrg, teamId: id('t') },
+		});
+		await prisma.vaultGrant.deleteMany({
+			where: { ...ofOrg, vaultId: { in: [id('u'), id('v')] } },
+		});
+		const ann = await newMember('ann', other, 'admin');
+		await putWrap(ann);
+		const { id: seq } = await prisma.auditEvent.findFirstOrThrow({
+			orderBy: { id: 'desc' },
+		});
+		const orgKeyBody = async () => ({
+			keyId: 2,
+			publicKey: base64(32),
+			from: ann.key,
+			wrap: wrap(),
+			vouches: (
+				await prisma.membershipKey.findMany({
+					where: { member: { organizationId: other } },
+				})
+			)
+				.filter(({ memberId }) => memberId !== ann.id)
+				.map(({ memberId, keyId }) => ({
+					memberId,
+					keyId,
+					wrap: wrap(48),
+				})),
+		});
+		const putOrg = async (body: object) =>
+			result(call('PUT', `orgs/${other}/keys`, ann.headers, body));
+		const putTeam = (body: object) =>
+			result(call('PUT', `teams/${id('t')}/keys`, ann.headers, body));
+
+		// Only `paul` can open anything
+		expect(await removeMember(paul, paul)).toBe('409 O-LK');
+		expect(await setRole(paul, paul, 'member')).toBe('409 O-LK');
+		expect(await removeFromTeam(paul, 't', paul)).toBe('409 T-LK');
+		expect(await withdraw(paul, 'u', paul)).toBe('409 O-LM');
+		expect(await putOrg(await orgKeyBody())).toBe('409 O-KE');
+		expect(await result(call('DELETE', 'keys/me', paul.headers))).toBe(204);
+
+		// What only `mia` has is replaced
+		await prisma.vault.updateMany({ data: { keyStale: false } });
+		await prisma.membershipKey.updateMany({ data: { stale: false } });
+		expect(await putOrg(await orgKeyBody())).toBe(204);
+		expect(
+			await prisma.orgKeyGrant.findMany({
+				where: { organizationId: other },
+			})
+		).toMatchObject([{ memberId: ann.id, keyId: 2 }]);
+		// She can have kept what the old one opened
+		expect(await membershipKeyOf(ann)).toMatchObject({ stale: true });
+		expect(await vaultOf('v')).toMatchObject({ keyStale: false });
+		const teamKey = {
+			keyId: 2,
+			publicKey: base64(32),
+			grants: [
+				{
+					granteeType: 'org',
+					granteeId: other,
+					keyId: 2,
+					from: ann.key,
+					wrap: wrap(),
+				},
+			],
+		};
+		expect(await putTeam(teamKey)).toBe(204);
+		expect(await vaultOf('v')).toMatchObject({
+			keyStale: true,
+			exposedAt: null,
+		});
+		expect(
+			await prisma.teamKeyGrant.findMany({ where: { teamId: id('t') } })
+		).toMatchObject([{ granteeType: 'org', keyId: 2 }]);
+		const events = await prisma.auditEvent.findMany({
+			where: {
+				id: { gt: seq },
+				actorId: ann.userId,
+				action: { in: ['orgkey.lose', 'teamkey.lose'] },
+			},
+		});
+		expect(events.map(({ data }) => data)).toMatchObject([
+			{ memberId: there.id, keyId: 1 },
+			{ memberId: there.id, keyId: 1 },
+		]);
+		// Back, she waits for both like everybody else
+		const requests = await prisma.keyRequest.findMany({
+			where: { memberId: there.id },
+			orderBy: { kind: 'asc' },
+		});
+		expect(requests.map(({ kind }) => kind)).toEqual([
+			'org_key',
+			'team_key',
+		]);
+	});
+
+	it('does not let its owner see who else asks', async () => {
+		const max = await newMember('max', other);
+		await putWrap(max);
+		await putNext(max, (await newRecord()).record);
+		const requestId = await ask(max);
+		expect(await result(getRequests(there))).toBe('409 M-SL');
+		expect(await dropRequest(there, requestId)).toBe('409 M-SL');
+		expect(await orgIn(there)).not.toHaveProperty('recoveryRequests');
+		expect(await orgIn(paul)).toMatchObject({ recoveryRequests: 1 });
+	});
+
+	it('is brought back without ending requests elsewhere', async () => {
+		await ask(mia);
+		await ask(there);
+		await prove(mia.headers, userKey, 1);
+		expect(
+			await restore(mia, {
+				keyId: 1,
+				vaults: [{ id: id('mia'), key: KEY }],
+				memberships: [{ orgId: other, keyId: 1, wrap: wrap() }],
+			})
+		).toBe(200);
+		expect((await syncOf(mia)).recovery!.requests).toMatchObject([{ org }]);
+	});
+
+	it('needs the old record until it is gone, also while it rests', async () => {
+		const { revision, seq } = await vaultOf('mia');
+		const gone = removeVault('mia', revision, seq);
+		await rest(there);
+		expect(await codes(mia, gone)).toEqual(['ok']);
+		const sealed = () =>
+			prisma.inactiveKeys.count({ where: { state: 'sealed' } });
+		await clearRecoveries();
+		expect(await sealed()).toBe(1);
+		await rest(there, null);
+		const before = (await syncOf(mia)).keys!.revision;
+		expect(await giveUp(there)).toBe(204);
+		expect(await sealed()).toBe(0);
+		// So that every device hears of it
+		const { keys } = await syncOf(mia, before);
+		expect(keys).not.toHaveProperty('sealed');
+	});
+
+	it('takes the old record along with the last approval, or the exit', async () => {
+		const { revision, seq } = await vaultOf('mia');
+		await codes(mia, removeVault('mia', revision, seq));
+		await ask(there);
+		const [request] = await requestsFor(paul);
+		const before = (await syncOf(mia)).keys!.revision;
+		expect(await approve(paul, request!)).toBe(204);
+		expect(await prisma.inactiveKeys.count()).toBe(0);
+		expect((await syncOf(mia, before)).keys).toBeDefined();
+
+		await prisma.inactiveKeys.create({
+			data: { userId: mia.userId, keyId: 1, state: 'sealed', record },
+		});
+		// By others, without the keys of the person: the daily job does it
+		await lockOut(there, 1);
+		expect(await removeMember(paul, there)).toBe(204);
+		expect(await prisma.inactiveKeys.count()).toBe(1);
+		await clearRecoveries();
+		expect(await prisma.inactiveKeys.count()).toBe(0);
+	});
+
 	it('is recovered there too, and the sessions stay', async () => {
 		const headers = bearerOf(await signIn('mia@example.com'));
 		await ask(there);
@@ -882,7 +1217,8 @@ describe('a membership key in another organisation', () => {
 		});
 		expect(await result(call('GET', 'keys/me', headers))).toBe(200);
 		expect(await prisma.inactiveKeys.count()).toBe(1);
-		// Nothing is left to recover
+		// Once it has opened nothing is left to recover
+		expect(await adopt(there)).toBe(204);
 		expect((await postRequest(there)).json()).toEqual({ code: 'RC-NK' });
 	});
 
@@ -932,12 +1268,7 @@ describe('a membership key in another organisation', () => {
 
 	it('waits with the old record while the membership rests', async () => {
 		await prove(mia.headers, userKey, 1);
-		const rest = (restingAt: Date | null) =>
-			prisma.member.update({
-				where: { id: there.id },
-				data: { restingAt },
-			});
-		await rest(new Date());
+		await rest(there);
 		const vaults = [{ id: id('mia'), key: KEY }];
 		const memberships = [{ orgId: other, keyId: 1, wrap: wrap() }];
 		// The person does not see it
@@ -948,7 +1279,7 @@ describe('a membership key in another organisation', () => {
 			200
 		);
 		expect((await syncOf(mia)).keys!.sealed).toMatchObject([{ keyId: 1 }]);
-		await rest(null);
+		await rest(there, null);
 		expect(await restore(mia, { keyId: 1, vaults: [], memberships })).toBe(
 			200
 		);
@@ -962,6 +1293,7 @@ describe('a membership key in another organisation', () => {
 			result(
 				call('DELETE', `orgs/${who.org}/membership-key`, who.headers)
 			);
+		expect(await adopt(mia)).toBe(204);
 		expect(await drop(mia)).toBe('409 M-KE');
 		const before = await membershipKeyOf(mia);
 		await ask(there);
@@ -1019,9 +1351,28 @@ describe('renewals', () => {
 	const renewOrg = (by: Member, body: object) =>
 		result(call('POST', path(), by.headers, body));
 
+	it('of the org key are refused unless it is stale', async () => {
+		await putWrap(mia);
+		const { recoveryWrap } = await membershipKeyOf(mia);
+		const before = await dump();
+		const res = await call('GET', path(), olga.headers);
+		expect([res.statusCode, res.json()]).toEqual([409, { code: 'R-NS' }]);
+		const sent = { memberId: mia.id, keyId: 1, wrap: wrap() };
+		const body = await orgBody(olga, { recoveries: [sent] });
+		expect(await renewOrg(olga, body)).toBe('409 R-NS');
+		expect(await dump()).toBe(before);
+		await markOrgKey();
+		const now = await call('GET', path(), olga.headers);
+		expect(now.body).toContain(recoveryWrap);
+		expect(await renewOrg(olga, body)).toBe(204);
+		// The answer got lost
+		expect(await renewOrg(olga, body)).toBe('409 R-NS');
+	});
+
 	it('of the org key carry the recovery wraps over', async () => {
 		const { request } = await askForHelp(mia);
 		await putWrap(adam);
+		await markOrgKey();
 		const res = await call('GET', path(), olga.headers);
 		const { recoveries } = res.json<{
 			recoveries: { memberId: string }[];
@@ -1168,6 +1519,7 @@ describe('renewals', () => {
 
 	it('and an approval at the same moment', async () => {
 		const { request } = await askForHelp(mia);
+		await markOrgKey();
 		const body = await orgBody(adam, {
 			recoveries: [{ memberId: mia.id, keyId: 1, wrap: wrap() }],
 		});
@@ -1179,6 +1531,7 @@ describe('renewals', () => {
 			)
 		).toEqual([204, '409 RC-GONE']);
 		expect(await membershipKeyOf(mia)).toMatchObject({ userKeyId: 1 });
+		await markOrgKey();
 		const next = await orgBody(adam, {
 			recoveries: [{ memberId: mia.id, keyId: 1, wrap: wrap() }],
 		});
@@ -1234,6 +1587,20 @@ describe('at the same moment as an approval', () => {
 		expect(await active()).toBe(2);
 		expect(await prisma.inactiveKeys.count()).toBe(1);
 		expect(await logOf(org, 'recovery.approve')).toHaveLength(1);
+	});
+
+	it('the request is deleted by the daily job', async () => {
+		const answer = await prisma.$transaction(
+			async (tx) => {
+				await tx.recoveryRequest.delete({ where: { id: request.id } });
+				const waiting = approve(olga, request);
+				await blocked(1);
+				return { waiting };
+			},
+			{ isolationLevel: 'ReadCommitted', timeout: 20_000 }
+		);
+		expect(await answer.waiting).toBe('404 NF');
+		expect(await active()).toBe(1);
 	});
 
 	it('the member resets the account', async () => {

@@ -209,12 +209,15 @@ const oldWrap = ({
 	wrap,
 });
 
-/// 403 `A-NATR` unless the caller holds the current key.
+/// 403 `A-NATR` unless the caller holds the current key, 409 `R-NS` while it is not stale:
+/// the recovery wraps of everybody come along, which nobody gets just like that.
 async function orgSet(tx: Tx, member: MemberWithKeys) {
 	const { organizationId } = member;
 	const held = heldKey(member);
 	if (!held) throw new ApiError(403, 'A-NATR');
-	requireRenewed(await ownKey(tx, member));
+	const own = await ownKey(tx, member);
+	if (!held.stale) throw new ApiError(409, 'R-NS');
+	requireRenewed(own);
 	const wraps = await orgWraps(tx, organizationId);
 	const recoveries = await tx.membershipKey.findMany({
 		where: { member: { organizationId }, recoveryWrap: { not: null } },

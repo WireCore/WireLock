@@ -6,7 +6,7 @@ import { clockRevision, nextRevision } from '../lib/revision.js';
 import { lockUser, shareOrgs } from '../wirecloud/access.js';
 import { accessible, allows, type Right } from './access.js';
 import { recordAll, type Action, type AuditEntry } from './AuditService.js';
-import { transaction, withKeys, type Keys } from './KeyService.js';
+import { dropSealed, transaction, withKeys, type Keys } from './KeyService.js';
 
 /// Of an account, only private ones
 const MAX_VAULTS = 200;
@@ -392,6 +392,9 @@ export function apply(
 			for (const item of affected) items.delete(item);
 			for (const item of await load(affected)) items.set(item.id, item);
 			await writeVault(vault, { key: null, name: null });
+			// Silent: a client that deletes all of an account names the revision of
+			// the keys with every request.
+			if (isSealed(vault)) await dropSealed(tx, userId, true);
 			if (vault.organizationId !== null) {
 				const { organizationId } = vault;
 				// With all of the unique index up to the vault, so that it locks

@@ -251,16 +251,35 @@ export const putKey = async (
 		const { keyId } = key;
 		if (keyId !== (old?.keyId ?? 0) + 1) throw new ApiError(409, 'T-VER');
 		requireNew(key.publicKey, old);
-		await tx.teamKeyGrant.deleteMany({ where });
-		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
-		// Nobody reached a vault by them. After an event of WireCloud there can be
-		// some without a key.
-		await dropGrants(tx, { id: teamId, organizationId }, userId, 'team');
+		await dropOldKey(tx, member, teamId);
 		await storeKey(tx, member, teamId, key);
 		const data = { teamId, keyId };
 		await record(tx, organizationId, userId, 'teamkey.create', data);
 	});
 };
+
+/// Takes what is wrapped with or for a team key that nobody holds. Only who cannot open
+/// the own membership key can still have it, by a wrap of it or of the org key. They lose
+/// it as in a reset, because the old user key may come back.
+async function dropOldKey(
+	tx: Tx,
+	{ organizationId, userId }: MemberWithKeys,
+	teamId: string
+): Promise<void> {
+	const wraps = await teamWraps(tx, 'teamId', [teamId]);
+	const having = new Set(wraps.map(({ memberId }) => memberId));
+	const grants = await tx.orgKeyGrant.findMany({ where: { organizationId } });
+	const left = [...having, ...grants.map(({ memberId }) => memberId)];
+	const work = async () => {
+		for (const id of having)
+			await dropTeamKeys(tx, { id, organizationId }, userId, teamId);
+		await tx.teamKeyGrant.deleteMany({ where: { teamId } });
+		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
+		// After an event of WireCloud there can be some without a key.
+		await dropGrants(tx, { id: teamId, organizationId }, userId, 'team');
+	};
+	await changeAccess(tx, left, work, { mark: 'stale', refuse: false });
+}
 
 /// Replaces the caller's wrap of the team key by one of their own.
 export const adopt = async (

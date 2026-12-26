@@ -54,7 +54,21 @@ export function heldKey({ role, orgKeyGrants, organization }: MemberWithKeys) {
 	return orgKey && own && MANAGERS.includes(role) ? { ...orgKey, own } : null;
 }
 
-/// Who has the current org key, also while the membership rests.
+/// Those of these memberships whose key the person can open, also while they rest. After a
+/// recovery elsewhere it can still be sealed to an old user key. Who cannot open it holds
+/// neither the org key nor that of a team, though the wraps are there.
+export async function canOpen(tx: Tx, ids: string[]): Promise<Set<string>> {
+	if (!ids.length) return new Set();
+	const found = await tx.$queryRaw<{ memberId: string }[]>`
+		SELECT mk.memberId
+		FROM MembershipKey mk
+		JOIN Member m ON m.id = mk.memberId
+		JOIN UserKeys k ON k.userId = m.userId AND k.keyId = mk.userKeyId
+		WHERE mk.memberId IN (${Prisma.join(ids)})`;
+	return new Set(found.map(({ memberId }) => memberId));
+}
+
+/// Who holds the current org key (`canOpen`), also while the membership rests.
 export async function holders(
 	tx: Tx,
 	organizationId: string
@@ -65,7 +79,12 @@ export async function holders(
 		where: { organizationId, keyId: orgKey.keyId },
 		select: { memberId: true },
 	});
-	return grants.map(({ memberId }) => memberId);
+	return [
+		...(await canOpen(
+			tx,
+			grants.map(({ memberId }) => memberId)
+		)),
+	];
 }
 
 interface TeamWrap {
@@ -98,6 +117,16 @@ export async function teamWraps(
 		JOIN TeamMember tm ON tm.teamId = g.teamId AND tm.userId = m.userId
 		WHERE g.granteeType = 'member' AND ${column} IN (${Prisma.join(ids)})
 		ORDER BY g.teamId`;
+}
+
+/// Those of `teamWraps` for these teams whose member holds the key (`canOpen`).
+export async function heldWraps(tx: Tx, teamIds: string[]) {
+	const wraps = await teamWraps(tx, 'teamId', teamIds);
+	const able = await canOpen(
+		tx,
+		wraps.map(({ memberId }) => memberId)
+	);
+	return wraps.filter(({ memberId }) => able.has(memberId));
 }
 
 /// The wraps of the current team keys for the org.
@@ -319,7 +348,7 @@ export async function changeAccess(
 
 /// 409 `O-LM` with those of these vaults that nobody can manage: neither a member,
 /// resting or not, nor a team by a member with its key, nor the organisation by
-/// somebody who holds the org key.
+/// somebody who holds the org key. All of them only if they can open their own key.
 export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 	const vaults = await tx.vault.findMany({
 		where: { id: { in: vaultIds }, name: { not: null } },
@@ -327,13 +356,10 @@ export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 		orderBy: { id: 'asc' },
 	});
 	const ids = vaults.flatMap((vault) => vault.grants.map((g) => g.granteeId));
-	const members = await tx.member.findMany({
-		where: { id: { in: ids } },
-		select: { id: true },
-	});
-	const teams = await teamWraps(tx, 'teamId', ids);
+	const members = await canOpen(tx, ids);
+	const teams = await heldWraps(tx, ids);
 	const able = new Set([
-		...members.map(({ id }) => granteeOf('member', id)),
+		...[...members].map((id) => granteeOf('member', id)),
 		...teams.map(({ teamId }) => granteeOf('team', teamId)),
 	]);
 	// All are of the same organisation.

@@ -193,7 +193,7 @@ async function read(
 	const lostIds = new Set(lost.map(({ id }) => id));
 	const orgs = await orgsOf(tx, userId, active, access, { pins, teams });
 	const activeKeyId = keys?.record.keyId;
-	const recovery = await recoveryOf(tx, userId);
+	const recovery = await recoveryOf(tx, userId, activeKeyId);
 	const answer: SyncAnswer = {
 		...(reset && { reset }),
 		...((keys?.revision !== revision || keys.accountId !== accountId) && {
