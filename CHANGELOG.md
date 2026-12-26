@@ -29,8 +29,8 @@ All notable changes to WireLock. The format follows
 - Deleting moves entries and folders to the trash and offers an undo, instead of
   removing them at once. A folder with something in it asks first.
 - Lists show 100 entries at a time, so that thousands of them stay usable.
-- New permissions `contextMenus` and `unlimitedStorage` (Chrome otherwise allows
-  10 MB on a device). Optional, asked for only when needed: `bookmarks` for an
+- New permissions `contextMenus`, `unlimitedStorage` (Chrome otherwise allows
+  10 MB on a device) and `identity` (the window for signing in through WireCloud). Optional, asked for only when needed: `bookmarks` for an
   import from the browser, and the address of your server.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different version of your vaults there.
@@ -44,6 +44,9 @@ All notable changes to WireLock. The format follows
   encrypted entries, and every device goes on working offline.
 - Sign-in with e-mail and login password, two-factor sign-in with an
   authenticator app and backup codes, and invitation codes for a server.
+- A server can sign people in through WireCloud instead of having accounts of its
+  own: with the companies, teams and roles from there, and access that ends when it is
+  taken away there. See [docs/wirecloud.md](docs/wirecloud.md).
 - If two devices changed the same entry, WireLock merges what it can and asks for
   the rest: choose a version field by field, or keep both.
 - Moving all vaults to a server and back, which can be continued or cancelled

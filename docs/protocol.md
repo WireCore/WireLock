@@ -282,6 +282,7 @@ interface Event {
 
 The log of the server warns of each one that is rejected (`WC-EV`, or `WC-UR` for an
 unknown role) or out of date (`WC-SQ`), with its type but nothing else of it.
+[wirecloud.md](wirecloud.md#what-the-log-says) says what to do then.
 
 Events are applied in the order of the list, each as a whole or not at all. If one
 fails, the answer is 500 `IE`; those before it stay applied, and WireCloud sends the

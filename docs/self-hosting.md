@@ -4,6 +4,10 @@ The WireLock server keeps encrypted vaults for several devices and accounts. It
 never gets a master password, a recovery key or the content of an entry; what it
 does see is in [security-notes.md](security-notes.md).
 
+This page describes a server with accounts of its own. A server can also sign people
+in through WireCloud: read [wirecloud.md](wirecloud.md) as well, before the first
+start.
+
 `docker-compose.prod.yml` starts two containers: `wirelock`, the server, and
 `mariadb`, its database. The server listens on `127.0.0.1:8100` only. A reverse
 proxy on the same machine adds TLS.
@@ -20,7 +24,8 @@ proxy on the same machine adds TLS.
 - `openssl` and `curl` for the commands below.
 - The right time. The server counts the 30 days of the trash, invitations and
   sessions by its own clock; one that is far ahead empties the trash too early.
-  Leave the time synchronisation of the system switched on.
+  Leave the time synchronisation of the system switched on, on every machine if
+  several servers share a database.
 
 ## First start
 
@@ -66,7 +71,8 @@ docker compose logs --tail 50 wirelock
 ## The first account
 
 **The first account becomes the admin of the server**, and until there is one,
-anyone who reaches the server can create it. So create it now, before you set up
+anyone who reaches the server can create it. (With WireCloud there is none, skip this
+section.) So create it now, before you set up
 the proxy. The login password is for the server only. Never use your master
 password for it.
 
@@ -106,7 +112,7 @@ curl https://lock.example.com/api/v1/instance
 ```
 
 With another proxy, make sure that it sets `X-Forwarded-For` and lets requests of
-4 MB through.
+4 MB through, with [WireCloud](wirecloud.md) of 64 MiB to `/wc/v1/events`.
 
 ### TRUST_PROXY
 
@@ -144,6 +150,7 @@ All settings are in `.env`. After a change, run `docker compose up -d --wait`.
 | `TRUST_PROXY`        | See above.                                                                     |
 | `WIRELOCK_PORT`      | The port on `127.0.0.1`, default `8100`.                                       |
 | `SMTP_…`             | See [E-mail](#e-mail).                                                         |
+| `AUTH_MODE`          | `local` (default) or `wirecloud`, see [wirecloud.md](wirecloud.md#settings).   |
 
 Keep `BETTER_AUTH_SECRET`. With another one, everyone has to sign in again, and
 accounts with two-factor sign-in cannot, until you run

@@ -42,8 +42,8 @@ interface is available in English and German.
 - **No account needed.** Once it is loaded, you only set a password. Only a
   server of your own asks for a sign-in.
 - **Small and open.** The extension asks for few permissions (`storage`,
-  `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, plus `favicon` in
-  Chrome). It asks for `bookmarks` only when you import from the browser, and
+  `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, `identity`, plus
+  `favicon` in Chrome). It asks for `bookmarks` only when you import from the browser, and
   for the address of your server only when you connect to one. Its source is
   here.
 
@@ -127,7 +127,8 @@ interface is available in English and German.
   same one, it asks which version stays, or keeps both. The settings lead to the
   login password, two-factor sign-in, invitation codes for the admin, and
   signing out, which removes the copy from the device and says beforehand what
-  would be lost. If another device deletes the vaults on the server, the copies
+  would be lost. A server can also sign people in through WireCloud, the account
+  service of WireCore, see [docs/wirecloud.md](docs/wirecloud.md). If another device deletes the vaults on the server, the copies
   go too; a device with changes which were never sent keeps its copy and asks.
   An account holds 50,000 entries and 200 vaults, and a single entry about
   750 KB. If the server is gone for good, create a backup, sign out, set up a new
@@ -192,6 +193,11 @@ interface is available in English and German.
   when you write, see [docs/security-notes.md](docs/security-notes.md). WireLock
   sends requests only to the address you entered, and only after the browser has
   asked you.
+- **A server with WireCloud** opens the sign-in page of WireCloud in a window of
+  the browser. Then WireCloud learns who signs in to which server and when, but
+  nothing about your vaults, and the server also knows your name, your companies
+  and teams, see
+  [docs/security-notes.md](docs/security-notes.md#a-server-with-wirecloud).
 - **Website icons:** in Chrome, the icon of a bookmark comes from the icons the
   browser already has (`favicon` permission); the extension contacts no server
   for it. Firefox has no such source, so there you see the first letter of the
@@ -202,7 +208,8 @@ interface is available in English and German.
   title of the page you save and to find an open WireLock tab, `alarms` to
   lock on time and to clear the trash after 30 days, `contextMenus` for _Save
   to WireLock_ on right-click, `unlimitedStorage` because Chrome otherwise
-  stops at 10 MB on this device, and in Chrome `favicon`. `bookmarks` is optional:
+  stops at 10 MB on this device, `identity` for the window in which you sign in
+  through WireCloud, only at a server that uses it, and in Chrome `favicon`. `bookmarks` is optional:
   the browser asks you when you import from it, WireLock only reads, and gives
   the permission back right after reading. Access to a website is optional too:
   the browser asks for the address of your server when you connect, and signing
@@ -215,8 +222,8 @@ interface is available in English and German.
 - **Quick save:** until you unlock, the title and address of the page are only
   in memory. The context menu never shows the names of your folders or vaults,
   because the browser stores its texts.
-- WireCore receives nothing: there is no WireCore server, no analytics and no
-  telemetry, neither in the extension nor in the server.
+- WireCore receives nothing unless you sign in through WireCloud: there are no
+  analytics and no telemetry, neither in the extension nor in the server.
 
 ## Development
 
@@ -288,13 +295,14 @@ docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm r
 ```
 
 `sh scripts/prod-smoke.sh` on the host builds the production image of the server
-and tries it out. It removes only what it has started itself.
+and tries it out, with accounts of its own and with WireCloud. It removes only what it has started itself.
 
 ## Self-hosting
 
 The server keeps the encrypted vaults of several devices and accounts, and never
 gets a master password or readable entries. [docs/self-hosting.md](docs/self-hosting.md)
-leads from the first start to backups and updates.
+leads from the first start to backups and updates. The server has accounts of its own,
+or signs people in through WireCloud: [docs/wirecloud.md](docs/wirecloud.md).
 
 ## Planned
 
@@ -307,6 +315,7 @@ Not available today: sharing with teams.
 | [SECURITY.md](SECURITY.md)                       | Reporting, encryption, known limitations  |
 | [docs/format.md](docs/format.md)                 | The encrypted storage format              |
 | [docs/self-hosting.md](docs/self-hosting.md)     | Running the server                        |
+| [docs/wirecloud.md](docs/wirecloud.md)           | A server with accounts of WireCloud       |
 | [docs/security-notes.md](docs/security-notes.md) | What the server sees and what it does not |
 | [docs/protocol.md](docs/protocol.md)             | How a client talks to the server          |
 | [CONTRIBUTING.md](CONTRIBUTING.md)               | How to contribute                         |

@@ -34,6 +34,15 @@ services:
             SMTP_USER: ${SMTP_USER:-}
             SMTP_PASSWORD: ${SMTP_PASSWORD:-}
             SMTP_FROM: ${SMTP_FROM:-}
+            # Only with AUTH_MODE=wirecloud, see docs/wirecloud.md
+            AUTH_MODE: ${AUTH_MODE:-local}
+            WIRECLOUD_ISSUER: ${WIRECLOUD_ISSUER:-}
+            WIRECLOUD_TOOL_ISSUER: ${WIRECLOUD_TOOL_ISSUER:-}
+            WIRECLOUD_CLIENT_ID: ${WIRECLOUD_CLIENT_ID:-}
+            WIRECLOUD_CLIENT_SECRET: ${WIRECLOUD_CLIENT_SECRET:-}
+            WIRECLOUD_APP_URL: ${WIRECLOUD_APP_URL:-}
+            WIRECLOUD_JWKS_URL: ${WIRECLOUD_JWKS_URL:-}
+            EXTENSION_REDIRECT_URIS: ${EXTENSION_REDIRECT_URIS:-}
 
     mariadb:
         image: mariadb:11.8

@@ -65,7 +65,7 @@ The design has **not been independently audited**.
 
 ### Permissions
 
-[README.md](README.md#privacy) lists all permissions; four of them deserve a
+[README.md](README.md#privacy) lists all permissions; five of them deserve a
 closer look:
 
 - `contextMenus` adds _Save to WireLock_ to the menu of pages and links. The
@@ -76,6 +76,10 @@ closer look:
   opens, without a click in the menu.
 - `bookmarks` is optional. The browser asks you when you import from it.
   WireLock only reads the bookmarks and gives the permission back right after.
+- `identity` opens the window in which you sign in through WireCloud, only at a server
+  that uses it. WireLock reads nothing in this window: it gets the address to which the
+  window leads back, with a code of your server. It does not see your browser's own
+  account.
 - Access to a website is optional and only for a server of your own. The browser
   asks you for its address when you connect. WireLock accepts only `https`, or
   `http` on `localhost` and `127.0.0.1`, and gives the permission back when you
@@ -104,7 +108,8 @@ These are known; a report that goes beyond them is welcome.
   admin also lets someone list the invitation codes with the e-mail addresses
   they are for, create codes and withdraw them. Signing out
   removes it and the copy from the device and ends the session. If the server
-  cannot be reached then, the session ends after 30 days.
+  cannot be reached then, the session ends after 30 days, with WireCloud after 12
+  hours. Signing out does not sign the browser out of WireCloud.
 - Someone who can write to the storage (in the browser cloud, for example) can
   delete, hide or bring back old versions of single records unnoticed, or move
   a vault out of your account. The deletion time of an entry is neither

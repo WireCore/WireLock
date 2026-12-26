@@ -63,6 +63,46 @@ container is removed.
 Your reverse proxy may keep a log of its own, and your mail server knows who gets
 a mail.
 
+## A server with WireCloud
+
+A server can sign people in through WireCloud instead of having accounts of its own,
+see [wirecloud.md](wirecloud.md). The encryption is the same: the master password still
+never leaves the device, and neither the server nor WireCloud can open an entry.
+
+**The server knows more about people.** Its database also has their **names**, the
+**names of their companies and teams**, their roles, the **plan** of a company or
+person for WireLock with its limits, which companies are suspended, and the IDs of all
+of that at WireCloud. It learns them at each sign-in and from the reports of
+WireCloud, and only for people who have signed in here. Names and memberships stay in
+backups like everything else. Codes and tokens of WireCloud are neither stored nor
+logged.
+
+It knows less in one respect: there are no login passwords, no secrets for two-factor
+sign-in and no invitations. WireCloud checks all that.
+
+**WireCloud learns** which account signs in to this server and **when**, with the IP
+address and browser, as at any website: at least every 12 hours of use, in Chrome also
+without a click. It knows who may use the server. **It does not learn** the master
+password, the recovery key, entries, vaults, how many there are, and when something is
+read, saved or synced: the extension and the server never tell it.
+
+**Access that is taken ends at once** when WireCloud reports it, within seconds, and
+otherwise **at the latest after 12 hours**, when the session is over. While the server
+cannot load the keys of WireCloud, it goes on trusting the last ones, even if one was
+withdrawn meanwhile. Taking access deletes nothing: the vaults stay on the server, and
+the copy on a device can still be opened there with the master password.
+
+**Whoever controls WireCloud can sign in as anyone** on this server: read the encrypted
+data, change or delete it, and take access from people. They cannot open the entries.
+The same goes for someone who gets into a person's WireCloud account, so protect it with
+a second factor. The server never connects a WireCloud account to one that was there
+before by its e-mail address.
+
+The sign-in runs in a window of the browser. What comes back to the extension is a code
+of the server, valid for 60 seconds and once, and only for the extension that started the
+sign-in. For that, the server sets its only cookie, for 10 minutes. The extension accepts
+no other way back than its own address.
+
 ## Limits against guessing
 
 - Requests are limited per client address, on the sign-in routes to 20 per
