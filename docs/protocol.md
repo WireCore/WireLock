@@ -207,6 +207,11 @@ a code, never a token of WireCloud.
     attempt is valid for 10 minutes and works once. An invalid request is 400
     `V-IP` and leads nowhere.
 
+    WireCloud does not ask who is signed in there already, if it is one account
+    only. `prompt=select_account` makes it ask: for a person who wants another
+    account. No other value is accepted, and an attempt without a window must not
+    send it.
+
 2. WireCloud sends the browser to `GET /api/v1/auth/wirecloud/callback`, which is
    a 302 to `redirect_uri` with `code` and `state`, or with `error` and `state`.
    If this browser has no such attempt (it is used, expired or was replaced by a

@@ -92,6 +92,15 @@ describe('the window', () => {
 		expect(await browser.storage.session.get(null)).toEqual({});
 	});
 
+	it('lets the person choose the account only if they want to', async () => {
+		await signInWithCloud(ORIGIN, { other: true });
+		await signInWithCloud(ORIGIN);
+		expect(cloud.opened.map(({ query }) => query.get('prompt'))).toEqual([
+			'select_account',
+			null,
+		]);
+	});
+
 	it('takes new secrets each time', async () => {
 		await signInWithCloud(ORIGIN);
 		await signInWithCloud(ORIGIN);
@@ -495,6 +504,7 @@ describe('once the session is over', () => {
 		expect(cloud.opened.map(({ interactive }) => interactive)).toEqual([
 			false,
 		]);
+		expect(cloud.opened[0].query.has('prompt')).toBe(false);
 		expect(await loginItem.getValue()).toMatchObject({ cloud: true });
 	});
 

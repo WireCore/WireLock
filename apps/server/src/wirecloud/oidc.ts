@@ -55,7 +55,10 @@ export async function discover() {
 }
 
 /// Where the person signs in.
-export async function authorizeUrl(secret: string): Promise<string> {
+export async function authorizeUrl(
+	secret: string,
+	prompt?: 'select_account'
+): Promise<string> {
 	const { state, nonce, verifier } = valuesOf(secret);
 	const url = new URL((await discover()).authorization_endpoint);
 	const params = {
@@ -67,6 +70,7 @@ export async function authorizeUrl(secret: string): Promise<string> {
 		nonce,
 		code_challenge: s256(verifier),
 		code_challenge_method: 'S256',
+		...(prompt && { prompt }),
 	};
 	for (const [name, value] of Object.entries(params)) {
 		url.searchParams.set(name, value);

@@ -76,7 +76,8 @@ async function bodyOf(request: IncomingMessage): Promise<string> {
 /// A WireCloud for the tool at `toolUrl` (its `PUBLIC_URL`). In a process of its
 /// own, `POST /test/next` and `POST /test/admin-token` do what `setNext` and
 /// `adminToken` do. After `POST /test/page` with `true`, `authorize` shows a page
-/// with a link, as to someone who is not signed in there.
+/// with a link, as to someone who is not signed in there. With
+/// `prompt=select_account` it always does: there one chooses the account.
 export async function start({
 	port = 0,
 	toolUrl = 'http://localhost:8100',
@@ -178,7 +179,7 @@ export async function start({
 			case 'GET /api/auth/oauth2/authorize': {
 				const location = authorize(searchParams);
 				if (!location) return send(400, { error: 'invalid_request' });
-				if (hasPage)
+				if (hasPage || searchParams.get('prompt') === 'select_account')
 					return response
 						.writeHead(200, { 'content-type': 'text/html' })
 						.end(

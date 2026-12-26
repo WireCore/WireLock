@@ -12,6 +12,8 @@ const startQuery = z.strictObject({
 	/// SHA-256 as base64url
 	challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 	state: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+	/// WireCloud asks which account. Without it, it takes the one it remembers.
+	prompt: z.literal('select_account').optional(),
 });
 /// WireCloud may add others.
 const callbackQuery = z.object({

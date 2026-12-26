@@ -35,8 +35,17 @@
 	}>();
 
 	const { t } = useI18n();
-	const { origin, asks, password, code, failure, checks, waits, stop } =
-		props.fresh;
+	const {
+		origin,
+		asks,
+		password,
+		code,
+		failure,
+		checks,
+		waits,
+		stop,
+		useOther,
+	} = props.fresh;
 
 	const errorOf = (field: LoginField) =>
 		failure.value?.field === field ? t(failure.value.text) : undefined;
@@ -68,11 +77,10 @@
 	});
 
 	// Where to go on after a refusal, if the server names it
-	const isOther = computed(() => failure.value === OTHER_CLOUD_ACCOUNT);
 	const cloudUrl = ref<string>();
 	watch(failure, async (now) => {
 		cloudUrl.value = undefined;
-		if (!isOther.value && now !== NO_SECOND_FACTOR) return;
+		if (now !== NO_SECOND_FACTOR) return;
 		const instance = await readInstance(origin.value).catch(
 			() => undefined
 		);
@@ -138,17 +146,22 @@
 		</Field>
 		<ServerFailure
 			v-if="failure && !isAtField"
-			:failure="{
-				...failure,
-				// Here only the same account will do
-				...(isOther && { text: 'cloud.otherFirstNoLink' }),
-				host: hostOf(origin),
-			}"
+			:failure="{ ...failure, host: hostOf(origin) }"
 		>
 			<Button v-if="cloudUrl" as-child size="sm" variant="secondary">
 				<a :href="cloudUrl" target="_blank" rel="noopener noreferrer">
-					{{ t(isOther ? 'account.manage' : 'cloud.setUp') }}
+					{{ t('cloud.setUp') }}
 				</a>
+			</Button>
+			<!-- Goes on with the form -->
+			<Button
+				v-if="failure === OTHER_CLOUD_ACCOUNT"
+				type="submit"
+				size="sm"
+				variant="secondary"
+				@click="useOther"
+			>
+				{{ t('cloud.other') }}
 			</Button>
 		</ServerFailure>
 	</div>

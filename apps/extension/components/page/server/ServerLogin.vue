@@ -285,13 +285,19 @@
 		hasCopy: boolean;
 	}>();
 
-	async function enterCloud() {
+	// Of the attempt: WireCloud asks which account
+	let wantsOther = false;
+	async function enterCloud(other = false) {
+		wantsOther = other;
 		const mine = (attempt = new AbortController());
 		show('waiting');
 		// The window has the focus meanwhile. Back here the title says where one is.
 		void nextTick(() => title.value?.focus());
 		try {
-			await signInWithCloud(origin.value!, { signal: mine.signal });
+			await signInWithCloud(origin.value!, {
+				signal: mine.signal,
+				other,
+			});
 			if (attempt !== mine) return;
 			attempt = undefined;
 			show('cloud');
@@ -327,13 +333,6 @@
 	function leaveCloud() {
 		stopWaiting();
 		show('cloud');
-	}
-	// WireCloud would take the account which it remembers, without a question: its
-	// sign-in page passes over `prompt=login`
-	function useOther() {
-		const link = instance.value?.wirecloudUrl;
-		if (link) void browser.tabs.create({ url: link }).catch(report);
-		show('cloud', link ? 'cloud.otherFirst' : 'cloud.otherFirstNoLink');
 	}
 	async function goOnWithout() {
 		await goOn().catch(report);
@@ -631,12 +630,12 @@
 		<CloudSignIn
 			v-else-if="view === 'cloud'"
 			:focus="!notice"
-			@submit="enterCloud"
-			@other="useOther"
+			@submit="enterCloud()"
+			@other="enterCloud(true)"
 		/>
 		<CloudWaiting
 			v-else-if="view === 'waiting'"
-			@again="enterCloud"
+			@again="enterCloud(wantsOther)"
 			@leave="leaveCloud"
 		/>
 		<CloudRefused
@@ -644,8 +643,8 @@
 			v-bind="refusal"
 			:host="host"
 			:link="instance?.wirecloudUrl"
-			@again="enterCloud"
-			@other="useOther"
+			@again="enterCloud()"
+			@other="enterCloud(true)"
 			@address="go('address')"
 			@sign-out="endLogin().catch(report)"
 			@go-on="goOnWithout"

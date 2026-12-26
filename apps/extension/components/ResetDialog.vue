@@ -72,8 +72,8 @@
 			if (isServer.value)
 				await fresh.confirm(
 					undefined,
-					(origin, password, code, signal) =>
-						resetVault({ origin, password, code, signal })
+					(origin, password, code, signal, other) =>
+						resetVault({ origin, password, code, signal, other })
 				);
 			else await resetVault();
 		} catch {

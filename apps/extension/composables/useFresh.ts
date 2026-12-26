@@ -49,6 +49,9 @@ export function useFresh(isMaster?: string) {
 			login.value.token === attempt.value?.token
 	);
 	const stop = () => attempt.value?.stop.abort();
+	// The next window asks which account
+	let isOther = false;
+	const useOther = () => (isOther = true);
 	let isGone = false;
 	if (getCurrentScope())
 		onScopeDispose(() => {
@@ -98,12 +101,15 @@ export function useFresh(isMaster?: string) {
 		failure.value = undefined;
 		const controller = new AbortController();
 		attempt.value = { stop: controller, token: login.value?.token };
+		const other = isOther;
+		isOther = false;
 		try {
 			const result = await check(
 				origin.value,
 				sent,
 				typed || undefined,
-				controller.signal
+				controller.signal,
+				other
 			);
 			code.value = '';
 			asks.value = result === 'code' ? 'code' : undefined;
@@ -168,6 +174,7 @@ export function useFresh(isMaster?: string) {
 		checks,
 		waits,
 		stop,
+		useOther,
 		isFilled,
 		ask,
 		confirm,

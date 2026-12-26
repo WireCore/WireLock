@@ -90,7 +90,13 @@ export async function start(
 		redirect_uri: redirectUri,
 		challenge,
 		state,
-	}: { redirect_uri: string; challenge: string; state: string },
+		prompt,
+	}: {
+		redirect_uri: string;
+		challenge: string;
+		state: string;
+		prompt?: 'select_account';
+	},
 	log: FastifyBaseLogger
 ): Promise<{ location: string; secret?: string }> {
 	const allowed = [...EXTENSIONS, ...settings().EXTENSION_REDIRECT_URIS];
@@ -98,7 +104,7 @@ export async function start(
 	const secret = newSecret();
 	let location: string;
 	try {
-		location = await authorizeUrl(secret);
+		location = await authorizeUrl(secret, prompt);
 	} catch (error) {
 		logFailure(log, error);
 		return {

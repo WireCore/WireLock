@@ -104,6 +104,13 @@ describe('start', () => {
 		}
 	});
 
+	it('lets the person choose the account at WireCloud', async () => {
+		const res = await open({ ...startQuery, prompt: 'select_account' });
+		expect(res.statusCode).toBe(302);
+		const { searchParams } = new URL(res.headers.location!);
+		expect(searchParams.get('prompt')).toBe('select_account');
+	});
+
 	it('takes the extension of the Chrome Web Store without a setting', async () => {
 		const res = await open({ ...startQuery, redirect_uri: CHROME });
 		expect(res.statusCode).toBe(302);
@@ -128,6 +135,10 @@ describe('start', () => {
 		{ redirect_uri: `${OTHER_REDIRECT}/` },
 		{ redirect_uri: CHROME.replace('kbfh', 'kbfa') },
 		{ redirect_uri: CHROME.slice(0, -1) },
+		{ prompt: 'login' },
+		{ prompt: 'none' },
+		{ prompt: 'select_account login' },
+		{ prompt: '' },
 		{ challenge: 'short' },
 		{ state: 'short' },
 		{ state: 'with space' },

@@ -306,6 +306,15 @@ test.describe('while the window is open', () => {
 		await expect(heading('Master-Passwort festlegen')).toBeVisible();
 	});
 
+	test('asks which account, also in the window after that', async () => {
+		await asks(false);
+		const first = await openWindow('Anderes Konto verwenden');
+		const second = await openWindow('Fenster noch einmal öffnen');
+		await expect.poll(() => first.isClosed()).toBe(true);
+		await signInAt(second);
+		await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	});
+
 	test('takes no late answer after "Abbrechen"', async () => {
 		let release = () => {};
 		const held = new Promise<void>((done) => (release = done));
@@ -481,12 +490,9 @@ test.describe('a refusal', () => {
 				'Dein Konto hat keinen Zugriff auf WireLock',
 				'Bitte einen Admin deiner Firma'
 			);
-			await leadsToCloud(() => button('Anderes Konto verwenden').click());
-			await expect(
-				alert().filter({ hasText: 'Melde dich dort ab.' })
-			).toBeFocused();
 			person = newPerson();
-			await goesOn();
+			await asks(false);
+			await goesOn('Anderes Konto verwenden');
 			expect((await login())?.email).toBe(person.email);
 		});
 
@@ -502,9 +508,9 @@ test.describe('a refusal', () => {
 		await button('Zurück').click();
 		await expect(button('Mit WireCloud anmelden')).toBeFocused();
 		await enter();
-		await leadsToCloud(() => button('Anderes Konto verwenden').click());
 		person = newPerson();
-		await goesOn();
+		await asks(false);
+		await goesOn('Anderes Konto verwenden');
 	});
 
 	test('without a second factor', async () => {
@@ -543,13 +549,6 @@ test.describe('a refusal', () => {
 		await connect();
 		await isRefused('Deine Firma verlangt', 'Richte sie in WireCloud ein');
 		await expect(page.getByRole('link')).toHaveCount(0);
-		await button('Zurück').click();
-		const count = context.pages().length;
-		await button('Anderes Konto verwenden').click();
-		await expect(
-			alert().filter({ hasText: 'Melde dich zuerst dort ab.' })
-		).toBeFocused();
-		expect(context.pages()).toHaveLength(count);
 	});
 });
 
@@ -695,12 +694,16 @@ test.describe('with a vault from the server', () => {
 		await signInAt(await openWindow(RESET));
 		const box = alert().filter({ hasText: 'passt nicht zu diesem Gerät' });
 		await expect(box).toBeFocused();
-		await expect(box).toContainText('Melde dich zuerst dort ab.');
-		await expect(
-			box.getByRole('link', { name: 'In WireCloud verwalten' })
-		).toHaveAttribute('href', CLOUD_URL);
+		await expect(box).toContainText('zuletzt angemeldet warst');
 		expect(await keys()).toEqual(there);
 		expect(await copy()).toEqual(here);
+
+		// WireCloud remembers the wrong one, and asks all the same
+		await asks(false);
+		await welcome();
+		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await expect(dialog()).toBeHidden();
+		expect(await copy()).toEqual({});
 	});
 
 	test('takes the newest attempt of two pages, and both go on', async () => {

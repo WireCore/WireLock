@@ -73,6 +73,8 @@ export interface LoginProof {
 	code?: string;
 	// Ends the wait for the window of WireCloud. Nothing is deleted after it.
 	signal?: AbortSignal;
+	// WireCloud asks which account
+	other?: boolean;
 }
 
 // Singletons: stay in memory for the lifetime of the page
@@ -534,9 +536,16 @@ export function useAuth() {
 		password,
 		code,
 		signal,
+		other,
 	}: LoginProof): Promise<'done' | 'code'> {
-		if ((await confirmLogin(origin, password, code, signal)) === 'code')
-			return 'code';
+		const result = await confirmLogin(
+			origin,
+			password,
+			code,
+			signal,
+			other
+		);
+		if (result === 'code') return 'code';
 		await withSyncLock(async () => {
 			const there = await readKeys();
 			if (there && there.accountId !== (await copyAccountId()))

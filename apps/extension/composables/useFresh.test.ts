@@ -200,6 +200,24 @@ describe('signed in through WireCloud', () => {
 		expect(await loginItem.getValue()).toEqual(before);
 	});
 
+	it('asks which account once the user wants another', async () => {
+		const { fresh } = await open();
+		const { id } = cloud;
+		cloud.id = 'person-2';
+		fresh.ask();
+		const task = vi.fn(async () => {});
+		await expect(fresh.run(task)).resolves.toBe(false);
+		fresh.useOther();
+		await expect(fresh.run(task)).resolves.toBe(false);
+		cloud.id = id;
+		await expect(fresh.run(task)).resolves.toBe(true);
+		expect(cloud.opened.map(({ query }) => query.get('prompt'))).toEqual([
+			null,
+			'select_account',
+			null,
+		]);
+	});
+
 	it('does nothing for the next person with that address', async () => {
 		const { fresh } = await open();
 		server.data.data.keys = null;

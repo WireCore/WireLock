@@ -635,8 +635,6 @@
 		"setUp": "Set up in WireCloud",
 		"ownServer": "Use your own server",
 		"other": "Use another account",
-		"otherFirst": "Your browser remembers the account at WireCloud. WireCloud opens in a new tab: sign out there. Then sign in here with the other account.",
-		"otherFirstNoLink": "Your browser remembers the account at WireCloud. Sign out there first. Then sign in here with the other account.",
 		"expired": "Your sign-in through WireCloud is valid for at most 12 hours. Your entries stay usable on this device, but are no longer synced."
 	},
 	"account": {

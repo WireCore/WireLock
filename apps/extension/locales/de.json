@@ -635,8 +635,6 @@
 		"setUp": "In WireCloud einrichten",
 		"ownServer": "Eigenen Server verwenden",
 		"other": "Anderes Konto verwenden",
-		"otherFirst": "Dein Browser merkt sich das Konto bei WireCloud. WireCloud öffnet sich in einem neuen Tab: Melde dich dort ab. Danach meldest du dich hier mit dem anderen Konto an.",
-		"otherFirstNoLink": "Dein Browser merkt sich das Konto bei WireCloud. Melde dich zuerst dort ab. Danach meldest du dich hier mit dem anderen Konto an.",
 		"expired": "Deine Anmeldung über WireCloud gilt höchstens 12 Stunden. Deine Einträge bleiben auf diesem Gerät nutzbar, werden aber nicht mehr abgeglichen."
 	},
 	"account": {

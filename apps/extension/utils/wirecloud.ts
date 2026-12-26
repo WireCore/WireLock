@@ -119,6 +119,8 @@ interface Pass {
 	signal?: AbortSignal;
 	// Only for the person of the login which is stored
 	again?: boolean;
+	// WireCloud asks which account. Otherwise it takes the one it remembers.
+	other?: boolean;
 }
 
 const stopUnless = async (isWanted: Pass['isWanted']) => {
@@ -204,7 +206,7 @@ async function launch(
 }
 
 async function pass(origin: string, options: Pass): Promise<void> {
-	const { isWanted, again } = options;
+	const { isWanted, again, other } = options;
 	const newSecret = () =>
 		toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 	const [verifier, state] = [newSecret(), newSecret()];
@@ -216,6 +218,7 @@ async function pass(origin: string, options: Pass): Promise<void> {
 		redirect_uri: browser.identity.getRedirectURL(),
 		challenge: toBase64Url(new Uint8Array(hash)),
 		state,
+		...(other && { prompt: 'select_account' }),
 	});
 	const back = await launch(
 		`${origin}/api/v1/auth/wirecloud/start?${query}`,
@@ -247,10 +250,14 @@ async function pass(origin: string, options: Pass): Promise<void> {
 
 // Call in a click. `origin`: the server which the user saw. Ends an attempt which
 // is still open. `signal`: the user does not wait any longer. `again`: only for
-// the person of the login which is stored.
+// the person of the login which is stored. `other`: WireCloud asks which account.
 export async function signInWithCloud(
 	origin: string,
-	{ signal, again }: { signal?: AbortSignal; again?: boolean } = {}
+	{
+		signal,
+		again,
+		other,
+	}: { signal?: AbortSignal; again?: boolean; other?: boolean } = {}
 ): Promise<void> {
 	if ((await loginItem.getValue())?.origin !== origin)
 		throw new Error('Not connected');
@@ -266,7 +273,7 @@ export async function signInWithCloud(
 	const abort = () => void end().catch(report);
 	signal?.addEventListener('abort', abort);
 	try {
-		await pass(origin, { id, isWanted, signal, again });
+		await pass(origin, { id, isWanted, signal, again, other });
 	} finally {
 		signal?.removeEventListener('abort', abort);
 		await end();
@@ -275,12 +282,13 @@ export async function signInWithCloud(
 
 // As `confirmFresh`, for either way of signing in: through WireCloud there is
 // nothing to type, but it has to be the same person again. `signal`: the user does
-// not wait any longer for the window.
+// not wait any longer for the window. `other` as in `signInWithCloud`.
 export async function confirmLogin(
 	origin: string,
 	password: string,
 	code?: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	other?: boolean
 ): Promise<'done' | 'code'> {
 	const login = await loginItem.getValue();
 	if (!login?.cloud || login.origin !== origin)
@@ -298,7 +306,7 @@ export async function confirmLogin(
 		if ((await readInstance(origin)).authMode !== 'wirecloud')
 			throw new ConnectError('otherWay');
 		signal?.throwIfAborted();
-		await signInWithCloud(origin, { again: true, signal });
+		await signInWithCloud(origin, { again: true, signal, other });
 	};
 	try {
 		// The browser ends an attempt only once its window is there
