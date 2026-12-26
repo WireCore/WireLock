@@ -5,7 +5,7 @@ import { newEpoch, type AccountRecord, type vault } from '../lib/format.js';
 import { clockRevision, nextRevision } from '../lib/revision.js';
 import { lockOrg, lockUser } from '../wirecloud/access.js';
 import { changeAccess, dropGrants } from './access.js';
-import { dropOrgKey } from './KeyRequestService.js';
+import { dropOrgKey, dropTeamKeys } from './KeyRequestService.js';
 import type { z } from 'zod';
 
 /// A passed proof of possession counts this long for its session.
@@ -277,7 +277,7 @@ export function remove(
 
 /// In all organisations of the person. `Member.lastKeyId` stays, so that no old
 /// wrap fits the next membership key. Never refused, so that a vault can be left
-/// that nobody can manage. The keys of the vaults are stale, but not exposed: the
+/// that nobody can manage, and a team whose key nobody holds. The keys of the vaults are stale, but not exposed: the
 /// person stays a member.
 async function removeOrgKeys(
 	tx: Prisma.TransactionClient,
@@ -292,9 +292,10 @@ async function removeOrgKeys(
 	for (const member of members) {
 		const work = async () => {
 			await dropOrgKey(tx, member, userId);
+			await dropTeamKeys(tx, member, userId);
 			await dropGrants(tx, member, userId);
 		};
-		await changeAccess(tx, member.id, work, {
+		await changeAccess(tx, [member.id], work, {
 			mark: 'stale',
 			refuse: false,
 		});

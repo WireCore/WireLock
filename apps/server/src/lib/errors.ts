@@ -4,7 +4,7 @@ export class ApiError extends Error {
 		readonly statusCode: number,
 		readonly code: string,
 		/// More fields of the answer, only ids
-		readonly details: { vaultIds?: string[] } = {}
+		readonly details: { vaultIds?: string[]; teamIds?: string[] } = {}
 	) {
 		super(code);
 	}

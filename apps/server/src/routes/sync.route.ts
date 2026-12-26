@@ -12,6 +12,7 @@ const known = z.strictObject({
 	vaults: z.record(id, z.strictObject({ seq: count, epoch: id })),
 	/// By the id of the organisation
 	pins: z.record(z.string(), count).optional(),
+	teams: z.record(z.string(), z.string()).optional(),
 });
 
 const outbox = z.strictObject({

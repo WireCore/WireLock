@@ -16,7 +16,7 @@ const PUBLIC = {
 	expiresAt: true,
 	usedAt: true,
 } as const;
-const OF_ORG = { ...PUBLIC, role: true } as const;
+const OF_ORG = { ...PUBLIC, role: true, teamId: true } as const;
 
 const group = (code: string) => code.replace(/(.{4})(?=.)/g, '$1-');
 
@@ -44,13 +44,20 @@ export function list() {
 	});
 }
 
-export function listOf(organizationId: string) {
-	return prisma.instanceInvite.findMany({
+export async function listOf(organizationId: string) {
+	const found = await prisma.instanceInvite.findMany({
 		where: { ...shown(), organizationId },
 		select: OF_ORG,
 		orderBy: { expiresAt: 'asc' },
 	});
+	return found.map(ofOrg);
 }
+
+/// `teamId` only if there is one
+const ofOrg = <T extends { teamId: string | null }>({
+	teamId,
+	...invite
+}: T) => ({ ...invite, ...(teamId && { teamId }) });
 
 export function create(email?: string) {
 	return prisma.instanceInvite.create({
@@ -59,14 +66,27 @@ export function create(email?: string) {
 	});
 }
 
-export function createOf(
+export async function createOf(
 	tx: Tx,
-	data: { organizationId: string; email: string; role: string }
+	data: {
+		organizationId: string;
+		email: string;
+		role: string;
+		teamId?: string;
+	}
 ) {
-	return tx.instanceInvite.create({
-		data: { ...fresh(), ...data },
-		select: OF_ORG,
-	});
+	return ofOrg(
+		await tx.instanceInvite.create({
+			data: { ...fresh(), ...data },
+			select: OF_ORG,
+		})
+	);
+}
+
+/// The team that an invitation leads to, null without one or after its deletion.
+export async function teamOf(tx: Tx, id: string): Promise<string | null> {
+	const where = { id };
+	return (await tx.instanceInvite.findUniqueOrThrow({ where })).teamId;
 }
 
 /// Of this organisation, null for those of the server. False if it has no such

@@ -68,9 +68,16 @@ describe('database', () => {
 			'ExternalRef.issuer',
 			'ExternalRef.kind',
 			'ExternalRef.localId',
+			'InstanceInvite.teamId',
+			'KeyRequest.teamId',
 			'PlanLimit.ownerKey',
 			'PlanLimit.planKey',
 			'Suspension.ownerKey',
+			'Team.id',
+			'TeamKey.teamId',
+			'TeamKeyGrant.granteeId',
+			'TeamKeyGrant.teamId',
+			'TeamMember.teamId',
 			'VaultGrant.granteeId',
 		]);
 	});

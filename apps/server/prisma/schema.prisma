@@ -14,8 +14,9 @@ datasource db {
 // Every `@db.Char(22)` is a random id and differs in upper and lower case.
 // Prisma cannot say so: each migration that creates or changes such a column
 // needs `CHARACTER SET ascii COLLATE ascii_bin` added by hand.
-// The same goes for ids of WireCloud and values that are compared exactly, in
-// `VaultGrant` and the models at the end. `test/database.test.ts` checks both.
+// The same goes for ids of WireCloud and of teams, and for values that are compared
+// exactly, in `VaultGrant` and the models at the end. `test/database.test.ts` checks
+// both.
 
 /// The migration adds the row `registration-lock`, which a sign-up locks so
 /// that only one account can be the first, and `events-lock`, which every event
@@ -43,6 +44,9 @@ model InstanceInvite {
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   /// `admin` or `member`
   role           String?       @db.VarChar(16)
+  /// Which team of it the person joins too
+  teamId         String?
+  team           Team?         @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
 }
@@ -331,24 +335,30 @@ model OrgKeyGrant {
 model KeyRequest {
   id             String       @id @default(uuid())
   /// `org_key`: the org key for `memberId`; `vault_org`: the key of `vaultId` for
-  /// the org key
+  /// the org key; `team_key`: the key of `teamId` for `memberId`; `team_org`: the
+  /// key of `teamId` for the org key
   kind           String       @db.VarChar(16)
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   memberId       String       @default("") @db.Char(22)
   vaultId        String       @default("") @db.Char(22)
-  /// Of the org key
+  teamId         String       @default("")
+  /// Of the org key, for `team_key` of the team key
   keyId          Int
 
-  @@unique([organizationId, kind, memberId, vaultId, keyId])
+  @@unique([organizationId, kind, memberId, vaultId, teamId, keyId])
 }
 
+/// Those of WireCloud too, which begin without a key.
 model Team {
-  id             String       @id
+  id             String           @id
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name           String       @db.Text
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String           @db.Text
   members        TeamMember[]
+  key            TeamKey?
+  grants         TeamKeyGrant[]
+  invites        InstanceInvite[]
 
   @@index([organizationId])
 }
@@ -361,6 +371,32 @@ model TeamMember {
 
   @@id([teamId, userId])
   @@index([userId])
+}
+
+/// The current one of a team.
+model TeamKey {
+  teamId    String  @id
+  team      Team    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  keyId     Int
+  publicKey String  @db.VarChar(64)
+  /// Somebody who held it is gone: it has to be renewed.
+  stale     Boolean @default(false)
+}
+
+/// The team key for a member or, as `org`, for the org key.
+model TeamKeyGrant {
+  teamId      String
+  team        Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  keyId       Int
+  /// `member` or `org`
+  granteeType String @db.VarChar(16)
+  /// `Member.id` or `Organization.id`, so without a foreign key
+  granteeId   String @db.VarChar(191)
+  from        String @db.VarChar(64)
+  wrap        String @db.Text
+
+  @@id([teamId, keyId, granteeType, granteeId])
+  @@index([granteeType, granteeId])
 }
 
 /// The log of an organisation, see `AuditService`. Without foreign keys: it outlasts

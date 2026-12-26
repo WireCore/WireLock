@@ -20,10 +20,15 @@ import {
 import { record } from './AuditService.js';
 import { withProof } from './KeyProofService.js';
 import {
+	askForOrg,
 	askOrgKey,
-	askVaults,
+	askTeamKeys,
+	canJoin,
 	canReceive,
+	keepTeamHolder,
+	markTeams,
 	openRequests,
+	openTeams,
 } from './KeyRequestService.js';
 import { requireMember } from './OrgService.js';
 
@@ -38,6 +43,12 @@ export interface Caller {
 export interface Sent {
 	from: string;
 	wrap: string;
+}
+
+/// `keyId`: the key of the grantee it was made for.
+export interface SentTo extends Sent {
+	granteeId: string;
+	keyId: number;
 }
 
 /// How many requests one answer has.
@@ -76,6 +87,29 @@ export async function requireSender(
 	return key;
 }
 
+/// Checks the wraps of a new key that the caller sends along: `own`, if there has to be
+/// one, for their membership key, `forOrg` exactly while managers see all vaults, for
+/// the org key. 409 `O-VER` if that is missing or not wanted: the caller does not know
+/// the current org key or policy.
+export async function requireWraps(
+	tx: Tx,
+	member: MemberWithKeys,
+	own: SentTo | undefined,
+	forOrg: SentTo | undefined
+): Promise<void> {
+	const { id: memberId, organizationId, organization } = member;
+	const { keyId } = await ownKey(tx, member);
+	for (const wrap of [own, forOrg])
+		if (wrap) await requireSender(tx, member, wrap);
+	if (own && own.granteeId !== memberId) throw new ApiError(400, 'V-IP');
+	if (own && own.keyId !== keyId) throw new ApiError(409, 'M-VER');
+	const { orgKey } = organization;
+	const wanted = orgKey?.adminsSeeAll ? orgKey.keyId : undefined;
+	if (forOrg?.keyId !== wanted) throw new ApiError(409, 'O-VER');
+	if (forOrg && forOrg.granteeId !== organizationId)
+		throw new ApiError(400, 'V-IP');
+}
+
 export const createMembershipKey = (
 	caller: Caller,
 	organizationId: string,
@@ -95,6 +129,7 @@ export const createMembershipKey = (
 		const data = { memberId, keyId };
 		await record(tx, organizationId, caller.userId, 'member.key', data);
 		await askOrgKey(tx, organizationId, memberId);
+		await askTeamKeys(tx, organizationId, { memberId });
 	});
 
 /// Replaces the pins and returns their new revision.
@@ -133,7 +168,7 @@ export const createOrgKey = (
 		const { userId } = caller;
 		await record(tx, organizationId, userId, 'orgkey.create', { keyId });
 		await askOrgKey(tx, organizationId);
-		await askVaults(tx, organizationId);
+		await askForOrg(tx, organizationId);
 	});
 
 /// Replaces the caller's wrap of the org key by one of their own.
@@ -175,31 +210,45 @@ export const listRequests = (
 			where: { id: { in: page.map((r) => r.vaultId) } },
 			select: { id: true, keyVersion: true },
 		});
+		const teams = await openTeams(tx, member);
 		// Without a lock, what a request is about can be gone by now.
-		return page.flatMap(({ id, kind, memberId, vaultId, keyId }) => {
-			if (kind === 'vault_org') {
-				const vault = vaults.find((v) => v.id === vaultId);
-				if (!vault) return [];
-				const { keyVersion } = vault;
-				const { publicKey } = member.organization.orgKey!;
-				return { id, kind, vaultId, keyVersion, keyId, publicKey };
+		return page.flatMap(
+			({ id, kind, memberId, vaultId, teamId, keyId }) => {
+				if (kind === 'vault_org') {
+					const vault = vaults.find((v) => v.id === vaultId);
+					if (!vault) return [];
+					const { keyVersion } = vault;
+					const { publicKey } = member.organization.orgKey!;
+					return { id, kind, vaultId, keyVersion, keyId, publicKey };
+				}
+				if (kind === 'team_org') {
+					const team = teams.get(teamId);
+					if (!team) return [];
+					const { publicKey } = member.organization.orgKey!;
+					const teamKeyId = team.keyId;
+					return { id, kind, teamId, keyId, publicKey, teamKeyId };
+				}
+				const key = keys.find((k) => k.memberId === memberId);
+				if (!key) return [];
+				const target = {
+					memberId,
+					keyId: key.keyId,
+					publicKey: key.publicKey,
+				};
+				return kind === 'team_key'
+					? { id, kind, teamId, ...target, teamKeyId: keyId }
+					: { id, kind, ...target, orgKeyId: keyId };
 			}
-			const key = keys.find((k) => k.memberId === memberId);
-			if (!key) return [];
-			return {
-				id,
-				kind,
-				memberId,
-				keyId: key.keyId,
-				publicKey: key.publicKey,
-				orgKeyId: keyId,
-			};
-		});
+		);
 	});
 
 /// The wrap that a request asks for. `keyId` is that of the recipient's key it was
-/// made for; `keyVersion` only for a vault.
-type Answer = Sent & { keyId: number; keyVersion?: number };
+/// made for; `keyVersion` only for a vault, `teamKeyId` only for the key of a team.
+type Answer = Sent & {
+	keyId: number;
+	keyVersion?: number;
+	teamKeyId?: number;
+};
 
 export const fulfill = (
 	{ userId, sessionId }: Caller,
@@ -213,7 +262,9 @@ export const fulfill = (
 		const caller = await requireMember(tx, userId, found.organizationId);
 		if (found.kind === 'vault_org')
 			await giveVault(tx, caller, found, sent);
-		else await giveOrgKey(tx, caller, found, sent);
+		else if (found.kind === 'org_key')
+			await giveOrgKey(tx, caller, found, sent);
+		else await giveTeamKey(tx, caller, found, sent);
 	});
 
 /// Deletes the request; 404 `NF` if it was fulfilled or withdrawn while this waited
@@ -227,12 +278,13 @@ async function giveOrgKey(
 	tx: Tx,
 	caller: MemberWithKeys,
 	request: KeyRequest,
-	{ keyId, keyVersion, from, wrap }: Answer
+	{ keyId, keyVersion, teamKeyId, from, wrap }: Answer
 ): Promise<void> {
 	const { organizationId, memberId } = request;
 	const orgKey = heldKey(caller);
 	if (!orgKey) throw new ApiError(403, 'A-NATR');
-	if (keyVersion !== undefined) throw new ApiError(400, 'V-IP');
+	if (keyVersion !== undefined || teamKeyId !== undefined)
+		throw new ApiError(400, 'V-IP');
 	await requireSender(tx, caller, { from, wrap });
 	const target = await tx.member.findUnique({
 		where: { ...canReceive, id: memberId },
@@ -243,12 +295,54 @@ async function giveOrgKey(
 	if (request.keyId !== orgKey.keyId) throw new ApiError(409, 'O-VER');
 	if (target.membershipKey!.keyId !== keyId) throw new ApiError(409, 'M-VER');
 	const data = { memberId, keyId: orgKey.keyId };
-	await changeAccess(tx, memberId, async () => {
+	await changeAccess(tx, [memberId], async () => {
 		await tx.orgKeyGrant.create({
 			data: { organizationId, ...data, from, wrap },
 		});
 	});
 	await record(tx, organizationId, caller.userId, 'orgkey.give', data);
+}
+
+/// For a member of the team by anybody who can open its key, for the org by a member with
+/// a wrap for themselves.
+async function giveTeamKey(
+	tx: Tx,
+	caller: MemberWithKeys,
+	request: KeyRequest,
+	{ keyId, teamKeyId, from, wrap }: Answer
+): Promise<void> {
+	const { organizationId, teamId, memberId } = request;
+	const forOrg = request.kind === 'team_org';
+	const held = (await openTeams(tx, caller)).get(teamId);
+	if (!held || (forOrg && !held.own)) throw new ApiError(403, 'A-NATR');
+	if (teamKeyId === undefined) throw new ApiError(400, 'V-IP');
+	await requireSender(tx, caller, { from, wrap });
+	await useRequest(tx, request);
+	if (teamKeyId !== held.keyId) throw new ApiError(409, 'T-VER');
+	if (forOrg) {
+		const current = caller.organization.orgKey?.keyId;
+		if (request.keyId !== current || keyId !== current)
+			throw new ApiError(409, 'O-VER');
+	} else {
+		const target = await tx.member.findUnique({
+			where: { ...canJoin(teamId), id: memberId },
+			include: { membershipKey: true },
+		});
+		if (!target) throw new ApiError(404, 'NF');
+		if (request.keyId !== teamKeyId) throw new ApiError(409, 'T-VER');
+		if (target.membershipKey!.keyId !== keyId)
+			throw new ApiError(409, 'M-VER');
+	}
+	const data = {
+		teamId,
+		granteeType: forOrg ? 'org' : 'member',
+		granteeId: forOrg ? organizationId : memberId,
+		keyId: teamKeyId,
+	};
+	await changeAccess(tx, forOrg ? [] : [memberId], async () => {
+		await tx.teamKeyGrant.create({ data: { ...data, from, wrap } });
+	});
+	await record(tx, organizationId, caller.userId, 'teamkey.give', data);
 }
 
 async function giveVault(
@@ -294,7 +388,7 @@ export const setPolicy = (
 		if (!orgKey) throw new ApiError(409, 'O-NK');
 		if (orgKey.adminsSeeAll === adminsSeeAll) return;
 		await tx.orgKey.update({ where, data: { adminsSeeAll } });
-		if (adminsSeeAll) await askVaults(tx, where.organizationId);
+		if (adminsSeeAll) await askForOrg(tx, where.organizationId);
 		else await dropOrgGrants(tx, where.organizationId);
 		await record(
 			tx,
@@ -305,12 +399,12 @@ export const setPolicy = (
 		);
 	});
 
-/// Takes the grants of the org and the requests for them. The keys are stale then, but
-/// not exposed: those who had them are still managers. 409 `O-LM` if a vault has no
-/// other manager.
+/// Takes the grants of the org, its wraps of team keys and the requests for both. The
+/// keys are stale then, but not exposed: those who had them are still managers. 409
+/// `T-LK` if nobody else holds the key of a team, `O-LM` if a vault has no other manager.
 async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	await tx.keyRequest.deleteMany({
-		where: { organizationId, kind: 'vault_org' },
+		where: { organizationId, kind: { in: ['vault_org', 'team_org'] } },
 	});
 	const where = {
 		granteeType: 'org',
@@ -322,6 +416,15 @@ async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	const ids = grants.map(({ vaultId }) => vaultId);
 	await tx.vaultGrant.deleteMany({ where });
 	await touch(tx, ids, 'stale');
-	// Without a holder nobody could manage them by it anyway.
-	if ((await holders(tx, organizationId)).length) await keepManager(tx, ids);
+	const ofOrg = {
+		where: { granteeType: 'org', granteeId: organizationId },
+	};
+	const wraps = await tx.teamKeyGrant.findMany(ofOrg);
+	const teamIds = wraps.map(({ teamId }) => teamId);
+	await tx.teamKeyGrant.deleteMany(ofOrg);
+	await markTeams(tx, organizationId, teamIds);
+	// Without a holder nobody could use them anyway.
+	if (!(await holders(tx, organizationId)).length) return;
+	await keepTeamHolder(tx, organizationId, teamIds);
+	await keepManager(tx, ids);
 }

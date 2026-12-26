@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { id, publicKey, sealedName, vaultKey } from '../lib/format.js';
+import { id, publicKey, sealedName, teamId, vaultKey } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { RIGHTS } from '../services/access.js';
 import * as grants from '../services/GrantService.js';
@@ -18,6 +18,11 @@ const memberGrant = z.strictObject({
 	keyId: version,
 	...sent,
 });
+const teamGrant = memberGrant.extend({
+	granteeType: z.literal('team'),
+	granteeId: teamId,
+});
+const newGrant = z.discriminatedUnion('granteeType', [memberGrant, teamGrant]);
 /// The right is always `manage`.
 const orgGrant = z.strictObject({
 	granteeType: z.literal('org'),
@@ -39,7 +44,13 @@ const newRight = z.strictObject({ right });
 const own = z.strictObject(sent);
 
 type Params = { Params: { id: string } };
-type Grant = { Params: { id: string; memberId: string } };
+type Grant = { Params: { id: string; granteeId: string } };
+
+/// The routes to the grant of a member and of a team
+const GRANTS = [
+	['member', '/api/v1/vaults/:id/grants/:granteeId', id],
+	['team', '/api/v1/vaults/:id/grants/teams/:granteeId', teamId],
+] as const;
 
 /// Vaults of organisations. Private ones and all entries go through `changes`.
 export function registerVaultRoutes(app: FastifyInstance): void {
@@ -58,7 +69,7 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 	app.post<Params>('/api/v1/vaults/:id/grants', async (request, reply) => {
 		const caller = callerOf(await requireSession(request));
 		const vaultId = id.parse(request.params.id);
-		const grant = memberGrant.parse(request.body);
+		const grant = newGrant.parse(request.body);
 		await grants.share(caller, vaultId, grant);
 		return reply.status(204).send();
 	});
@@ -73,26 +84,24 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 		}
 	);
 
-	app.patch<Grant>(
-		'/api/v1/vaults/:id/grants/:memberId',
-		async (request, reply) => {
+	for (const [granteeType, path, form] of GRANTS) {
+		app.patch<Grant>(path, async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
 			const vaultId = id.parse(request.params.id);
-			const memberId = id.parse(request.params.memberId);
+			const granteeId = form.parse(request.params.granteeId);
 			const { right } = newRight.parse(request.body);
-			await grants.changeRight(caller, vaultId, memberId, right);
+			const grantee = { granteeType, granteeId };
+			await grants.changeRight(caller, vaultId, grantee, right);
 			return reply.status(204).send();
-		}
-	);
+		});
 
-	app.delete<Grant>(
-		'/api/v1/vaults/:id/grants/:memberId',
-		async (request, reply) => {
+		app.delete<Grant>(path, async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
 			const vaultId = id.parse(request.params.id);
-			const memberId = id.parse(request.params.memberId);
-			await grants.withdraw(caller, vaultId, memberId);
+			const granteeId = form.parse(request.params.granteeId);
+			const grantee = { granteeType, granteeId };
+			await grants.withdraw(caller, vaultId, grantee);
 			return reply.status(204).send();
-		}
-	);
+		});
+	}
 }

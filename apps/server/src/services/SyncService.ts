@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import prisma from '../database.js';
 import type { Prisma, Vault } from '../generated/prisma/client.js';
 import { newEpoch } from '../lib/format.js';
@@ -18,6 +19,7 @@ import {
 } from './ChangeService.js';
 import { openRequests } from './KeyRequestService.js';
 import * as keyService from './KeyService.js';
+import { teamsOf, type TeamDto } from './TeamService.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -32,6 +34,8 @@ interface Known {
 	vaults: Record<string, { seq: number; epoch: string }>;
 	/// The revision of the pins, by organisation
 	pins?: Record<string, number>;
+	/// The revision of the teams, by organisation
+	teams?: Record<string, string>;
 }
 
 /// An organisation of the person. While the membership rests, or the company is
@@ -55,6 +59,10 @@ export interface OrgDto {
 		own: { from: string; wrap: string } | null;
 	} | null;
 	adminsSeeAll?: boolean;
+	/// Missing: no teams
+	teamsRevision?: string;
+	/// Only if the client does not have this revision
+	teams?: TeamDto[];
 	/// How many requests the person can fulfil
 	requests?: number;
 }
@@ -141,7 +149,7 @@ async function renewEpochs(
 async function read(
 	tx: Tx,
 	userId: string,
-	{ accountId, keys: revision, pins }: Known,
+	{ accountId, keys: revision, pins, teams }: Known,
 	known: Map<string, { seq: number; epoch: string }>
 ): Promise<SyncAnswer> {
 	const keys = await keyService.find(tx, userId);
@@ -160,7 +168,7 @@ async function read(
 		select: { id: true },
 	});
 	const lostIds = new Set(lost.map(({ id }) => id));
-	const orgs = await orgsOf(tx, userId, active, access, pins);
+	const orgs = await orgsOf(tx, userId, active, access, { pins, teams });
 	const answer: SyncAnswer = {
 		...(reset && { reset }),
 		...((keys?.revision !== revision || keys.accountId !== accountId) && {
@@ -225,24 +233,38 @@ async function read(
 	return answer;
 }
 
+/// A hash and no counter: sign-ins and events of WireCloud change teams too, and what
+/// somebody sees of them depends on their own keys.
+const revisionOf = (teams: TeamDto[]) =>
+	createHash('sha256').update(JSON.stringify(teams)).digest('base64url');
+
 /// How the person comes to a vault of an organisation.
 function sharedOf(
 	{ organizationId, keyStale }: Vault,
 	{ right, via, grant }: Access
 ) {
-	const { from, keyVersion } = grant!;
+	const { from, keyVersion, granteeId } = grant!;
 	const org = organizationId!;
-	return { org, right, via, from, version: keyVersion, stale: keyStale };
+	return {
+		org,
+		right,
+		via,
+		/// Whose key opens it
+		...(via === 'team' && { team: granteeId }),
+		from,
+		version: keyVersion,
+		stale: keyStale,
+	};
 }
 
-/// The organisations of the person, about 1 KB each and the pins only when they are
-/// others than `pins` says.
+/// The organisations of the person, about 1 KB each; pins and teams, which can be
+/// large, only when they are others than the client says.
 async function orgsOf(
 	tx: Tx,
 	userId: string,
 	active: MemberWithKeys[],
 	access: Map<string, Access>,
-	pins: Known['pins'] = {}
+	{ pins = {}, teams: seen = {} }: Pick<Known, 'pins' | 'teams'>
 ): Promise<OrgDto[]> {
 	const members = await tx.member.findMany({
 		where: { userId },
@@ -251,6 +273,7 @@ async function orgsOf(
 	});
 	if (!members.length) return [];
 	const known = new Map(Object.entries(pins));
+	const knownTeams = new Map(Object.entries(seen));
 	const orgs: OrgDto[] = [];
 	for (const member of members) {
 		const { id: memberId, role, organization, membershipKey } = member;
@@ -264,6 +287,8 @@ async function orgsOf(
 		const own = heldKey(member)?.own;
 		const pinsRevision = membershipKey?.pinsRevision ?? 0;
 		const sealed = membershipKey?.pins;
+		const teams = await teamsOf(tx, member);
+		const teamsRevision = revisionOf(teams);
 		orgs.push({
 			...basis,
 			key: membershipKey && {
@@ -282,6 +307,9 @@ async function orgsOf(
 			},
 			// As it begins with the org key
 			adminsSeeAll: orgKey?.adminsSeeAll ?? true,
+			...(teams.length && { teamsRevision }),
+			...(teams.length &&
+				knownTeams.get(id) !== teamsRevision && { teams }),
 			requests: (await openRequests(tx, member, access)).length,
 		});
 	}

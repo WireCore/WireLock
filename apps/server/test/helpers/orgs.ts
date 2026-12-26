@@ -205,3 +205,96 @@ export const logOf = async (org: string, ...actions: string[]) =>
 		.filter(({ action }) => actions.some((a) => action.startsWith(a)))
 		.map(({ actorId, action, data }) => ({ actorId, action, data }))
 		.reverse();
+
+/// The wrap of a new team key, for a member or, without `to`, for the org.
+export const teamGrant = (by: Member, to?: Member) => ({
+	granteeType: to ? 'member' : 'org',
+	granteeId: to ? to.id : by.org,
+	keyId: 1,
+	from: by.key,
+	wrap: wrap(),
+});
+
+export const postTeam = (
+	by: Member,
+	name: string,
+	grants: object[] = [teamGrant(by, by)],
+	over: object = {}
+) =>
+	result(
+		call('POST', `orgs/${by.org}/teams`, by.headers, {
+			id: id(name),
+			name,
+			key: { publicKey: base64(32), grants },
+			...over,
+		})
+	);
+
+export const addToTeam = (by: Member, team: string, who: Member) =>
+	result(call('POST', `teams/${id(team)}/members/${who.id}`, by.headers));
+
+export const removeFromTeam = (by: Member, team: string, who: Member) =>
+	result(call('DELETE', `teams/${id(team)}/members/${who.id}`, by.headers));
+
+/// Gives a member the key of a team they wait for.
+export async function giveTeamKey(by: Member, team: string, to: Member) {
+	const { id: request } = await prisma.keyRequest.findFirstOrThrow({
+		where: { kind: 'team_key', teamId: id(team), memberId: to.id },
+	});
+	return result(
+		call('POST', `key-requests/${request}/fulfill`, by.headers, {
+			keyId: 1,
+			teamKeyId: 1,
+			from: by.key,
+			wrap: wrap(),
+		})
+	);
+}
+
+/// A new team of `by` and these members, who all have its key; `withOrg` with a wrap
+/// for the org.
+export async function newTeam(
+	by: Member,
+	name: string,
+	others: Member[] = [],
+	withOrg = false
+) {
+	const own = teamGrant(by, by);
+	const grants = withOrg ? [own, teamGrant(by)] : [own];
+	expect(await postTeam(by, name, grants)).toBe(204);
+	for (const who of others) {
+		expect(await addToTeam(by, name, who)).toBe(204);
+		expect(await giveTeamKey(by, name, who)).toBe(204);
+	}
+}
+
+export const shareTeam = (
+	by: Member,
+	vault: string,
+	team: string,
+	right: Right,
+	over: object = {}
+) =>
+	result(
+		call('POST', `vaults/${id(vault)}/grants`, by.headers, {
+			granteeType: 'team',
+			granteeId: id(team),
+			right,
+			keyId: 1,
+			keyVersion: 1,
+			from: by.key,
+			wrap: wrap(48),
+			...over,
+		})
+	);
+
+const teamGrantOf = (vault: string, team: string) =>
+	`vaults/${id(vault)}/grants/teams/${id(team)}`;
+export const setTeamRight = (
+	by: Member,
+	vault: string,
+	team: string,
+	right: Right
+) => result(call('PATCH', teamGrantOf(vault, team), by.headers, { right }));
+export const withdrawTeam = (by: Member, vault: string, team: string) =>
+	result(call('DELETE', teamGrantOf(vault, team), by.headers));

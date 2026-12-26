@@ -17,6 +17,7 @@ import { registerKeyRoutes } from './routes/keys.route.js';
 import { registerOrgKeyRoutes } from './routes/orgKeys.route.js';
 import { registerOrgRoutes } from './routes/orgs.route.js';
 import { registerSyncRoutes } from './routes/sync.route.js';
+import { registerTeamRoutes } from './routes/teams.route.js';
 import { registerVaultRoutes } from './routes/vaults.route.js';
 import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
 
@@ -65,6 +66,7 @@ export async function buildApp(
 	registerSyncRoutes(app);
 	registerOrgRoutes(app);
 	registerOrgKeyRoutes(app);
+	registerTeamRoutes(app);
 	registerVaultRoutes(app);
 	return app;
 }

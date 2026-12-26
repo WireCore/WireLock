@@ -9,16 +9,18 @@ import {
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import * as orgKeys from '../services/OrgKeyService.js';
 
-const keyId = z.int().positive();
+export const keyId = z.int().positive();
 /// The sender by public key; the server checks that it is the caller's.
 const from = publicKey;
 
 const membershipKey = z.strictObject({ keyId, publicKey, wrap });
 const newPins = z.strictObject({ revision: z.int().nonnegative(), pins });
 const orgKey = z.strictObject({ publicKey, from, wrap });
-const sent = z.strictObject({ keyId, from, wrap });
+export const sent = z.strictObject({ keyId, from, wrap });
 /// Of a vault, for the org
 const sentVault = sent.extend({ keyVersion: keyId, wrap: vaultKey });
+/// Of a team, for one of its members or the org
+const sentTeam = sent.extend({ teamKeyId: keyId });
 const page = z.strictObject({ after: z.uuid().optional() });
 const policy = z.strictObject({ adminsSeeAll: z.boolean() });
 
@@ -75,7 +77,9 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 		'/api/v1/key-requests/:id/fulfill',
 		async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
-			const wrapped = z.union([sent, sentVault]).parse(request.body);
+			const wrapped = z
+				.union([sent, sentVault, sentTeam])
+				.parse(request.body);
 			await orgKeys.fulfill(caller, request.params.id, wrapped);
 			return reply.status(204).send();
 		}

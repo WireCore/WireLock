@@ -3,18 +3,21 @@ import { z } from 'zod';
 import prisma from '../database.js';
 import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
-import { id } from '../lib/format.js';
+import { id, teamId } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { ACTIONS, list } from '../services/AuditService.js';
 import * as orgs from '../services/OrgService.js';
 import { MANAGERS } from '../wirecloud/access.js';
 import { role } from '../wirecloud/contract.js';
 
-const naming = z.strictObject({ name: z.string().trim().min(1).max(255) });
+export const naming = z.strictObject({
+	name: z.string().trim().min(1).max(255),
+});
 const newRole = z.strictObject({ role });
 const newInvite = z.strictObject({
 	email: z.email().max(255).toLowerCase(),
 	role: role.exclude(['owner']),
+	teamId: teamId.optional(),
 });
 const search = z.strictObject({
 	before: z.coerce.number().int().positive().optional(),
@@ -27,13 +30,13 @@ type Member = { Params: { id: string; memberId: string } };
 type Invite = { Params: { id: string; inviteId: string } };
 type Code = { Params: { code: string } };
 
-/// With WireCloud companies, their members and roles come from there only.
-function requireOwnOrgs(): void {
+/// With WireCloud companies, their members, roles and teams come from there only.
+export function requireOwnOrgs(): void {
 	if (env.AUTH_MODE === 'wirecloud') throw new ApiError(403, 'WC-MG');
 }
 
 /// Who changes something here.
-async function requireEditor(request: FastifyRequest) {
+export async function requireEditor(request: FastifyRequest) {
 	const { user } = await requireSession(request);
 	requireOwnOrgs();
 	return user;

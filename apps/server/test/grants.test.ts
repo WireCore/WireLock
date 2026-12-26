@@ -448,7 +448,7 @@ describe('sharing', () => {
 
 	it('gives one grant to each member, for the current keys', async () => {
 		const refused = (over: object) => share(olga, 'v', mia, 'read', over);
-		expect(await refused({ granteeType: 'team' })).toBe('400 V-IP');
+		expect(await refused({ granteeType: 'team' })).toBe('404 NF');
 		expect(await refused(orgGrant(olga))).toBe('400 V-IP');
 		expect(await refused({ right: 'all' })).toBe('400 V-IP');
 		expect(await refused({ from: mia.key })).toBe('400 V-IP');

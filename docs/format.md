@@ -129,7 +129,7 @@ Record<string, { keyId: number; publicKey: string }>;
 
 IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
 list is rejected. Unknown fields of a pin are dropped. IDs of users, members,
-organisations and teams come from the server and have no fixed form.
+organisations and teams have no fixed form.
 
 A shared vault has a random key like a private one, which is not bound to a
 person. Its name and item keys are sealed as in a private vault, with the

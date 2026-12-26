@@ -7,7 +7,7 @@ How a client talks to the WireLock server (`apps/server`). The server stores wha
 ## Basics
 
 - JSON over HTTPS. A field the server does not know makes the request invalid.
-- IDs of accounts, vaults, entries and memberships are 22 characters, `^[A-Za-z0-9_-]{22}$`,
+- IDs of accounts, vaults, entries, memberships and teams made here are 22 characters, `^[A-Za-z0-9_-]{22}$`,
   and differ in upper and lower case.
 - Binary values are base64url without padding.
 - An error is `{ "code": "…" }` with a status other than 2xx.
@@ -87,9 +87,14 @@ what this server is:
 | `O-VER`  | 409    | the org key has another `keyId` by now, or the policy is another one |
 | `O-LM`   | 409    | nobody could manage these vaults any more, see `vaultIds`            |
 | `O-VE`   | 409    | the organisation still has vaults                                    |
-| `G-EX`   | 409    | the member has a grant for this vault already                        |
+| `G-EX`   | 409    | the member or team has a grant for this vault already                |
+| `T-LK`   | 409    | nobody would hold the key of these teams, see `teamIds`              |
+| `T-VG`   | 409    | the team still has these vaults, see `vaultIds`                      |
+| `T-KE`   | 409    | the team has a key already, which somebody holds                     |
+| `T-VER`  | 409    | the team key has, or has to have, another `keyId`, or there is none  |
+| `T-FL`   | 409    | the organisation has 200 teams already                               |
 | `V-VER`  | 409    | the key of the vault has another version by now                      |
-| `EX`     | 409    | the ID of a new vault is taken                                       |
+| `EX`     | 409    | the ID of a new vault or team is taken                               |
 | `S-FL`   | 409    | the organisation has 200 vaults already                              |
 | `M-KE`   | 409    | the membership has a key already                                     |
 | `M-NF`   | 409    | the own membership has no key yet                                    |
@@ -107,7 +112,8 @@ what this server is:
 | `NF`     | 404    | not found                                                            |
 | `IE`     | 500    | error of the server                                                  |
 
-`O-LM` is `{ "code": "O-LM", "vaultIds": Id[] }`; no other error has more than `code`.
+`O-LM` and `T-VG` are `{ "code": …, "vaultIds": Id[] }`, `T-LK` is
+`{ "code": "T-LK", "teamIds": string[] }`; no other error has more than `code`.
 
 What belongs to someone else is answered like something that does not exist.
 `S-CF`, `NF`, `V-IP`, `A-NATR`, `S-FL` and `EX` also occur as the result of a single
@@ -138,9 +144,10 @@ What belongs to someone else is answered like something that does not exist.
 | Entries per organisation                   | 50,000, the trash included                |
 | Vaults per organisation                    | 200                                       |
 | Members per organisation                   | 500                                       |
+| Teams per organisation                     | 200                                       |
 | Open invitations per organisation          | 500                                       |
 | Organisations a person owns, to create one | 20                                        |
-| Name of an organisation                    | 1 to 255 characters                       |
+| Name of an organisation or a team          | 1 to 255 characters                       |
 | Events per answer of `audit`               | 100, kept for 90 days                     |
 
 Vaults of organisations and their entries do not count for the account. Two members who
@@ -151,7 +158,9 @@ entries and takes no further one once their `d` have 4 MiB. The entry which
 passes that limit is still in it, so all `d` together stay below 5 MiB. `k`, keys
 and names come on top. That makes about 5 MB with the entries of the extension
 and up to about 12 MB in the worst case. `current` in an answer of `changes`
-follows the same rule. A client must not cut answers off at 4 MB.
+follows the same rule. The [teams](#teams) of an organisation come on top when they
+changed: 200 with 20 members each make about 230 KB, with all 500 members in each of them
+2.6 MB. A client must not cut answers off at 4 MB.
 
 ## Signing in
 
@@ -420,25 +429,26 @@ interface InviteDto {
 	code: string;
 	email: string;
 	role: 'admin' | 'member';
+	teamId?: string; // the team that the person joins too
 	expiresAt: string;
 	usedAt: string | null;
 }
 ```
 
-| Route                             | For                    | Body and answer                                    |
-| --------------------------------- | ---------------------- | -------------------------------------------------- |
-| `POST /orgs`                      | see below              | `{ name }`; 201 `Joined`, as `owner`, `O-MO`       |
-| `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                                    |
-| `DELETE /orgs/<id>`               | owners                 | 204, `O-VE`                                        |
-| `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                      |
-| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`, `O-LK`, `O-LM`            |
-| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`, `O-LK`, `O-LM`                        |
-| `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                                  |
-| `POST /orgs/<id>/invites`         | managers               | `{ email, role }`; 201 `InviteDto`, `O-MB`, `O-MI` |
-| `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                      |
-| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`                    |
-| `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL`      |
-| `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)        |
+| Route                             | For                    | Body and answer                                             |
+| --------------------------------- | ---------------------- | ----------------------------------------------------------- |
+| `POST /orgs`                      | see below              | `{ name }`; 201 `Joined`, as `owner`, `O-MO`                |
+| `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                                             |
+| `DELETE /orgs/<id>`               | owners                 | 204, `O-VE`                                                 |
+| `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                               |
+| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`, `O-LK`, `O-LM`                     |
+| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`, `O-LK`, `T-LK`, `O-LM`                         |
+| `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                                           |
+| `POST /orgs/<id>/invites`         | managers               | `{ email, role, teamId? }`; 201 `InviteDto`, `O-MB`, `O-MI` |
+| `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                               |
+| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`                             |
+| `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL`               |
+| `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)                 |
 
 ¹ Only owners make somebody an owner, change the role of an owner or remove one.
 
@@ -452,8 +462,8 @@ interface InviteDto {
 - The last owner can neither leave, nor be removed, nor get another role: `O-LO`.
   An owner whose membership rests does not count.
 - Who leaves or is removed also leaves the teams of the organisation. What becomes of
-  the keys is in [Keys of an organisation](#keys-of-an-organisation), and of the vaults in
-  [Vaults of an organisation](#vaults-of-an-organisation).
+  the keys is in [Keys of an organisation](#keys-of-an-organisation) and [Teams](#teams),
+  and of the vaults in [Vaults of an organisation](#vaults-of-an-organisation).
 - **In the mode `wirecloud`** only `members` and `audit` work of these. The other
   routes above are 403 `WC-MG`: companies, members and roles come from WireCloud.
 
@@ -468,6 +478,9 @@ An invitation is for one address, works once and for 14 days. `role` is never
   as well.
 - `I-IV` for a code that is wrong, used, withdrawn, expired or, in `accept`, for
   another address. A refused `accept` does not use the code up.
+- With `teamId`, which has to be a team of the organisation (else `NF`), `accept` puts the
+  person into that team too. They get its key like [everyone else](#teams). If the team was
+  deleted since, the invitation works without it.
 - Joining withdraws all other invitations of the address to this organisation. So
   whoever is removed needs a new one.
 - **All open invitations of the organisation are withdrawn** when an owner or admin
@@ -492,38 +505,46 @@ interface AuditEvent {
 }
 ```
 
-| `action`         | `data`                           | What happened                                                          |
-| ---------------- | -------------------------------- | ---------------------------------------------------------------------- |
-| `org.create`     | `{}`                             | the organisation was created                                           |
-| `org.rename`     | `{}`                             | it got another name                                                    |
-| `org.delete`     | `{}`                             | it was deleted                                                         |
-| `invite.create`  | `{ inviteId, role }`             | somebody was invited                                                   |
-| `invite.delete`  | `{ inviteId }`                   | an invitation was withdrawn, also by joining or because a manager went |
-| `member.join`    | `{ memberId, inviteId, role }`   | the actor joined                                                       |
-| `member.role`    | `{ memberId, userId, from, to }` | a member got another role                                              |
-| `member.leave`   | `{ memberId, role }`             | the actor left                                                         |
-| `member.remove`  | `{ memberId, userId, role }`     | a member was removed                                                   |
-| `member.key`     | `{ memberId, keyId }`            | the actor made a membership key                                        |
-| `orgkey.create`  | `{ keyId }`                      | the actor made the org key                                             |
-| `orgkey.give`    | `{ memberId, keyId }`            | the actor gave a member the org key                                    |
-| `orgkey.lose`    | `{ memberId, keyId }`            | a member lost it: another role, gone, or the account reset             |
-| `policy.change`  | `{ adminsSeeAll }`               | managers see all vaults from now on, or no longer                      |
-| `vault.create`   | `{ vaultId }`                    | the actor made a vault, which they manage                              |
-| `vault.rename`   | `{ vaultId }`                    | it got another name                                                    |
-| `vault.delete`   | `{ vaultId }`                    | it was deleted with its entries, which have no events of their own     |
-| `grant.give`     | grantee, `right`                 | somebody got access to a vault                                         |
-| `grant.change`   | grantee, `from`, `to`            | a member got another right                                             |
-| `grant.withdraw` | grantee                          | a grant was withdrawn or given up, or went with the member or the keys |
-| `entry.create`   | `{ vaultId, entryId }`           | an entry is new                                                        |
-| `entry.change`   | the same                         | it was changed                                                         |
-| `entry.trash`    | the same                         | it was put into the trash                                              |
-| `entry.restore`  | the same                         | it was taken out of the trash, or brought back after its deletion      |
-| `entry.delete`   | the same                         | it was deleted for good, not by the 30 days                            |
+| `action`         | `data`                                      | What happened                                                                 |
+| ---------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `org.create`     | `{}`                                        | the organisation was created                                                  |
+| `org.rename`     | `{}`                                        | it got another name                                                           |
+| `org.delete`     | `{}`                                        | it was deleted                                                                |
+| `invite.create`  | `{ inviteId, role }`                        | somebody was invited                                                          |
+| `invite.delete`  | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
+| `member.join`    | `{ memberId, inviteId, role }`              | the actor joined                                                              |
+| `member.role`    | `{ memberId, userId, from, to }`            | a member got another role                                                     |
+| `member.leave`   | `{ memberId, role }`                        | the actor left                                                                |
+| `member.remove`  | `{ memberId, userId, role }`                | a member was removed                                                          |
+| `member.key`     | `{ memberId, keyId }`                       | the actor made a membership key                                               |
+| `orgkey.create`  | `{ keyId }`                                 | the actor made the org key                                                    |
+| `orgkey.give`    | `{ memberId, keyId }`                       | the actor gave a member the org key                                           |
+| `orgkey.lose`    | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
+| `policy.change`  | `{ adminsSeeAll }`                          | managers see all vaults from now on, or no longer                             |
+| `team.create`    | `{ teamId, keyId }`                         | the actor made a team with its first key                                      |
+| `team.rename`    | `{ teamId }`                                | it got another name                                                           |
+| `team.delete`    | `{ teamId }`                                | it was deleted                                                                |
+| `team.add`       | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
+| `team.remove`    | `{ teamId, memberId }`                      | a member was taken out of it or left it; not when they leave the organisation |
+| `teamkey.create` | `{ teamId, keyId }`                         | the actor made a key for a team that had none, or none that somebody held     |
+| `teamkey.give`   | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
+| `teamkey.lose`   | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
+| `vault.create`   | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
+| `vault.rename`   | `{ vaultId }`                               | it got another name                                                           |
+| `vault.delete`   | `{ vaultId }`                               | it was deleted with its entries, which have no events of their own            |
+| `grant.give`     | grantee, `right`                            | somebody got access to a vault                                                |
+| `grant.change`   | grantee, `from`, `to`                       | a member or team got another right                                            |
+| `grant.withdraw` | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
+| `entry.create`   | `{ vaultId, entryId }`                      | an entry is new                                                               |
+| `entry.change`   | the same                                    | it was changed                                                                |
+| `entry.trash`    | the same                                    | it was put into the trash                                                     |
+| `entry.restore`  | the same                                    | it was taken out of the trash, or brought back after its deletion             |
+| `entry.delete`   | the same                                    | it was deleted for good, not by the 30 days                                   |
 
 A grantee is `{ vaultId, granteeType, granteeId }`, see
 [Vaults of an organisation](#vaults-of-an-organisation). A change that is sent again and
-changes nothing has no event. The grants for the org that come with a new vault or go with
-the policy have none of their own.
+changes nothing has no event. The grants for the org and its wraps of team keys that come with
+a new vault or team or go with the policy have none of their own.
 
 An event is stored together with what it tells of, or not at all, and deleted after
 90 days. It has only ids, roles and rights, never a name, an address or a code. A
@@ -541,15 +562,15 @@ that is at most 10 minutes old, else `K-PR`, and keys of the account, else `K-NF
 work in the mode `wirecloud` too. While a membership rests they are 404 `NF`, but its
 keys stay.
 
-| Route                             | For       | Body and answer                                                                      |
-| --------------------------------- | --------- | ------------------------------------------------------------------------------------ |
-| `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                                   |
-| `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                             |
-| `PUT /orgs/<id>/keys`             | managers  | `{ publicKey, from, wrap }`; 204, `O-KE`, `M-NF`                                     |
-| `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace        |
-| `GET /orgs/<id>/key-requests`     | members   | `?after=<id>`; 200 `KeyRequest[]`, only those the caller can fulfil                  |
-| `POST /key-requests/<id>/fulfill` | see below | see below; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`, `V-VER`                            |
-| `PATCH /orgs/<id>/policy`         | managers  | `{ adminsSeeAll }`; 204, `O-NK`, `O-LM`, `A-RA` with a session older than 10 minutes |
+| Route                             | For       | Body and answer                                                                              |
+| --------------------------------- | --------- | -------------------------------------------------------------------------------------------- |
+| `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                                           |
+| `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                                     |
+| `PUT /orgs/<id>/keys`             | managers  | `{ publicKey, from, wrap }`; 204, `O-KE`, `M-NF`                                             |
+| `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace                |
+| `GET /orgs/<id>/key-requests`     | members   | `?after=<id>`; 200 `KeyRequest[]`, only those the caller can fulfil                          |
+| `POST /key-requests/<id>/fulfill` | see below | see below; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`, `V-VER`, `T-VER`                           |
+| `PATCH /orgs/<id>/policy`         | managers  | `{ adminsSeeAll }`; 204, `O-NK`, `T-LK`, `O-LM`, `A-RA` with a session older than 10 minutes |
 
 ```ts
 // A client must skip kinds it does not know
@@ -569,6 +590,23 @@ type KeyRequest =
 			keyVersion: number; // of that key
 			keyId: number; // of the org key, and its public key
 			publicKey: string;
+	  }
+	| {
+			id: string;
+			kind: 'team_key';
+			teamId: string;
+			memberId: Id; // who needs the key of the team
+			keyId: number; // of their membership key, and its public key
+			publicKey: string;
+			teamKeyId: number; // the team key to wrap
+	  }
+	| {
+			id: string;
+			kind: 'team_org';
+			teamId: string; // the team whose key the org needs
+			keyId: number; // of the org key, and its public key
+			publicKey: string;
+			teamKeyId: number; // the team key to wrap
 	  };
 ```
 
@@ -585,9 +623,10 @@ type KeyRequest =
 - **`keys/mine`** replaces the own wrap by one from the own membership key to itself, for
   the current org key.
 - **The policy** `adminsSeeAll` begins as `true` with the org key. While it is on, every
-  vault gets a grant for the org. Switching it off deletes these grants and the requests for
-  them; it is `O-LM` if a vault has no other manager. The vaults are
-  [`stale`](#vaults-of-organisations) then.
+  vault gets a grant for the org, and every team key a wrap for it. Switching it off deletes
+  these and the requests for them; it is `T-LK` if nobody else holds the key of a team, also of
+  an empty one, and `O-LM` if a vault has no other manager. The team keys and vaults are
+  [`stale`](#vaults-of-an-organisation) then.
 
 **Requests.** `org_key` asks for the org key for every manager who has a membership key but
 not the org key: when the org key is made, when a manager makes a membership key and when a
@@ -595,6 +634,13 @@ member becomes a manager. Whoever holds the org key fulfils them. `vault_org` as
 grant for the org for every vault without one: when the org key is made and when the policy
 is switched on. Whoever has `manage` for that vault fulfils them, with or without the org
 key; for others with access it is `A-NATR`, without access `NF`.
+
+`team_key` asks for the key of a team for everyone in it who has a membership key but no wrap
+of the current team key: when they come into the team, when they make a membership key and when
+the team gets a key. Whoever has the team key fulfils them: with a wrap for themselves, or with
+the one for the org if they hold the org key. `team_org` asks for a wrap for the org for every
+team key without one: when the org key is made and when the policy is switched on. Only who has
+a wrap of the team key for themselves fulfils them. For all others both are `A-NATR`.
 
 1. Get the list after a sync, while unlocked. It has at most 50, in a fixed order; `after` is
    the `id` of the last one of the page before. So a client that skips some still reaches
@@ -604,10 +650,13 @@ key; for others with access it is `A-NATR`, without access `NF`.
    nothing and warn.
 3. `org_key`: wrap the org key `orgKeyId` for `memberId` to `publicKey`, and send
    `{ keyId, from, wrap }`. `vault_org`: wrap the vault key `keyVersion` to `publicKey`, and
-   send `{ keyId, keyVersion, from, wrap }`. `keyId` and `keyVersion` are those of the request.
-4. `NF`: somebody else was faster, or it is not needed any more. `O-VER`, `M-VER`, `V-VER`: a
-   key was replaced meanwhile. Get the list again. `A-NATR`: the caller does not hold the org
-   key, or does not manage the vault.
+   send `{ keyId, keyVersion, from, wrap }`. `team_key` and `team_org`: wrap the team key
+   `teamKeyId` to `publicKey`, for `memberId` or the org, and send
+   `{ keyId, teamKeyId, from, wrap }`. `keyId`, `keyVersion` and `teamKeyId` are those of the
+   request.
+4. `NF`: somebody else was faster, or it is not needed any more. `O-VER`, `M-VER`, `V-VER`,
+   `T-VER`: a key was replaced meanwhile. Get the list again. `A-NATR`: the caller does not hold
+   the org key or that of the team, or does not manage the vault.
 
 **Who goes.**
 
@@ -621,6 +670,82 @@ key; for others with access it is `A-NATR`, without access `NF`.
   organisations; the memberships stay. This is never refused, so an org key can be left
   that nobody holds. It is not marked as stale then.
 
+### Teams
+
+A team has a name, members of the organisation and a key pair of its own. A vault shared with
+the team is wrapped once, for the team key. What it takes to reach such a vault:
+
+1. the person is in the team,
+2. they have an own wrap of the current team key,
+3. the vault has a [grant](#vaults-of-an-organisation) for the team.
+
+While managers see all vaults, the team key is also wrapped for the org. **That gives nobody a
+vault.** With it, whoever holds the org key can give the team key to members of the team.
+
+```ts
+interface TeamDto {
+	id: string; // 22 characters, or a UUID for a team from WireCloud
+	name: string;
+	members: Id[]; // memberships, resting ones too
+	key: { keyId: number; publicKey: string; stale: boolean } | null; // null: none yet
+	own: { from: string; wrap: string } | null; // the wrap for the person
+	org: { from: string; wrap: string } | null; // for the org; null too without the org key
+}
+
+interface NewTeamKey {
+	publicKey: string;
+	// at most one of each
+	grants: {
+		granteeType: 'member' | 'org';
+		granteeId: string; // the own membership, or the organisation
+		keyId: number; // the membership key or org key it was made for
+		from: string;
+		wrap: string;
+	}[];
+}
+```
+
+| Route                                   | For                       | Body and answer                                                                      |
+| --------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| `GET /orgs/<id>/teams`                  | members                   | 200 `TeamDto[]`, by ID, as in [sync](#sync)                                          |
+| `POST /orgs/<id>/teams` ¹               | managers                  | `{ id, name, key: NewTeamKey }`; 204, `T-FL`, `EX`, `M-NF`, `M-VER`, `O-VER`, `T-LK` |
+| `PATCH /teams/<id>`                     | managers                  | `{ name }`; 204                                                                      |
+| `DELETE /teams/<id>`                    | managers                  | 204, `T-VG`                                                                          |
+| `POST /teams/<id>/members/<memberId>`   | managers                  | no body; 204, also if they are in it already, `NF` for no member                     |
+| `DELETE /teams/<id>/members/<memberId>` | managers, or oneself      | 204, `T-LK`, `O-LM`, `NF` if they are not in it                                      |
+| `PUT /teams/<id>/keys` ¹                | managers                  | `{ keyId, ...NewTeamKey }`; 204, `T-KE`, `T-VER`, `M-NF`, `M-VER`, `O-VER`, `T-LK`   |
+| `PUT /teams/<id>/keys/mine` ¹           | team members with the key | `{ keyId, from, wrap }`; 204, `T-VER`, `M-NF`, `NF` without a wrap to replace        |
+
+¹ Needs keys of the account and a [proof](#proof-of-possession) like the
+[keys of an organisation](#keys-of-an-organisation).
+
+- **Creating.** The client makes the `id`, because the wraps are bound to it. Whoever sends a
+  wrap for themselves is in the team, whoever sends none is not. The wrap for the org has to be
+  there exactly while there is an org key and `adminsSeeAll` is on, else `O-VER`. The first key
+  has `keyId` 1. Everybody else is added by the route for members.
+- **Somebody always holds the key**: a member of the team with a wrap of the current key, also a
+  resting one, or the org by its wrap, while somebody holds the org key. A new key that nobody
+  would hold is `T-LK`. So is what would take the last holder while others stay in the team:
+  leaving it or being taken out, leaving the organisation or being removed, and switching the
+  policy off. Give the key to somebody first. Who has no key may always go, and so may the last
+  one of all.
+- `T-LK` is checked before `O-LM`: if both apply, the answer is `T-LK`. Losing the org key by
+  another role can never be `T-LK`, because `O-LK` comes before it.
+- **Who leaves a team** loses their wraps and requests, and the vaults they reached only through
+  it. Whenever somebody who had the team key loses it, it is `stale`: it should be renewed. That
+  goes too for somebody who could open the wrap for the org, and for the policy. It is not marked
+  if nobody else holds it. Who comes back needs a new wrap.
+- **A reset** of the account takes the wraps and requests, not the place in the team, and is
+  never refused. So a team key can be left that nobody holds.
+- **`PUT …/keys`** makes the first key of a team from WireCloud, or another one when nobody holds
+  the current one any more; before that it is `T-KE`. `keyId` is the next number, 1 for the first
+  one, else `T-VER`. A wrap for the caller is only possible if they are in the team, else `V-IP`.
+  The old wraps, requests and all grants of the team go: share the vaults with it again.
+- **Deleting** is `T-VG` with the `vaultIds` while a vault is shared with the team, also if
+  nobody holds its key. Members, key and requests go along.
+- **In the mode `wirecloud`** teams, names and members come from WireCloud: creating, renaming,
+  deleting, adding and removing are 403 `WC-MG`. Keys, wraps and grants work like elsewhere.
+
 ### Vaults of an organisation
 
 A vault belongs to a person or to an organisation, for good. The key of the second kind is
@@ -632,33 +757,43 @@ wrapped for each grantee. A **grant** is that wrap with a right:
 | `write`  | also create and change entries, put them into the trash and restore them                        |
 | `manage` | also delete entries for good, rename and delete the vault, share it, change and withdraw grants |
 
-A person reaches a vault by an own grant, or, as a manager with an own wrap of the current org
-key, by the grant for the org, which is always `manage`. The higher right counts. Without
-either, while the membership rests, and in the mode `wirecloud` while the company is
-suspended, the vault is answered like one that does not exist.
+A person reaches a vault by an own grant, by one for a [team](#teams) whose key they have, or,
+as a manager with an own wrap of the current org key, by the grant for the org, which is always
+`manage`. The highest right counts. Without any of them, while the membership rests, and in the
+mode `wirecloud` while the company is suspended, the vault is answered like one that does not
+exist.
 
 All these routes begin with `/api/v1`, need a session and, except for the list, keys of the
 account (`K-NF`) and a [proof of possession](#proof-of-possession) of the same session that is
 at most 10 minutes old (`K-PR`). They work in the mode `wirecloud` too.
 
-| Route                                   | Right                      | Body and answer                                                                           |
-| --------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------- |
-| `POST /orgs/<id>/vaults`                | every member               | `{ id, name, grants }`; 201 `{ revision, epoch }`, `M-NF`, `M-VER`, `O-VER`, `EX`, `S-FL` |
-| `GET /vaults/<id>/grants`               | `read`                     | 200 `{ granteeType, granteeId, right }[]`                                                 |
-| `POST /vaults/<id>/grants`              | `manage`                   | a `MemberGrant`; 204, `G-EX`, `M-NF`, `M-VER`, `V-VER`, `NF` for no member                |
-| `PUT /vaults/<id>/grants/mine`          | own grant                  | `{ keyVersion, from, wrap }`; 204, `M-NF`, `V-VER`, `NF` without an own grant             |
-| `PATCH /vaults/<id>/grants/<memberId>`  | `manage`                   | `{ right }`; 204, `O-LM`, `NF` without a grant                                            |
-| `DELETE /vaults/<id>/grants/<memberId>` | `manage`, or the own grant | 204, `O-LM`, `NF` without a grant                                                         |
+| Route                                       | Right                      | Body and answer                                                                                            |
+| ------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `POST /orgs/<id>/vaults`                    | every member               | `{ id, name, grants }`; 201 `{ revision, epoch }`, `M-NF`, `M-VER`, `O-VER`, `EX`, `S-FL`                  |
+| `GET /vaults/<id>/grants`                   | `read`                     | 200 `{ granteeType, granteeId, right }[]`                                                                  |
+| `POST /vaults/<id>/grants`                  | `manage`                   | a `MemberGrant` or `TeamGrant`; 204, `G-EX`, `M-NF`, `M-VER`, `T-VER`, `V-VER`, `NF` for no member or team |
+| `PUT /vaults/<id>/grants/mine`              | own grant                  | `{ keyVersion, from, wrap }`; 204, `M-NF`, `V-VER`, `NF` without an own grant                              |
+| `PATCH /vaults/<id>/grants/<memberId>`      | `manage`                   | `{ right }`; 204, `O-LM`, `NF` without a grant                                                             |
+| `DELETE /vaults/<id>/grants/<memberId>`     | `manage`, or the own grant | 204, `O-LM`, `NF` without a grant                                                                          |
+| `PATCH /vaults/<id>/grants/teams/<teamId>`  | `manage`                   | `{ right }`; 204, `O-LM`, `NF` without a grant                                                             |
+| `DELETE /vaults/<id>/grants/teams/<teamId>` | `manage`                   | 204, `O-LM`, `NF` without a grant                                                                          |
 
 ```ts
 interface MemberGrant {
-	granteeType: 'member'; // 'team' is not possible yet
+	granteeType: 'member';
 	granteeId: Id; // the membership, which can rest
 	right: 'read' | 'write' | 'manage';
 	keyId: number; // the membership key it was made for
 	keyVersion: number; // the vault key it holds
 	from: string;
 	wrap: string;
+}
+// The same with
+interface TeamGrant {
+	granteeType: 'team';
+	granteeId: string; // the team
+	keyId: number; // the team key it was made for
+	// …
 }
 // The server gives it the right `manage`
 interface OrgGrant {
@@ -676,20 +811,22 @@ interface OrgGrant {
   `manage`, then the `OrgGrant`. The second one has to be there exactly while there is an org
   key and `adminsSeeAll` is on, else `O-VER`: sync and try again. `keyVersion` is 1. After a
   lost answer the vault can be there: `EX`, and the next sync has it.
-- **Sharing** makes one grant for each member; a second one is `G-EX`. `M-VER` also if the
-  member has no membership key yet.
+- **Sharing** makes one grant for each member or team; a second one is `G-EX`. `M-VER` also if
+  the member has no membership key yet, `T-VER` also if the team has no key yet. The list of
+  grants names the teams too.
 - **`mine`** replaces the own wrap by one from the own membership key to itself. The right
   stays.
 - **Somebody can always manage a vault.** What would take the last one is `O-LM` with the
-  `vaultIds`: withdrawing or lowering a grant, removing a member, leaving, making a manager a
-  `member`, switching the policy off. A member with `manage` counts, also a resting one, and the
-  grant for the org while somebody holds the org key. Only a reset of the account
-  (`DELETE /api/v1/keys/me`) is never refused.
+  `vaultIds`: withdrawing or lowering a grant, removing a member, leaving, also a team, making
+  a manager a `member`, switching the policy off. A member with `manage` counts, also a resting
+  one, a team with `manage` while a member of it has its key, and the grant for the org while
+  somebody holds the org key. The wrap of a team key for the org does not count. Only a reset
+  of the account (`DELETE /api/v1/keys/me`) is never refused.
 - **Who loses access** may have kept the key. Every vault they could read before and not after
   is `stale` from then on: it should get a new key. The server also notes when a vault was
   last `exposed`, to somebody who has to stay out; no answer names that yet.
-    - `stale` and exposed: a member is removed or leaves, a grant is withdrawn, a manager is
-      made a `member` and loses the org key with that.
+    - `stale` and exposed: a member is removed or leaves, also a team, a grant is
+      withdrawn, a manager is made a `member` and loses the org key with that.
     - `stale` only: a reset of the account, because the person stays a member; the policy is
       switched off, for every vault with a grant for the org, because those who had it are
       still managers.
@@ -728,8 +865,8 @@ interface KeysDto {
   younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
 - `DELETE` removes keys, private vaults and their entries, not the login, and the
-  [keys](#keys-of-an-organisation) and [grants](#vaults-of-an-organisation) in organisations,
-  not the memberships. `K-NF` after a lost
+  [keys](#keys-of-an-organisation), also those of [teams](#teams), and
+  [grants](#vaults-of-an-organisation) in organisations, not the memberships. `K-NF` after a lost
   answer means that it was done. With a body, it removes only what the client
   has seen: the `revision` of the keys and, in `vaults`, `{ seq, epoch }` of every
   private vault by its ID, as the last [sync](#sync) left them. If anything has changed
@@ -802,6 +939,7 @@ interface SyncRequest {
 	keys: number; // the known revision of the keys, 0 without any
 	vaults: Record<Id, { seq: number; epoch: Id }>; // every vault the device has
 	pins?: Record<string, number>; // the known `pinsRevision`, by organisation
+	teams?: Record<string, string>; // the known `teamsRevision`, by organisation
 }
 
 interface SyncAnswer {
@@ -840,7 +978,9 @@ interface ItemDto {
 interface Shared {
 	org: string;
 	right: 'read' | 'write' | 'manage';
-	via: 'member' | 'org'; // for the own membership key, or for the org key
+	// for the own membership key, the key of a team or the org key
+	via: 'member' | 'team' | 'org';
+	team?: string; // only with `via: 'team'`: which one
 	from: string; // who made the wrap
 	version: number; // of the vault key in it
 	stale: boolean; // it should get a new key
@@ -863,6 +1003,8 @@ interface OrgDto {
 		own: { from: string; wrap: string } | null; // null: the person does not hold it
 	} | null; // null: none yet
 	adminsSeeAll?: boolean;
+	teamsRevision?: string; // missing: the organisation has no teams
+	teams?: TeamDto[]; // all of them, only if the request did not name this revision
 	requests?: number; // how many key requests the person can fulfil
 }
 ```
@@ -877,14 +1019,16 @@ interface OrgDto {
   lower.
 
 - `orgs` comes with every answer, about 1 KB for each organisation. Pins can have 256 KB:
-  name the revision the device has, so that they come only when they are others. A suspended
+  name the revision the device has, so that they come only when they are others. The same goes
+  for the [teams](#teams). `teamsRevision` is no number but a hash: it is another one whenever
+  something in `teams` is, for this person. A suspended
   company looks like a resting membership.
 - A vault in `lostVaults` still exists, or did as long as the organisation is there, but the
   person has no access any more, or never had. If the access comes back, name the vault no
   longer, and it comes as a whole. Whoever had access when a vault was deleted finds it in
   `deletedVaults`. The vaults of an organisation that was deleted are in `unknownVaults`.
 - A vault comes again without a change of its own when the way to it is another one: `right`,
-  `via` or `stale`.
+  `via`, `team` or `stale`.
 
 ### Reset
 

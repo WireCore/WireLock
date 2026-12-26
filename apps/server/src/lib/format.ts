@@ -7,6 +7,9 @@ import { z } from 'zod';
 
 export const id = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 
+/// Of a team made here, or by WireCloud.
+export const teamId = z.union([id, z.uuid()]);
+
 /// A new `Vault.epoch`.
 export const newEpoch = () => randomBytes(16).toString('base64url');
 

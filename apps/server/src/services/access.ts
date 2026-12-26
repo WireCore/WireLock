@@ -68,6 +68,36 @@ export async function holders(
 	return grants.map(({ memberId }) => memberId);
 }
 
+interface TeamWrap {
+	teamId: string;
+	memberId: string;
+	keyId: number;
+	from: string;
+	wrap: string;
+}
+
+/// The wraps of the current key of teams that members have for themselves, by team:
+/// all of these members, or all in these teams. Only of who is still in the team, also
+/// while the membership rests. This is what makes somebody reach its vaults.
+export async function teamWraps(
+	tx: Tx,
+	by: 'memberId' | 'teamId',
+	ids: string[]
+): Promise<TeamWrap[]> {
+	if (!ids.length) return [];
+	const column = Prisma.raw(by === 'memberId' ? 'g.granteeId' : 'g.teamId');
+	return tx.$queryRaw<TeamWrap[]>`
+		SELECT g.teamId, g.granteeId AS memberId, g.keyId, g.\`from\`, g.wrap
+		FROM TeamKeyGrant g
+		JOIN TeamKey k ON k.teamId = g.teamId AND k.keyId = g.keyId
+		JOIN Team t ON t.id = g.teamId
+		JOIN Member m ON m.id = g.granteeId
+			AND m.organizationId = t.organizationId
+		JOIN TeamMember tm ON tm.teamId = g.teamId AND tm.userId = m.userId
+		WHERE g.granteeType = 'member' AND ${column} IN (${Prisma.join(ids)})
+		ORDER BY g.teamId`;
+}
+
 /// The memberships that give access now: neither resting nor, with WireCloud, in a
 /// suspended company.
 export async function activeMembers(
@@ -87,35 +117,64 @@ export async function activeMembers(
 	return members.filter((member) => !keys.has(keyOf(member)));
 }
 
-/// What these memberships reach, whether they give access now or not, by the id of
-/// the vault, or only of `vaultIds`.
+/// Never the id alone: whoever makes a team chooses its id, which could be that of a
+/// member.
+const granteeOf = (type: string, id: string) => `${type} ${id}`;
+
+/// What each of these memberships reaches, whether it gives access now or not, by its
+/// id and that of the vault, or only of `vaultIds`.
 export async function reach(
 	tx: Tx,
 	members: MemberWithKeys[],
 	vaultIds?: string[]
-): Promise<Map<string, Access>> {
-	const best = new Map<string, Access>();
-	const grantees = members.flatMap((member) => [
-		{ granteeType: 'member', granteeId: member.id },
-		...(heldKey(member)
-			? [{ granteeType: 'org', granteeId: member.organizationId }]
-			: []),
-	]);
-	if (!grantees.length) return best;
+): Promise<Map<string, Map<string, Access>>> {
+	const reached = new Map(
+		members.map(({ id }) => [id, new Map<string, Access>()])
+	);
+	if (!members.length) return reached;
+	const ids = members.map(({ id }) => id);
+	const teams = await teamWraps(tx, 'memberId', ids);
+	const orgs = members.filter(heldKey);
 	const grants = await tx.vaultGrant.findMany({
-		where: { vaultId: { in: vaultIds }, OR: grantees },
+		where: {
+			vaultId: { in: vaultIds },
+			OR: [
+				{ granteeType: 'member', granteeId: { in: ids } },
+				{
+					granteeType: 'team',
+					granteeId: { in: teams.map(({ teamId }) => teamId) },
+				},
+				{
+					granteeType: 'org',
+					granteeId: { in: orgs.map((m) => m.organizationId) },
+				},
+			],
+		},
+		// Of two teams with the same right always the same one
+		orderBy: { granteeId: 'asc' },
 	});
+	const people = new Map<string, string[]>();
+	for (const [grantee, id] of [
+		...ids.map((id) => [granteeOf('member', id), id] as const),
+		...teams.map((t) => [granteeOf('team', t.teamId), t.memberId] as const),
+		...orgs.map((m) => [granteeOf('org', m.organizationId), m.id] as const),
+	])
+		people.set(grantee, [...(people.get(grantee) ?? []), id]);
 	for (const grant of grants) {
 		const access = {
 			right: grant.right as Right,
 			via: grant.granteeType as Access['via'],
 			grant,
 		};
-		const other = best.get(grant.vaultId);
-		if (!other || compare(access, other) < 0)
-			best.set(grant.vaultId, access);
+		const grantee = granteeOf(grant.granteeType, grant.granteeId);
+		for (const id of people.get(grantee)!) {
+			const best = reached.get(id)!;
+			const other = best.get(grant.vaultId);
+			if (!other || compare(access, other) < 0)
+				best.set(grant.vaultId, access);
+		}
 	}
-	return best;
+	return reached;
 }
 
 const compare = (a: Access, b: Access) =>
@@ -131,7 +190,9 @@ export async function accessible(
 	members?: MemberWithKeys[]
 ): Promise<Map<string, Access>> {
 	members ??= await activeMembers(tx, userId);
-	const access = await reach(tx, members, vaultIds);
+	const reached = await reach(tx, members, vaultIds);
+	// Each is of another organisation, and so are its vaults.
+	const access = new Map([...reached.values()].flatMap((of) => [...of]));
 	const own = await tx.vault.findMany({
 		where: { userId, id: { in: vaultIds } },
 		select: { id: true },
@@ -158,14 +219,14 @@ export async function touch(tx: Tx, ids: string[], mark?: Mark): Promise<void> {
 		WHERE id IN (${Prisma.join(ids)}) AND name IS NOT NULL`;
 }
 
-/// Runs `work`, which changes what a member reaches: a grant, the role, the org key
-/// or the membership itself. What they could read before and not after gets `mark`;
-/// where only the right or the way is another one, the devices learn of it. 409
-/// `O-LM` if a vault loses the last one who can manage it, except without `refuse`.
-/// `vaultIds`: the only ones it can concern, if that is known.
+/// Runs `work`, which changes what these members reach: a grant, the role, the org
+/// key, a team or its key, or the membership itself. What they could read before and
+/// not after gets `mark`; where only the right or the way is another one, the devices
+/// learn of it. 409 `O-LM` if a vault loses the last one who can manage it, except
+/// without `refuse`. `vaultIds`: the only ones it can concern, if that is known.
 export async function changeAccess(
 	tx: Tx,
-	memberId: string,
+	memberIds: string[],
 	work: () => Promise<void>,
 	{
 		mark = 'exposed',
@@ -174,60 +235,82 @@ export async function changeAccess(
 	}: { mark?: Mark; refuse?: boolean; vaultIds?: string[] } = {}
 ): Promise<void> {
 	const find = async () => {
-		const where = { id: memberId };
+		const where = { id: { in: memberIds } };
 		const include = WITH_KEYS;
-		const member = await tx.member.findUnique({ where, include });
-		return reach(tx, member ? [member] : [], vaultIds);
+		const members = await tx.member.findMany({ where, include });
+		return reach(tx, members, vaultIds);
 	};
 	const before = await find();
 	await work();
 	const after = await find();
-	const lost: string[] = [];
-	const changed: string[] = [];
-	const unmanaged: string[] = [];
-	for (const [id, { right, via }] of before) {
-		const now = after.get(id);
-		if (!now) lost.push(id);
-		else if (now.right !== right || now.via !== via) changed.push(id);
-		if (right === 'manage' && now?.right !== 'manage') unmanaged.push(id);
+	const lost = new Set<string>();
+	const changed = new Set<string>();
+	const unmanaged = new Set<string>();
+	for (const [memberId, vaults] of before) {
+		for (const [id, { right, via, grant }] of vaults) {
+			const now = after.get(memberId)?.get(id);
+			if (!now) lost.add(id);
+			else if (
+				now.right !== right ||
+				now.via !== via ||
+				// Of another team
+				now.grant?.granteeId !== grant?.granteeId
+			)
+				changed.add(id);
+			if (right === 'manage' && now?.right !== 'manage')
+				unmanaged.add(id);
+		}
 	}
-	await touch(tx, lost, mark);
-	await touch(tx, changed);
-	if (refuse) await keepManager(tx, unmanaged);
+	await touch(tx, [...lost], mark);
+	await touch(
+		tx,
+		[...changed].filter((id) => !lost.has(id))
+	);
+	if (refuse) await keepManager(tx, [...unmanaged]);
 }
 
 /// 409 `O-LM` with those of these vaults that nobody can manage: neither a member,
-/// resting or not, nor the organisation by somebody who holds the org key.
+/// resting or not, nor a team by a member with its key, nor the organisation by
+/// somebody who holds the org key.
 export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 	const vaults = await tx.vault.findMany({
 		where: { id: { in: vaultIds }, name: { not: null } },
 		include: { grants: { where: { right: 'manage' } } },
 		orderBy: { id: 'asc' },
 	});
-	const grants = vaults.flatMap((vault) => vault.grants);
+	const ids = vaults.flatMap((vault) => vault.grants.map((g) => g.granteeId));
 	const members = await tx.member.findMany({
-		where: { id: { in: grants.map((grant) => grant.granteeId) } },
+		where: { id: { in: ids } },
 		select: { id: true },
 	});
-	const able = new Set(members.map(({ id }) => id));
+	const teams = await teamWraps(tx, 'teamId', ids);
+	const able = new Set([
+		...members.map(({ id }) => granteeOf('member', id)),
+		...teams.map(({ teamId }) => granteeOf('team', teamId)),
+	]);
 	// All are of the same organisation.
 	const organizationId = vaults[0]?.organizationId;
 	if (organizationId && (await holders(tx, organizationId)).length)
-		able.add(organizationId);
+		able.add(granteeOf('org', organizationId));
 	const left = vaults.filter(
-		(vault) => !vault.grants.some(({ granteeId }) => able.has(granteeId))
+		(vault) =>
+			!vault.grants.some((g) =>
+				able.has(granteeOf(g.granteeType, g.granteeId))
+			)
 	);
 	if (left.length)
 		throw new ApiError(409, 'O-LM', { vaultIds: left.map(({ id }) => id) });
 }
 
-/// Takes all grants of a member. Call it in `changeAccess`.
+/// Takes all grants of a member or team. Call it in `changeAccess`, if somebody
+/// reaches something by them.
 export async function dropGrants(
 	tx: Tx,
 	{ id: granteeId, organizationId }: { id: string; organizationId: string },
-	actorId: string
+	actorId: string,
+	granteeType: 'member' | 'team' = 'member'
 ): Promise<void> {
-	const where = { granteeType: 'member', granteeId };
+	const where = { granteeType, granteeId };
 	const grants = await tx.vaultGrant.findMany({ where });
 	await tx.vaultGrant.deleteMany({ where });
 	const data = grants.map(({ vaultId }) => ({ vaultId, ...where }));

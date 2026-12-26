@@ -15,7 +15,13 @@ import {
 	type MemberWithKeys,
 } from './access.js';
 import * as invites from './InviteService.js';
-import { askOrgKey, dropOrgKey, keepHolder } from './KeyRequestService.js';
+import {
+	askOrgKey,
+	dropOrgKey,
+	dropTeamKeys,
+	keepForOthers,
+	keepHolder,
+} from './KeyRequestService.js';
 import { inTurn, transaction } from './KeyService.js';
 
 type Tx = Prisma.TransactionClient;
@@ -57,7 +63,7 @@ const write = <T>(userId: string, work: (tx: Tx) => Promise<T>): Promise<T> =>
 /// Runs `work` while the organisation is locked, with the membership of the person
 /// (see `requireMember`). `targetId`: the membership it is about, whose person is
 /// locked before.
-const change = <T>(
+export const change = <T>(
 	userId: string,
 	organizationId: string,
 	roles: string[] | undefined,
@@ -155,7 +161,7 @@ export const changeRole = (
 			await keepOwner(tx, target);
 			const manages = MANAGERS.includes(role);
 			if (!manages) await keepHolder(tx, target);
-			await changeAccess(tx, memberId, async () => {
+			await changeAccess(tx, [memberId], async () => {
 				await tx.member.update({
 					where: { id: memberId },
 					data: { role },
@@ -196,11 +202,13 @@ export const removeMember = (
 			if (target.role === 'owner') requireRole(actor, ['owner']);
 			await keepOwner(tx, target);
 			await keepHolder(tx, target);
-			await changeAccess(tx, memberId, async () => {
+			await changeAccess(tx, [memberId], async () => {
 				await dropOrgKey(tx, target, userId);
+				const teamIds = await dropTeamKeys(tx, target, userId);
 				await dropGrants(tx, target, userId);
 				// With the membership key
 				await removeAccess(tx, [target.userId], [actor.organizationId]);
+				await keepForOthers(tx, actor.organizationId, teamIds);
 			});
 			await record(
 				tx,
@@ -270,7 +278,7 @@ export async function listInvites(userId: string, organizationId: string) {
 export const invite = (
 	userId: string,
 	organizationId: string,
-	{ email, role }: { email: string; role: string }
+	{ email, role, teamId }: { email: string; role: string; teamId?: string }
 ) =>
 	change(userId, organizationId, MANAGERS, async (tx, actor) => {
 		const { organizationId: id } = actor;
@@ -280,10 +288,14 @@ export const invite = (
 		if (member) throw new ApiError(409, 'O-MB');
 		if ((await invites.countOpen(tx, id)) >= MAX_OPEN_INVITES)
 			throw new ApiError(409, 'O-MI');
+		const team = { id: teamId, organizationId: id };
+		if (teamId && !(await tx.team.count({ where: team })))
+			throw new ApiError(404, 'NF');
 		const created = await invites.createOf(tx, {
 			organizationId: id,
 			email,
 			role,
+			teamId,
 		});
 		const data = { inviteId: created.id, role };
 		await record(tx, id, userId, 'invite.create', data);
@@ -334,6 +346,14 @@ export const accept = (user: { id: string; email: string }, code: string) =>
 			inviteId,
 			role,
 		});
+		// Read only under the lock: the team may have been deleted meanwhile.
+		const teamId = await invites.teamOf(tx, inviteId);
+		if (teamId) {
+			// Without a membership key they wait for nothing yet.
+			await tx.teamMember.create({ data: { teamId, userId: user.id } });
+			const data = { teamId, memberId };
+			await record(tx, organizationId, user.id, 'team.add', data);
+		}
 		// Nobody comes back with another one after being removed.
 		await withdrawOpen(tx, organizationId, user.id, user.email);
 		return { id: organizationId, name, role, memberId };

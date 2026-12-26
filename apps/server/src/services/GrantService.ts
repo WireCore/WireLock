@@ -9,6 +9,7 @@ import {
 	activeMembers,
 	changeAccess,
 	requireRight,
+	teamWraps,
 	touch,
 	type Access,
 	type MemberWithKeys,
@@ -20,8 +21,10 @@ import { withProof } from './KeyProofService.js';
 import {
 	changeOrg,
 	requireSender,
+	requireWraps,
 	type Caller,
 	type Sent,
+	type SentTo,
 } from './OrgKeyService.js';
 import { requireMember } from './OrgService.js';
 
@@ -31,12 +34,15 @@ type Tx = Prisma.TransactionClient;
 const MAX_VAULTS = 200;
 
 /// A wrap of the vault key `keyVersion`, made for the key `keyId` of the grantee.
-interface SentGrant extends Sent {
-	granteeId: string;
-	keyId: number;
+interface SentGrant extends SentTo {
 	keyVersion: number;
 }
-type MemberGrant = SentGrant & { right: Right };
+type RightGrant = SentGrant & { right: Right };
+/// Who has a grant that a request can change
+interface Grantee {
+	granteeType: 'member' | 'team';
+	granteeId: string;
+}
 
 /// A new vault of the organisation, which the caller manages; while managers see all
 /// vaults, with a grant for the org. 409 `O-VER` if that is missing or not wanted: the
@@ -44,26 +50,16 @@ type MemberGrant = SentGrant & { right: Right };
 export const create = (
 	caller: Caller,
 	organizationId: string,
-	vault: { id: string; name: string; grants: [MemberGrant, SentGrant?] }
+	vault: { id: string; name: string; grants: [RightGrant, SentGrant?] }
 ) =>
 	changeOrg(caller, organizationId, undefined, async (tx, member) => {
-		const { id: memberId, organizationId, organization, userId } = member;
+		const { id: memberId, organizationId, userId } = member;
 		const active = await activeMembers(tx, userId);
 		if (!active.some(({ id }) => id === memberId))
 			throw new ApiError(404, 'NF');
 		const [own, forOrg] = vault.grants;
-		const { keyId } = await requireSender(tx, member, own);
-		if (own.granteeId !== memberId || own.right !== 'manage')
-			throw new ApiError(400, 'V-IP');
-		if (own.keyId !== keyId) throw new ApiError(409, 'M-VER');
-		const { orgKey } = organization;
-		const wanted = orgKey?.adminsSeeAll ? orgKey.keyId : undefined;
-		if (forOrg?.keyId !== wanted) throw new ApiError(409, 'O-VER');
-		if (forOrg) {
-			await requireSender(tx, member, forOrg);
-			if (forOrg.granteeId !== organizationId)
-				throw new ApiError(400, 'V-IP');
-		}
+		if (own.right !== 'manage') throw new ApiError(400, 'V-IP');
+		await requireWraps(tx, member, own, forOrg);
 		const living = { organizationId, name: { not: null } };
 		if ((await tx.vault.count({ where: living })) >= MAX_VAULTS)
 			throw new ApiError(409, 'S-FL');
@@ -87,8 +83,8 @@ export const create = (
 
 const rowOf = (
 	vaultId: string,
-	granteeType: 'member' | 'org',
-	{ granteeId, right, keyVersion, from, wrap }: MemberGrant
+	granteeType: 'member' | 'team' | 'org',
+	{ granteeId, right, keyVersion, from, wrap }: RightGrant
 ) => ({ vaultId, granteeType, granteeId, right, keyVersion, from, wrap });
 
 /// Runs `work` after the proof, while the organisation of the vault is locked, with
@@ -135,13 +131,23 @@ export const list = (userId: string, vaultId: string) =>
 				where: { id: { in: ids } },
 				select: { id: true },
 			});
-			const known = new Set(members.map(({ id }) => id));
+			const teams = await tx.team.findMany({
+				where: { id: { in: ids } },
+				select: { id: true },
+			});
+			const known = {
+				member: members,
+				team: teams,
+				org: [{ id: vault.organizationId }],
+			};
 			return (
 				vault.grants
-					// An event of WireCloud can end a membership and leave its grants.
-					.filter(
-						(g) =>
-							g.granteeType !== 'member' || known.has(g.granteeId)
+					// An event of WireCloud can end a membership or a team and
+					// leave its grants.
+					.filter((g) =>
+						known[g.granteeType as keyof typeof known].some(
+							({ id }) => id === g.granteeId
+						)
 					)
 					.map(({ granteeType, granteeId, right }) => ({
 						granteeType,
@@ -150,15 +156,15 @@ export const list = (userId: string, vaultId: string) =>
 					}))
 			);
 		},
-		// One view of the database for all three
+		// One view of the database for all of it
 		{ isolationLevel: 'RepeatableRead' }
 	);
 
-/// Gives a member access. 409 `G-EX` if they have a grant.
+/// Gives a member or a team access. 409 `G-EX` if they have a grant.
 export const share = (
 	caller: Caller,
 	vaultId: string,
-	grant: MemberGrant
+	grant: RightGrant & Grantee
 ): Promise<void> =>
 	change(caller, vaultId, async (tx, vault, member, access) => {
 		requireRight(access, 'manage');
@@ -166,71 +172,83 @@ export const share = (
 		if (vault.keyVersion !== grant.keyVersion)
 			throw new ApiError(409, 'V-VER');
 		const { organizationId } = member;
-		const target = await tx.member.findUnique({
-			where: { id: grant.granteeId, organizationId },
-			include: { membershipKey: true },
-		});
-		if (!target) throw new ApiError(404, 'NF');
-		if (target.membershipKey?.keyId !== grant.keyId)
-			throw new ApiError(409, 'M-VER');
-		const data = rowOf(vaultId, 'member', grant);
+		const { granteeType, granteeId } = grant;
+		const where = { id: granteeId, organizationId };
+		if (granteeType === 'member') {
+			const include = { membershipKey: true };
+			const target = await tx.member.findUnique({ where, include });
+			if (!target) throw new ApiError(404, 'NF');
+			if (target.membershipKey?.keyId !== grant.keyId)
+				throw new ApiError(409, 'M-VER');
+		} else {
+			const include = { key: true };
+			const target = await tx.team.findUnique({ where, include });
+			if (!target) throw new ApiError(404, 'NF');
+			if (target.key?.keyId !== grant.keyId)
+				throw new ApiError(409, 'T-VER');
+		}
+		const data = rowOf(vaultId, granteeType, grant);
 		if (!(await inserted(tx.vaultGrant.createMany({ data }))))
 			throw new ApiError(409, 'G-EX');
 		await touch(tx, [vaultId]);
 		await record(tx, organizationId, caller.userId, 'grant.give', {
-			...grantee(vaultId, target.id),
+			vaultId,
+			granteeType,
+			granteeId,
 			right: grant.right,
 		});
 	});
 
-const grantee = (vaultId: string, granteeId: string) => ({
-	vaultId,
-	granteeType: 'member',
-	granteeId,
-});
-const keyOf = (vaultId: string, memberId: string) => ({
-	vaultId_granteeType_granteeId: grantee(vaultId, memberId),
-});
+/// The memberships that reach something by a grant for this member or team
+async function peopleOf(
+	tx: Tx,
+	{ granteeType, granteeId }: Grantee
+): Promise<string[]> {
+	if (granteeType === 'member') return [granteeId];
+	const wraps = await teamWraps(tx, 'teamId', [granteeId]);
+	return wraps.map(({ memberId }) => memberId);
+}
 
 export const changeRight = (
 	caller: Caller,
 	vaultId: string,
-	memberId: string,
+	grantee: Grantee,
 	right: Right
 ): Promise<void> =>
 	change(caller, vaultId, async (tx, _vault, member, access) => {
 		requireRight(access, 'manage');
-		const where = keyOf(vaultId, memberId);
+		const key = { vaultId, ...grantee };
+		const where = { vaultId_granteeType_granteeId: key };
 		const grant = await tx.vaultGrant.findUnique({ where });
 		if (!grant) throw new ApiError(404, 'NF');
 		if (grant.right === right) return;
 		const work = async () => {
 			await tx.vaultGrant.update({ where, data: { right } });
 		};
-		await changeAccess(tx, memberId, work, { vaultIds: [vaultId] });
-		const data = {
-			...grantee(vaultId, memberId),
-			from: grant.right,
-			to: right,
-		};
+		const people = await peopleOf(tx, grantee);
+		await changeAccess(tx, people, work, { vaultIds: [vaultId] });
+		const data = { ...key, from: grant.right, to: right };
 		const { organizationId } = member;
 		await record(tx, organizationId, caller.userId, 'grant.change', data);
 	});
 
-/// Takes the grant of a member, or gives up the own one, which needs no right.
+/// Takes the grant of a member or team, or gives up the own one, which needs no right.
 export const withdraw = (
 	caller: Caller,
 	vaultId: string,
-	memberId: string
+	grantee: Grantee
 ): Promise<void> =>
 	change(caller, vaultId, async (tx, _vault, member, access) => {
-		if (memberId !== member.id) requireRight(access, 'manage');
-		const where = grantee(vaultId, memberId);
+		const { granteeType, granteeId } = grantee;
+		if (granteeType !== 'member' || granteeId !== member.id)
+			requireRight(access, 'manage');
+		const where = { vaultId, ...grantee };
 		const work = async () => {
 			const { count } = await tx.vaultGrant.deleteMany({ where });
 			if (!count) throw new ApiError(404, 'NF');
 		};
-		await changeAccess(tx, memberId, work, { vaultIds: [vaultId] });
+		const people = await peopleOf(tx, grantee);
+		await changeAccess(tx, people, work, { vaultIds: [vaultId] });
 		const { organizationId } = member;
 		await record(
 			tx,
@@ -251,7 +269,7 @@ export const adopt = (
 		await requireSender(tx, member, { from, wrap });
 		if (vault.keyVersion !== keyVersion) throw new ApiError(409, 'V-VER');
 		const { count } = await tx.vaultGrant.updateMany({
-			where: grantee(vaultId, member.id),
+			where: { vaultId, granteeType: 'member', granteeId: member.id },
 			data: { keyVersion, from, wrap },
 		});
 		if (!count) throw new ApiError(404, 'NF');
