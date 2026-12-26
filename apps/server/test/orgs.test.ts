@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
 import { clearAudit, list, record } from '../src/services/AuditService.js';
@@ -105,6 +105,49 @@ const log = async (org: Org) =>
 		data,
 	}));
 
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/// Runs `work` while another transaction holds the row, as a second server would.
+const whileLocked = <T>(
+	table: 'Organization' | 'User',
+	id: string,
+	work: (tx: Tx) => Promise<T>
+) =>
+	prisma.$transaction(
+		async (tx) => {
+			await tx.$queryRawUnsafe(
+				`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`,
+				id
+			);
+			return work(tx);
+		},
+		{ isolationLevel: 'ReadCommitted', timeout: 20_000 }
+	);
+
+/// Waits until this many statements of the server hang, on whatever row.
+const blocked = (count: number) =>
+	vi.waitFor(
+		async () => {
+			const found = await prisma.$queryRaw<unknown[]>`
+				SELECT ID FROM information_schema.PROCESSLIST
+				WHERE DB = DATABASE() AND COMMAND <> 'Sleep' AND TIME_MS > 100`;
+			expect(found).toHaveLength(count);
+		},
+		{ timeout: 5_000 }
+	);
+
+/// The answers to requests that all wait for the organisation, in this order.
+async function queued<T>(org: Org, ...requests: (() => Promise<T>)[]) {
+	const answers: Promise<T>[] = [];
+	await whileLocked('Organization', org.id, async () => {
+		for (const request of requests) {
+			answers.push(request());
+			await blocked(answers.length);
+		}
+	});
+	return Promise.all(answers);
+}
+
 // The admin of the server; no member of the organisations of `olga`.
 let root: Person;
 let olga: Person;
@@ -154,6 +197,79 @@ describe('creating', () => {
 		expect(await log(org)).toEqual([
 			{ actorId: olga.userId, action: 'org.create', data: {} },
 		]);
+	});
+});
+
+describe('writing', () => {
+	it('of one account leaves room for the others', async () => {
+		const url = `orgs/${org.id}`;
+		const renamed: Promise<unknown>[] = [];
+		await whileLocked('Organization', org.id, async () => {
+			for (let i = 0; i < 6; i++) {
+				const name = `Name ${i}`;
+				renamed.push(
+					result(call('PATCH', url, olga.headers, { name }))
+				);
+			}
+			await blocked(1);
+			const other = result(
+				call('POST', 'orgs', root.headers, { name: 'Other' })
+			);
+			const late = new Promise((resolve) => setTimeout(resolve, 3_000));
+			expect(await Promise.race([other, late])).toBe(201);
+		});
+		expect(await Promise.all(renamed)).toEqual(Array(6).fill(204));
+	});
+
+	it('stops at 20 organisations that a person owns', async () => {
+		const own = (count: number) =>
+			prisma.$transaction(
+				Array.from({ length: count }, () =>
+					prisma.organization.create({
+						data: {
+							name: 'x',
+							members: {
+								create: { userId: root.userId, role: 'owner' },
+							},
+						},
+					})
+				)
+			);
+		await own(18);
+		// Those of others do not count.
+		await add(org, root, 'admin');
+		const create = () =>
+			result(call('POST', 'orgs', root.headers, { name: 'New' }));
+		// Another server would not know the turns of this one.
+		const all = await Promise.all([create(), create(), create()]);
+		expect(all.sort()).toEqual([201, 201, '409 O-MO']);
+		const { organizationId } = await prisma.member.findFirstOrThrow({
+			where: { userId: root.userId, role: 'owner' },
+		});
+		const url = `orgs/${organizationId}`;
+		expect(await result(call('DELETE', url, root.headers))).toBe(204);
+		expect(await create()).toBe(201);
+	});
+
+	it('counts the organisations while the person is locked', async () => {
+		let created: Promise<unknown>;
+		await whileLocked('User', root.userId, async (tx) => {
+			created = result(
+				call('POST', 'orgs', root.headers, { name: 'New' })
+			);
+			await blocked(1);
+			for (let i = 0; i < 20; i++) {
+				await tx.organization.create({
+					data: {
+						name: 'x',
+						members: {
+							create: { userId: root.userId, role: 'owner' },
+						},
+					},
+				});
+			}
+		});
+		expect(await created!).toBe('409 O-MO');
 	});
 });
 
@@ -398,6 +514,24 @@ describe('members', () => {
 		]);
 	});
 
+	it.each([
+		['removal', (id: string) => remove(olga, id)],
+		['change of role', (id: string) => setRole(olga, id, 'admin')],
+	])('are locked before the organisation: %s', async (_, change) => {
+		const paul = await newPerson('paul');
+		const id = await add(org, paul, 'member');
+		let answer: Promise<unknown>;
+		await whileLocked('User', paul.userId, async (tx) => {
+			answer = change(id);
+			await blocked(1);
+			// Fails if the request holds it already
+			await tx.$queryRaw`
+				SELECT id FROM Organization WHERE id = ${org.id}
+				FOR UPDATE NOWAIT`;
+		});
+		expect(await answer!).toBe(204);
+	});
+
 	it('are not reached through another organisation', async () => {
 		const other = await newOrg(root, 'Other');
 		expect(await setRole(olga, other.memberId, 'member')).toBe('404 NF');
@@ -584,14 +718,131 @@ describe('invitations', () => {
 		});
 	});
 
-	it('outlive the person who made them', async () => {
+	/// Takes something from `who`, as an owner does or as they do themselves.
+	const take = (id: string, headers: Headers, role?: string) =>
+		result(
+			call(
+				role ? 'PATCH' : 'DELETE',
+				`orgs/${org.id}/members/${id}`,
+				headers,
+				role ? { role } : undefined
+			)
+		);
+
+	it.each([
+		['is removed', 'admin', false, undefined],
+		['leaves', 'admin', true, undefined],
+		['becomes a member', 'admin', false, 'member'],
+		['steps down', 'admin', true, 'member'],
+		['is removed', 'owner', false, undefined],
+		['becomes a member', 'owner', false, 'member'],
+	])('all end when somebody who saw them %s (%s)', async (...how) => {
+		const [, role, self, to] = how;
+		const anna = await newPerson('anna');
+		const paul = await newPerson('paul');
+		const id = await add(org, anna, role);
+		const own = await invite(org, anna, paul.email, 'admin');
+		const other = await invite(org, olga, 'x@example.com');
+		const expired = await invite(org, olga, 'y@example.com');
+		await prisma.instanceInvite.update({
+			where: { id: expired.id },
+			data: { expiresAt: new Date(Date.now() - 1000) },
+		});
+		const foreign = await newOrg(root, 'Other');
+		const kept = await invite(foreign, root, paul.email);
+		const by = self ? anna : olga;
+		expect(await take(id, by.headers, to)).toBe(204);
+		expect(await result(accept(own.code, paul.headers))).toBe('403 I-IV');
+		const events = (await log(org)).filter(
+			({ action }) => action === 'invite.delete'
+		);
+		expect(events).toHaveLength(2);
+		for (const { id: inviteId } of [own, other]) {
+			expect(events).toContainEqual({
+				actorId: by.userId,
+				action: 'invite.delete',
+				data: { inviteId },
+			});
+		}
+		expect(await result(accept(kept.code, paul.headers))).toBe(200);
+	});
+
+	it('stay when a member goes or a manager stays one', async () => {
 		const anna = await newPerson('anna');
 		const paul = await newPerson('paul');
 		const id = await add(org, anna, 'admin');
-		const { code } = await invite(org, anna, paul.email, 'admin');
-		await call('DELETE', `orgs/${org.id}/members/${id}`, olga.headers);
+		const { code } = await invite(org, anna, paul.email);
+		expect(await take(id, olga.headers, 'owner')).toBe(204);
+		expect(await take(id, olga.headers, 'admin')).toBe(204);
+		const mia = await newPerson('mia');
+		const miaId = await add(org, mia, 'member');
+		expect(await take(miaId, olga.headers)).toBe(204);
 		expect(await result(accept(code, paul.headers))).toBe(200);
-		expect(await roles(org)).toEqual(['olga owner', 'paul admin']);
+	});
+
+	it.each(['removal', 'demotion'])(
+		'let nobody in after the %s of a manager they waited for',
+		async (what) => {
+			const anna = await newPerson('anna');
+			const paul = await newPerson('paul');
+			const id = await add(org, anna, 'admin');
+			const { code } = await invite(org, anna, paul.email, 'admin');
+			const role = what === 'demotion' ? 'member' : undefined;
+			const answers = await queued<number | string>(
+				org,
+				() => take(id, olga.headers, role),
+				() => result(accept(code, paul.headers))
+			);
+			expect(answers).toEqual([204, '403 I-IV']);
+			expect((await roles(org)).join()).not.toContain('paul');
+		}
+	);
+
+	it('let in who came before the removal of a manager', async () => {
+		const anna = await newPerson('anna');
+		const paul = await newPerson('paul');
+		const id = await add(org, anna, 'admin');
+		const { code } = await invite(org, anna, paul.email);
+		const answers = await queued<number | string>(
+			org,
+			() => result(accept(code, paul.headers)),
+			() => take(id, olga.headers)
+		);
+		expect(answers).toEqual([200, 204]);
+		expect(await roles(org)).toEqual(['olga owner', 'paul member']);
+	});
+
+	it('are at most 500 open ones, also of two at once', async () => {
+		const at = (ms: number) => new Date(Date.now() + ms);
+		const row = (i: number, over: object = {}) => ({
+			code: `C${i}`,
+			organizationId: org.id,
+			email: 'x@example.com',
+			role: 'member',
+			expiresAt: at(DAY),
+			...over,
+		});
+		await prisma.instanceInvite.createMany({
+			data: [
+				...Array.from({ length: 499 }, (_, i) => row(i)),
+				// Neither open nor of this organisation
+				row(500, { usedAt: at(0) }),
+				row(501, { expiresAt: at(-1000) }),
+				row(502, { organizationId: null }),
+			],
+		});
+		const anna = await newPerson('anna');
+		await add(org, anna, 'admin');
+		const send = (by: Person) => () =>
+			result(
+				call('POST', `orgs/${org.id}/invites`, by.headers, {
+					email: 'new@example.com',
+					role: 'member',
+				})
+			);
+		expect(
+			await queued<number | string>(org, send(olga), send(anna))
+		).toEqual([201, '409 O-MI']);
 	});
 
 	it('are not for members, and none is left to come back with', async () => {
@@ -614,6 +865,11 @@ describe('invitations', () => {
 		for (const { code } of [first, second]) {
 			expect(await result(accept(code, paul.headers))).toBe('403 I-IV');
 		}
+		expect(await log(org)).toContainEqual({
+			actorId: paul.userId,
+			action: 'invite.delete',
+			data: { inviteId: second.id },
+		});
 	});
 
 	it('stay usable if the person is a member already', async () => {
@@ -686,16 +942,17 @@ describe('invitations', () => {
 		for (const { email } of people) {
 			codes.push((await invite(org, olga, email)).code);
 		}
-		const join = () =>
-			Promise.all(
-				people.map((p, i) => result(accept(codes[i]!, p.headers)))
-			);
-		const answers = await join();
-		expect(answers.toSorted()).toEqual([200, '409 O-FL']);
+		const joins = people.map(
+			(p, i) => () => result(accept(codes[i]!, p.headers))
+		);
+		expect(await queued<number | string>(org, ...joins)).toEqual([
+			200,
+			'409 O-FL',
+		]);
 		expect(await prisma.member.count()).toBe(500);
 		// The code of the other one is still good.
 		await prisma.member.deleteMany({ where: { userId: 'u0' } });
-		expect((await join()).toSorted()).toEqual([200, '403 I-IV']);
+		expect(await joins[1]!()).toBe(200);
 	});
 });
 

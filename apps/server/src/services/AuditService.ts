@@ -19,17 +19,24 @@ export const ACTIONS = [
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
-/// Adds an event with `tx`, the transaction of the change it tells of, so that
-/// both are stored or neither. `actorId` is the `User.id`, null for the server.
+type Data = Record<string, string | number | boolean>;
+
+/// Adds an event, or one for each of a list of `data`, with `tx`, the transaction
+/// of the change it tells of, so that all is stored or nothing. `actorId` is the `User.id`, null for the server.
 export async function record(
 	tx: Prisma.TransactionClient,
 	organizationId: string,
 	actorId: string | null,
 	action: Action,
-	data: Record<string, string | number | boolean> = {}
+	data: Data | Data[] = {}
 ): Promise<void> {
-	await tx.auditEvent.create({
-		data: { organizationId, actorId, action, data },
+	await tx.auditEvent.createMany({
+		data: [data].flat().map((one) => ({
+			organizationId,
+			actorId,
+			action,
+			data: one,
+		})),
 	});
 }
 

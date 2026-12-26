@@ -79,6 +79,8 @@ what this server is:
 | `O-LO`   | 409    | the organisation would have no owner left                          |
 | `O-MB`   | 409    | the person is a member already                                     |
 | `O-FL`   | 409    | the organisation has 500 members already                           |
+| `O-MI`   | 409    | the organisation has 500 open invitations already                  |
+| `O-MO`   | 409    | the person owns 20 organisations already                           |
 | `WC-MG`  | 403    | in the mode `wirecloud` this is changed in WireCloud only          |
 | `WC-CD`  | 401    | the code of a sign-in through WireCloud is wrong, used or expired  |
 | `K-NF`   | 404    | the user has no keys on the server                                 |
@@ -117,6 +119,8 @@ What belongs to someone else is answered like something that does not exist.
 | Entries per account                        | 50,000, the trash included                |
 | Vaults per account                         | 200                                       |
 | Members per organisation                   | 500                                       |
+| Open invitations per organisation          | 500                                       |
+| Organisations a person owns, to create one | 20                                        |
 | Name of an organisation                    | 1 to 255 characters                       |
 | Events per answer of `audit`               | 100, kept for 90 days                     |
 
@@ -399,25 +403,26 @@ interface InviteDto {
 }
 ```
 
-| Route                             | For                    | Body and answer                               |
-| --------------------------------- | ---------------------- | --------------------------------------------- |
-| `POST /orgs`                      | see below              | `{ name }`; 201 `Joined`, as `owner`          |
-| `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                               |
-| `DELETE /orgs/<id>`               | owners                 | 204                                           |
-| `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                 |
-| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`                       |
-| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`                                   |
-| `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                             |
-| `POST /orgs/<id>/invites`         | managers               | `{ email, role }`; 201 `InviteDto`, `O-MB`    |
-| `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                 |
-| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`               |
-| `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL` |
-| `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)   |
+| Route                             | For                    | Body and answer                                    |
+| --------------------------------- | ---------------------- | -------------------------------------------------- |
+| `POST /orgs`                      | see below              | `{ name }`; 201 `Joined`, as `owner`, `O-MO`       |
+| `PATCH /orgs/<id>`                | managers               | `{ name }`; 204                                    |
+| `DELETE /orgs/<id>`               | owners                 | 204                                                |
+| `GET /orgs/<id>/members`          | members                | 200 `MemberDto[]`, by address                      |
+| `PATCH /orgs/<id>/members/<id>`   | managers ¹             | `{ role }`; 204, `O-LO`                            |
+| `DELETE /orgs/<id>/members/<id>`  | managers ¹, or oneself | 204, `O-LO`                                        |
+| `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                                  |
+| `POST /orgs/<id>/invites`         | managers               | `{ email, role }`; 201 `InviteDto`, `O-MB`, `O-MI` |
+| `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                      |
+| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`                    |
+| `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL`      |
+| `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)        |
 
 ¹ Only owners make somebody an owner, change the role of an owner or remove one.
 
 - **Creating** is for the admin of the server; with `REGISTRATION=open` for everyone
-  with an account. Else it is `A-NATR`.
+  with an account. Else it is `A-NATR`. Whoever owns 20 organisations already gets
+  `O-MO`; those that somebody else has created count too.
 - Deleting an organisation deletes its memberships, teams and invitations. Its log is
   kept until it is 90 days old, but nobody can read it any more.
 - The last owner can neither leave, nor be removed, nor get another role: `O-LO`.
@@ -439,7 +444,11 @@ An invitation is for one address, works once and for 14 days. `role` is never
   another address. A refused `accept` does not use the code up.
 - Joining withdraws all other invitations of the address to this organisation. So
   whoever is removed needs a new one.
-- An invitation stays valid if the person who made it leaves.
+- **All open invitations of the organisation are withdrawn** when an owner or admin
+  leaves, is removed or becomes `member`: they have seen the codes and could come back
+  with one. Invite those people again. A change between `owner` and `admin`, or a
+  `member` who goes, withdraws nothing.
+- At most 500 can be open at once, else `O-MI`. Used and expired ones do not count.
 
 ### The log
 
@@ -457,17 +466,17 @@ interface AuditEvent {
 }
 ```
 
-| `action`        | `data`                           | What happened                |
-| --------------- | -------------------------------- | ---------------------------- |
-| `org.create`    | `{}`                             | the organisation was created |
-| `org.rename`    | `{}`                             | it got another name          |
-| `org.delete`    | `{}`                             | it was deleted               |
-| `invite.create` | `{ inviteId, role }`             | somebody was invited         |
-| `invite.delete` | `{ inviteId }`                   | an invitation was withdrawn  |
-| `member.join`   | `{ memberId, inviteId, role }`   | the actor joined             |
-| `member.role`   | `{ memberId, userId, from, to }` | a member got another role    |
-| `member.leave`  | `{ memberId, role }`             | the actor left               |
-| `member.remove` | `{ memberId, userId, role }`     | a member was removed         |
+| `action`        | `data`                           | What happened                                                          |
+| --------------- | -------------------------------- | ---------------------------------------------------------------------- |
+| `org.create`    | `{}`                             | the organisation was created                                           |
+| `org.rename`    | `{}`                             | it got another name                                                    |
+| `org.delete`    | `{}`                             | it was deleted                                                         |
+| `invite.create` | `{ inviteId, role }`             | somebody was invited                                                   |
+| `invite.delete` | `{ inviteId }`                   | an invitation was withdrawn, also by joining or because a manager went |
+| `member.join`   | `{ memberId, inviteId, role }`   | the actor joined                                                       |
+| `member.role`   | `{ memberId, userId, from, to }` | a member got another role                                              |
+| `member.leave`  | `{ memberId, role }`             | the actor left                                                         |
+| `member.remove` | `{ memberId, userId, role }`     | a member was removed                                                   |
 
 An event is stored together with what it tells of, or not at all, and deleted after
 90 days. It has only ids, roles and rights, never a name, an address or a code. A

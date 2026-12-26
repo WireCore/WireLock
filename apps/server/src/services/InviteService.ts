@@ -125,22 +125,31 @@ export async function use(tx: Tx, id: string): Promise<void> {
 	await tx.instanceInvite.update({ where: { id }, data });
 }
 
-/// Uses up an invitation to an organisation, and drops the others that the address
-/// has there: nobody comes back with one after being removed. False if it was used
-/// or withdrawn meanwhile.
-export async function useOf(
-	tx: Tx,
-	organizationId: string,
-	id: string,
-	email: string
-): Promise<boolean> {
+/// Uses up an invitation to an organisation. False if it was used or withdrawn
+/// meanwhile.
+export async function useOf(tx: Tx, id: string): Promise<boolean> {
 	const { count } = await tx.instanceInvite.updateMany({
 		where: { ...open(), id },
 		data: { usedAt: new Date() },
 	});
-	if (count !== 1) return false;
-	await tx.instanceInvite.deleteMany({
-		where: { organizationId, email, usedAt: null },
+	return count === 1;
+}
+
+export const countOpen = (tx: Tx, organizationId: string) =>
+	tx.instanceInvite.count({ where: { ...open(), organizationId } });
+
+/// Withdraws the open invitations of an organisation, all or those of one address.
+/// Returns their ids. Lock the organisation first.
+export async function removeOpen(
+	tx: Tx,
+	organizationId: string,
+	email?: string
+): Promise<string[]> {
+	const found = await tx.instanceInvite.findMany({
+		where: { ...open(), organizationId, email },
+		select: { id: true },
 	});
-	return true;
+	const ids = found.map(({ id }) => id);
+	await tx.instanceInvite.deleteMany({ where: { id: { in: ids } } });
+	return ids;
 }

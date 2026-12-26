@@ -4,11 +4,14 @@ import { ApiError } from '../lib/errors.js';
 import { lockUser, removeAccess } from '../wirecloud/access.js';
 import { record } from './AuditService.js';
 import * as invites from './InviteService.js';
-import { transaction } from './KeyService.js';
+import { inTurn, transaction } from './KeyService.js';
 
 type Tx = Prisma.TransactionClient;
 
 const MAX_MEMBERS = 500;
+const MAX_OPEN_INVITES = 500;
+/// How many organisations one account may own when it creates another.
+const MAX_OWNED = 20;
 /// Who manages an organisation.
 export const MANAGERS = ['owner', 'admin'];
 
@@ -42,22 +45,38 @@ export async function lockOrg(tx: Tx, id: string): Promise<void> {
 		SELECT id FROM Organization WHERE id = ${id} FOR UPDATE`;
 }
 
+/// One transaction at a time for each person, so that nobody takes all the
+/// connections for writing.
+const write = <T>(userId: string, work: (tx: Tx) => Promise<T>): Promise<T> =>
+	inTurn(userId, () => transaction(work));
+
 /// Runs `work` while the organisation is locked, with the membership of the person
-/// (see `requireMember`).
+/// (see `requireMember`). `targetId`: the membership it is about, whose person is
+/// locked before.
 const change = <T>(
 	userId: string,
 	organizationId: string,
 	roles: string[] | undefined,
-	work: (tx: Tx, actor: Member) => Promise<T>
+	work: (tx: Tx, actor: Member) => Promise<T>,
+	targetId?: string
 ): Promise<T> =>
-	transaction(async (tx) => {
+	write(userId, async (tx) => {
+		const target =
+			targetId && (await find(tx, { organizationId }, targetId));
+		if (target) await lockUser(tx, target.userId);
 		await lockOrg(tx, organizationId);
 		return work(tx, await requireMember(tx, userId, organizationId, roles));
 	});
 
 /// A new organisation with this person as its owner.
 export const create = (userId: string, name: string) =>
-	transaction(async (tx) => {
+	write(userId, async (tx) => {
+		// Else two servers could both count before either adds one.
+		await lockUser(tx, userId);
+		const owned = await tx.member.count({
+			where: { userId, role: 'owner' },
+		});
+		if (owned >= MAX_OWNED) throw new ApiError(409, 'O-MO');
 		const { id } = await tx.organization.create({ data: { name } });
 		const role = 'owner';
 		const member = await tx.member.create({
@@ -105,21 +124,28 @@ export const changeRole = (
 	memberId: string,
 	role: string
 ) =>
-	change(userId, organizationId, MANAGERS, async (tx, actor) => {
-		const target = await find(tx, actor, memberId);
-		if (!target) throw new ApiError(404, 'NF');
-		if ([target.role, role].includes('owner'))
-			requireRole(actor, ['owner']);
-		if (target.role === role) return;
-		await keepOwner(tx, target);
-		await tx.member.update({ where: { id: memberId }, data: { role } });
-		await record(tx, actor.organizationId, userId, 'member.role', {
-			memberId,
-			userId: target.userId,
-			from: target.role,
-			to: role,
-		});
-	});
+	change(
+		userId,
+		organizationId,
+		MANAGERS,
+		async (tx, actor) => {
+			const target = await find(tx, actor, memberId);
+			if (!target) throw new ApiError(404, 'NF');
+			if ([target.role, role].includes('owner'))
+				requireRole(actor, ['owner']);
+			if (target.role === role) return;
+			await keepOwner(tx, target);
+			await tx.member.update({ where: { id: memberId }, data: { role } });
+			await record(tx, actor.organizationId, userId, 'member.role', {
+				memberId,
+				userId: target.userId,
+				from: target.role,
+				to: role,
+			});
+			if (!MANAGERS.includes(role)) await managerGone(tx, actor, target);
+		},
+		memberId
+	);
 
 /// Removes a member, or lets the person leave.
 export const removeMember = (
@@ -127,29 +153,61 @@ export const removeMember = (
 	organizationId: string,
 	memberId: string
 ) =>
-	change(userId, organizationId, undefined, async (tx, actor) => {
-		const target = await find(tx, actor, memberId);
-		const leaves = target?.id === actor.id;
-		if (!leaves) requireRole(actor, MANAGERS);
-		if (!target) throw new ApiError(404, 'NF');
-		if (target.role === 'owner') requireRole(actor, ['owner']);
-		await keepOwner(tx, target);
-		await removeAccess(tx, [target.userId], [actor.organizationId]);
-		await record(
-			tx,
-			actor.organizationId,
-			userId,
-			leaves ? 'member.leave' : 'member.remove',
-			{
-				memberId,
-				...(!leaves && { userId: target.userId }),
-				role: target.role,
-			}
-		);
-	});
+	change(
+		userId,
+		organizationId,
+		undefined,
+		async (tx, actor) => {
+			const target = await find(tx, actor, memberId);
+			const leaves = target?.id === actor.id;
+			if (!leaves) requireRole(actor, MANAGERS);
+			if (!target) throw new ApiError(404, 'NF');
+			if (target.role === 'owner') requireRole(actor, ['owner']);
+			await keepOwner(tx, target);
+			await removeAccess(tx, [target.userId], [actor.organizationId]);
+			await record(
+				tx,
+				actor.organizationId,
+				userId,
+				leaves ? 'member.leave' : 'member.remove',
+				{
+					memberId,
+					...(!leaves && { userId: target.userId }),
+					role: target.role,
+				}
+			);
+			await managerGone(tx, actor, target);
+		},
+		memberId
+	);
 
-const find = (tx: Tx, { organizationId }: Member, id: string) =>
-	tx.member.findUnique({ where: { id, organizationId } });
+const find = (
+	tx: Tx,
+	{ organizationId }: Pick<Member, 'organizationId'>,
+	id: string
+) => tx.member.findUnique({ where: { id, organizationId } });
+
+/// After `target` was removed or became a member: a manager has seen every open code
+/// and could come back with one or let others in, so all are withdrawn.
+async function managerGone(
+	tx: Tx,
+	actor: Member,
+	target: Member
+): Promise<void> {
+	if (!MANAGERS.includes(target.role)) return;
+	await withdrawOpen(tx, actor.organizationId, actor.userId);
+}
+
+async function withdrawOpen(
+	tx: Tx,
+	organizationId: string,
+	actorId: string,
+	email?: string
+): Promise<void> {
+	const ids = await invites.removeOpen(tx, organizationId, email);
+	const data = ids.map((inviteId) => ({ inviteId }));
+	await record(tx, organizationId, actorId, 'invite.delete', data);
+}
 
 /// 409 `O-LO` if the organisation had no owner without this one. One who rests
 /// could not do anything.
@@ -183,6 +241,8 @@ export const invite = (
 			where: { organizationId: id, user: { email } },
 		});
 		if (member) throw new ApiError(409, 'O-MB');
+		if ((await invites.countOpen(tx, id)) >= MAX_OPEN_INVITES)
+			throw new ApiError(409, 'O-MI');
 		const created = await invites.createOf(tx, {
 			organizationId: id,
 			email,
@@ -214,7 +274,7 @@ export async function preview(code: string) {
 
 /// Joins the organisation of the code. What refuses it leaves the code as it was.
 export const accept = (user: { id: string; email: string }, code: string) =>
-	transaction(async (tx) => {
+	write(user.id, async (tx) => {
 		// Before the organisation: a new member locks the person too.
 		await lockUser(tx, user.id);
 		const found = await invites.findOf(tx, code, user.email);
@@ -222,7 +282,7 @@ export const accept = (user: { id: string; email: string }, code: string) =>
 		const { id: organizationId, name } = found.organization;
 		const { id: inviteId, role } = found;
 		await lockOrg(tx, organizationId);
-		if (!(await invites.useOf(tx, organizationId, inviteId, user.email)))
+		if (!(await invites.useOf(tx, inviteId)))
 			throw new ApiError(403, 'I-IV');
 		const where = { organizationId };
 		if (await tx.member.count({ where: { ...where, userId: user.id } }))
@@ -237,5 +297,7 @@ export const accept = (user: { id: string; email: string }, code: string) =>
 			inviteId,
 			role,
 		});
+		// Nobody comes back with another one after being removed.
+		await withdrawOpen(tx, organizationId, user.id, user.email);
 		return { id: organizationId, name, role, memberId };
 	});
