@@ -135,11 +135,12 @@ a vault is [renewed](#renewing-keys).
 | Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
-| `POST …/membership-key/renew` per account  | 10 per hour                               |
+| `POST …/membership-key/renew`              | 10 per hour, account and organisation     |
 | `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
 | Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
 | Body of `POST /vaults/<id>/renew`          | 16 MiB                                    |
 | Such renewals at once                      | 1 per account, 2 in all, or `RL`          |
+| Time for the body of such a renewal        | 2 minutes, then the connection is closed  |
 | Body of `/wc/v1/events`                    | 64 MiB, at most 100 events                |
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
@@ -831,7 +832,8 @@ each `publicKey` with the pins, or a server could name one of its own.
   another one.
 - What was wrapped for the old key goes, and so do the requests for it. Whoever only waited for
   the key has it afterwards. Vaults that have other wraps get a higher `revision` and `seq`.
-- **A new membership key** can be made at any time, at most 10 times an hour. Everything that the old
+- **A new membership key** can be made at any time, at most 10 times an hour in each
+  organisation. Everything that the old
   one could open is stale afterwards, and so is what still names it as `from` for somebody else:
   the org key, team keys and vaults (`stale`, not exposed), see
   [Who goes](#keys-of-an-organisation). Nobody loses access until those are renewed.
@@ -845,6 +847,8 @@ each `publicKey` with the pins, or a server could name one of its own.
   keys of the organisation, waits. Reading and writing into other vaults goes on, but only until
   such a change waits: whoever writes into any vault of the organisation after it waits behind
   it, until the renewal is through.
+- **The body of a vault renewal** has to be there within 2 minutes, else the connection is
+  closed without an answer, and nothing has happened. The renewal itself may take longer.
 - After a lost answer the same request is `R-VER`, `S-CF` or `R-ORD`: sync tells whether it was
   done.
 

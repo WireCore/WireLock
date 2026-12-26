@@ -82,7 +82,13 @@ const exposure = z.strictObject({ exposedAt: z.int().nonnegative() });
 /// once there are several.
 const renewals = new Map<
 	string,
-	{ request: FastifyRequest; caller: Caller; isRunning: boolean }
+	{
+		request: FastifyRequest;
+		caller: Caller;
+		isRunning: boolean;
+		/// Ends the connection if the body does not come.
+		timer: NodeJS.Timeout;
+	}
 >();
 const MAX_RENEWALS = 2;
 
@@ -96,7 +102,11 @@ const GRANTS = [
 ] as const;
 
 /// Vaults of organisations. Private ones and all entries go through `changes`.
-export function registerVaultRoutes(app: FastifyInstance): void {
+/// `renewalBodyMs`: how long the body of a renewal may take.
+export function registerVaultRoutes(
+	app: FastifyInstance,
+	renewalBodyMs = 2 * 60_000
+): void {
 	app.post<Params>('/api/v1/orgs/:id/vaults', async (request, reply) => {
 		const caller = callerOf(await requireSession(request));
 		const vault = newVault.parse(request.body);
@@ -146,10 +156,16 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 					throw new ApiError(429, 'RL');
 				// Gone meanwhile: `close` would not come any more.
 				if (reply.raw.destroyed) throw new ApiError(400, 'V-IP');
-				const renewal = { request, caller, isRunning: false };
+				const timer = setTimeout(
+					() => request.raw.destroy(),
+					renewalBodyMs
+				);
+				const renewal = { request, caller, isRunning: false, timer };
 				renewals.set(userId, renewal);
-				// Without a handler: the body is bad, or the client has gone.
+				// Without a handler: the body is bad or too slow, or the client has
+				// gone.
 				reply.raw.once('close', () => {
+					clearTimeout(timer);
 					if (!renewal.isRunning && renewals.get(userId) === renewal)
 						renewals.delete(userId);
 				});
@@ -160,6 +176,8 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 				(one) => one.request === request
 			);
 			if (!renewal) throw new ApiError(400, 'V-IP');
+			// The body is complete: the renewal itself may take longer.
+			clearTimeout(renewal.timer);
 			renewal.isRunning = true;
 			const { caller } = renewal;
 			try {

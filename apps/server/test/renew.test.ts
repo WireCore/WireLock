@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { connect, type AddressInfo } from 'node:net';
 import {
 	createMembershipKey,
 	createOrgKey,
@@ -22,6 +24,7 @@ import {
 } from '@wirelock/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
+import { buildApp } from '../src/server.js';
 import type { ItemDto } from '../src/services/ChangeService.js';
 import type { OrgDto } from '../src/services/SyncService.js';
 import { dump, resetDb } from './helpers/db.js';
@@ -564,7 +567,7 @@ describe('renewing the membership key', () => {
 		expect(await postMembership(mia, body)).toBe(204);
 	});
 
-	it('is possible ten times an hour for each account', async () => {
+	it('is possible ten times an hour for each account and organisation', async () => {
 		const body = await membershipBody(mia, {}, [olga, adam]);
 		for (let i = 0; i < 10; i++)
 			expect(await postMembership(mia, { ...body, keyId: 9 })).toBe(
@@ -578,6 +581,15 @@ describe('renewing the membership key', () => {
 		expect(await result(call('GET', path, mia.headers))).toBe(200);
 		const his = await membershipBody(adam, {}, [olga, mia]);
 		expect(await postMembership(adam, his)).toBe(204);
+		// So does the same person in another organisation
+		const there = await join(mia, await newOrg('B'));
+		const other = await membershipBody(there, {}, []);
+		expect(await postMembership(there, other)).toBe(204);
+		// For the database it is the same id
+		const same = `orgs/${org.toUpperCase()}/membership-key/renew`;
+		expect(await result(call('POST', same, mia.headers, body))).toBe(
+			'429 RL'
+		);
 	});
 });
 
@@ -1156,6 +1168,107 @@ describe('renewing a vault', () => {
 		});
 		expect(await Promise.all(running)).toEqual([204, 204]);
 		expect(await postRenewal(adam, 'x', three)).toBe(204);
+	});
+
+	describe('over a real connection', () => {
+		const LIMIT = 1_000;
+		let app: Awaited<ReturnType<typeof buildApp>>;
+		beforeEach(async () => {
+			app = await buildApp({ renewalBodyMs: LIMIT });
+			await app.listen({ port: 0, host: '127.0.0.1' });
+			await newVault(olga, 'v');
+			await newVault(mia, 'w');
+			await newVault(adam, 'x');
+		});
+		afterEach(() => app.close());
+
+		/// Sends this much of a body. `answer`: all that came until the connection was
+		/// closed.
+		function open(
+			who: Member,
+			vault: string,
+			body: string,
+			length: number
+		) {
+			const { port } = app.server.address() as AddressInfo;
+			const socket = connect(port, '127.0.0.1');
+			const head = [
+				`POST /api/v1/vaults/${id(vault)}/renew HTTP/1.1`,
+				'host: localhost',
+				`authorization: ${who.headers.authorization}`,
+				'content-type: application/json',
+				`content-length: ${length}`,
+			];
+			socket.write(`${head.join('\r\n')}\r\n\r\n${body}`);
+			let text = '';
+			socket.on('data', (chunk) => (text += chunk.toString()));
+			socket.on('error', () => undefined);
+			const answer = new Promise<string>((resolve) =>
+				socket.once('close', () => resolve(text))
+			);
+			return { socket, answer };
+		}
+		/// Until this account gets that answer to a body that is never accepted
+		const until = (who: Member, vault: string, code: string) =>
+			vi.waitFor(async () =>
+				expect(await postRenewal(who, vault, {})).toBe(code)
+			);
+
+		it('gives a body that stalls only so much time', async () => {
+			const stalled = [
+				open(olga, 'v', '{', 1_000),
+				open(mia, 'w', '{', 1_000),
+			];
+			await until(adam, 'x', '429 RL');
+			const body = await vaultBody(adam, 'x', [adam]);
+			expect(await postRenewal(adam, 'x', body)).toBe('429 RL');
+			expect(await Promise.all(stalled.map((s) => s.answer))).toEqual([
+				'',
+				'',
+			]);
+			await until(adam, 'x', '400 V-IP');
+			expect(await postRenewal(adam, 'x', body)).toBe(204);
+			expect(await renewVault(olga, 'v', [olga])).toBe(204);
+			expect(await renewVault(mia, 'w', [mia])).toBe(204);
+		});
+
+		it('does not cut off a renewal whose body is complete', async () => {
+			const body = JSON.stringify(await vaultBody(olga, 'v', [olga]));
+			const { socket } = open(olga, 'v', '', body.length);
+			const answer = new Promise<string>((resolve) =>
+				socket.once('data', (chunk) => resolve(chunk.toString()))
+			);
+			await whileLocked('Organization', org, async () => {
+				socket.write(body);
+				await blocked(1);
+				await new Promise((resolve) =>
+					setTimeout(resolve, LIMIT * 1.5)
+				);
+			});
+			expect(await answer).toMatch(/^HTTP\/1.1 204/);
+			// Nor the connection, which can serve the next request
+			await new Promise((resolve) => setTimeout(resolve, LIMIT * 1.5));
+			expect(socket.closed).toBe(false);
+			socket.destroy();
+		});
+
+		it('frees the place whatever becomes of the body', async () => {
+			const broken = open(olga, 'v', '{', 1_000);
+			await until(olga, 'v', '429 RL');
+			broken.socket.destroy();
+			await until(olga, 'v', '400 V-IP');
+			for (const [text, length, status] of [
+				['{', 1, 400],
+				['{', 17 * 1024 * 1024, 413],
+			] as const) {
+				const { socket } = open(olga, 'v', text, length);
+				const [chunk] = (await once(socket, 'data')) as [Buffer];
+				expect(chunk.toString()).toContain(`HTTP/1.1 ${status}`);
+				await until(olga, 'v', '400 V-IP');
+				socket.destroy();
+			}
+			expect(await renewVault(olga, 'v', [olga])).toBe(204);
+		});
 	});
 
 	it('has 50,000 entries, while others go on', async () => {

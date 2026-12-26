@@ -22,8 +22,12 @@ import { registerVaultRoutes } from './routes/vaults.route.js';
 import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
+/// `renewalBodyMs`: see `registerVaultRoutes`, for tests.
 export async function buildApp(
-	options: { log?: { write(line: string): void } } = {}
+	options: {
+		log?: { write(line: string): void };
+		renewalBodyMs?: number;
+	} = {}
 ): Promise<FastifyInstance> {
 	const trust = env.TRUST_PROXY;
 	const app: FastifyInstance = Fastify({
@@ -67,7 +71,7 @@ export async function buildApp(
 	registerOrgRoutes(app);
 	registerOrgKeyRoutes(app);
 	registerTeamRoutes(app);
-	registerVaultRoutes(app);
+	registerVaultRoutes(app, options.renewalBodyMs);
 	return app;
 }
 

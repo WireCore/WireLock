@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import prisma from '../database.js';
 import {
 	id,
 	pins,
@@ -12,6 +13,7 @@ import {
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import { limit } from '../lib/limit.js';
 import * as orgKeys from '../services/OrgKeyService.js';
+import { requireMember } from '../services/OrgService.js';
 import * as renewals from '../services/RenewService.js';
 
 export const keyId = z.int().positive();
@@ -70,13 +72,14 @@ export const callerOf = ({
 
 /// Also in the mode `wirecloud`: keys are always WireLock's own.
 export function registerOrgKeyRoutes(app: FastifyInstance): void {
-	/// Each one leaves work for all others.
-	const renewed = limit(
-		app,
-		10,
-		'1 hour',
-		async (request) => (await requireSession(request)).user.id
-	);
+	/// Each one leaves work for all others in the organisation. By its stored id: the
+	/// database also finds it by one in other case.
+	const renewed = limit(app, 10, '1 hour', async (request) => {
+		const { user } = await requireSession(request);
+		const { id } = request.params as Params['Params'];
+		const member = await requireMember(prisma, user.id, id);
+		return `${user.id} ${member.organizationId}`;
+	});
 
 	app.put<Params>(
 		'/api/v1/orgs/:id/membership-key',
