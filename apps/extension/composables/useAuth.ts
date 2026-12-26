@@ -57,7 +57,7 @@ import {
 	storeAccount,
 } from '../utils/serverArea';
 import { moveItem } from '../utils/serverMove';
-import { confirmLogin } from '../utils/wirecloud';
+import { CloudError, confirmLogin } from '../utils/wirecloud';
 import { statusItem, updateStatus, withSyncLock } from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
@@ -71,7 +71,7 @@ export interface LoginProof {
 	origin: string;
 	password: string;
 	code?: string;
-	// Ends the wait for the window of WireCloud
+	// Ends the wait for the window of WireCloud. Nothing is deleted after it.
 	signal?: AbortSignal;
 }
 
@@ -541,6 +541,8 @@ export function useAuth() {
 			const there = await readKeys();
 			if (there && there.accountId !== (await copyAccountId()))
 				throw new StorageError('otherAccount');
+			// The view which asked is gone, or the user has cancelled
+			if (signal?.aborted) throw new CloudError('cancelled');
 			await deleteKeys();
 			await withVaultLock(() =>
 				withItemsLock(async () => {

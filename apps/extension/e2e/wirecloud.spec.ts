@@ -127,20 +127,42 @@ const signInAt = (window: Page) =>
 	window.getByRole('link', { name: 'Sign in' }).click();
 const enter = async () => signInAt(await openWindow());
 
-// A vault on this device, which came to be with a sign-in through WireCloud
-async function setUp() {
+// Signs in at the window which the click opens, but its answer comes only after
+// `leave`
+async function signInTooLate(name: string, leave: () => Promise<unknown>) {
+	const held = Promise.withResolvers<void>();
+	await page.route('**/wirecloud/token', async (route) => {
+		await held.promise;
+		await route.continue();
+	});
+	const asked = page.waitForRequest('**/wirecloud/token');
+	await signInAt(await openWindow(name));
+	await asked;
+	await leave();
+	const answered = page.waitForResponse('**/wirecloud/token');
+	held.resolve();
+	await answered;
+	// Can only miss that something still happens, never fail wrongly
+	await page.waitForTimeout(1000);
+	await page.unroute('**/wirecloud/token');
+}
+
+// A vault on this device, which came to be with a sign-in through WireCloud.
+// Returns its recovery key.
+async function setUp(): Promise<string> {
 	await connect();
 	await enter();
 	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);
 	await page.getByLabel('Wiederholen').fill(PASSWORD);
 	await button('Weiter').click();
-	await readRecoveryKey(page);
+	const key = await readRecoveryKey(page);
 	await page
 		.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
 		.click();
 	await button('WireLock öffnen').click();
 	await expect(button('Sperren')).toBeVisible();
 	await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+	return key;
 }
 async function unlock(password = PASSWORD) {
 	await page.getByLabel('Master-Passwort', { exact: true }).fill(password);
@@ -163,6 +185,45 @@ async function openSettings() {
 	await page.goto(page.url().replace(/#.*|$/, '#settings'));
 	await expect(heading('Einstellungen')).toBeVisible();
 }
+
+// The keys on the server
+async function keys(): Promise<unknown> {
+	const answer = await fetch(`${CLOUD_ORIGIN}/api/v1/keys/me`, {
+		headers: { authorization: `Bearer ${await token()}` },
+	});
+	return answer.json();
+}
+// The vaults on this device, and their keys
+const copy = () =>
+	page.evaluate(async () =>
+		Object.fromEntries(
+			Object.entries(await chrome.storage.local.get(null)).filter(
+				([key]) => /^(srv:)?wl1:/.test(key)
+			)
+		)
+	);
+// Another page of this device locks all of them
+async function lockElsewhere() {
+	const other = await openApp(context, extensionId);
+	await button('Sperren', other).click();
+	await expect(button('Entsperren')).toBeVisible();
+	await other.close();
+}
+async function fillRecovery(key: string) {
+	await page.getByLabel('Recovery-Key', { exact: true }).fill(key);
+	for (const name of ['Neues Master-Passwort', 'Wiederholen'])
+		await page.getByLabel(name, { exact: true }).fill('battery staple 2');
+	await button('Entsperren und ändern').click();
+	await expect(page.getByText('Beim Fortfahren öffnet sich')).toBeVisible();
+}
+async function askForReset() {
+	await openSettings();
+	await button('Zurücksetzen').click();
+	await dialog()
+		.getByLabel('Tippe zur Bestätigung: zurücksetzen')
+		.fill('zurücksetzen');
+}
+const RESET = 'Endgültig zurücksetzen';
 
 // The 12 hours are over: the server does not know the session any more
 async function expire() {
@@ -240,7 +301,7 @@ test.describe('while the window is open', () => {
 		const first = await openWindow();
 		const second = await openWindow('Fenster noch einmal öffnen');
 		await expect.poll(() => first.isClosed()).toBe(true);
-		await expect(waiting()).toBeVisible();
+		await expect(waiting()).toBeFocused();
 		await signInAt(second);
 		await expect(heading('Master-Passwort festlegen')).toBeVisible();
 	});
@@ -260,6 +321,7 @@ test.describe('while the window is open', () => {
 		const answered = page.waitForResponse('**/wirecloud/token');
 		release();
 		await answered;
+		// Can only miss a late answer which shows, never fail wrongly
 		await page.waitForTimeout(500);
 		await expect(alert()).toHaveCount(0);
 		await expect(button('Mit WireCloud anmelden')).toBeVisible();
@@ -298,6 +360,61 @@ test.describe('while the window is open', () => {
 		await page.keyboard.press('Enter');
 		await expect(button('Mit WireCloud anmelden')).toBeFocused();
 		await expect.poll(() => window.isClosed()).toBe(true);
+	});
+});
+
+test.describe('at a server which has changed how it signs in', () => {
+	const pretendLocal = () =>
+		page.route('**/api/v1/instance', async (route) => {
+			const response = await route.fetch();
+			const json = (await response.json()) as object;
+			await route.fulfill({
+				response,
+				json: { ...json, authMode: 'local', registration: 'invite' },
+			});
+		});
+
+	test('shows the password after the window was closed', async () => {
+		await connect();
+		const window = await openWindow();
+		await pretendLocal();
+		await window.close();
+		await expect(page.getByLabel('Login-Passwort')).toBeVisible();
+		await expect(button('Mit WireCloud anmelden')).toHaveCount(0);
+	});
+
+	test('shows the password after the sign-in failed', async () => {
+		await connect();
+		await pretendLocal();
+		await answers({ error: 'server_error' });
+		await enter();
+		await expect(page.getByLabel('Login-Passwort')).toBeVisible();
+	});
+
+	test('keeps saying what happened if it does not answer', async () => {
+		await connect();
+		const window = await openWindow();
+		await page.route('**/api/v1/instance', (route) => route.abort());
+		const failed = page.waitForEvent('requestfailed');
+		await window.close();
+		await failed;
+		await expect(
+			alert().filter({ hasText: 'wurde geschlossen' })
+		).toBeFocused();
+		await expect(button('Mit WireCloud anmelden')).toBeVisible();
+	});
+
+	test('shows WireCloud after a password', async () => {
+		await pretendLocal();
+		await connect();
+		await page.getByLabel('E-Mail').fill(person.email);
+		await page.unroute('**/api/v1/instance');
+		await page.getByLabel('Login-Passwort').fill('the login password');
+		await button('Anmelden').click();
+		await expect(button('Mit WireCloud anmelden')).toBeVisible();
+		await expect(page.getByLabel('Login-Passwort')).toHaveCount(0);
+		await enter();
+		await expect(heading('Master-Passwort festlegen')).toBeVisible();
 	});
 });
 
@@ -436,8 +553,174 @@ test.describe('a refusal', () => {
 	});
 });
 
+test('does not move after the dialog was closed', async () => {
+	await createVault(page);
+	await addBookmark('Bleibt hier');
+	await openSettings();
+	await button('Umziehen').click();
+	await dialog().getByLabel('Ziel').selectOption('WireLock-Server');
+	await inDialog('Umziehen').click();
+	await dialog().getByLabel('Server-Adresse').fill(line.origin);
+	await inDialog('Weiter').click();
+	// Signed in, and stopped before anything is there
+	await page.route('**/api/v1/keys/me', (route) =>
+		route.request().method() === 'POST' ? route.abort() : route.fallback()
+	);
+	await enter();
+	await expect(inDialog('Fortsetzen')).toBeVisible();
+	await page.unroute('**/api/v1/keys/me');
+	await endToken(CLOUD_ORIGIN, (await token())!);
+	await inDialog('Fortsetzen').click();
+	await expect(dialog()).toContainText('Beim Fortfahren öffnet sich');
+	const here = await copy();
+	const sent: string[] = [];
+	page.on('request', (request) => {
+		if (/\/v1\/(keys|changes|sync)/.test(request.url()))
+			sent.push(request.url());
+	});
+
+	await signInTooLate('Fortsetzen', async () => {
+		await page.keyboard.press('Escape');
+		await expect(dialog()).toBeHidden();
+	});
+	expect(sent).toEqual([]);
+	expect(await copy()).toEqual(here);
+	await expect(
+		page.getByText('Der Umzug ist noch nicht abgeschlossen').first()
+	).toBeVisible();
+});
+
+test.describe('with the recovery key', () => {
+	let key: string;
+	test.beforeEach(async () => {
+		key = await setUp();
+		await ageSessions(person.email);
+		await button('Sperren').click();
+	});
+
+	test('changes nothing after "Zurück"', async () => {
+		await button('Recovery-Key verwenden').click();
+		await fillRecovery(key);
+		const [there, here] = [await keys(), await copy()];
+		await signInTooLate('Entsperren und ändern', () =>
+			button('Zurück').click()
+		);
+		expect(await keys()).toEqual(there);
+		expect(await copy()).toEqual(here);
+		await unlock();
+	});
+
+	test('goes from the popup to the page, which opens the window', async () => {
+		// The page is open, elsewhere
+		await page.goto(page.url().replace(/#.*|$/, '#settings'));
+		await expect(button('Entsperren')).toBeVisible();
+		const count = context.pages().length;
+		const popup = await openPopup(context, extensionId);
+		const closed = popup.waitForEvent('close');
+		await button('Recovery-Key verwenden', popup).click();
+		await closed;
+		await expect(heading('Recovery-Key eingeben')).toBeVisible();
+		expect(context.pages()).toHaveLength(count);
+		await fillRecovery(key);
+		await signInAt(await openWindow('Entsperren und ändern'));
+		await expect(heading('Dein neuer Recovery-Key')).toBeVisible();
+	});
+});
+
 test.describe('with a vault from the server', () => {
-	test.beforeEach(setUp);
+	test.beforeEach(async () => {
+		await setUp();
+	});
+
+	test('resets nothing after it was locked', async () => {
+		await askForReset();
+		const [there, here] = [await keys(), await copy()];
+		await signInTooLate(RESET, lockElsewhere);
+		expect(await keys()).toEqual(there);
+		expect(await copy()).toEqual(here);
+		await unlock();
+	});
+
+	test('closes the window when it is locked', async () => {
+		await askForReset();
+		const window = await openWindow(RESET);
+		await lockElsewhere();
+		await expect.poll(() => window.isClosed()).toBe(true);
+		await unlock();
+	});
+
+	test('says nothing old between the window and the end, and keeps the focus', async () => {
+		await askForReset();
+		const held = Promise.withResolvers<void>();
+		await page.route('**/api/v1/keys/me', async (route) => {
+			if (route.request().method() === 'DELETE') await held.promise;
+			await route.fallback();
+		});
+		const window = await openWindow(RESET);
+		await inDialog('Anmeldung abbrechen').focus();
+		await signInAt(window);
+		await expect(inDialog('Anmeldung abbrechen')).toHaveCount(0);
+		const status = dialog().getByRole('status');
+		await expect(status).toBeFocused();
+		await expect(status).toHaveText('');
+		held.resolve();
+		// Of the next vault: the login stays
+		await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	});
+
+	test('refuses a new recovery key without a second factor, then goes on', async () => {
+		await ageSessions(person.email);
+		await refuse('mfa_required');
+		await openSettings();
+		await button('Neu erzeugen').click();
+		await expect(dialog()).toBeVisible();
+		const before = await keys();
+		await signInAt(await openWindow('Neu erzeugen'));
+		await expect(
+			alert().filter({ hasText: 'verlangt eine Zwei-Faktor-Anmeldung' })
+		).toBeFocused();
+		await expect(
+			dialog().getByRole('link', { name: 'In WireCloud einrichten' })
+		).toHaveAttribute('href', CLOUD_URL);
+		expect(await keys()).toEqual(before);
+		await welcome();
+		await signInAt(await openWindow('Neu erzeugen'));
+		await expect(heading('Dein neuer Recovery-Key')).toBeVisible();
+	});
+
+	test('resets nothing for another account, and says what to do', async () => {
+		await askForReset();
+		const [there, here] = [await keys(), await copy()];
+		await welcome(newPerson());
+		await signInAt(await openWindow(RESET));
+		const box = alert().filter({ hasText: 'passt nicht zu diesem Gerät' });
+		await expect(box).toBeFocused();
+		await expect(box).toContainText('Melde dich zuerst dort ab.');
+		await expect(
+			box.getByRole('link', { name: 'In WireCloud verwalten' })
+		).toHaveAttribute('href', CLOUD_URL);
+		expect(await keys()).toEqual(there);
+		expect(await copy()).toEqual(here);
+	});
+
+	test('takes the newest attempt of two pages, and both go on', async () => {
+		await expire();
+		await button('Anmelden').click();
+		const first = await openWindow();
+		const one = page;
+		page = await openApp(context, extensionId);
+		await button('Anmelden').click();
+		const second = await openWindow();
+		await expect.poll(() => first.isClosed()).toBe(true);
+		await expect(button('Mit WireCloud anmelden', one)).toBeVisible();
+		await signInAt(second);
+		for (const each of [page, one]) {
+			await expect(each.getByRole('dialog')).toBeHidden();
+			await expect(
+				each.getByText('Synchron', { exact: true })
+			).toBeVisible();
+		}
+	});
 
 	test('shows the account in the settings, without a password', async () => {
 		await openSettings();

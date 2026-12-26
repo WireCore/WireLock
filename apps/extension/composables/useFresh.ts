@@ -1,4 +1,10 @@
-import { computed, ref, shallowRef } from 'vue';
+import {
+	computed,
+	getCurrentScope,
+	onScopeDispose,
+	ref,
+	shallowRef,
+} from 'vue';
 import { ApiError } from '@wirelock/client';
 import { CloudError } from '../utils/wirecloud';
 import { StorageError } from '../utils/records';
@@ -17,7 +23,8 @@ export const needsLogin = (error: unknown): boolean =>
 // For a dialog whose request may want the login password once more: it asks in
 // the same dialog (`FreshFields.vue`) and then goes on with `task`. One per
 // opened dialog. A login through WireCloud has no password: 'cloud' asks for its
-// window, which the next `run` or `confirm` opens. `isMaster`: what to say to the master password of the open
+// window, which the next `run` or `confirm` opens. Once its view is gone, nothing
+// begins any more. `isMaster`: what to say to the master password of the open
 // account, which then never leaves this device.
 export function useFresh(isMaster?: string) {
 	const { checkPassword } = useAuth();
@@ -29,15 +36,25 @@ export function useFresh(isMaster?: string) {
 	const password = ref('');
 	const code = ref('');
 	const failure = shallowRef<Failure>();
-	// While the window of WireCloud is open. A new token means that it is done.
 	const attempt = shallowRef<{
 		stop: AbortController;
 		token?: string | null;
 	}>();
+	const checks = computed(() => !!attempt.value);
+	// While the window of WireCloud is open. A new token means that it is done.
 	const waits = computed(
-		() => !!attempt.value && login.value?.token === attempt.value.token
+		() =>
+			!!login.value?.cloud &&
+			checks.value &&
+			login.value.token === attempt.value?.token
 	);
 	const stop = () => attempt.value?.stop.abort();
+	let isGone = false;
+	if (getCurrentScope())
+		onScopeDispose(() => {
+			isGone = true;
+			stop();
+		});
 	// `own` as in `run`
 	const isFilled = (own = password.value) =>
 		(!asks.value || asks.value === 'cloud' || !!own) &&
@@ -59,7 +76,7 @@ export function useFresh(isMaster?: string) {
 		} catch (error) {
 			failure.value = failureOf(error);
 		}
-		return !failure.value;
+		return !failure.value && !isGone;
 	}
 
 	// Reads the fields at once. False: it needs a code, or `failure` says what
@@ -80,11 +97,7 @@ export function useFresh(isMaster?: string) {
 	): Promise<boolean> {
 		failure.value = undefined;
 		const controller = new AbortController();
-		if (login.value?.cloud)
-			attempt.value = {
-				stop: controller,
-				token: login.value.token,
-			};
+		attempt.value = { stop: controller, token: login.value?.token };
 		try {
 			const result = await check(
 				origin.value,
@@ -94,7 +107,7 @@ export function useFresh(isMaster?: string) {
 			);
 			code.value = '';
 			asks.value = result === 'code' ? 'code' : undefined;
-			return result === 'done';
+			return result === 'done' && !isGone;
 		} catch (error) {
 			// The user has closed the window
 			if (error instanceof CloudError && error.code === 'cancelled')
@@ -152,6 +165,7 @@ export function useFresh(isMaster?: string) {
 		password,
 		code,
 		failure,
+		checks,
 		waits,
 		stop,
 		isFilled,

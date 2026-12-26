@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { effectScope } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { randomId } from '@wirelock/core';
 import { closePages, openVault } from '../test/pages';
@@ -30,7 +31,9 @@ afterEach(() => {
 async function open() {
 	const page = await openVault('server');
 	const { useFresh } = await import('./useFresh');
-	return { page, fresh: useFresh() };
+	// As the component which shows it
+	const scope = effectScope();
+	return { page, scope, fresh: scope.run(() => useFresh())! };
 }
 
 it('asks for nothing while the session is fresh', async () => {
@@ -120,6 +123,25 @@ it('throws what is not about the session', async () => {
 	await expect(
 		fresh.run(() => Promise.reject(new Error('other')))
 	).rejects.toThrow('other');
+});
+
+it('does nothing after the password once its view is gone', async () => {
+	const { fresh, scope } = await open();
+	fresh.ask();
+	fresh.password.value = LOGIN.password;
+	server.after = ({ path }) => {
+		if (path.includes('sign-in/email')) scope.stop();
+	};
+	const task = vi.fn(async () => {});
+	await expect(fresh.run(task)).resolves.toBe(false);
+	expect(task).not.toHaveBeenCalled();
+});
+
+it('goes on with what has begun when its view goes', async () => {
+	const { fresh, scope } = await open();
+	const task = vi.fn(async () => scope.stop());
+	await expect(fresh.run(task)).resolves.toBe(true);
+	expect(task).toHaveBeenCalledTimes(1);
 });
 
 describe('signed in through WireCloud', () => {
@@ -235,6 +257,57 @@ describe('signed in through WireCloud', () => {
 		).resolves.toBe(false);
 		await new Promise((done) => setTimeout(done, 50));
 		expect(server.data.data.keys).not.toBeNull();
+	});
+
+	it('ends the attempt when its view goes while the window is open', async () => {
+		const { fresh, scope } = await open();
+		const before = await loginItem.getValue();
+		fresh.ask();
+		cloud.during = () => scope.stop();
+		const task = vi.fn(async () => {});
+		await expect(fresh.run(task)).resolves.toBe(false);
+		await new Promise((done) => setTimeout(done, 50));
+		expect(task).not.toHaveBeenCalled();
+		expect(await loginItem.getValue()).toEqual(before);
+	});
+
+	it('does not go on when its view goes after the window is done', async () => {
+		const { fresh, scope } = await open();
+		const { useServer } = await import('./useServer');
+		const run = fresh.confirm(
+			undefined,
+			async (origin, password, code, signal) => {
+				const result = await useServer().confirmFresh(
+					origin,
+					password,
+					code,
+					signal
+				);
+				scope.stop();
+				return result;
+			}
+		);
+		await expect(run).resolves.toBe(false);
+		expect(cloud.opened).toHaveLength(1);
+	});
+
+	it('deletes nothing when its view goes after the window is done', async () => {
+		const { page, fresh, scope } = await open();
+		fresh.ask();
+		const before = (await loginItem.getValue())!.token;
+		// Read right before the deletion, when the new login is stored
+		server.after = async ({ method, path }) => {
+			if (method !== 'GET' || !path.endsWith('/keys/me')) return;
+			if ((await loginItem.getValue())!.token !== before) scope.stop();
+		};
+		await expect(
+			fresh.confirm(undefined, (origin, password, code, signal) =>
+				page.auth.resetVault({ origin, password, code, signal })
+			)
+		).resolves.toBe(false);
+		expect(cloud.opened).toHaveLength(1);
+		expect(server.data.data.keys).not.toBeNull();
+		expect(page.app.state.value).toBe('open');
 	});
 
 	it('waits no longer once the window is done', async () => {

@@ -230,6 +230,9 @@
 			await task();
 		} catch (error) {
 			fail(error);
+			// No such page: its accounts may be of WireCloud by now
+			if (error instanceof ApiError && error.code === 'NF')
+				await arriveAnew();
 		} finally {
 			busy.value = false;
 		}
@@ -252,6 +255,19 @@
 		show(now.registration === 'setup' ? 'signUp' : 'signIn', notice.value);
 	}
 
+	// If the server has changed between own accounts and WireCloud since this view
+	// is open. Unless the user has gone on meanwhile, or it does not answer.
+	async function arriveAnew() {
+		const [shown, at] = [view.value, origin.value];
+		if (!at) return;
+		const now = await readInstance(at).catch(() => undefined);
+		if (!now || now.authMode === instance.value?.authMode) return;
+		if (view.value !== shown || origin.value !== at) return;
+		notice.value = undefined;
+		password.value = '';
+		arrive(now);
+	}
+
 	// The attempt which this view waits for. What comes of an earlier one is of no
 	// interest any more, however late.
 	let attempt: AbortController | undefined;
@@ -272,6 +288,8 @@
 	async function enterCloud() {
 		const mine = (attempt = new AbortController());
 		show('waiting');
+		// The window has the focus meanwhile. Back here the title says where one is.
+		void nextTick(() => title.value?.focus());
 		try {
 			await signInWithCloud(origin.value!, { signal: mine.signal });
 			if (attempt !== mine) return;
@@ -285,6 +303,9 @@
 			if (attempt !== mine) return;
 			attempt = undefined;
 			refuse(error, hasCopy);
+			const reason = error instanceof CloudError ? error.code : '';
+			if (reason === 'cancelled' || reason === 'failed')
+				await arriveAnew();
 		}
 		await follow();
 	}
@@ -319,11 +340,7 @@
 		emit('leave');
 	}
 
-	// The window has the focus meanwhile. Back here the title says where one is.
 	const title = useTemplateRef<HTMLElement>('title');
-	watch(view, (now) => now === 'waiting' && title.value?.focus(), {
-		flush: 'post',
-	});
 
 	// Goes on where the login is now
 	async function resume(now: string | undefined) {

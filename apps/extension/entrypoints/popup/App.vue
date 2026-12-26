@@ -10,6 +10,7 @@
 	import EntriesView from '@@/components/popup/EntriesView.vue';
 	import { useApp, type AppState } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useServer } from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
 	import { takeQuickSave, type QuickSave } from '@@/utils/quickSave';
@@ -17,6 +18,7 @@
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
 	const { enteredHere } = useAuth();
+	const { login } = useServer();
 
 	// What the context menu or the shortcut wants saved. Unlocking in this window
 	// goes on with it. Anything else drops it, also before it has arrived: this
@@ -41,6 +43,11 @@
 		if (!keepsPage(value, before)) dropPage();
 	});
 
+	// It may need the window of WireCloud, which closes the popup
+	function recover() {
+		if (login.value?.cloud) void openPage('recover');
+		else recovering.value = true;
+	}
 	function createVault() {
 		dropPage();
 		void openPage('setup');
@@ -96,7 +103,7 @@
 		<main v-else class="flex flex-1 flex-col justify-center px-7">
 			<UnlockForm
 				:page="quickSave ?? undefined"
-				@recover="recovering = true"
+				@recover="recover"
 				@create="createVault"
 			/>
 		</main>

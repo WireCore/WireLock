@@ -7,6 +7,7 @@
 		ref,
 		useTemplateRef,
 		watch,
+		type ComponentPublicInstance,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
@@ -18,8 +19,12 @@
 	import ServerFailure from './page/server/ServerFailure.vue';
 	import type { Fresh } from '@@/composables/useFresh';
 	import { vFocus } from '@@/utils/focus';
-	import { hostOf } from '@@/utils/server';
-	import type { LoginField } from '@@/utils/serverErrors';
+	import { hostOf, readInstance } from '@@/utils/server';
+	import {
+		NO_SECOND_FACTOR,
+		OTHER_CLOUD_ACCOUNT,
+		type LoginField,
+	} from '@@/utils/serverErrors';
 
 	// `own`: the dialog has a field for the login password, and shows what is
 	// wrong with it. `error`: what is wrong with the login password already.
@@ -30,7 +35,8 @@
 	}>();
 
 	const { t } = useI18n();
-	const { origin, asks, password, code, failure, waits, stop } = props.fresh;
+	const { origin, asks, password, code, failure, checks, waits, stop } =
+		props.fresh;
 
 	const errorOf = (field: LoginField) =>
 		failure.value?.field === field ? t(failure.value.text) : undefined;
@@ -47,18 +53,31 @@
 	const tell = () =>
 		(cloudText.value = waits.value
 			? `${t('fresh.waiting')} ${t('cloud.stillOpen')}`
-			: asks.value === 'cloud'
+			: asks.value === 'cloud' && !checks.value
 				? t('fresh.cloud', { host: hostOf(origin.value) })
 				: '');
 	onMounted(tell);
-	watch([asks, origin, waits], tell);
+	watch([asks, origin, checks, waits], tell);
 
 	const status = useTemplateRef<HTMLElement>('status');
-	function cancel() {
-		stop();
-		// The button goes
-		status.value?.focus();
-	}
+	const stopButton = useTemplateRef<ComponentPublicInstance>('stopButton');
+	// The button is still there, and goes now
+	watch(waits, () => {
+		if (stopButton.value?.$el === document.activeElement)
+			status.value?.focus();
+	});
+
+	// Where to go on after a refusal, if the server names it
+	const isOther = computed(() => failure.value === OTHER_CLOUD_ACCOUNT);
+	const cloudUrl = ref<string>();
+	watch(failure, async (now) => {
+		cloudUrl.value = undefined;
+		if (!isOther.value && now !== NO_SECOND_FACTOR) return;
+		const instance = await readInstance(origin.value).catch(
+			() => undefined
+		);
+		if (failure.value === now) cloudUrl.value = instance?.wirecloudUrl;
+	});
 
 	const root = useTemplateRef<HTMLElement>('root');
 	watch(failure, async () => {
@@ -81,7 +100,13 @@
 		>
 			{{ cloudText }}
 		</p>
-		<Button v-if="waits" variant="link" class="self-start" @click="cancel">
+		<Button
+			v-if="waits"
+			ref="stopButton"
+			variant="link"
+			class="self-start"
+			@click="stop"
+		>
 			{{ t('fresh.stop') }}
 		</Button>
 		<Field
@@ -113,7 +138,18 @@
 		</Field>
 		<ServerFailure
 			v-if="failure && !isAtField"
-			:failure="{ ...failure, host: hostOf(origin) }"
-		/>
+			:failure="{
+				...failure,
+				// Here only the same account will do
+				...(isOther && { text: 'cloud.otherFirstNoLink' }),
+				host: hostOf(origin),
+			}"
+		>
+			<Button v-if="cloudUrl" as-child size="sm" variant="secondary">
+				<a :href="cloudUrl" target="_blank" rel="noopener noreferrer">
+					{{ t(isOther ? 'account.manage' : 'cloud.setUp') }}
+				</a>
+			</Button>
+		</ServerFailure>
 	</div>
 </template>

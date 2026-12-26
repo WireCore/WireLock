@@ -63,6 +63,10 @@ const FAILURES = new Map<string, Failure>([
 	['deviceFull', { text: 'storage.deviceFull' }],
 ]);
 
+export const NO_SECOND_FACTOR: Failure = {
+	title: 'cloud.secondFactor',
+	text: 'cloud.secondFactorText',
+};
 const NO_ACCESS = { title: 'cloud.noGrant', text: 'cloud.noGrantText' };
 // Of `CloudError`. `cancelled` is for the view: it says nothing or how to go on.
 const REFUSALS: Record<CloudError['code'], Failure> = {
@@ -76,10 +80,7 @@ const REFUSALS: Record<CloudError['code'], Failure> = {
 		title: 'cloud.suspended',
 		text: 'cloud.suspendedText',
 	},
-	mfa_required: {
-		title: 'cloud.secondFactor',
-		text: 'cloud.secondFactorText',
-	},
+	mfa_required: NO_SECOND_FACTOR,
 	email_conflict: {
 		title: 'cloud.emailTaken',
 		text: 'cloud.emailTakenText',
