@@ -297,7 +297,7 @@ export const invite = (
 			role,
 			teamId,
 		});
-		const data = { inviteId: created.id, role };
+		const data = { inviteId: created.id, role, ...(teamId && { teamId }) };
 		await record(tx, id, userId, 'invite.create', data);
 		return created;
 	});

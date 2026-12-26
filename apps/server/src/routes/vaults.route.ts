@@ -1,9 +1,19 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { id, publicKey, sealedName, teamId, vaultKey } from '../lib/format.js';
+import { ApiError } from '../lib/errors.js';
+import {
+	id,
+	itemKey,
+	publicKey,
+	sealedName,
+	teamId,
+	vaultKey,
+} from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { RIGHTS } from '../services/access.js';
 import * as grants from '../services/GrantService.js';
+import type { Caller } from '../services/OrgKeyService.js';
+import { renewVault } from '../services/RenewService.js';
 import { callerOf } from './orgKeys.route.js';
 
 const version = z.int().positive();
@@ -40,8 +50,32 @@ const newVault = z.strictObject({
 		orgGrant.extend(first).optional(),
 	]),
 });
+const renewed = z.strictObject({
+	epoch: id,
+	seq: z.int().nonnegative(),
+	version,
+	name: sealedName,
+	grants: z.array(
+		z.strictObject({
+			granteeType: z.enum(['member', 'team', 'org']),
+			granteeId: z.string(),
+			keyId: version,
+			from: publicKey,
+			wrap: vaultKey,
+		})
+	),
+	items: z.array(z.strictObject({ id, k: itemKey })),
+});
 const newRight = z.strictObject({ right });
 const own = z.strictObject(sent);
+
+/// Renewals whose body is being read or worked on, by account: one of 16 MiB each.
+/// shortcut: in the memory of this process, like the queue of `inTurn`; a shared store
+/// once there are several.
+const renewals = new Map<
+	string,
+	{ request: FastifyRequest; caller: Caller; isRunning: boolean }
+>();
 
 type Params = { Params: { id: string } };
 type Grant = { Params: { id: string; granteeId: string } };
@@ -80,6 +114,52 @@ export function registerVaultRoutes(app: FastifyInstance): void {
 			const caller = callerOf(await requireSession(request));
 			const vaultId = id.parse(request.params.id);
 			await grants.adopt(caller, vaultId, own.parse(request.body));
+			return reply.status(204).send();
+		}
+	);
+
+	app.post<Params>(
+		'/api/v1/vaults/:id/renew',
+		{
+			bodyLimit: 16 * 1024 * 1024,
+			// Before the body is read
+			preParsing: async (request, reply) => {
+				const caller = callerOf(await requireSession(request));
+				const { userId } = caller;
+				if (renewals.has(userId)) throw new ApiError(429, 'RL');
+				// Gone meanwhile: `close` would not come any more.
+				if (reply.raw.destroyed) throw new ApiError(400, 'V-IP');
+				const renewal = { request, caller, isRunning: false };
+				renewals.set(userId, renewal);
+				// Without a handler: the body is bad, or the client has gone.
+				reply.raw.once('close', () => {
+					if (!renewal.isRunning && renewals.get(userId) === renewal)
+						renewals.delete(userId);
+				});
+			},
+		},
+		async (request, reply) => {
+			const renewal = [...renewals.values()].find(
+				(one) => one.request === request
+			);
+			if (!renewal) throw new ApiError(400, 'V-IP');
+			renewal.isRunning = true;
+			const { caller } = renewal;
+			try {
+				const vaultId = id.parse(request.params.id);
+				await renewVault(caller, vaultId, renewed.parse(request.body));
+				return await reply.status(204).send();
+			} finally {
+				renewals.delete(caller.userId);
+			}
+		}
+	);
+
+	app.delete<Params>(
+		'/api/v1/vaults/:id/exposure',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			await grants.clearExposure(caller, id.parse(request.params.id));
 			return reply.status(204).send();
 		}
 	);

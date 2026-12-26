@@ -39,6 +39,8 @@ describe('database', () => {
 			'Item.vaultId',
 			'KeyRequest.memberId',
 			'KeyRequest.vaultId',
+			'KeyVouch.recipientId',
+			'KeyVouch.subject',
 			'Member.id',
 			'MembershipKey.memberId',
 			'OrgKeyGrant.memberId',

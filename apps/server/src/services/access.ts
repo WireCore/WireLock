@@ -119,7 +119,7 @@ export async function activeMembers(
 
 /// Never the id alone: whoever makes a team chooses its id, which could be that of a
 /// member.
-const granteeOf = (type: string, id: string) => `${type} ${id}`;
+export const granteeOf = (type: string, id: string) => `${type} ${id}`;
 
 /// What each of these memberships reaches, whether it gives access now or not, by its
 /// id and that of the vault, or only of `vaultIds`.

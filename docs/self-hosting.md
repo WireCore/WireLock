@@ -112,7 +112,7 @@ curl https://lock.example.com/api/v1/instance
 ```
 
 With another proxy, make sure that it sets `X-Forwarded-For` and lets requests of
-4 MB through, with [WireCloud](wirecloud.md) of 64 MiB to `/wc/v1/events`.
+16 MiB through, with [WireCloud](wirecloud.md) of 64 MiB to `/wc/v1/events`.
 
 ### TRUST_PROXY
 

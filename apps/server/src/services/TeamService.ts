@@ -165,7 +165,7 @@ async function storeKey(
 }
 
 /// The organisation of a team, if the person is one of its members; else 404 `NF`.
-async function orgOf(userId: string, id: string): Promise<string> {
+export async function orgOf(userId: string, id: string): Promise<string> {
 	const ofPerson = { members: { some: { userId } } };
 	const where = { id, organization: ofPerson };
 	const team = await prisma.team.findUnique({ where });
@@ -173,7 +173,11 @@ async function orgOf(userId: string, id: string): Promise<string> {
 	return team.organizationId;
 }
 
-async function find(tx: Tx, member: MemberWithKeys, id: string): Promise<Team> {
+export async function findTeam(
+	tx: Tx,
+	member: MemberWithKeys,
+	id: string
+): Promise<Team> {
 	const { organizationId } = member;
 	const team = await tx.team.findUnique({ where: { id, organizationId } });
 	if (!team) throw new ApiError(404, 'NF');
@@ -190,7 +194,7 @@ async function changeTeam(
 ): Promise<void> {
 	const organizationId = await orgOf(userId, teamId);
 	const inTeam = async (tx: Tx, actor: MemberWithKeys) => {
-		await find(tx, actor, teamId);
+		await findTeam(tx, actor, teamId);
 		await work(tx, actor);
 	};
 	await change(userId, organizationId, roles, inTeam, targetId);
@@ -235,7 +239,7 @@ export const putKey = async (
 	const { userId } = caller;
 	const organizationId = await orgOf(userId, teamId);
 	await changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
-		await find(tx, member, teamId);
+		await findTeam(tx, member, teamId);
 		const { organizationId } = member;
 		if ((await heldTeams(tx, organizationId, [teamId])).size)
 			throw new ApiError(409, 'T-KE');
@@ -262,7 +266,7 @@ export const adopt = async (
 ): Promise<void> => {
 	const organizationId = await orgOf(caller.userId, teamId);
 	await changeOrg(caller, organizationId, undefined, async (tx, member) => {
-		await find(tx, member, teamId);
+		await findTeam(tx, member, teamId);
 		await requireSender(tx, member, { from, wrap });
 		const held = await teamWraps(tx, 'memberId', [member.id]);
 		const own = held.find((w) => w.teamId === teamId);

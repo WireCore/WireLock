@@ -136,6 +136,7 @@ export const isSyncAnswer = has({
 const REFUSALS: RefusalCode[] = [
 	'S-CF',
 	'S-EP',
+	'S-KV',
 	'S-FL',
 	'NF',
 	'EX',

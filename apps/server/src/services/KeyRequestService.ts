@@ -16,6 +16,9 @@ import { record } from './AuditService.js';
 type Tx = Prisma.TransactionClient;
 type OfMember = Pick<Member, 'id' | 'organizationId'>;
 
+/// The kinds of requests that are about the org key, by its `keyId`
+export const ORG_KINDS = ['org_key', 'vault_org', 'team_org'];
+
 /// Requests the org key for every manager with a membership key who does not hold
 /// it, or only for the member `id`. Nothing happens before there is one.
 export async function askOrgKey(
@@ -59,11 +62,12 @@ export async function askForOrg(tx: Tx, organizationId: string): Promise<void> {
 		},
 		select: { id: true },
 	});
+	const wraps = await orgWraps(tx, organizationId);
 	const teams = await tx.team.findMany({
 		where: {
 			organizationId,
 			key: { isNot: null },
-			grants: { none: { granteeType: 'org' } },
+			id: { notIn: wraps.map(({ teamId }) => teamId) },
 		},
 		select: { id: true },
 	});
@@ -185,7 +189,7 @@ export async function openRequests(
 			id: { gt: after },
 			OR: [
 				{
-					kind: { in: ['org_key', 'vault_org', 'team_org'] },
+					kind: { in: ORG_KINDS },
 					// 0: none, while there is no org key
 					keyId: organization.orgKey?.keyId ?? 0,
 				},

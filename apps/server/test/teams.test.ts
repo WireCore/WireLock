@@ -747,6 +747,30 @@ describe('requests', () => {
 		});
 	});
 
+	it('for the org are not spared by a wrap of an older key', async () => {
+		await newTeam(olga, 't');
+		await addOrgKey(olga);
+		const [request] = await requestsFor(olga);
+		expect(await fulfill(olga, request!)).toBe(204);
+		await prisma.teamKey.updateMany({ data: { keyId: 2 } });
+		await prisma.orgKey.updateMany({ data: { adminsSeeAll: false } });
+		await prisma.teamKeyGrant.updateMany({
+			where: { granteeType: 'member' },
+			data: { keyId: 2 },
+		});
+		const old = { teamId: id('t'), keyId: 1, from: '', wrap: '' };
+		await prisma.teamKeyGrant.deleteMany({
+			where: { granteeType: 'org' },
+		});
+		await prisma.teamKeyGrant.create({
+			data: { ...old, granteeType: 'org', granteeId: org },
+		});
+		expect(await setPolicy(olga, true)).toBe(204);
+		expect(await requestsFor(olga)).toMatchObject([
+			{ kind: 'team_org', teamId: id('t'), teamKeyId: 2 },
+		]);
+	});
+
 	it('come in pages with the others', async () => {
 		await newTeam(olga, 't');
 		await addOrgKey(olga);
@@ -1204,6 +1228,10 @@ describe('an invitation into a team', () => {
 		const res = await invite(id('t'));
 		const made = res.json<{ code: string; teamId: string }>();
 		expect(made.teamId).toBe(id('t'));
+		expect((await logOf(org, 'invite.create'))[0]!.data).toMatchObject({
+			role: 'member',
+			teamId: id('t'),
+		});
 		const memberId = await accept(made.code);
 		const { teams } = (await new Device(olga).page()).orgs![0]!;
 		expect(teams![0]!.members.sort()).toEqual([olga.id, memberId].sort());
@@ -1399,6 +1427,73 @@ describe('at the same moment', () => {
 				() => shareTeam(mia, 'w', 'u', 'read')
 			)
 		).toEqual([204, '404 NF']);
+	});
+
+	it('the policy goes off or the last member with the key leaves', async () => {
+		await addOrgKey(olga);
+		await prisma.teamKeyGrant.deleteMany({
+			where: { granteeId: olga.id },
+		});
+		await prisma.teamMember.deleteMany({ where: { userId: olga.userId } });
+		const [request] = await requestsFor(mia);
+		expect(request).toMatchObject({ kind: 'team_org' });
+		expect(await fulfill(mia, request!)).toBe(204);
+		const max = await newMember('max', org);
+		await addToTeam(olga, 't', max);
+		const off = () => setPolicy(olga, false);
+		const leave = () => removeFromTeam(mia, 't', mia);
+		const held = async () => (await keyOf('t')).holders;
+		const before = await prisma.teamKeyGrant.findMany();
+		expect(await queued({ id: org }, off, leave)).toEqual([
+			204,
+			'409 T-LK',
+		]);
+		expect(await held()).toEqual(['mia']);
+
+		await prisma.orgKey.updateMany({ data: { adminsSeeAll: true } });
+		await prisma.teamKeyGrant.deleteMany();
+		await prisma.teamKeyGrant.createMany({ data: before });
+		expect(await queued({ id: org }, leave, off)).toEqual([
+			204,
+			'409 T-LK',
+		]);
+		expect(await held()).toEqual(['org']);
+	});
+
+	it('a team gets another key and a vault is shared with it', async () => {
+		const lost = () => prisma.teamKeyGrant.deleteMany();
+		await lost();
+		const shared = (keyId: number) => () =>
+			shareTeam(mia, 'w', 't', 'read', { keyId });
+		await newVault(mia, 'w');
+		expect(
+			await queued({ id: org }, () => putKey(olga, 't', 2), shared(1))
+		).toEqual([204, '409 T-VER']);
+		await lost();
+		expect(
+			await queued({ id: org }, shared(2), () => putKey(olga, 't', 3))
+		).toEqual([204, 204]);
+		// Nobody could open the grant for the old key
+		expect(
+			await prisma.vaultGrant.count({ where: { granteeType: 'team' } })
+		).toBe(0);
+	});
+
+	it('two managers make another key for a team: one does', async () => {
+		const adam = await newMember('adam', org, 'admin');
+		await addToTeam(olga, 't', adam);
+		await prisma.teamKeyGrant.deleteMany();
+		expect(
+			await queued(
+				{ id: org },
+				() => putKey(adam, 't', 2),
+				() => putKey(olga, 't', 2)
+			)
+		).toEqual([204, '409 T-KE']);
+		expect(await keyOf('t')).toMatchObject({
+			holders: ['adam'],
+			waiting: ['mia', 'olga'],
+		});
 	});
 
 	it('a team is made and its maker removed, without a deadlock', async () => {

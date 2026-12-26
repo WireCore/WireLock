@@ -1,13 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+	id,
 	pins,
 	publicKey,
+	teamId,
 	vaultKey,
+	vouch,
 	wrappedKey as wrap,
 } from '../lib/format.js';
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import * as orgKeys from '../services/OrgKeyService.js';
+import * as renewals from '../services/RenewService.js';
 
 export const keyId = z.int().positive();
 /// The sender by public key; the server checks that it is the caller's.
@@ -15,8 +19,37 @@ const from = publicKey;
 
 const membershipKey = z.strictObject({ keyId, publicKey, wrap });
 const newPins = z.strictObject({ revision: z.int().nonnegative(), pins });
-const orgKey = z.strictObject({ publicKey, from, wrap });
 export const sent = z.strictObject({ keyId, from, wrap });
+/// For all other members with a key; the server knows the sender.
+const vouches = z.array(
+	z.strictObject({ memberId: z.string(), keyId, wrap: vouch })
+);
+const orgKey = sent.extend({
+	keyId: keyId.default(1),
+	publicKey,
+	vouches: vouches.default([]),
+});
+/// The wraps of current keys of teams and vaults for a renewed key
+const teams = z.array(sent.extend({ teamId }));
+export const vaults = z.array(
+	z.strictObject({ vaultId: id, keyVersion: keyId, from, wrap: vaultKey })
+);
+const renewedMembershipKey = membershipKey.extend({
+	pinsRevision: z.int().nonnegative(),
+	pins,
+	org: sent.optional(),
+	teams,
+	vaults,
+	vouches,
+});
+const renewedOrgKey = z.strictObject({
+	keyId,
+	publicKey,
+	grants: z.array(sent.extend({ memberId: z.string() })),
+	teams,
+	vaults,
+	vouches,
+});
 /// Of a vault, for the org
 const sentVault = sent.extend({ keyVersion: keyId, wrap: vaultKey });
 /// Of a team, for one of its members or the org
@@ -51,6 +84,38 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 		const body = newPins.parse(request.body);
 		const { id } = request.params;
 		return { revision: await orgKeys.putPins(caller, id, body) };
+	});
+
+	app.post<Params>(
+		'/api/v1/orgs/:id/membership-key/renew',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const key = renewedMembershipKey.parse(request.body);
+			await renewals.renewMembershipKey(caller, request.params.id, key);
+			return reply.status(204).send();
+		}
+	);
+
+	app.get<Params>('/api/v1/orgs/:id/vouches', async (request) => {
+		const caller = callerOf(await requireSession(request));
+		return orgKeys.listVouches(caller, request.params.id);
+	});
+
+	app.delete<{ Params: { id: string; vouchId: string } }>(
+		'/api/v1/orgs/:id/vouches/:vouchId',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const { id, vouchId } = request.params;
+			await orgKeys.removeVouch(caller, id, vouchId);
+			return reply.status(204).send();
+		}
+	);
+
+	app.post<Params>('/api/v1/orgs/:id/keys/renew', async (request, reply) => {
+		const caller = callerOf(await requireSession(request));
+		const key = renewedOrgKey.parse(request.body);
+		await renewals.renewOrgKey(caller, request.params.id, key);
+		return reply.status(204).send();
 	});
 
 	app.put<Params>('/api/v1/orgs/:id/keys', async (request, reply) => {

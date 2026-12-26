@@ -72,6 +72,8 @@ const rename = (name: string, revision: number, title = 'new') => ({
 const stored = (name: string) =>
 	prisma.item.findUnique({ where: { id: id(name) } });
 const revisionOf = async (name: string) => (await stored(name))!.revision;
+/// What an entry has only in an org vault.
+const ofOrg = { kv: 1, editedAt: expect.any(Number) as number };
 const rest = (who: Member, restingAt: Date | null = new Date()) =>
 	prisma.member.update({ where: { id: who.id }, data: { restingAt } });
 /// Leaves out the private vaults, which are called like their owner.
@@ -150,7 +152,7 @@ describe('rights', () => {
 				id: id('x'),
 				ok: false,
 				code: 'S-CF',
-				current: { ...dto(item('x', 'v'), x), kv: 1 },
+				current: { ...dto(item('x', 'v'), x), ...ofOrg },
 			},
 		]);
 	});
@@ -398,7 +400,7 @@ describe('sync', () => {
 				epoch,
 				full: true,
 				items: [
-					{ ...dto(item('x', 'v'), await revisionOf('x')), kv: 1 },
+					{ ...dto(item('x', 'v'), await revisionOf('x')), ...ofOrg },
 				],
 				shared: {
 					org,
@@ -534,7 +536,7 @@ describe('sync', () => {
 			);
 			return res.json<SyncAnswer>().orgs![0]!;
 		};
-		const own = { keyId: 1, publicKey: adam.key, wrap: '' };
+		const own = { keyId: 1, publicKey: adam.key, wrap: '', stale: false };
 		const basis = {
 			id: org,
 			name: 'Acme',

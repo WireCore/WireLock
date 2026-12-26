@@ -28,9 +28,16 @@ import {
 	keepTeamHolder,
 	markTeams,
 	openRequests,
+	ORG_KINDS,
 	openTeams,
 } from './KeyRequestService.js';
 import { requireMember } from './OrgService.js';
+import {
+	requireRenewed,
+	requireSet,
+	storeVouches,
+	type SentVouch,
+} from './recipients.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -68,7 +75,7 @@ export const changeOrg = <T>(
 	});
 
 /// The membership key of the caller; 409 `M-NF` without one.
-async function ownKey(tx: Tx, { id }: Member): Promise<MembershipKey> {
+export async function ownKey(tx: Tx, { id }: Member): Promise<MembershipKey> {
 	const where = { memberId: id };
 	const key = await tx.membershipKey.findUnique({ where });
 	if (!key) throw new ApiError(409, 'M-NF');
@@ -149,19 +156,38 @@ export const putPins = (
 		return next;
 	});
 
-/// The first org key, which the caller then holds.
+/// The first org key, or another one after nobody holds the current one any more, 409
+/// `O-KE` before that. The caller then holds it. What was wrapped for the old one goes.
 export const createOrgKey = (
 	caller: Caller,
 	organizationId: string,
-	{ publicKey, from, wrap }: Sent & { publicKey: string }
+	{
+		keyId,
+		publicKey,
+		from,
+		wrap,
+		vouches,
+	}: Sent & { keyId: number; publicKey: string; vouches: SentVouch[] }
 ): Promise<void> =>
 	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
 		const { id: memberId, organizationId } = member;
-		await requireSender(tx, member, { from, wrap });
-		if (await tx.orgKey.count({ where: { organizationId } }))
+		const own = await requireSender(tx, member, { from, wrap });
+		const { orgKey: old } = member.organization;
+		if ((await holders(tx, organizationId)).length)
 			throw new ApiError(409, 'O-KE');
-		const keyId = 1;
-		await tx.orgKey.create({ data: { organizationId, keyId, publicKey } });
+		if (keyId !== (old?.keyId ?? 0) + 1) throw new ApiError(409, 'O-VER');
+		requireRenewed(own);
+		// Nobody has a pin for the first one.
+		const subject = { subject: 'org', keyId, from };
+		if (old) await storeVouches(tx, member, vouches, subject);
+		else requireSet(vouches, [], () => []);
+		await dropOldKey(tx, organizationId);
+		const key = { keyId, publicKey, stale: false };
+		await tx.orgKey.upsert({
+			where: { organizationId },
+			create: { organizationId, ...key },
+			update: key,
+		});
 		await tx.orgKeyGrant.create({
 			data: { organizationId, keyId, memberId, from, wrap },
 		});
@@ -169,6 +195,54 @@ export const createOrgKey = (
 		await record(tx, organizationId, userId, 'orgkey.create', { keyId });
 		await askOrgKey(tx, organizationId);
 		await askForOrg(tx, organizationId);
+	});
+
+/// Takes what is wrapped with or for an org key that nobody holds, and the requests for
+/// it. So nobody loses an access by it.
+async function dropOldKey(tx: Tx, organizationId: string): Promise<void> {
+	const ofOrg = { granteeType: 'org', granteeId: organizationId };
+	await tx.orgKeyGrant.deleteMany({ where: { organizationId } });
+	await tx.teamKeyGrant.deleteMany({ where: ofOrg });
+	// Those of a deleted one still tell who has to hear of it.
+	const living = { name: { not: null } };
+	await tx.vaultGrant.deleteMany({ where: { ...ofOrg, vault: living } });
+	await tx.keyRequest.deleteMany({
+		where: { organizationId, kind: { in: ORG_KINDS } },
+	});
+}
+
+/// New public keys that others have sealed for the caller, in the order in which they
+/// count: a chain of them leads from the pinned key to the current one.
+export const listVouches = (
+	{ userId, sessionId }: Caller,
+	organizationId: string
+) =>
+	withProof(userId, sessionId, async (tx) => {
+		const { id } = await requireMember(tx, userId, organizationId);
+		return tx.keyVouch.findMany({
+			where: { recipientId: id },
+			select: {
+				id: true,
+				subject: true,
+				keyId: true,
+				from: true,
+				wrap: true,
+			},
+			orderBy: [{ keyId: 'asc' }, { subject: 'asc' }],
+		});
+	});
+
+/// After the caller has read it.
+export const removeVouch = (
+	{ userId, sessionId }: Caller,
+	organizationId: string,
+	id: string
+): Promise<void> =>
+	withProof(userId, sessionId, async (tx) => {
+		const own = await requireMember(tx, userId, organizationId);
+		const where = { id, recipientId: own.id };
+		const { count } = await tx.keyVouch.deleteMany({ where });
+		if (!count) throw new ApiError(404, 'NF');
 	});
 
 /// Replaces the caller's wrap of the org key by one of their own.

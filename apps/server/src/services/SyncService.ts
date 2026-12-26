@@ -46,7 +46,12 @@ export interface OrgDto {
 	role: string;
 	memberId: string;
 	resting: boolean;
-	key?: { keyId: number; publicKey: string; wrap: string } | null;
+	key?: {
+		keyId: number;
+		publicKey: string;
+		wrap: string;
+		stale: boolean;
+	} | null;
 	/// The `keyId` of the next membership key
 	nextKeyId?: number;
 	pinsRevision?: number;
@@ -65,6 +70,8 @@ export interface OrgDto {
 	teams?: TeamDto[];
 	/// How many requests the person can fulfil
 	requests?: number;
+	/// How many vouches wait for the person; missing: none
+	vouches?: number;
 }
 
 export interface SyncAnswer {
@@ -240,7 +247,7 @@ const revisionOf = (teams: TeamDto[]) =>
 
 /// How the person comes to a vault of an organisation.
 function sharedOf(
-	{ organizationId, keyStale }: Vault,
+	{ organizationId, keyStale, exposedAt }: Vault,
 	{ right, via, grant }: Access
 ) {
 	const { from, keyVersion, granteeId } = grant!;
@@ -254,6 +261,7 @@ function sharedOf(
 		from,
 		version: keyVersion,
 		stale: keyStale,
+		...(exposedAt && { exposedAt: exposedAt.getTime() }),
 	};
 }
 
@@ -268,7 +276,11 @@ async function orgsOf(
 ): Promise<OrgDto[]> {
 	const members = await tx.member.findMany({
 		where: { userId },
-		include: { ...WITH_KEYS, membershipKey: true },
+		include: {
+			...WITH_KEYS,
+			membershipKey: true,
+			_count: { select: { vouches: true } },
+		},
 		orderBy: { organizationId: 'asc' },
 	});
 	if (!members.length) return [];
@@ -289,12 +301,14 @@ async function orgsOf(
 		const sealed = membershipKey?.pins;
 		const teams = await teamsOf(tx, member);
 		const teamsRevision = revisionOf(teams);
+		const { vouches } = member._count;
 		orgs.push({
 			...basis,
 			key: membershipKey && {
 				keyId: membershipKey.keyId,
 				publicKey: membershipKey.publicKey,
 				wrap: membershipKey.wrap,
+				stale: membershipKey.stale,
 			},
 			nextKeyId: member.lastKeyId + 1,
 			pinsRevision,
@@ -311,6 +325,7 @@ async function orgsOf(
 			...(teams.length &&
 				knownTeams.get(id) !== teamsRevision && { teams }),
 			requests: (await openRequests(tx, member, access)).length,
+			...(vouches && { vouches }),
 		});
 	}
 	return orgs;

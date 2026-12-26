@@ -58,8 +58,11 @@ export const vaultKey = toUserKey.refine(
 	(text) => byteLength(text.split('.').at(-1)!) === 32 + TAG
 );
 export const sealedName = symmetric;
+export const itemKey = symmetric;
 /// The private key of a membership or an organisation, sealed to a public key.
 export const wrappedKey = toUserKey.refine(holdsPrivateKey);
+/// A new public key, sealed to a membership key: 32 bytes like the key of a vault.
+export const vouch = vaultKey;
 /// The public keys a member has seen, sealed to the own membership key.
 export const pins = envelope('x25519a-hkdf-a256gcm', [32, NONCE], 256 * 1024);
 
@@ -99,9 +102,11 @@ export const change = z.discriminatedUnion('kind', [
 		id,
 		revision,
 		v: id,
-		k: symmetric,
+		k: itemKey,
 		d: envelope('a256gcm', [NONCE], 1024 * 1024),
 		t: z.number().nullable(),
+		// Of the vault key, only for a vault of an organisation
+		kv: z.int().positive().optional(),
 	}),
 	z.strictObject({ kind: z.literal('deleteItem'), id, revision }),
 	z.strictObject({

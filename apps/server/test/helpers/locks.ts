@@ -5,7 +5,7 @@ type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 /// Runs `work` while another transaction holds the row, as a second server would.
 export const whileLocked = <T>(
-	table: 'Organization' | 'User',
+	table: 'Organization' | 'User' | 'Vault',
 	id: string,
 	work: (tx: Tx) => Promise<T>
 ) =>
@@ -32,13 +32,22 @@ export const blocked = (count: number) =>
 		{ timeout: 5_000 }
 	);
 
-/// The answers to requests that all wait for the organisation, in this order.
-export async function queued<T>(
+/// The answers to requests that all wait for the organisation, in this order. Of
+/// different people: those of one wait for each other.
+export const queued = <T>(
 	org: { id: string },
+	...requests: (() => Promise<T>)[]
+) => queuedAt('Organization', org.id, ...requests);
+
+/// The same for any row. Who only shares the lock of an organisation has no order there,
+/// but at a vault.
+export async function queuedAt<T>(
+	table: 'Organization' | 'Vault',
+	id: string,
 	...requests: (() => Promise<T>)[]
 ) {
 	const answers: Promise<T>[] = [];
-	await whileLocked('Organization', org.id, async () => {
+	await whileLocked(table, id, async () => {
 		for (const request of requests) {
 			answers.push(request());
 			await blocked(answers.length);

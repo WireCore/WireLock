@@ -240,6 +240,8 @@ model Item {
   moved     Boolean   @default(false)
   /// `Vault.seq` at the last change.
   seq       Int
+  /// When `d` last changed: not by the trash or a new key.
+  editedAt  DateTime  @default(now())
 
   @@index([vaultId, seq])
   @@index([purgedAt, deletedAt])
@@ -287,6 +289,7 @@ model Member {
   lastKeyId      Int            @default(0)
   membershipKey  MembershipKey?
   orgKeyGrants   OrgKeyGrant[]
+  vouches        KeyVouch[]
 
   @@id([organizationId, userId])
   @@index([userId])
@@ -304,6 +307,25 @@ model MembershipKey {
   pins         String? @db.MediumText
   /// 0 without pins
   pinsRevision Int     @default(0)
+  /// Others may have it, after a recovery: it has to be renewed.
+  stale        Boolean @default(false)
+}
+
+/// Tells a member the new public key of another one, or of the organisation, sealed by
+/// who renewed it. It waits until the recipient has read and deleted it.
+model KeyVouch {
+  id             String @id @default(uuid())
+  organizationId String
+  /// `Member.id` or `org`
+  subject        String @db.Char(22)
+  /// The new one of the subject
+  keyId          Int
+  recipientId    String @db.Char(22)
+  recipient      Member @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  from           String @db.VarChar(64)
+  wrap           String @db.Text
+
+  @@unique([recipientId, subject, keyId])
 }
 
 /// The current one of an organisation, with the policy that depends on it.

@@ -259,6 +259,21 @@ export const withdraw = (
 		);
 	});
 
+/// Notes that everything was done that somebody's exit asks for: the vault does not
+/// count as exposed any more.
+export const clearExposure = (caller: Caller, vaultId: string): Promise<void> =>
+	change(caller, vaultId, async (tx, vault, { organizationId }, access) => {
+		requireRight(access, 'manage');
+		if (!vault.exposedAt) return;
+		await tx.vault.update({
+			where: { id: vaultId },
+			data: { exposedAt: null },
+		});
+		await touch(tx, [vaultId]);
+		const data = { vaultId };
+		await record(tx, organizationId, caller.userId, 'vault.cleared', data);
+	});
+
 /// Replaces the caller's wrap by one of their own.
 export const adopt = (
 	caller: Caller,

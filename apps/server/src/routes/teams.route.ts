@@ -2,19 +2,20 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { id, publicKey, teamId } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
+import { renewTeamKey } from '../services/RenewService.js';
 import * as teams from '../services/TeamService.js';
-import { callerOf, keyId, sent } from './orgKeys.route.js';
+import { callerOf, keyId, sent, vaults } from './orgKeys.route.js';
 import { naming, requireEditor, requireOwnOrgs } from './orgs.route.js';
 
+const grants = z.array(
+	sent.extend({
+		granteeType: z.enum(['member', 'org']),
+		granteeId: z.string(),
+	})
+);
 const key = z.strictObject({
 	publicKey,
-	grants: z
-		.array(
-			sent.extend({
-				granteeType: z.enum(['member', 'org']),
-				granteeId: z.string(),
-			})
-		)
+	grants: grants
 		// At most one of each
 		.refine(
 			(grants) =>
@@ -23,6 +24,7 @@ const key = z.strictObject({
 });
 const newTeam = naming.extend({ id, key });
 const newKey = key.safeExtend({ keyId });
+const renewedKey = z.strictObject({ keyId, publicKey, grants, vaults });
 
 type Params = { Params: { id: string } };
 type Member = { Params: { id: string; memberId: string } };
@@ -67,6 +69,13 @@ export function registerTeamRoutes(app: FastifyInstance): void {
 		const caller = callerOf(await requireSession(request));
 		const team = teamId.parse(request.params.id);
 		await teams.adopt(caller, team, sent.parse(request.body));
+		return reply.status(204).send();
+	});
+
+	app.post<Params>('/api/v1/teams/:id/keys/renew', async (request, reply) => {
+		const caller = callerOf(await requireSession(request));
+		const team = teamId.parse(request.params.id);
+		await renewTeamKey(caller, team, renewedKey.parse(request.body));
 		return reply.status(204).send();
 	});
 

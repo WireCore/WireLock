@@ -277,8 +277,8 @@ export function remove(
 
 /// In all organisations of the person. `Member.lastKeyId` stays, so that no old
 /// wrap fits the next membership key. Never refused, so that a vault can be left
-/// that nobody can manage, and a team whose key nobody holds. The keys of the vaults are stale, but not exposed: the
-/// person stays a member.
+/// that nobody can manage, and a team whose key nobody holds. The keys of the vaults
+/// are stale, but not exposed: the person stays a member.
 async function removeOrgKeys(
 	tx: Prisma.TransactionClient,
 	userId: string
@@ -301,4 +301,6 @@ async function removeOrgKeys(
 		});
 	}
 	await tx.membershipKey.deleteMany({ where: { member: { userId } } });
+	// Sealed to these keys
+	await tx.keyVouch.deleteMany({ where: { recipient: { userId } } });
 }

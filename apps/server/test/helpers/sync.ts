@@ -63,8 +63,19 @@ export const post = (
 	headers: Record<string, string>
 ) => inject({ method: 'POST', url: `/api/v1/${path}`, payload, headers });
 
-/// The results of the changes, sent with the epochs of `user`.
-export async function send(user: User, ...changes: object[]) {
+/// The results of the changes, sent with the epochs of `user`. Entries for vaults of
+/// organisations get the current `kv`, unless they name one.
+export async function send(user: User, ...sent: object[]) {
+	const shared = await prisma.vault.findMany({
+		where: { organizationId: { not: null } },
+		select: { id: true, keyVersion: true },
+	});
+	const versions = new Map(shared.map((v) => [v.id, v.keyVersion]));
+	const changes = sent.map((change) => {
+		const { kind, v = '' } = change as { kind?: string; v?: string };
+		const kv = kind === 'item' && versions.get(v);
+		return { ...(kv && { kv }), ...change };
+	});
 	const res = await post(
 		'changes',
 		{ epochs: user.epochs, changes },

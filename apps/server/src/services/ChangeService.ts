@@ -29,6 +29,8 @@ export interface ItemDto {
 	revision: number;
 	/// The version of the vault key that sealed `k`, only in vaults of organisations
 	kv?: number;
+	/// When `d` last changed, in ms, like `kv` only in these
+	editedAt?: number;
 }
 
 export type ChangeResult =
@@ -36,12 +38,20 @@ export type ChangeResult =
 	| {
 			id: string;
 			ok: false;
-			code: 'S-CF' | 'S-EP' | 'S-FL' | 'NF' | 'EX' | 'V-IP' | 'A-NATR';
+			code:
+				| 'S-CF'
+				| 'S-EP'
+				| 'S-KV'
+				| 'S-FL'
+				| 'NF'
+				| 'EX'
+				| 'V-IP'
+				| 'A-NATR';
 			current?: ItemDto;
 	  };
 
 export const toDto = (
-	{ id, vaultId, k, d, t, revision, kv }: Item,
+	{ id, vaultId, k, d, t, revision, kv, editedAt }: Item,
 	{ organizationId }: { organizationId: string | null }
 ): ItemDto => ({
 	id,
@@ -50,7 +60,7 @@ export const toDto = (
 	d,
 	t,
 	revision,
-	...(organizationId !== null && { kv }),
+	...(organizationId !== null && { kv, editedAt: editedAt.getTime() }),
 });
 
 type Tx = Prisma.TransactionClient;
@@ -63,6 +73,7 @@ interface VaultRow {
 	/// Only of a private one
 	key: string | null;
 	name: string | null;
+	keyVersion: number;
 	revision: number;
 	seq: number;
 	epoch: string;
@@ -94,7 +105,8 @@ export function withVaults<T>(
 		const shared = await lockShared(tx, userId, concerned);
 		// With the index, it reads and locks no row of another user.
 		const own = await tx.$queryRaw<VaultRow[]>`
-			SELECT id, organizationId, \`key\`, name, revision, seq, epoch
+			SELECT id, organizationId, \`key\`, name, keyVersion, revision, seq,
+				epoch
 			FROM Vault FORCE INDEX (Vault_userId_idx)
 			WHERE userId = ${userId} ORDER BY id FOR UPDATE`;
 		const vaults = new Map<string, OpenVault>(shared);
@@ -160,10 +172,10 @@ async function lockShared(
 }
 
 /// Of organisations, whose lock is shared already.
-async function lockVaults(tx: Tx, ids: string[]): Promise<VaultRow[]> {
+export async function lockVaults(tx: Tx, ids: string[]): Promise<VaultRow[]> {
 	if (!ids.length) return [];
 	return tx.$queryRaw<VaultRow[]>`
-		SELECT id, organizationId, \`key\`, name, revision, seq, epoch
+		SELECT id, organizationId, \`key\`, name, keyVersion, revision, seq, epoch
 		FROM Vault FORCE INDEX (PRIMARY)
 		WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 }
@@ -305,6 +317,7 @@ export function apply(
 					organizationId: null,
 					key,
 					name,
+					keyVersion: 1,
 					revision: nextRevision(0),
 					seq: 1,
 					epoch: newEpoch(),
@@ -396,11 +409,15 @@ export function apply(
 		async function putItem(
 			change: Extract<Change, { kind: 'item' }>
 		): Promise<ChangeResult> {
-			const { id, revision, v, k, d, t } = change;
+			const { id, revision, v, k, d, t, kv } = change;
 			const target = vaults.get(v);
 			if (!target || target.name === null) return refused(id, 'NF');
 			if (!allows(target.right, 'write')) return refused(id, 'A-NATR');
 			if (!inEpoch(target)) return refused(id, 'S-EP');
+			const isShared = target.organizationId !== null;
+			if (!isShared && kv !== undefined) return refused(id, 'V-IP');
+			if (isShared && kv !== target.keyVersion)
+				return refused(id, 'S-KV');
 			const item = items.get(id);
 			const source = item && vaults.get(item.vaultId);
 			// Unknown, or in a vault the person has no access to
@@ -443,6 +460,8 @@ export function apply(
 				k,
 				d,
 				t,
+				kv,
+				...(before?.d !== d && { editedAt: new Date() }),
 				// The 30 days start again with every change of the entry.
 				deletedAt: t === null ? null : new Date(),
 				seq: target.seq + 1,

@@ -604,6 +604,7 @@ describe('deleting an entry', () => {
 			moved: false,
 			revision: 2,
 			seq: 3,
+			editedAt: expect.any(Date) as Date,
 		});
 		expect(await send(me, gone)).toEqual([ok('x', 2)]);
 		expect(await seqOf('a')).toBe(3);
