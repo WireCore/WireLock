@@ -326,8 +326,29 @@
 		},
 	});
 
+	// Whether the user has gone on since: to another section or place, to a search,
+	// to another entry or a new one. `closes`: it was deleted, so if it is what shows, that
+	// ends by itself.
+	function watchUser(closes?: string | null) {
+		const place = current.value;
+		const seen = () => [
+			section.value,
+			query.value,
+			tagKeys.value.join('\n'),
+			selectedId.value,
+			editing.value,
+			newDialog.value,
+		];
+		const before = seen();
+		return () =>
+			(current.value !== place && place !== closes) ||
+			seen().some((value, i) => value !== before.at(i));
+	}
+
 	async function saved(item: ReadableItem) {
-		await load().catch(() => {});
+		// It is in the list already. What the user does while that is read again
+		// has to stay.
+		void load().catch(() => {});
 		editing.value = undefined;
 		selectedId.value = item.id;
 		// It does not match the search any more
@@ -342,12 +363,10 @@
 		} else reach(indexOf(item.id));
 	}
 	async function created(item: ReadableItem) {
-		const [from, place] = [section.value, current.value];
+		const hasGoneOn = watchUser();
 		await load().catch(() => {});
-		// The user has gone somewhere else meanwhile, or started an import: that
-		// view stays
-		if (busy.value || section.value !== from || current.value !== place)
-			return;
+		// Or started an import: that view stays
+		if (busy.value || hasGoneOn()) return;
 		setView(null);
 		// Show where it went
 		if (!list.value.some((i) => i.id === item.id)) {
@@ -411,20 +430,30 @@
 			if (next !== undefined && (chosen === id || chosen === null))
 				selectedId.value = next;
 		}
+		// A vault has no `id` here
+		const hasGoneOn = watchUser(id ?? current.value);
 		await load().catch(() => {});
 		await nextTick();
 		// Not left without the focus either, if what had it is gone
-		if (!elsewhere() || document.activeElement === document.body)
+		if (
+			(!elsewhere() && !hasGoneOn()) ||
+			document.activeElement === document.body
+		)
 			await (searching.value && next ? focusRow(next) : focus('h1'));
 		if (id && title !== undefined && !gone)
 			notifyTrashed(t, title, () => void undo(id));
 	}
 	async function undo(id: string) {
 		try {
+			const hasGoneOn = watchUser();
 			await restore(id);
 			await load();
-			if (!editing.value && indexOf(id) >= 0) selectedId.value = id;
-			await focusRow(id);
+			await nextTick();
+			const stays = !hasGoneOn();
+			if (stays && !editing.value && indexOf(id) >= 0)
+				selectedId.value = id;
+			if (stays || document.activeElement === document.body)
+				await focusRow(id);
 		} catch {
 			if (!gone) notify({ title: t('settings.failed'), type: 'error' });
 		}

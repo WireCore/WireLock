@@ -1865,3 +1865,98 @@ test.describe('while the list is read again after adding an entry', () => {
 		await expect(row('Example')).toBeFocused();
 	});
 });
+
+test.describe('while the list is read again', () => {
+	const search = () => page.getByRole('searchbox');
+	// Can only miss that something still moves, never fail wrongly
+	const settle = () => page.waitForTimeout(500);
+	// Whether an entry in the storage is in the trash
+	const hasTrash = () =>
+		context.serviceWorkers()[0].evaluate(async () => {
+			const all =
+				await chrome.storage.local.get<Record<string, { t?: number }>>(
+					null
+				);
+			return Object.entries(all).some(
+				([key, { t }]) => key.startsWith('wl1:item:') && !!t
+			);
+		});
+	const edit = async (title: string) => {
+		await row(title).click();
+		await button('Bearbeiten', detail()).click();
+	};
+
+	test.beforeEach(async () => {
+		await addBookmark('First', 'example.com');
+		await addBookmark('Second', 'example.org');
+	});
+
+	test('after a change, keeps the entry which was chosen', async () => {
+		await edit('First');
+		await field('Titel', detail()).fill('Changed');
+		const release = await holdReading(page);
+		await button('Speichern', detail()).click();
+		await expect(row('Changed')).toBeVisible();
+		await row('Second').click();
+		await release();
+		await settle();
+		await expect(dialog()).toHaveCount(0);
+		await expect(heading('Second', detail())).toBeVisible();
+	});
+
+	test('after a change, keeps what is typed into another entry', async () => {
+		await edit('First');
+		await field('Titel', detail()).fill('Changed');
+		const release = await holdReading(page);
+		await button('Speichern', detail()).click();
+		await expect(row('Changed')).toBeVisible();
+		await edit('Second');
+		await field('Titel', detail()).fill('Do not lose me');
+		await release();
+		await settle();
+		await expect(field('Titel', detail())).toHaveValue('Do not lose me');
+		await expect(field('Titel', detail())).toBeFocused();
+	});
+
+	test('after adding, keeps what is searched for', async () => {
+		const release = await holdReading(page);
+		await addBookmark('Third', 'example.net');
+		await search().fill('Second');
+		await release();
+		await settle();
+		await expect(search()).toHaveValue('Second');
+		await expect(search()).toBeFocused();
+	});
+
+	test('after adding, keeps the focus in the entry which is changed', async () => {
+		const release = await holdReading(page);
+		await addBookmark('Third', 'example.net');
+		await edit('First');
+		await field('Titel', detail()).fill('Do not lose me');
+		await release();
+		await settle();
+		await expect(field('Titel', detail())).toHaveValue('Do not lose me');
+		await expect(field('Titel', detail())).toBeFocused();
+	});
+
+	test('after deleting and undoing, keeps the focus where the user has gone', async () => {
+		await row('First').click();
+		let release = await holdReading(page);
+		await button('Löschen', detail()).click();
+		await expect.poll(hasTrash).toBe(true);
+		await search().fill('Second');
+		await release();
+		await expect(button('Rückgängig')).toBeVisible();
+		await settle();
+		await expect(search()).toBeFocused();
+
+		release = await holdReading(page);
+		await button('Rückgängig').click();
+		await expect.poll(hasTrash).toBe(false);
+		await button('Einstellungen', nav()).click();
+		await release();
+		await settle();
+		await expect(heading('Einstellungen')).toBeVisible();
+		await expect(button('Einstellungen', nav())).toBeFocused();
+	});
+});
