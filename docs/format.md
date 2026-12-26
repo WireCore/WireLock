@@ -44,9 +44,12 @@ recovery key, sender and recipient are the user's own key. So nobody without
 that key can plant a vault whose key they know.
 
 Whoever holds the recipient's private key can also make an envelope which seems
-to come from any sender. That is no matter for a key of one person. But a wrap to
-a team key or an org key does not prove its sender to the other holders of that
-key: each of them could have made it.
+to come from any sender. That is no matter for a user key, which only its person
+has. But a wrap to a team key or an org key does not prove its sender to the other
+holders of that key: each of them could have made it. The same goes for a wrap to a
+membership key while [recovery](#what-recovery-gives-the-holders-of-an-org-key) is on:
+the holders of the org key can open that key, and so make a wrap for this member that
+seems to come from anybody.
 
 Who sends the wraps of an organisation is in
 [Organisations and teams](#organisations-and-teams).
@@ -87,6 +90,33 @@ A recovery by an organisation makes a new user key for the same account: the
 record keeps its account ID and gets the next `keyId`. The caller says which
 `keyId` it expects. A record with another one is rejected, and as the AAD holds
 it too, neither record passes for the other, even with the same password.
+
+### What recovery gives the holders of an org key
+
+An organisation can switch recovery on. Each member then seals the own membership key
+to the org key, so that a manager can give it back to somebody who has lost master
+password and recovery key. **Whoever holds the org key can then open the membership key
+of every member** who has stored such a wrap, once they get hold of the wrap. With it
+they can
+
+- read whatever is shared with that member, and what is sealed to the key of a team or
+  the org that the member has,
+- make wraps, vouches and pins that seem to come from that member, and wraps for that
+  member that seem to come from anybody else.
+
+The server hands a wrap out only to holders of the org key, while that member asks for
+recovery and when the org key is renewed. That is a rule of the server and not of the
+encryption: who holds the org key and can read the database needs neither. It never
+reaches private vaults: those are sealed to the user key, which nobody else gets. After
+a recovery they stay closed until the old master password or the old recovery key opens
+the old record.
+
+A membership key that ever had such a wrap has to be renewed when somebody who held the
+org key goes, also if recovery was switched off meanwhile.
+
+Who approves a recovery seals the membership key to the public key that the server
+names. The server could name one of its own, so the two people compare its fingerprint
+face to face or on the phone first.
 
 ## Organisations and teams
 

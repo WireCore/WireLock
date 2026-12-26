@@ -20,6 +20,7 @@ import {
 } from './access.js';
 import { record } from './AuditService.js';
 import { withProof } from './KeyProofService.js';
+import { dropMembershipKey } from './KeyService.js';
 import {
 	askForOrg,
 	askOrgKey,
@@ -76,11 +77,25 @@ export const changeOrg = <T>(
 		return work(tx, await requireMember(tx, userId, organizationId, roles));
 	});
 
-/// The membership key of the caller; 409 `M-NF` without one.
-export async function ownKey(tx: Tx, { id }: Member): Promise<MembershipKey> {
+async function findKey(tx: Tx, { id }: Member): Promise<MembershipKey> {
 	const where = { memberId: id };
 	const key = await tx.membershipKey.findUnique({ where });
 	if (!key) throw new ApiError(409, 'M-NF');
+	return key;
+}
+
+/// Of the active user key. Only for the caller, whose keys are locked.
+async function activeKeyId(tx: Tx, { userId }: Member): Promise<number> {
+	const where = { userId };
+	return (await tx.userKeys.findUniqueOrThrow({ where })).keyId;
+}
+
+/// The membership key of the caller; 409 `M-NF` without one, `M-SL` if it is still sealed
+/// to a user key from before a recovery: then the caller can neither open nor use it.
+export async function ownKey(tx: Tx, member: Member): Promise<MembershipKey> {
+	const key = await findKey(tx, member);
+	if (key.userKeyId !== (await activeKeyId(tx, member)))
+		throw new ApiError(409, 'M-SL');
 	return key;
 }
 
@@ -132,7 +147,10 @@ export const createMembershipKey = (
 		if (await tx.membershipKey.count({ where: { memberId } }))
 			throw new ApiError(409, 'M-KE');
 		if (keyId !== member.lastKeyId + 1) throw new ApiError(409, 'M-VER');
-		await tx.membershipKey.create({ data: { memberId, ...key } });
+		const userKeyId = await activeKeyId(tx, member);
+		await tx.membershipKey.create({
+			data: { memberId, userKeyId, ...key },
+		});
 		await tx.member.update({
 			where: { id: memberId },
 			data: { lastKeyId: keyId },
@@ -141,6 +159,65 @@ export const createMembershipKey = (
 		await record(tx, organizationId, caller.userId, 'member.key', data);
 		await askOrgKey(tx, organizationId, memberId);
 		await askTeamKeys(tx, organizationId, { memberId });
+	});
+
+/// Replaces the wrap of the own membership key, which can be one of the org key after a
+/// recovery, by one of the user key itself.
+export const adoptMembershipKey = (
+	caller: Caller,
+	organizationId: string,
+	{
+		keyId,
+		publicKey,
+		wrap,
+	}: { keyId: number; publicKey: string; wrap: string }
+): Promise<void> =>
+	changeOrg(caller, organizationId, undefined, async (tx, member) => {
+		const own = await ownKey(tx, member);
+		if (own.keyId !== keyId || own.publicKey !== publicKey)
+			throw new ApiError(409, 'M-VER');
+		await tx.membershipKey.update({
+			where: { memberId: member.id },
+			data: { wrap, releasedBy: null },
+		});
+	});
+
+/// Gives up a membership key that is sealed to a user key from before a recovery, like a
+/// reset of the account in this organisation alone. 409 `M-KE` for one that the person can
+/// open.
+export const giveUpMembershipKey = (
+	caller: Caller,
+	organizationId: string
+): Promise<void> =>
+	changeOrg(caller, organizationId, undefined, async (tx, member) => {
+		const { userKeyId, publicKey } = await findKey(tx, member);
+		if (userKeyId === (await activeKeyId(tx, member)))
+			throw new ApiError(409, 'M-KE');
+		await dropMembershipKey(tx, member, publicKey);
+	});
+
+/// Keeps the own membership key for the holders of the org key, while the policy
+/// `recovery` is on; else 409 `RC-OFF`.
+export const putRecovery = (
+	caller: Caller,
+	organizationId: string,
+	{ keyId, orgKeyId, wrap }: { keyId: number; orgKeyId: number; wrap: string }
+): Promise<void> =>
+	changeOrg(caller, organizationId, undefined, async (tx, member) => {
+		const { orgKey } = member.organization;
+		if (!orgKey?.recovery) throw new ApiError(409, 'RC-OFF');
+		const own = await ownKey(tx, member);
+		if (own.keyId !== keyId) throw new ApiError(409, 'M-VER');
+		if (orgKey.keyId !== orgKeyId) throw new ApiError(409, 'O-VER');
+		requireRenewed(orgKey);
+		await tx.membershipKey.update({
+			where: { memberId: member.id },
+			data: {
+				recoveryWrap: wrap,
+				recoveryOrgKeyId: orgKeyId,
+				escrowed: true,
+			},
+		});
 	});
 
 /// Replaces the pins and returns their new revision.
@@ -213,6 +290,16 @@ async function dropOldKey(tx: Tx, organizationId: string): Promise<void> {
 	await tx.vaultGrant.deleteMany({ where: { ...ofOrg, vault: living } });
 	await tx.keyRequest.deleteMany({
 		where: { organizationId, kind: { in: ORG_KINDS } },
+	});
+	await dropRecoveries(tx, organizationId);
+}
+
+/// All recovery wraps for the org key, with the requests. `escrowed` stays.
+async function dropRecoveries(tx: Tx, organizationId: string): Promise<void> {
+	await tx.recoveryRequest.deleteMany({ where: { organizationId } });
+	await tx.membershipKey.updateMany({
+		where: { member: { organizationId } },
+		data: { recoveryWrap: null, recoveryOrgKeyId: null },
 	});
 }
 
@@ -456,28 +543,36 @@ async function giveVault(
 	await record(tx, organizationId, caller.userId, 'grant.give', data);
 }
 
-/// Whether managers see all vaults: grants for the org are requested or taken. It
-/// comes with the org key: 409 `O-NK` before.
+/// `adminsSeeAll`: whether managers see all vaults: grants for the org are requested or
+/// taken. `recovery`: whether they can give a member the membership key again; needs the
+/// first one, 409 `RC-D36`. Both come with the org key: 409 `O-NK` before.
 export const setPolicy = (
 	caller: Caller,
 	organizationId: string,
-	adminsSeeAll: boolean
+	policy: { adminsSeeAll?: boolean; recovery?: boolean }
 ): Promise<void> =>
 	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
-		const where = { organizationId: member.organizationId };
-		const orgKey = await tx.orgKey.findUnique({ where });
+		const { organizationId, organization } = member;
+		const { orgKey } = organization;
 		if (!orgKey) throw new ApiError(409, 'O-NK');
-		if (orgKey.adminsSeeAll === adminsSeeAll) return;
-		await tx.orgKey.update({ where, data: { adminsSeeAll } });
-		if (adminsSeeAll) await askForOrg(tx, where.organizationId);
-		else await dropOrgGrants(tx, where.organizationId);
-		await record(
-			tx,
-			member.organizationId,
-			caller.userId,
-			'policy.change',
-			{ adminsSeeAll }
-		);
+		const {
+			adminsSeeAll = orgKey.adminsSeeAll,
+			recovery = orgKey.recovery,
+		} = policy;
+		if (recovery && !adminsSeeAll) throw new ApiError(409, 'RC-D36');
+		const changed = {
+			...(adminsSeeAll !== orgKey.adminsSeeAll && { adminsSeeAll }),
+			...(recovery !== orgKey.recovery && { recovery }),
+		};
+		if (!Object.keys(changed).length) return;
+		await tx.orgKey.update({ where: { organizationId }, data: changed });
+		if (changed.adminsSeeAll) await askForOrg(tx, organizationId);
+		if (changed.adminsSeeAll === false)
+			await dropOrgGrants(tx, organizationId);
+		if (changed.recovery === false)
+			await dropRecoveries(tx, organizationId);
+		const { userId } = caller;
+		await record(tx, organizationId, userId, 'policy.change', changed);
 	});
 
 /// Takes the grants of the org, its wraps of team keys and the requests for both. The

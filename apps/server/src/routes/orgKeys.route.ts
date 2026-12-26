@@ -52,13 +52,26 @@ const renewedOrgKey = z.strictObject({
 	teams,
 	vaults,
 	vouches,
+	recoveries: z
+		.array(
+			z.strictObject({
+				memberId: z.string(),
+				keyId,
+				wrap: wrap.nullable(),
+			})
+		)
+		.default([]),
 });
 /// Of a vault, for the org
 const sentVault = sent.extend({ keyVersion: keyId, wrap: vaultKey });
 /// Of a team, for one of its members or the org
 const sentTeam = sent.extend({ teamKeyId: keyId });
 const page = z.strictObject({ after: z.uuid().optional() });
-const policy = z.strictObject({ adminsSeeAll: z.boolean() });
+const policy = z
+	.strictObject({ adminsSeeAll: z.boolean(), recovery: z.boolean() })
+	.partial()
+	.refine((wanted) => Object.keys(wanted).length > 0);
+const recovery = z.strictObject({ keyId, orgKeyId: keyId, wrap });
 
 type Params = { Params: { id: string } };
 
@@ -87,6 +100,35 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 			const caller = callerOf(await requireSession(request));
 			const key = membershipKey.parse(request.body);
 			await orgKeys.createMembershipKey(caller, request.params.id, key);
+			return reply.status(204).send();
+		}
+	);
+
+	app.put<Params>(
+		'/api/v1/orgs/:id/membership-key/mine',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const key = membershipKey.parse(request.body);
+			await orgKeys.adoptMembershipKey(caller, request.params.id, key);
+			return reply.status(204).send();
+		}
+	);
+
+	app.delete<Params>(
+		'/api/v1/orgs/:id/membership-key',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			await orgKeys.giveUpMembershipKey(caller, request.params.id);
+			return reply.status(204).send();
+		}
+	);
+
+	app.put<Params>(
+		'/api/v1/orgs/:id/membership-key/recovery',
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const wrapped = recovery.parse(request.body);
+			await orgKeys.putRecovery(caller, request.params.id, wrapped);
 			return reply.status(204).send();
 		}
 	);
@@ -178,8 +220,8 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 
 	app.patch<Params>('/api/v1/orgs/:id/policy', async (request, reply) => {
 		const caller = callerOf(await requireFresh(request));
-		const { adminsSeeAll } = policy.parse(request.body);
-		await orgKeys.setPolicy(caller, request.params.id, adminsSeeAll);
+		const wanted = policy.parse(request.body);
+		await orgKeys.setPolicy(caller, request.params.id, wanted);
 		return reply.status(204).send();
 	});
 }

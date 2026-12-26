@@ -4,6 +4,7 @@ import { startDaily, startEvery } from './lib/scheduler.js';
 import { buildApp } from './server.js';
 import { clearAudit } from './services/AuditService.js';
 import { purgeTrash } from './services/ChangeService.js';
+import { clearRecoveries } from './services/RecoveryService.js';
 import { clearSignIns } from './services/WireCloudAuthService.js';
 import { clearEvents } from './wirecloud/events.js';
 
@@ -24,6 +25,9 @@ startDaily(clearSessions, (error) =>
 );
 startDaily(clearAudit, (error) =>
 	app.log.error({ err: error }, 'log of organisations not cleared')
+);
+startDaily(clearRecoveries, (error) =>
+	app.log.error({ err: error }, 'recoveries not cleared')
 );
 if (env.AUTH_MODE === 'wirecloud') {
 	startEvery(10 * 60_000, clearSignIns, (error) =>

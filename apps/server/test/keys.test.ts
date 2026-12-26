@@ -140,6 +140,7 @@ describe('POST keys/me', () => {
 				...VAULT,
 				userId: expect.any(String) as string,
 				organizationId: null,
+				userKeyId: 1,
 				keyVersion: 1,
 				keyStale: false,
 				exposedAt: null,
@@ -234,7 +235,8 @@ describe('POST keys/me', () => {
 		],
 		['a huge name', { ...KEYS, vaults: [{ ...VAULT, name: long() }] }],
 		...Object.entries({
-			keyId: 2,
+			// The database has no place for it
+			keyId: 2 ** 31,
 			publicKey: 'AAAA',
 			password: { ...record.password, salt: 'AAAA' },
 			recovery: { ...record.recovery, data: 'secret' },
@@ -407,6 +409,7 @@ describe('proof of possession', () => {
 		expect(Object.keys(stored).sort()).toEqual([
 			'expiresAt',
 			'id',
+			'keyId',
 			'sessionId',
 			'tagHash',
 		]);

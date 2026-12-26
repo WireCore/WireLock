@@ -16,6 +16,7 @@ import { registerInviteRoutes } from './routes/invites.route.js';
 import { registerKeyRoutes } from './routes/keys.route.js';
 import { registerOrgKeyRoutes } from './routes/orgKeys.route.js';
 import { registerOrgRoutes } from './routes/orgs.route.js';
+import { registerRecoveryRoutes } from './routes/recovery.route.js';
 import { registerSyncRoutes } from './routes/sync.route.js';
 import { registerTeamRoutes } from './routes/teams.route.js';
 import { registerVaultRoutes } from './routes/vaults.route.js';
@@ -67,6 +68,7 @@ export async function buildApp(
 	if (env.AUTH_MODE === 'wirecloud') registerWireCloudRoutes(app);
 	else registerInviteRoutes(app);
 	registerKeyRoutes(app);
+	registerRecoveryRoutes(app);
 	registerSyncRoutes(app);
 	registerOrgRoutes(app);
 	registerOrgKeyRoutes(app);

@@ -1,5 +1,5 @@
 import prisma from '../database.js';
-import { Prisma } from '../generated/prisma/client.js';
+import { Prisma, type Member } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
 import { newEpoch, type AccountRecord, type vault } from '../lib/format.js';
 import { clockRevision, nextRevision } from '../lib/revision.js';
@@ -88,22 +88,32 @@ export async function inTurn<T>(
 	}
 }
 
+/// The active ones of a person
+export interface Keys {
+	userId: string;
+	accountId: string;
+	keyId: number;
+	publicKey: string;
+	revision: number;
+}
+
 /// Runs `work` while the user's keys are locked, so that whatever changes or
 /// proves them happens one after the other, also with several servers. Vaults
-/// and entries change only in here. 404 `K-NF` without keys.
+/// and entries change only in here. 404 `K-NF` without keys. `otherId`: a person
+/// whose keys change too; both are locked in the order of their ids.
 export function withKeys<T>(
 	userId: string,
-	work: (
-		tx: Prisma.TransactionClient,
-		keys: { accountId: string; publicKey: string; revision: number }
-	) => Promise<T>
+	work: (tx: Prisma.TransactionClient, keys: Keys) => Promise<T>,
+	otherId = userId
 ): Promise<T> {
 	return inTurn(userId, () =>
 		transaction(async (tx) => {
-			const [keys] = await tx.$queryRaw<
-				{ accountId: string; publicKey: string; revision: number }[]
-			>`SELECT accountId, publicKey, revision FROM UserKeys
-				WHERE userId = ${userId} FOR UPDATE`;
+			const found = await tx.$queryRaw<Keys[]>`
+				SELECT userId, accountId, keyId, publicKey, revision
+				FROM UserKeys FORCE INDEX (PRIMARY)
+				WHERE userId IN (${userId}, ${otherId})
+				ORDER BY userId FOR UPDATE`;
+			const keys = found.find((row) => row.userId === userId);
 			if (!keys) throw new ApiError(404, 'K-NF');
 			return work(tx, keys);
 		})
@@ -117,7 +127,16 @@ export async function get(userId: string) {
 }
 
 export async function find(db: Prisma.TransactionClient, userId: string) {
-	const keys = await db.userKeys.findUnique({ where: { userId } });
+	const keys = await db.userKeys.findUnique({
+		where: { userId },
+		include: {
+			inactive: {
+				where: { state: 'sealed' },
+				select: { keyId: true, record: true },
+				orderBy: { keyId: 'asc' },
+			},
+		},
+	});
 	if (!keys) return null;
 	const { accountId, keyId, publicKey, password, recovery, pending } = keys;
 	return {
@@ -130,6 +149,8 @@ export async function find(db: Prisma.TransactionClient, userId: string) {
 			...(pending !== null && { pending }),
 		},
 		revision: keys.revision,
+		/// The records before a recovery that something is still sealed to
+		...(keys.inactive.length && { sealed: keys.inactive }),
 	};
 }
 
@@ -162,6 +183,7 @@ export async function create(
 				data: vaults.map((v) => ({
 					...v,
 					userId,
+					userKeyId: record.keyId,
 					revision,
 					epoch: newEpoch(),
 				})),
@@ -195,6 +217,7 @@ export function change(
 		const { count } = await tx.sessionKeyProof.deleteMany({
 			where: {
 				sessionId,
+				keyId: keys.keyId,
 				verifiedAt: { gt: new Date(Date.now() - PROOF_MS) },
 			},
 		});
@@ -234,10 +257,11 @@ async function write(
 	return revision;
 }
 
-/// Keys, private vaults with their entries, open proofs and what the person has
-/// of the keys of organisations and their vaults; the memberships stay. Remembers
-/// the account, so that other devices may drop their copy. `seen`: the keys and
-/// private vaults the client has; 409 `S-CF` if anything has changed since.
+/// Keys, also pending and sealed ones, private vaults with their entries, open proofs
+/// and what the person has of the keys of organisations and their vaults; the
+/// memberships stay. Remembers the account, so that other devices may drop their copy.
+/// `seen`: the keys and private vaults the client has; 409 `S-CF` if anything has
+/// changed since.
 export function remove(
 	userId: string,
 	seen?: {
@@ -290,20 +314,26 @@ async function removeOrgKeys(
 		orderBy: { organizationId: 'asc' },
 	});
 	for (const { organizationId } of members) await lockOrg(tx, organizationId);
-	for (const member of members) {
-		const work = async () => {
-			await dropOrgKey(tx, member, userId);
-			await dropTeamKeys(tx, member, userId);
-			await dropGrants(tx, member, userId);
-		};
-		await changeAccess(tx, [member.id], work, {
-			mark: 'stale',
-			refuse: false,
-		});
-		const { organizationId, membershipKey } = member;
-		await markSentBy(tx, organizationId, membershipKey!.publicKey);
-	}
-	await tx.membershipKey.deleteMany({ where: { member: { userId } } });
-	// Sealed to these keys
-	await tx.keyVouch.deleteMany({ where: { recipient: { userId } } });
+	for (const member of members)
+		await dropMembershipKey(tx, member, member.membershipKey!.publicKey);
+}
+
+/// Takes the membership key `publicKey` of a member and all that hangs on it, as in a
+/// reset. Lock the organisation first.
+export async function dropMembershipKey(
+	tx: Prisma.TransactionClient,
+	member: Member,
+	publicKey: string
+): Promise<void> {
+	const { id: memberId, organizationId, userId } = member;
+	const work = async () => {
+		await dropOrgKey(tx, member, userId);
+		await dropTeamKeys(tx, member, userId);
+		await dropGrants(tx, member, userId);
+	};
+	await changeAccess(tx, [memberId], work, { mark: 'stale', refuse: false });
+	await markSentBy(tx, organizationId, publicKey);
+	await tx.membershipKey.delete({ where: { memberId } });
+	// Sealed to this key
+	await tx.keyVouch.deleteMany({ where: { recipientId: memberId } });
 }

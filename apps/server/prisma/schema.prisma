@@ -91,7 +91,7 @@ model Session {
   userId        String
   user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   keyChallenges KeyChallenge[]
-  keyProof      SessionKeyProof?
+  keyProofs     SessionKeyProof[]
 
   @@index([userId])
 }
@@ -150,6 +150,23 @@ model UserKeys {
   recovery  Json
   pending   String? @db.Text
   revision  Int     @default(1)
+  inactive  InactiveKeys[]
+}
+
+/// Other account records of the person, for the same account: `pending`, at most one,
+/// waits for a recovery and has the next `keyId`; `sealed` ones were active before one.
+/// What is still sealed to them opens with their password or recovery key only.
+model InactiveKeys {
+  userId    String
+  keys      UserKeys @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  keyId     Int
+  state     String   @db.VarChar(16)
+  record    Json
+  /// The one that stored a pending one, without a foreign key: it can be gone
+  sessionId String?
+  createdAt DateTime @default(now())
+
+  @@id([userId, keyId])
 }
 
 /// An open proof that a session holds the private key. Only the SHA-256 of the
@@ -159,15 +176,21 @@ model KeyChallenge {
   sessionId String
   session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   tagHash   Bytes    @db.Binary(32)
+  /// Of the user key that it asks for
+  keyId     Int
   expiresAt DateTime
 
   @@index([sessionId])
 }
 
+/// `keyId`: of the user key that was proven. Only the active one counts for most.
 model SessionKeyProof {
-  sessionId  String   @id
+  sessionId  String
   session    Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  keyId      Int
   verifiedAt DateTime
+
+  @@id([sessionId, keyId])
 }
 
 /// Private with `userId` and `key`, or of an organisation, whose members have the
@@ -180,6 +203,8 @@ model Vault {
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   key            String?       @db.Text
   name           String?       @db.Text
+  /// The `keyId` of the user key that `key` is sealed to, only of a private one
+  userKeyId      Int           @default(1)
   keyVersion     Int           @default(1)
   /// Somebody who could read it no longer can: it should get a new key.
   keyStale       Boolean       @default(false)
@@ -307,8 +332,19 @@ model MembershipKey {
   pins         String? @db.MediumText
   /// 0 without pins
   pinsRevision Int     @default(0)
-  /// Others may have it, after a recovery: it has to be renewed.
+  /// Others may have it, after somebody with the org key has gone: it has to be renewed.
   stale        Boolean @default(false)
+  /// The `keyId` of the user key that `wrap` is sealed to
+  userKeyId    Int     @default(1)
+  /// The org key that made `wrap`, after a recovery; null: the user key itself
+  releasedBy   String? @db.VarChar(64)
+  /// The key for the org key `recoveryOrgKeyId`, while the policy `recovery` is on
+  recoveryWrap     String? @db.Text
+  recoveryOrgKeyId Int?
+  /// It has had a `recoveryWrap`, so whoever held the org key may have it. Stays when the
+  /// policy is switched off, until the key is renewed.
+  escrowed     Boolean @default(false)
+  request      RecoveryRequest?
 }
 
 /// Tells a member the new public key of another one, or of the organisation, sealed by
@@ -340,6 +376,23 @@ model OrgKey {
   /// Somebody who held it is gone: it has to be renewed.
   stale          Boolean      @default(false)
   adminsSeeAll   Boolean      @default(true)
+  /// Its holders can give a member who lost everything the membership key again. Only
+  /// with `adminsSeeAll`.
+  recovery       Boolean      @default(false)
+}
+
+/// Somebody asks for their membership key `membershipKeyId`, sealed to their new user
+/// key `userKeyId`. Goes with the membership key.
+model RecoveryRequest {
+  id              String        @id @default(uuid())
+  organizationId  String
+  memberId        String        @unique @db.Char(22)
+  key             MembershipKey @relation(fields: [memberId], references: [memberId], onDelete: Cascade)
+  userKeyId       Int
+  membershipKeyId Int
+  createdAt       DateTime      @default(now())
+
+  @@index([organizationId])
 }
 
 /// The org key for one manager.

@@ -6,7 +6,7 @@ import { clockRevision, nextRevision } from '../lib/revision.js';
 import { lockUser, shareOrgs } from '../wirecloud/access.js';
 import { accessible, allows, type Right } from './access.js';
 import { recordAll, type Action, type AuditEntry } from './AuditService.js';
-import { transaction, withKeys } from './KeyService.js';
+import { transaction, withKeys, type Keys } from './KeyService.js';
 
 /// Of an account, only private ones
 const MAX_VAULTS = 200;
@@ -42,6 +42,7 @@ export type ChangeResult =
 				| 'S-CF'
 				| 'S-EP'
 				| 'S-KV'
+				| 'S-SL'
 				| 'S-FL'
 				| 'NF'
 				| 'EX'
@@ -73,6 +74,8 @@ interface VaultRow {
 	/// Only of a private one
 	key: string | null;
 	name: string | null;
+	/// Of the user key that `key` is sealed to, only of a private one
+	userKeyId: number;
 	keyVersion: number;
 	revision: number;
 	seq: number;
@@ -95,18 +98,14 @@ interface Concerned {
 export function withVaults<T>(
 	userId: string,
 	concerned: Concerned,
-	work: (
-		tx: Tx,
-		vaults: Map<string, OpenVault>,
-		keys: { revision: number }
-	) => Promise<T>
+	work: (tx: Tx, vaults: Map<string, OpenVault>, keys: Keys) => Promise<T>
 ): Promise<T> {
 	return withKeys(userId, async (tx, keys) => {
 		const shared = await lockShared(tx, userId, concerned);
 		// With the index, it reads and locks no row of another user.
 		const own = await tx.$queryRaw<VaultRow[]>`
-			SELECT id, organizationId, \`key\`, name, keyVersion, revision, seq,
-				epoch
+			SELECT id, organizationId, \`key\`, name, userKeyId, keyVersion,
+				revision, seq, epoch
 			FROM Vault FORCE INDEX (Vault_userId_idx)
 			WHERE userId = ${userId} ORDER BY id FOR UPDATE`;
 		const vaults = new Map<string, OpenVault>(shared);
@@ -175,7 +174,8 @@ async function lockShared(
 export async function lockVaults(tx: Tx, ids: string[]): Promise<VaultRow[]> {
 	if (!ids.length) return [];
 	return tx.$queryRaw<VaultRow[]>`
-		SELECT id, organizationId, \`key\`, name, keyVersion, revision, seq, epoch
+		SELECT id, organizationId, \`key\`, name, userKeyId, keyVersion, revision,
+			seq, epoch
 		FROM Vault FORCE INDEX (PRIMARY)
 		WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 }
@@ -305,11 +305,13 @@ export function apply(
 		async function putVault(
 			change: Extract<Change, { kind: 'vault' }>
 		): Promise<ChangeResult> {
-			const { id, revision, key = null, name } = change;
+			const { id, revision, key = null, name, keyId = 1 } = change;
 			const vault = vaults.get(id);
 			if (!vault) {
 				if (revision !== 0) return refused(id, 'NF');
 				if (key === null) return refused(id, 'V-IP');
+				// By a device that has not heard of a recovery
+				if (keyId !== keys.keyId) return refused(id, 'S-SL');
 				const live = privateVaults().filter((v) => v.name !== null);
 				if (live.length >= MAX_VAULTS) return refused(id, 'S-FL');
 				const created = {
@@ -317,6 +319,7 @@ export function apply(
 					organizationId: null,
 					key,
 					name,
+					userKeyId: keyId,
 					keyVersion: 1,
 					revision: nextRevision(0),
 					seq: 1,
@@ -334,6 +337,11 @@ export function apply(
 			if (vault.name === null) {
 				return refused(id, revision === 0 ? 'EX' : 'NF');
 			}
+			const isShared = vault.organizationId !== null;
+			if (isShared && change.keyId !== undefined)
+				return refused(id, 'V-IP');
+			if (isSealed(vault) || (!isShared && keyId !== keys.keyId))
+				return refused(id, 'S-SL');
 			if (!allows(vault.right, 'manage')) return refused(id, 'A-NATR');
 			const repeated = vault.key === key && vault.name === name;
 			// Created before, but the client did not get the epoch.
@@ -413,6 +421,7 @@ export function apply(
 			const target = vaults.get(v);
 			if (!target || target.name === null) return refused(id, 'NF');
 			if (!allows(target.right, 'write')) return refused(id, 'A-NATR');
+			if (isSealed(target)) return refused(id, 'S-SL');
 			if (!inEpoch(target)) return refused(id, 'S-EP');
 			const isShared = target.organizationId !== null;
 			if (!isShared && kv !== undefined) return refused(id, 'V-IP');
@@ -430,6 +439,7 @@ export function apply(
 				(source.organizationId ?? target.organizationId) !== null
 			)
 				return refused(id, 'V-IP');
+			if (source && isSealed(source)) return refused(id, 'S-SL');
 			if (source && !inEpoch(source)) return refused(id, 'S-EP');
 			let before: ItemDto | undefined;
 			if (item) {
@@ -491,6 +501,7 @@ export function apply(
 			const vault = item && vaults.get(item.vaultId);
 			if (!item || !vault) return refused(id, 'NF');
 			if (!allows(vault.right, 'manage')) return refused(id, 'A-NATR');
+			if (isSealed(vault)) return refused(id, 'S-SL');
 			if (!inEpoch(vault)) return refused(id, 'S-EP');
 			if (item.purgedAt) return accepted(item);
 			if (item.revision !== revision) {
@@ -553,6 +564,12 @@ export function apply(
 			if (size >= MAX_ANSWER) return result;
 			size += current.d?.length ?? 0;
 			return { ...result, current };
+		}
+
+		/// A private one whose key only a user key from before a recovery opens. Nothing
+		/// changes in it, but it can be deleted.
+		function isSealed({ organizationId, userKeyId }: VaultRow): boolean {
+			return organizationId === null && userKeyId !== keys.keyId;
 		}
 
 		function inEpoch({ id, epoch }: VaultRow): boolean {

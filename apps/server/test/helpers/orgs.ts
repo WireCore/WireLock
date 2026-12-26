@@ -38,11 +38,13 @@ export async function result(answer: ReturnType<typeof call>) {
 	return `${statusCode} ${res.json<{ code: string }>().code}`;
 }
 
-export async function prove(headers: Headers) {
+/// Proves that the session has this user key; `keyId`: of one that is not active.
+export async function prove(headers: Headers, key = userKey, keyId?: number) {
 	const path = 'keys/me/proof';
-	const res = await call('POST', `${path}/challenge`, headers);
+	const which = keyId === undefined ? undefined : { keyId };
+	const res = await call('POST', `${path}/challenge`, headers, which);
 	const { id, serverPublicKey, nonce } = res.json<Record<string, string>>();
-	const tag = await proofTag(userKey, serverPublicKey!, nonce!);
+	const tag = await proofTag(key, serverPublicKey!, nonce!);
 	expect(await result(call('POST', path, headers, { id, tag }))).toBe(204);
 }
 

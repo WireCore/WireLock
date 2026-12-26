@@ -137,6 +137,7 @@ const REFUSALS: RefusalCode[] = [
 	'S-CF',
 	'S-EP',
 	'S-KV',
+	'S-SL',
 	'S-FL',
 	'NF',
 	'EX',

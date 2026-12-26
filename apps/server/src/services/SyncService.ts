@@ -19,6 +19,7 @@ import {
 } from './ChangeService.js';
 import { openRequests } from './KeyRequestService.js';
 import * as keyService from './KeyService.js';
+import { openRecoveries, recoveryOf } from './RecoveryService.js';
 import { teamsOf, type TeamDto } from './TeamService.js';
 
 type Tx = Prisma.TransactionClient;
@@ -51,6 +52,10 @@ export interface OrgDto {
 		publicKey: string;
 		wrap: string;
 		stale: boolean;
+		/// The org key that made the wrap, after a recovery; missing: the user key
+		from?: string;
+		/// Of the user key that it is sealed to, if that is not the active one
+		userKeyId?: number;
 	} | null;
 	/// The `keyId` of the next membership key
 	nextKeyId?: number;
@@ -64,6 +69,13 @@ export interface OrgDto {
 		own: { from: string; wrap: string } | null;
 	} | null;
 	adminsSeeAll?: boolean;
+	/// Whether the policy is on; missing: off
+	recovery?: true;
+	/// Whether the own membership key has a wrap for the current org key, only with
+	/// `recovery`
+	recoverable?: boolean;
+	/// How many wait for a holder of the org key; missing: none
+	recoveryRequests?: number;
 	/// Missing: no teams
 	teamsRevision?: string;
 	/// Only if the client does not have this revision
@@ -86,6 +98,8 @@ export interface SyncAnswer {
 		epoch: string;
 		items: ItemDto[];
 		full: boolean;
+		/// The `keyId` of the user key from before a recovery that `key` is sealed to
+		sealed?: number;
 		/// Only of an organisation
 		shared?: ReturnType<typeof sharedOf>;
 	}[];
@@ -95,6 +109,8 @@ export interface SyncAnswer {
 	lostVaults?: string[];
 	/// Missing: none
 	orgs?: OrgDto[];
+	/// Missing: neither a new record nor a request waits
+	recovery?: Awaited<ReturnType<typeof recoveryOf>>;
 	more: boolean;
 }
 
@@ -176,6 +192,8 @@ async function read(
 	});
 	const lostIds = new Set(lost.map(({ id }) => id));
 	const orgs = await orgsOf(tx, userId, active, access, { pins, teams });
+	const activeKeyId = keys?.record.keyId;
+	const recovery = await recoveryOf(tx, userId);
 	const answer: SyncAnswer = {
 		...(reset && { reset }),
 		...((keys?.revision !== revision || keys.accountId !== accountId) && {
@@ -186,6 +204,7 @@ async function read(
 		unknownVaults: missing.filter((id) => !lostIds.has(id)),
 		...(lostIds.size && { lostVaults: [...lostIds] }),
 		...(orgs.length && { orgs }),
+		...(recovery && { recovery }),
 		more: false,
 	};
 	let count = 0;
@@ -234,6 +253,8 @@ async function read(
 			epoch,
 			items,
 			full,
+			...(!grant &&
+				vault.userKeyId !== activeKeyId && { sealed: vault.userKeyId }),
 			...(grant && { shared: sharedOf(vault, access.get(id)!) }),
 		});
 	}
@@ -280,6 +301,7 @@ async function orgsOf(
 			...WITH_KEYS,
 			membershipKey: true,
 			_count: { select: { vouches: true } },
+			user: { select: { keys: { select: { keyId: true } } } },
 		},
 		orderBy: { organizationId: 'asc' },
 	});
@@ -302,6 +324,8 @@ async function orgsOf(
 		const teams = await teamsOf(tx, member);
 		const teamsRevision = revisionOf(teams);
 		const { vouches } = member._count;
+		const userKeyId = membershipKey?.userKeyId;
+		const recoveries = (await openRecoveries(tx, member)).length;
 		orgs.push({
 			...basis,
 			key: membershipKey && {
@@ -309,6 +333,10 @@ async function orgsOf(
 				publicKey: membershipKey.publicKey,
 				wrap: membershipKey.wrap,
 				stale: membershipKey.stale,
+				...(membershipKey.releasedBy && {
+					from: membershipKey.releasedBy,
+				}),
+				...(userKeyId !== member.user.keys?.keyId && { userKeyId }),
 			},
 			nextKeyId: member.lastKeyId + 1,
 			pinsRevision,
@@ -321,6 +349,11 @@ async function orgsOf(
 			},
 			// As it begins with the org key
 			adminsSeeAll: orgKey?.adminsSeeAll ?? true,
+			...(orgKey?.recovery && {
+				recovery: true,
+				recoverable: membershipKey?.recoveryOrgKeyId === orgKey.keyId,
+			}),
+			...(recoveries && { recoveryRequests: recoveries }),
 			...(teams.length && { teamsRevision }),
 			...(teams.length &&
 				knownTeams.get(id) !== teamsRevision && { teams }),

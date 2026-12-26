@@ -8,6 +8,7 @@ import {
 	accessible,
 	activeMembers,
 	changeAccess,
+	orgWraps,
 	requireRight,
 	teamWraps,
 	touch,
@@ -254,6 +255,8 @@ export const withdraw = (
 		const people = await peopleOf(tx, grantee);
 		await changeAccess(tx, people, work, { vaultIds: [vaultId] });
 		const { organizationId } = member;
+		if (granteeType === 'team')
+			await markOpenedByOrg(tx, organizationId, vaultId, granteeId);
 		await record(
 			tx,
 			organizationId,
@@ -262,6 +265,21 @@ export const withdraw = (
 			where
 		);
 	});
+
+/// After a team has lost a vault: who holds the org key could open it by the key of the
+/// team, if the org has that, and can not any more without a grant for the org.
+async function markOpenedByOrg(
+	tx: Tx,
+	organizationId: string,
+	vaultId: string,
+	teamId: string
+): Promise<void> {
+	const wraps = await orgWraps(tx, organizationId);
+	if (!wraps.some((wrap) => wrap.teamId === teamId)) return;
+	const where = { vaultId, granteeType: 'org' };
+	if (!(await tx.vaultGrant.count({ where })))
+		await touch(tx, [vaultId], 'stale');
+}
 
 /// Notes that everything was done that somebody's exit asks for: the vault does not
 /// count as exposed any more. `seen`: the time the caller knows, in ms; 409 `S-CF` if it

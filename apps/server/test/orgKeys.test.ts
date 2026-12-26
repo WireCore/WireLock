@@ -443,6 +443,7 @@ describe('org key', () => {
 				publicKey,
 				stale: false,
 				adminsSeeAll: true,
+				recovery: false,
 			},
 		]);
 		expect(await put()).toBe('409 O-KE');

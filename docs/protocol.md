@@ -69,58 +69,66 @@ what this server is:
 
 ## Codes
 
-| Code     | Status | Meaning                                                              |
-| -------- | ------ | -------------------------------------------------------------------- |
-| `A-UA`   | 401    | no valid session, or no valid token of WireCloud for its events      |
-| `A-RA`   | 403    | needs a session younger than 10 minutes: sign in again               |
-| `A-NATR` | 403    | only for the admin, or the role or the right to a vault is too weak  |
-| `I-RQ`   | 403    | signing up needs an invitation                                       |
-| `I-IV`   | 403    | the invitation is wrong, used, expired or for another address        |
-| `O-LO`   | 409    | the organisation would have no owner left                            |
-| `O-MB`   | 409    | the person is a member already                                       |
-| `O-FL`   | 409    | the organisation has 500 members already                             |
-| `O-MI`   | 409    | the organisation has 500 open invitations already                    |
-| `O-MO`   | 409    | the person owns 20 organisations already                             |
-| `O-LK`   | 409    | others would stay without anyone who holds the org key               |
-| `O-KE`   | 409    | the organisation has an org key already, which somebody holds        |
-| `O-NK`   | 409    | the organisation has no org key yet                                  |
-| `O-VER`  | 409    | the org key has another `keyId` by now, or the policy is another one |
-| `O-LM`   | 409    | nobody could manage these vaults any more, see `vaultIds`            |
-| `O-VE`   | 409    | the organisation still has vaults                                    |
-| `G-EX`   | 409    | the member or team has a grant for this vault already                |
-| `T-LK`   | 409    | nobody would hold the key of these teams, see `teamIds`              |
-| `T-VG`   | 409    | the team still has these vaults, see `vaultIds`                      |
-| `T-KE`   | 409    | the team has a key already, which somebody holds                     |
-| `T-VER`  | 409    | the team key has, or has to have, another `keyId`, or there is none  |
-| `T-FL`   | 409    | the organisation has 200 teams already                               |
-| `V-VER`  | 409    | the key of the vault has another version by now                      |
-| `R-VER`  | 409    | a renewed key does not have the number after the current one         |
-| `R-SET`  | 409    | a renewal does not name exactly the current recipients or entries    |
-| `R-ORD`  | 409    | a key is stale and gets nothing new, or vouches are not read yet     |
-| `EX`     | 409    | the ID of a new vault or team is taken                               |
-| `S-FL`   | 409    | the organisation has 200 vaults already                              |
-| `M-KE`   | 409    | the membership has a key already                                     |
-| `M-NF`   | 409    | the own membership has no key yet                                    |
-| `M-VER`  | 409    | the membership key has, or has to have, another `keyId`              |
-| `WC-MG`  | 403    | in the mode `wirecloud` this is changed in WireCloud only            |
-| `WC-CD`  | 401    | the code of a sign-in through WireCloud is wrong, used or expired    |
-| `K-NF`   | 404    | the user has no keys on the server                                   |
-| `K-EX`   | 409    | the user has keys already                                            |
-| `K-RS`   | 409    | this account was deleted on purpose, see [`reset`](#reset)           |
-| `K-PR`   | 403    | needs a proof of possession first, or a newer one                    |
-| `K-PF`   | 403    | the proof is wrong, used or expired                                  |
-| `S-CF`   | 409    | the stored `revision` (or `seq`) is another one                      |
-| `V-IP`   | 400    | invalid request; also with 413 (too large) and 415 (not JSON)        |
-| `RL`     | 429    | too many requests; `retry-after` says for how many seconds to wait   |
-| `NF`     | 404    | not found                                                            |
-| `IE`     | 500    | error of the server                                                  |
+| Code      | Status | Meaning                                                              |
+| --------- | ------ | -------------------------------------------------------------------- |
+| `A-UA`    | 401    | no valid session, or no valid token of WireCloud for its events      |
+| `A-RA`    | 403    | needs a session younger than 10 minutes: sign in again               |
+| `A-NATR`  | 403    | only for the admin, or the role or the right to a vault is too weak  |
+| `I-RQ`    | 403    | signing up needs an invitation                                       |
+| `I-IV`    | 403    | the invitation is wrong, used, expired or for another address        |
+| `O-LO`    | 409    | the organisation would have no owner left                            |
+| `O-MB`    | 409    | the person is a member already                                       |
+| `O-FL`    | 409    | the organisation has 500 members already                             |
+| `O-MI`    | 409    | the organisation has 500 open invitations already                    |
+| `O-MO`    | 409    | the person owns 20 organisations already                             |
+| `O-LK`    | 409    | others would stay without anyone who holds the org key               |
+| `O-KE`    | 409    | the organisation has an org key already, which somebody holds        |
+| `O-NK`    | 409    | the organisation has no org key yet                                  |
+| `O-VER`   | 409    | the org key has another `keyId` by now, or the policy is another one |
+| `O-LM`    | 409    | nobody could manage these vaults any more, see `vaultIds`            |
+| `O-VE`    | 409    | the organisation still has vaults                                    |
+| `G-EX`    | 409    | the member or team has a grant for this vault already                |
+| `RC-OFF`  | 409    | the organisation does not offer recovery                             |
+| `RC-D36`  | 409    | recovery needs that managers see all vaults                          |
+| `RC-NW`   | 409    | the membership key has no recovery wrap for the current org key      |
+| `RC-NK`   | 409    | there is no new user key that the membership key could be sealed to  |
+| `RC-SELF` | 403    | nobody approves the own recovery                                     |
+| `RC-GONE` | 409    | the request is not what the admin has seen any more                  |
+| `T-LK`    | 409    | nobody would hold the key of these teams, see `teamIds`              |
+| `T-VG`    | 409    | the team still has these vaults, see `vaultIds`                      |
+| `T-KE`    | 409    | the team has a key already, which somebody holds                     |
+| `T-VER`   | 409    | the team key has, or has to have, another `keyId`, or there is none  |
+| `T-FL`    | 409    | the organisation has 200 teams already                               |
+| `V-VER`   | 409    | the key of the vault has another version by now                      |
+| `R-VER`   | 409    | a renewed key does not have the number after the current one         |
+| `R-SET`   | 409    | a renewal does not name exactly the current recipients or entries    |
+| `R-ORD`   | 409    | a key is stale and gets nothing new, or vouches are not read yet     |
+| `EX`      | 409    | the ID of a new vault or team is taken                               |
+| `S-FL`    | 409    | the organisation has 200 vaults already                              |
+| `M-KE`    | 409    | the membership has a key already                                     |
+| `M-NF`    | 409    | the own membership has no key yet                                    |
+| `M-VER`   | 409    | the membership key has, or has to have, another `keyId`              |
+| `M-SL`    | 409    | the own membership key is still sealed to an old user key            |
+| `WC-MG`   | 403    | in the mode `wirecloud` this is changed in WireCloud only            |
+| `WC-CD`   | 401    | the code of a sign-in through WireCloud is wrong, used or expired    |
+| `K-NF`    | 404    | the user has no keys on the server                                   |
+| `K-EX`    | 409    | the user has keys already                                            |
+| `K-RS`    | 409    | this account was deleted on purpose, see [`reset`](#reset)           |
+| `K-VER`   | 409    | the new record is not the next one of this account                   |
+| `K-PR`    | 403    | needs a proof of possession first, or a newer one                    |
+| `K-PF`    | 403    | the proof is wrong, used or expired                                  |
+| `S-CF`    | 409    | the stored `revision` (or `seq`) is another one                      |
+| `V-IP`    | 400    | invalid request; also with 413 (too large) and 415 (not JSON)        |
+| `RL`      | 429    | too many requests; `retry-after` says for how many seconds to wait   |
+| `NF`      | 404    | not found                                                            |
+| `IE`      | 500    | error of the server                                                  |
 
 `O-LM` and `T-VG` are `{ "code": …, "vaultIds": Id[] }`, `T-LK` is
 `{ "code": "T-LK", "teamIds": string[] }`; no other error has more than `code`.
 
 What belongs to someone else is answered like something that does not exist.
 `S-CF`, `NF`, `V-IP`, `A-NATR`, `S-FL` and `EX` also occur as the result of a single
-[change](#post-apiv1changes), together with `S-EP` and `S-KV`. `S-EP` is a 409 of its own when
+[change](#post-apiv1changes), together with `S-EP`, `S-KV` and `S-SL`. `S-EP` is a 409 of its own when
 a vault is [renewed](#renewing-keys).
 
 ## Limits
@@ -136,6 +144,9 @@ a vault is [renewed](#renewing-keys).
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
 | `POST …/membership-key/renew`              | 10 per hour, account and organisation     |
+| `PUT /keys/me/next`                        | 5 per hour and account                    |
+| `POST …/recovery-requests`                 | 5 per hour, account and organisation      |
+| A new record or a request for recovery     | 7 days, then it ends                      |
 | `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
 | Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
 | Body of `POST /vaults/<id>/renew`          | 16 MiB                                    |
@@ -513,46 +524,50 @@ interface AuditEvent {
 }
 ```
 
-| `action`         | `data`                                      | What happened                                                                 |
-| ---------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `org.create`     | `{}`                                        | the organisation was created                                                  |
-| `org.rename`     | `{}`                                        | it got another name                                                           |
-| `org.delete`     | `{}`                                        | it was deleted                                                                |
-| `invite.create`  | `{ inviteId, role, teamId? }`               | somebody was invited                                                          |
-| `invite.delete`  | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
-| `member.join`    | `{ memberId, inviteId, role }`              | the actor joined                                                              |
-| `member.role`    | `{ memberId, userId, from, to }`            | a member got another role                                                     |
-| `member.leave`   | `{ memberId, role }`                        | the actor left                                                                |
-| `member.remove`  | `{ memberId, userId, role }`                | a member was removed                                                          |
-| `member.key`     | `{ memberId, keyId }`                       | the actor made a membership key                                               |
-| `member.renew`   | `{ memberId, keyId }`                       | the actor renewed their membership key                                        |
-| `orgkey.create`  | `{ keyId }`                                 | the actor made the org key, or another one after nobody held it               |
-| `orgkey.renew`   | `{ keyId }`                                 | the actor renewed it, for all managers                                        |
-| `orgkey.give`    | `{ memberId, keyId }`                       | the actor gave a member the org key                                           |
-| `orgkey.lose`    | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
-| `policy.change`  | `{ adminsSeeAll }`                          | managers see all vaults from now on, or no longer                             |
-| `team.create`    | `{ teamId, keyId }`                         | the actor made a team with its first key                                      |
-| `team.rename`    | `{ teamId }`                                | it got another name                                                           |
-| `team.delete`    | `{ teamId }`                                | it was deleted                                                                |
-| `team.add`       | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
-| `team.remove`    | `{ teamId, memberId }`                      | a member was taken out of it or left it; not when they leave the organisation |
-| `teamkey.create` | `{ teamId, keyId }`                         | the actor made a key for a team that had none, or none that somebody held     |
-| `teamkey.renew`  | `{ teamId, keyId }`                         | the actor renewed the key of a team, for all in it                            |
-| `teamkey.give`   | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
-| `teamkey.lose`   | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
-| `vault.create`   | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
-| `vault.rename`   | `{ vaultId }`                               | it got another name                                                           |
-| `vault.renew`    | `{ vaultId, version }`                      | the actor gave it a new key                                                   |
-| `vault.cleared`  | `{ vaultId }`                               | the actor noted that nothing is left to do after somebody's exit              |
-| `vault.delete`   | `{ vaultId }`                               | it was deleted with its entries, which have no events of their own            |
-| `grant.give`     | grantee, `right`                            | somebody got access to a vault                                                |
-| `grant.change`   | grantee, `from`, `to`                       | a member or team got another right                                            |
-| `grant.withdraw` | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
-| `entry.create`   | `{ vaultId, entryId }`                      | an entry is new                                                               |
-| `entry.change`   | the same                                    | it was changed                                                                |
-| `entry.trash`    | the same                                    | it was put into the trash                                                     |
-| `entry.restore`  | the same                                    | it was taken out of the trash, or brought back after its deletion             |
-| `entry.delete`   | the same                                    | it was deleted for good, not by the 30 days                                   |
+| `action`            | `data`                                      | What happened                                                                 |
+| ------------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `org.create`        | `{}`                                        | the organisation was created                                                  |
+| `org.rename`        | `{}`                                        | it got another name                                                           |
+| `org.delete`        | `{}`                                        | it was deleted                                                                |
+| `invite.create`     | `{ inviteId, role, teamId? }`               | somebody was invited                                                          |
+| `invite.delete`     | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
+| `member.join`       | `{ memberId, inviteId, role }`              | the actor joined                                                              |
+| `member.role`       | `{ memberId, userId, from, to }`            | a member got another role                                                     |
+| `member.leave`      | `{ memberId, role }`                        | the actor left                                                                |
+| `member.remove`     | `{ memberId, userId, role }`                | a member was removed                                                          |
+| `member.key`        | `{ memberId, keyId }`                       | the actor made a membership key                                               |
+| `member.renew`      | `{ memberId, keyId }`                       | the actor renewed their membership key                                        |
+| `orgkey.create`     | `{ keyId }`                                 | the actor made the org key, or another one after nobody held it               |
+| `orgkey.renew`      | `{ keyId }`                                 | the actor renewed it, for all managers                                        |
+| `orgkey.give`       | `{ memberId, keyId }`                       | the actor gave a member the org key                                           |
+| `orgkey.lose`       | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
+| `policy.change`     | `{ adminsSeeAll?, recovery? }`              | what was switched on or off: managers see all vaults, recovery                |
+| `recovery.request`  | `{ memberId, keyId }`                       | the actor asked for their membership key                                      |
+| `recovery.withdraw` | `{ memberId }`                              | they withdrew that, also by another new record or by cancelling it            |
+| `recovery.deny`     | `{ memberId }`                              | the actor denied it to a member                                               |
+| `recovery.approve`  | `{ memberId, keyId }`                       | the actor gave a member the membership key again                              |
+| `team.create`       | `{ teamId, keyId }`                         | the actor made a team with its first key                                      |
+| `team.rename`       | `{ teamId }`                                | it got another name                                                           |
+| `team.delete`       | `{ teamId }`                                | it was deleted                                                                |
+| `team.add`          | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
+| `team.remove`       | `{ teamId, memberId }`                      | a member was taken out of it or left it; not when they leave the organisation |
+| `teamkey.create`    | `{ teamId, keyId }`                         | the actor made a key for a team that had none, or none that somebody held     |
+| `teamkey.renew`     | `{ teamId, keyId }`                         | the actor renewed the key of a team, for all in it                            |
+| `teamkey.give`      | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
+| `teamkey.lose`      | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
+| `vault.create`      | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
+| `vault.rename`      | `{ vaultId }`                               | it got another name                                                           |
+| `vault.renew`       | `{ vaultId, version }`                      | the actor gave it a new key                                                   |
+| `vault.cleared`     | `{ vaultId }`                               | the actor noted that nothing is left to do after somebody's exit              |
+| `vault.delete`      | `{ vaultId }`                               | it was deleted with its entries, which have no events of their own            |
+| `grant.give`        | grantee, `right`                            | somebody got access to a vault                                                |
+| `grant.change`      | grantee, `from`, `to`                       | a member or team got another right                                            |
+| `grant.withdraw`    | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
+| `entry.create`      | `{ vaultId, entryId }`                      | an entry is new                                                               |
+| `entry.change`      | the same                                    | it was changed                                                                |
+| `entry.trash`       | the same                                    | it was put into the trash                                                     |
+| `entry.restore`     | the same                                    | it was taken out of the trash, or brought back after its deletion             |
+| `entry.delete`      | the same                                    | it was deleted for good, not by the 30 days                                   |
 
 A grantee is `{ vaultId, granteeType, granteeId }`, see
 [Vaults of an organisation](#vaults-of-an-organisation). A change that is sent again and
@@ -575,15 +590,18 @@ that is at most 10 minutes old, else `K-PR`, and keys of the account, else `K-NF
 work in the mode `wirecloud` too. While a membership rests they are 404 `NF`, but its
 keys stay.
 
-| Route                             | For       | Body and answer                                                                               |
-| --------------------------------- | --------- | --------------------------------------------------------------------------------------------- |
-| `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                                            |
-| `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                                      |
-| `PUT /orgs/<id>/keys`             | managers  | `{ keyId?, publicKey, from, wrap, vouches? }`; 204, `O-KE`, `O-VER`, `M-NF`, `R-ORD`, `R-SET` |
-| `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace                 |
-| `GET /orgs/<id>/key-requests`     | members   | `?after=<id>`; 200 `KeyRequest[]`, only those the caller can fulfil                           |
-| `POST /key-requests/<id>/fulfill` | see below | see below; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`, `V-VER`, `T-VER`, `R-ORD`                   |
-| `PATCH /orgs/<id>/policy`         | managers  | `{ adminsSeeAll }`; 204, `O-NK`, `T-LK`, `O-LM`, `A-RA` with a session older than 10 minutes  |
+| Route                             | For       | Body and answer                                                                                                                  |
+| --------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                                                                               |
+| `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                                                                         |
+| `PUT /orgs/<id>/keys`             | managers  | `{ keyId?, publicKey, from, wrap, vouches? }`; 204, `O-KE`, `O-VER`, `M-NF`, `R-ORD`, `R-SET`                                    |
+| `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace                                                    |
+| `GET /orgs/<id>/key-requests`     | members   | `?after=<id>`; 200 `KeyRequest[]`, only those the caller can fulfil                                                              |
+| `POST /key-requests/<id>/fulfill` | see below | see below; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`, `V-VER`, `T-VER`, `R-ORD`                                                      |
+| `PATCH /orgs/<id>/policy`         | managers  | `{ adminsSeeAll?, recovery? }`, at least one; 204, `O-NK`, `RC-D36`, `T-LK`, `O-LM`, `A-RA` with a session older than 10 minutes |
+
+The routes for [recovery](#recovery) are there. While the own membership key is sealed to
+an old user key, whatever uses it is `M-SL`.
 
 ```ts
 // A client must skip kinds it does not know
@@ -648,6 +666,9 @@ type KeyRequest =
   these and the requests for them; it is `T-LK` if nobody else holds the key of a team, also of
   an empty one, and `O-LM` if a vault has no other manager. The team keys and vaults are
   [`stale`](#vaults-of-an-organisation) then.
+- **The policy** `recovery` begins as `false` and needs `adminsSeeAll`: what would leave it on
+  without that is `RC-D36`, so both are switched off in one request. Switching it off deletes
+  all recovery wraps and requests. See [Recovery](#recovery).
 
 **Requests.** `org_key` asks for the org key for every manager who has a membership key but
 not the org key: when the org key is made, when a manager makes a membership key and when a
@@ -687,6 +708,8 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
 - If they held the org key it is stale from then on, also if nobody else holds it: it should
   be renewed, or replaced, because they could have kept it. So are the keys of teams that they
   could open with it, and the vaults of these teams, also those without a grant for the org.
+  And so is the membership key of everybody else that has ever had a
+  [recovery wrap](#recovery), also if that policy is off by now, until it is renewed.
 - When a membership key is gone, by a reset, an exit or a [renewal](#renewing-keys), whatever
   still names it as `from` in a wrap for somebody else is stale: the org key, team keys and
   vaults (not exposed), also if the person had no access any more. Who comes later could not
@@ -694,7 +717,8 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
 - The only one who holds the org key can neither go nor become `member` while others stay:
   `O-LK`. Give it to another manager first. A resting membership counts as a holder.
 - A reset of the account takes the membership key, the org key and the requests in all
-  organisations, and the vouches that wait for the person; the memberships stay. This is never
+  organisations, and the vouches that wait for the person; the memberships stay. All
+  other account records and requests for [recovery](#recovery) go too. This is never
   refused, so an org key can be left that nobody holds. Until another one replaces it nothing
   is wrapped for it: what the org would receive is `R-ORD`.
 
@@ -749,6 +773,9 @@ interface RenewedOrgKey {
 	teams: OfTeam[]; // the team keys that have a wrap for the org
 	vaults: OfVault[]; // the vaults that have a grant for the org
 	vouches: NewVouch[];
+	// the recovery wraps, sealed to the new key; `wrap` null: the old one did not open, and it
+	// goes, with a request for it. Missing: none
+	recoveries?: { memberId: Id; keyId: number; wrap: string | null }[];
 }
 interface RenewedTeamKey {
 	keyId: number;
@@ -791,6 +818,7 @@ interface OrgKeySet {
 	teams: OldTeam[];
 	vaults: OldVault[];
 	vouches: Recipient[];
+	recoveries: (Recipient & { wrap: string })[]; // `publicKey`: of the key in the wrap
 }
 interface TeamKeySet {
 	keyId: number;
@@ -836,7 +864,8 @@ each `publicKey` with the pins, or a server could name one of its own.
   organisation. Everything that the old
   one could open is stale afterwards, and so is what still names it as `from` for somebody else:
   the org key, team keys and vaults (`stale`, not exposed), see
-  [Who goes](#keys-of-an-organisation). Nobody loses access until those are renewed.
+  [Who goes](#keys-of-an-organisation). Nobody loses access until those are renewed. The
+  recovery wrap of the old one goes, and a request for it: store a new one.
 - **Team keys** can only be renewed by an owner or admin who can open the old one: with an own
   wrap, or with that for the org and the org key. Team keys have no vouches.
 - **A vault** keeps the contents, `revision`, `t` and `editedAt` of its entries. Each gets
@@ -1026,7 +1055,8 @@ interface OrgGrant {
   compare it with `editedAt` of the entries, change what matters, and clear it by
   `DELETE /vaults/<id>/exposure` with that time. If somebody else has gone since, it is `S-CF`
   and stays. This counts too for a vault that a manager reached in no way but could have opened:
-  by the org key and the wrap of a team key.
+  by the org key and the wrap of a team key. If a team loses a vault whose key the org has, and
+  there is no grant for the org, the vault is `stale` too, because managers could open it.
     - `stale` and exposed: a member is removed or leaves, also a team, a grant is
       withdrawn, a manager is made a `member` and loses the org key with that.
     - `stale` only: a reset of the account, because the person stays a member; the policy is
@@ -1048,6 +1078,8 @@ interface KeysDto {
 	accountId: Id;
 	record: AccountRecord;
 	revision: number;
+	// the records from before a recovery that something is still sealed to; missing: none
+	sealed?: { keyId: number; record: AccountRecord }[];
 }
 ```
 
@@ -1060,14 +1092,16 @@ interface KeysDto {
 | `DELETE /api/v1/keys/me`      | `revision, vaults`, or none         | 204, `A-RA`, `K-NF`, `S-CF`                        |
 
 - `POST` creates the keys together with 1 to 200 `vaults` of `{ id, key, name }`,
-  or nothing at all. A vault ID which is taken is `V-IP`.
+  or nothing at all. A vault ID which is taken is `V-IP`. The `keyId` of the record is 1 or,
+  if a device brings an account back after a recovery, a higher one. `change` keeps it.
 - `change` is `{ password }`, `{ recovery, pending? }` or both together, in the
   form of the account record. `recovery` without `pending` removes a stored
   `pending`. Only the named parts change: a new master password does not send the
   recovery key along, unless the server has [older keys](#sync). It needs a session
   younger than 10 minutes and a proof.
 - `PUT …/pending` removes the recovery key which the user has confirmed.
-- `DELETE` removes keys, private vaults and their entries, not the login, and the
+- `DELETE` removes keys, also those that wait for a [recovery](#recovery) or are from before
+  one, private vaults and their entries, not the login, and the
   [keys](#keys-of-an-organisation), also those of [teams](#teams), and
   [grants](#vaults-of-an-organisation) in organisations, not the memberships. `K-NF` after a lost
   answer means that it was done. With a body, it removes only what the client
@@ -1086,7 +1120,8 @@ Before `PUT /api/v1/keys/me` and everything about the
 [keys of an organisation](#keys-of-an-organisation), the client proves that it holds the private user
 key, so that a stolen session is not enough to replace a password wrap.
 
-1. `POST /api/v1/keys/me/proof/challenge`, no body: 201
+1. `POST /api/v1/keys/me/proof/challenge`, no body, or `{ keyId }` for the key of a `sealed`
+   record, `NF` for any other: 201
    `{ id, serverPublicKey, nonce }`. Both values are 32 bytes. The challenge is
    valid for 2 minutes, for one answer and only for this session.
 2. The client computes
@@ -1107,10 +1142,94 @@ key, so that a stolen session is not enough to replace a password wrap.
 The proof counts for one successful `PUT` of the same session within 2 minutes. A
 `PUT` refused with `S-CF` leaves it valid. For the keys of an organisation it counts any
 number of times within 10 minutes and is not used up. A successful `PUT` ends it for them
-too: prove again then. A reset of the account ends the proofs of all its sessions.
+too: prove again then. A reset of the account ends the proofs of all its sessions, and so does
+a recovery. Only the proof of the active key counts, except where the text asks for that of an
+old one.
 `packages/core/src/proof.ts` implements
 the client's side; a test vector is `proof` in
 `packages/core/test/vectors/vectors.json`.
+
+### Recovery
+
+Somebody who has lost the master password and the recovery key gets their membership key back
+from the holders of the org key, and with it the vaults of the organisation. Private vaults stay
+closed until the old master password or recovery key is there again. What this lets the holders
+of the org key do is in
+[format.md](format.md#what-recovery-gives-the-holders-of-an-org-key).
+
+| Route                                    | For                                  | Body and answer                                                                                                          |
+| ---------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `PUT …/membership-key/recovery` ¹        | members                              | `{ keyId, orgKeyId, wrap }`; 204, `RC-OFF`, `M-NF`, `M-SL`, `M-VER`, `O-VER`, `R-ORD`                                    |
+| `PUT /keys/me/next`                      | oneself                              | `{ accountId, record }`; 204, `K-VER`, `A-RA`, `K-NF`, `RL`                                                              |
+| `DELETE /keys/me/next` ¹                 | oneself                              | 204, `NF`                                                                                                                |
+| `POST /orgs/<id>/recovery-requests`      | members                              | no body; 201 `{ id }`, `RC-OFF`, `M-NF`, `RC-NW`, `RC-NK`, `RL`                                                          |
+| `GET /orgs/<id>/recovery-requests` ¹     | who has the org key                  | 200 `RecoveryRequest[]`, those of others                                                                                 |
+| `POST /recovery-requests/<id>/approve` ¹ | who has the org key                  | `{ userKeyId, publicKey, membershipKeyId, orgKeyId, wrap }`; 204, `RC-SELF`, `M-SL`, `RC-GONE`, `NF`                     |
+| `DELETE /recovery-requests/<id>`         | the member, or ¹ who has the org key | 204, `NF`: withdrawn or denied                                                                                           |
+| `PUT …/membership-key/mine` ¹            | members                              | `{ keyId, publicKey, wrap }`; 204, `M-NF`, `M-SL`, `M-VER`                                                               |
+| `DELETE …/membership-key` ¹              | members                              | 204, `M-NF`, `M-KE` if the active user key opens it                                                                      |
+| `POST /keys/me/restore` ¹                | oneself                              | `{ keyId, vaults: { id, key }[], memberships: { orgId, keyId, wrap }[] }`; 200 `{ revision }` of the keys, `NF`, `R-SET` |
+
+¹ Needs a [proof](#proof-of-possession) of the active user key; `restore` also one of the old one.
+`…` is `/orgs/<id>`.
+
+```ts
+interface RecoveryRequest {
+	id: string;
+	memberId: Id;
+	userKeyId: number; // of the user key to seal to, and its public key
+	publicKey: string;
+	membershipKeyId: number; // of the key in the wrap, and its public key
+	membershipPublicKey: string;
+	orgKeyId: number; // the org key that opens the wrap
+	wrap: string;
+	since: number; // in ms
+}
+```
+
+1. **Before.** While the policy is on, `recoverable` in [sync](#post-apiv1sync) is `false` until
+   the member has stored the own membership key, sealed to the current org key: compare that key
+   with the pin of the org first. Only somebody with the org key ever gets the wrap: while its
+   owner has an open request, and to renew the org key.
+2. **The new record.** The member signs in and chooses a new master password. The device makes a
+   record for the same `accountId` with the next `keyId`, else `K-VER`, and stores it with
+   `PUT /keys/me/next`. It waits there and changes nothing yet. Another one replaces it and ends
+   the requests for it.
+3. **The request** can go to several organisations. Sent again, it gives the `id` of the open
+   one. With mail, the member and all owners and admins are told, in the language of
+   `Accept-Language`.
+4. **Every device** of the account shows `recovery` from the sync: somebody else could be behind
+   it. Whoever has the old master password cancels it with `DELETE /keys/me/next`, which ends the
+   requests too. Without it, the member can withdraw a request or store another record.
+5. **The approval.** The admin compares the fingerprint of `publicKey` with the person, opens
+   `wrap`, checks it against `membershipPublicKey` and the pin, and seals the membership key from
+   the org key to `publicKey`. The body names what the admin has seen. If any of it is another
+   one by now, it is `RC-GONE` and nothing happens: get the list again. `NF`: somebody else was
+   faster, or the request ended.
+6. **Afterwards** the new record is the active one and the old one is in `sealed`. All sessions
+   of the member end except the one that stored the new record, and all proofs. The member
+   is told by mail. The membership key comes with `from`, the org key that sealed it. Compare
+   that with the pin, open it, seal it to the own user key and send that with
+   `membership-key/mine`.
+
+A request ends when it is approved, withdrawn or denied, after 7 days, when the policy is
+switched off, when the membership or its key is gone or renewed, and with the new record. A
+renewal of the org key carries it over, with the new `orgKeyId`.
+
+**What the old user key still seals** is there but closed:
+
+- **Private vaults** come with `sealed`, the `keyId` of their key. A device neither opens nor
+  drops them. They count for the limits. Any [change](#post-apiv1changes) in them is `S-SL`,
+  only deleting the vault is possible.
+- **Membership keys in other organisations** come with `userKeyId`. There the person can ask for
+  recovery too, now for the active key, and nothing but this membership key changes then. Or
+  they give it up with `DELETE …/membership-key`, which does in this organisation what a
+  [reset](#keys) does in all of them.
+- **The old password or recovery key** opens the record in `sealed`. Prove its key too, with its
+  `keyId`, and send with `restore` everything that is sealed to it, sealed to the active one:
+  exactly all private vaults, and the membership keys in all organisations where the membership
+  does not rest, else `R-SET`. Then the old record goes, or stays while the key of a resting
+  membership needs it: call `restore` for that one when it is back.
 
 ## Sync
 
@@ -1159,11 +1278,17 @@ interface SyncAnswer {
 		items: ItemDto[];
 		full: boolean;
 		shared?: Shared; // missing: a private vault
+		sealed?: number; // the `keyId` of the old user key that `key` is sealed to
 	}[]; // only those with something newer
 	deletedVaults: Id[]; // named by the client, deleted on purpose
 	unknownVaults: Id[]; // named by the client, unknown to the server
 	lostVaults?: Id[]; // named by the client, of an organisation, no access; missing: none
 	orgs?: OrgDto[]; // every organisation of the person; missing: none
+	// a recovery that waits, with every answer; missing: none
+	recovery?: {
+		next: { keyId: number; publicKey: string; since: number } | null; // the new record
+		requests: { id: string; org: string; since: number }[]; // in ms
+	};
 	more: boolean; // ask again with the new seq and epoch; there are entries then
 }
 
@@ -1203,6 +1328,8 @@ interface OrgDto {
 		publicKey: string;
 		wrap: string;
 		stale: boolean;
+		from?: string; // the org key that sealed it, after a recovery; missing: the user key
+		userKeyId?: number; // it is sealed to this old user key; missing: to the active one
 	} | null;
 	nextKeyId?: number; // what the next membership key has to have
 	pinsRevision?: number; // 0 without pins
@@ -1214,6 +1341,9 @@ interface OrgDto {
 		own: { from: string; wrap: string } | null; // null: the person does not hold it
 	} | null; // null: none yet
 	adminsSeeAll?: boolean;
+	recovery?: true; // the policy is on; missing: off
+	recoverable?: boolean; // the own key has a wrap for the current org key; with `recovery`
+	recoveryRequests?: number; // how many the person can approve; missing: none
 	teamsRevision?: string; // missing: the organisation has no teams
 	teams?: TeamDto[]; // all of them, only if the request did not name this revision
 	requests?: number; // how many key requests the person can fulfil
@@ -1270,8 +1400,16 @@ interface ChangesRequest {
 }
 
 type Change =
-	// `key` only for a private vault, where it has to be there
-	| { kind: 'vault'; id: Id; revision: number; key?: string; name: string }
+	// `key` only for a private vault, where it has to be there, with the `keyId` of the user key
+	// that it is sealed to; missing: 1
+	| {
+			kind: 'vault';
+			id: Id;
+			revision: number;
+			key?: string;
+			keyId?: number;
+			name: string;
+	  }
 	| {
 			kind: 'item';
 			id: Id;
@@ -1302,6 +1440,7 @@ deletes: another device which uses the account since has changed the keys.
 | -------- | ---------------------------------------------------------------------------------------------- |
 | `S-EP`   | the `epoch` of the vault is missing in `epochs` or another one: sync first                     |
 | `S-KV`   | `kv` is missing or not the version of the vault key: sync, and seal `k` with the new key       |
+| `S-SL`   | the vault is sealed to a user key from before a [recovery](#recovery), or `keyId` is           |
 | `S-CF`   | the stored `revision` is another one; entries come with the stored state in `current`          |
 | `S-FL`   | the account is full, or the organisation of the vault                                          |
 | `A-NATR` | the [right](#vaults-of-an-organisation) to the vault is too weak                               |

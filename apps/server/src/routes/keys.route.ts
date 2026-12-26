@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { accountRecord, bytes, id, vault } from '../lib/format.js';
+import { accountRecord, bytes, id, userKeyId, vault } from '../lib/format.js';
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import * as proofs from '../services/KeyProofService.js';
 import * as keys from '../services/KeyService.js';
@@ -34,6 +34,8 @@ const seen = z
 	})
 	.optional();
 
+/// Of a sealed one, else it is about the active key
+const whichKey = z.strictObject({ keyId: userKeyId }).optional();
 const proofAnswer = z.strictObject({ id: z.uuid(), tag: bytes(32) });
 
 export function registerKeyRoutes(app: FastifyInstance): void {
@@ -73,7 +75,12 @@ export function registerKeyRoutes(app: FastifyInstance): void {
 
 	app.post('/api/v1/keys/me/proof/challenge', async (request, reply) => {
 		const { user, session } = await requireSession(request);
-		const challenge = await proofs.createChallenge(user.id, session.id);
+		const which = whichKey.parse(request.body ?? undefined);
+		const challenge = await proofs.createChallenge(
+			user.id,
+			session.id,
+			which?.keyId
+		);
 		return reply.status(201).send(challenge);
 	});
 

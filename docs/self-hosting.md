@@ -179,7 +179,8 @@ checks that an address belongs to the one who uses it.
 ## E-mail
 
 E-mail is optional. With it, users confirm their address and can reset a
-forgotten login password by themselves.
+forgotten login password by themselves. In organisations that offer recovery, the
+member, the owners and the admins are told when somebody asks for it.
 
 | Setting                      | Meaning                                                                                    |
 | ---------------------------- | ------------------------------------------------------------------------------------------ |

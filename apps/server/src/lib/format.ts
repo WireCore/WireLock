@@ -77,8 +77,11 @@ export const wrap = z.strictObject({
 	data: symmetric.refine(holdsPrivateKey),
 });
 
+/// Of a user key. Raised by a recovery only, and stored, so that it has to fit.
+export const userKeyId = z.int32().positive();
+
 export const accountRecord = z.strictObject({
-	keyId: z.literal(1),
+	keyId: userKeyId,
 	publicKey,
 	password: wrap,
 	recovery: wrap,
@@ -91,11 +94,13 @@ export const vault = z.strictObject({ id, key: toUserKey, name: symmetric });
 const revision = z.int().nonnegative();
 
 /// One change of `POST /api/v1/changes`; revision 0 is something new. `key` of a
-/// vault only for a private one.
+/// vault only for a private one, with the `keyId` of the user key it is sealed to; missing:
+/// 1.
 export const change = z.discriminatedUnion('kind', [
 	vault.partial({ key: true }).extend({
 		kind: z.literal('vault'),
 		revision,
+		keyId: userKeyId.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal('item'),

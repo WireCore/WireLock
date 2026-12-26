@@ -247,7 +247,8 @@ export async function keepHolder(
 /// Takes the org key from a member, and the request for it. It is stale then: the
 /// person may have kept it. Also if nobody else holds it, so that nothing new is wrapped
 /// for it until another one replaces it. The same goes for the keys of teams that they
-/// could open only with it: `dropTeamKeys` comes after this.
+/// could open only with it: `dropTeamKeys` comes after this. And for the membership keys
+/// of others that ever had a recovery wrap, also if the policy is off by now.
 export async function dropOrgKey(
 	tx: Tx,
 	{ id: memberId, organizationId }: OfMember,
@@ -265,6 +266,13 @@ export async function dropOrgKey(
 		.map(({ teamId }) => teamId)
 		.filter((id) => !kept.has(id));
 	await markTeams(tx, teamIds);
+	await tx.membershipKey.updateMany({
+		where: {
+			escrowed: true,
+			member: { organizationId, id: { not: memberId } },
+		},
+		data: { stale: true },
+	});
 	const data = grants.map(({ keyId }) => ({ memberId, keyId }));
 	await record(tx, organizationId, actorId, 'orgkey.lose', data);
 }

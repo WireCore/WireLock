@@ -10,7 +10,8 @@ import {
 } from 'node:crypto';
 import type { Prisma } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
-import { withKeys } from './KeyService.js';
+import type { AccountRecord } from '../lib/format.js';
+import { withKeys, type Keys } from './KeyService.js';
 
 const CHALLENGE_MS = 2 * 60_000;
 /// How long a proof counts for the keys of organisations.
@@ -44,9 +45,18 @@ export function proofTag(
 }
 
 /// A challenge that only a holder of the user's private key can answer. The
-/// server keeps neither its own private key nor the answer, only its hash.
-export function createChallenge(userId: string, sessionId: string) {
-	return withKeys(userId, async (tx, keys) => {
+/// server keeps neither its own private key nor the answer, only its hash. `keyId`:
+/// that of a sealed user key, else it is about the active one; 404 `NF` for any other.
+export function createChallenge(
+	userId: string,
+	sessionId: string,
+	keyId?: number
+) {
+	return withKeys(userId, async (tx, active) => {
+		const keys =
+			keyId === undefined || keyId === active.keyId
+				? active
+				: await sealedKeys(tx, userId, keyId);
 		const { privateKey, publicKey } = generateKeyPairSync('x25519');
 		const serverPublicKey = publicKey.export({ format: 'jwk' }).x!;
 		const nonce = randomBytes(32);
@@ -69,11 +79,25 @@ export function createChallenge(userId: string, sessionId: string) {
 			data: {
 				sessionId,
 				tagHash: sha256(tag),
+				keyId: keys.keyId,
 				expiresAt: new Date(now + CHALLENGE_MS),
 			},
 		});
 		return { id, serverPublicKey, nonce: nonce.toString('base64url') };
 	});
+}
+
+/// The user key `keyId` that was active before a recovery; 404 `NF` without one.
+export async function sealedKeys(
+	tx: Prisma.TransactionClient,
+	userId: string,
+	keyId: number
+): Promise<{ keyId: number; publicKey: string }> {
+	const where = { userId_keyId: { userId, keyId }, state: 'sealed' };
+	const found = await tx.inactiveKeys.findUnique({ where });
+	if (!found) throw new ApiError(404, 'NF');
+	const { publicKey } = found.record as unknown as AccountRecord;
+	return { keyId, publicKey };
 }
 
 /// Uses the challenge up, whatever the answer, but only for its own session.
@@ -96,9 +120,10 @@ export async function verify(
 			return false;
 		}
 		const verifiedAt = new Date();
+		const { keyId } = challenge;
 		await tx.sessionKeyProof.upsert({
-			where: { sessionId },
-			create: { sessionId, verifiedAt },
+			where: { sessionId_keyId: { sessionId, keyId } },
+			create: { sessionId, keyId, verifiedAt },
 			update: { verifiedAt },
 		});
 		return true;
@@ -107,18 +132,32 @@ export async function verify(
 	if (!passed) throw failed();
 }
 
-/// Runs `work` while the user's keys are locked (`withKeys`), if the session has
-/// passed a proof within 10 minutes, else 403 `K-PR`. The proof is not used up;
-/// `PUT keys/me` does that, and a reset ends it.
+/// 403 `K-PR` unless the session has proven the user key `keyId` within 10 minutes.
+export async function requireProof(
+	tx: Prisma.TransactionClient,
+	sessionId: string,
+	keyId: number
+): Promise<void> {
+	const verifiedAt = { gt: new Date(Date.now() - ORG_PROOF_MS) };
+	const where = { sessionId, keyId, verifiedAt };
+	if (!(await tx.sessionKeyProof.count({ where })))
+		throw new ApiError(403, 'K-PR');
+}
+
+/// Runs `work` while the user's keys are locked (`withKeys`, also for `otherId`), if the
+/// session has a proof of the active one (`requireProof`). The proof is not used up;
+/// `PUT keys/me` does that, and a reset or a recovery ends it.
 export const withProof = <T>(
 	userId: string,
 	sessionId: string,
-	work: (tx: Prisma.TransactionClient) => Promise<T>
+	work: (tx: Prisma.TransactionClient, keys: Keys) => Promise<T>,
+	otherId?: string
 ): Promise<T> =>
-	withKeys(userId, async (tx) => {
-		const verifiedAt = { gt: new Date(Date.now() - ORG_PROOF_MS) };
-		const where = { sessionId, verifiedAt };
-		if (!(await tx.sessionKeyProof.count({ where })))
-			throw new ApiError(403, 'K-PR');
-		return work(tx);
-	});
+	withKeys(
+		userId,
+		async (tx, keys) => {
+			await requireProof(tx, sessionId, keys.keyId);
+			return work(tx, keys);
+		},
+		otherId
+	);

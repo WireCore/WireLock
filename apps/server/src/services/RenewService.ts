@@ -56,6 +56,12 @@ type ForMember = Sent & { memberId: string; keyId: number };
 type OfTeam = Sent & { teamId: string; keyId: number };
 /// `keyVersion`: of the key of the vault, which stays
 type OfVault = Sent & { vaultId: string; keyVersion: number };
+/// The recovery wrap of a member. `wrap` null: the old one did not open.
+interface Recovery {
+	memberId: string;
+	keyId: number;
+	wrap: string | null;
+}
 type ForGrantee = SentTo & { granteeType: 'member' | 'team' | 'org' };
 
 /// With the `keyId` after the current one
@@ -76,7 +82,7 @@ const vaultKeyOf = (one: Pick<OfVault, 'vaultId' | 'keyVersion'>) => [
 	one.vaultId,
 	one.keyVersion,
 ];
-const memberKeyOf = (one: Pick<ForMember, 'memberId' | 'keyId'>) => [
+const memberKeyOf = (one: { memberId: string; keyId: number }) => [
 	one.memberId,
 	one.keyId,
 ];
@@ -210,6 +216,15 @@ async function orgSet(tx: Tx, member: MemberWithKeys) {
 	if (!held) throw new ApiError(403, 'A-NATR');
 	requireRenewed(await ownKey(tx, member));
 	const wraps = await orgWraps(tx, organizationId);
+	const recoveries = await tx.membershipKey.findMany({
+		where: { member: { organizationId }, recoveryWrap: { not: null } },
+		select: {
+			memberId: true,
+			keyId: true,
+			publicKey: true,
+			recoveryWrap: true,
+		},
+	});
 	return {
 		keyId: held.keyId + 1,
 		grants: await tx.membershipKey.findMany({
@@ -224,6 +239,11 @@ async function orgSet(tx: Tx, member: MemberWithKeys) {
 			granteeId: organizationId,
 		}),
 		vouches: await othersOf(tx, member),
+		// Of all members, so that who has lost everything can still be helped
+		recoveries: recoveries.map(({ recoveryWrap, ...one }) => ({
+			...one,
+			wrap: recoveryWrap!,
+		})),
 	};
 }
 
@@ -382,8 +402,14 @@ export const renewMembershipKey = (
 				pins,
 				pinsRevision: nextRevision(old.pinsRevision),
 				stale: false,
+				releasedBy: null,
+				// Those were for the old one.
+				recoveryWrap: null,
+				recoveryOrgKeyId: null,
+				escrowed: false,
 			},
 		});
+		await tx.recoveryRequest.deleteMany({ where: { memberId } });
 		await tx.member.update({
 			where: { id: memberId },
 			data: { lastKeyId: keyId },
@@ -430,11 +456,12 @@ export const renewOrgKey = (
 		teams: OfTeam[];
 		vaults: OfVault[];
 		vouches: SentVouch[];
+		recoveries: Recovery[];
 	}
 ): Promise<void> =>
 	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
 		const { organizationId } = member;
-		const { keyId, publicKey, grants, teams, vaults } = key;
+		const { keyId, publicKey, grants, teams, vaults, recoveries } = key;
 		const set = await orgSet(tx, member);
 		requireNext(keyId, set.keyId);
 		requireNew(publicKey, member.organization.orgKey);
@@ -468,6 +495,23 @@ export const renewOrgKey = (
 			keyId,
 			from,
 		});
+		requireSet<Omit<Recovery, 'wrap'>>(
+			recoveries,
+			set.recoveries,
+			memberKeyOf
+		);
+		for (const { memberId, wrap } of recoveries) {
+			await tx.membershipKey.update({
+				where: { memberId },
+				data: {
+					recoveryWrap: wrap,
+					recoveryOrgKeyId: wrap === null ? null : keyId,
+				},
+			});
+			// Nobody could approve it.
+			if (wrap === null)
+				await tx.recoveryRequest.deleteMany({ where: { memberId } });
+		}
 		await tx.keyRequest.deleteMany({
 			where: { ...where, kind: { in: ORG_KINDS } },
 		});

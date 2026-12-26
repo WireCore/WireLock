@@ -420,6 +420,11 @@ describe('renewing the membership key', () => {
 			pins: body.pins,
 			pinsRevision: expect.any(Number) as number,
 			stale: false,
+			userKeyId: 1,
+			releasedBy: null,
+			recoveryWrap: null,
+			recoveryOrgKeyId: null,
+			escrowed: false,
 		});
 		expect((await orgOf(adam)).nextKeyId).toBe(3);
 		// Only his own are others, and they keep their right
@@ -619,6 +624,7 @@ describe('renewing the org key', () => {
 			publicKey: body.publicKey,
 			stale: false,
 			adminsSeeAll: true,
+			recovery: false,
 		});
 		const grants = await prisma.orgKeyGrant.findMany();
 		expect(grants.map((g) => [g.memberId, g.keyId]).sort()).toEqual(
@@ -1905,6 +1911,7 @@ describe('what a renewal needs', () => {
 				await vaultRow('direct', org),
 			]),
 			vouches: sorted([await recipient(olga), await recipient(mia)]),
+			recoveries: [],
 		});
 		const body = {
 			keyId: set.keyId,
