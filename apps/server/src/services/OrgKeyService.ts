@@ -2,6 +2,7 @@ import type {
 	KeyRequest,
 	Member,
 	MembershipKey,
+	OrgKey,
 	Prisma,
 } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
@@ -587,8 +588,7 @@ export const setPolicy = (
 		if (!Object.keys(changed).length) return;
 		await tx.orgKey.update({ where: { organizationId }, data: changed });
 		if (changed.adminsSeeAll) await askForOrg(tx, organizationId);
-		if (changed.adminsSeeAll === false)
-			await dropOrgGrants(tx, organizationId);
+		if (changed.adminsSeeAll === false) await dropOrgGrants(tx, orgKey);
 		if (changed.recovery === false)
 			await dropRecoveries(tx, organizationId);
 		const { userId } = caller;
@@ -598,7 +598,10 @@ export const setPolicy = (
 /// Takes the grants of the org, its wraps of team keys and the requests for both. The
 /// keys are stale then, but not exposed: those who had them are still managers. 409
 /// `T-LK` if nobody else holds the key of a team, `O-LM` if a vault has no other manager.
-async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
+async function dropOrgGrants(
+	tx: Tx,
+	{ organizationId, keyId }: OrgKey
+): Promise<void> {
 	await tx.keyRequest.deleteMany({
 		where: { organizationId, kind: { in: ['vault_org', 'team_org'] } },
 	});
@@ -621,8 +624,10 @@ async function dropOrgGrants(tx: Tx, organizationId: string): Promise<void> {
 	// Those of the teams could be opened too, by who holds the org key.
 	const opened = [...ids, ...(await vaultsOfTeams(tx, teamIds))];
 	await touch(tx, opened, 'stale');
-	// Without a holder nobody could use them anyway.
-	if (!(await holders(tx, organizationId)).length) return;
+	// Without any wrap of the org key nobody could use them anyway. Who has one but cannot
+	// open it now (`canOpen`) may come back.
+	const current = { organizationId, keyId };
+	if (!(await tx.orgKeyGrant.count({ where: current }))) return;
 	await keepTeamHolder(tx, organizationId, teamIds);
 	await keepManager(tx, ids);
 }

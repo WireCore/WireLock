@@ -545,7 +545,7 @@ interface AuditEvent {
 | `orgkey.lose`       | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
 | `policy.change`     | `{ adminsSeeAll?, recovery? }`              | what was switched on or off: managers see all vaults, recovery                |
 | `recovery.request`  | `{ memberId, keyId }`                       | the actor asked for their membership key                                      |
-| `recovery.withdraw` | `{ memberId }`                              | they withdrew that, also by another new record or by cancelling it            |
+| `recovery.withdraw` | `{ memberId }`                              | they withdrew it, also by a new record, cancelling it, `mine` or `restore`    |
 | `recovery.deny`     | `{ memberId }`                              | the actor denied it to a member                                               |
 | `recovery.approve`  | `{ memberId, keyId }`                       | the actor gave a member the membership key again                              |
 | `team.create`       | `{ teamId, keyId }`                         | the actor made a team with its first key                                      |
@@ -667,8 +667,10 @@ type KeyRequest =
 - **The policy** `adminsSeeAll` begins as `true` with the org key. While it is on, every
   vault gets a grant for the org, and every team key a wrap for it. Switching it off deletes
   these and the requests for them; it is `T-LK` if nobody else holds the key of a team, also of
-  an empty one, and `O-LM` if a vault has no other manager. The team keys and vaults are
-  [`stale`](#vaults-of-an-organisation) then.
+  an empty one, and `O-LM` if a vault has no other manager. So it is while somebody has the
+  org key but [cannot open it](#keys-of-an-organisation) for now: who accepts the loss replaces
+  the org key first. Only if nobody has it at all, both are left out. The team keys and vaults
+  are [`stale`](#vaults-of-an-organisation) then.
 - **The policy** `recovery` begins as `false` and needs `adminsSeeAll`: what would leave it on
   without that is `RC-D36`, so both are switched off in one request. Switching it off deletes
   all recovery wraps and requests. See [Recovery](#recovery).
@@ -729,6 +731,9 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
   password, and everything is as before. Or a manager replaces the key with `PUT …/keys`.
   **That loses for good what only the old key opened**, such as vaults with a grant for the org
   or that team alone, and the person loses the wraps as in a reset: a client must ask before.
+  The server cannot know whether the wrap of a recovery (`releasedBy`) opens. Somebody whose
+  wrap does not open counts as a holder until they ask again and that is approved, or give the
+  key up.
 - A reset of the account takes the membership key, the org key and the requests in all
   organisations, and the vouches that wait for the person; the memberships stay. All
   other account records and requests for [recovery](#recovery) go too. This is never
@@ -971,7 +976,9 @@ interface NewTeamKey {
   policy off. Give the key to somebody first. Who has no key may always go, and so may the last
   one of all.
 - `T-LK` is checked before `O-LM`: if both apply, the answer is `T-LK`. Losing the org key by
-  another role can never be `T-LK`, because `O-LK` comes before it.
+  another role is `O-LK` instead, except for the last one who has the org key but
+  [cannot open it](#keys-of-an-organisation): another role or the exit is `T-LK` if only the org
+  has the key of a team, also of an empty one.
 - **Who leaves a team** loses their wraps and requests, and the vaults they reached only through
   it. Whenever somebody who had the team key loses it, it is `stale`: it should be renewed. That
   goes too for somebody who could open the wrap for the org, and for the policy, and also if

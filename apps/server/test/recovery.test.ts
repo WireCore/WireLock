@@ -1002,6 +1002,31 @@ describe('a membership key in another organisation', () => {
 		await prove(mia.headers, key);
 	});
 	const stored = () => membershipKeyOf(there);
+	const replaceOrgKey = async (by: Member) => {
+		const keys = await prisma.membershipKey.findMany({
+			where: { member: { organizationId: other } },
+		});
+		const body = {
+			keyId: 2,
+			publicKey: base64(32),
+			from: by.key,
+			wrap: wrap(),
+			vouches: keys
+				.filter(({ memberId }) => memberId !== by.id)
+				.map(({ memberId, keyId }) => ({
+					memberId,
+					keyId,
+					wrap: wrap(48),
+				})),
+		};
+		return result(call('PUT', `orgs/${other}/keys`, by.headers, body));
+	};
+	/// Leaves only `mia` with the org key, and `ann` waiting for it
+	const onlyMia = async () => {
+		expect(await result(call('DELETE', 'keys/me', paul.headers))).toBe(204);
+		return newMember('ann', other, 'owner');
+	};
+	const off = { adminsSeeAll: false, recovery: false };
 
 	it('stays sealed to the old key, and opens nothing there', async () => {
 		expect((await orgIn(there)).key).toEqual({
@@ -1052,25 +1077,6 @@ describe('a membership key in another organisation', () => {
 		const { id: seq } = await prisma.auditEvent.findFirstOrThrow({
 			orderBy: { id: 'desc' },
 		});
-		const orgKeyBody = async () => ({
-			keyId: 2,
-			publicKey: base64(32),
-			from: ann.key,
-			wrap: wrap(),
-			vouches: (
-				await prisma.membershipKey.findMany({
-					where: { member: { organizationId: other } },
-				})
-			)
-				.filter(({ memberId }) => memberId !== ann.id)
-				.map(({ memberId, keyId }) => ({
-					memberId,
-					keyId,
-					wrap: wrap(48),
-				})),
-		});
-		const putOrg = async (body: object) =>
-			result(call('PUT', `orgs/${other}/keys`, ann.headers, body));
 		const putTeam = (body: object) =>
 			result(call('PUT', `teams/${id('t')}/keys`, ann.headers, body));
 
@@ -1079,13 +1085,13 @@ describe('a membership key in another organisation', () => {
 		expect(await setRole(paul, paul, 'member')).toBe('409 O-LK');
 		expect(await removeFromTeam(paul, 't', paul)).toBe('409 T-LK');
 		expect(await withdraw(paul, 'u', paul)).toBe('409 O-LM');
-		expect(await putOrg(await orgKeyBody())).toBe('409 O-KE');
+		expect(await replaceOrgKey(ann)).toBe('409 O-KE');
 		expect(await result(call('DELETE', 'keys/me', paul.headers))).toBe(204);
 
 		// What only `mia` has is replaced
 		await prisma.vault.updateMany({ data: { keyStale: false } });
 		await prisma.membershipKey.updateMany({ data: { stale: false } });
-		expect(await putOrg(await orgKeyBody())).toBe(204);
+		expect(await replaceOrgKey(ann)).toBe(204);
 		expect(
 			await prisma.orgKeyGrant.findMany({
 				where: { organizationId: other },
@@ -1135,6 +1141,43 @@ describe('a membership key in another organisation', () => {
 			'org_key',
 			'team_key',
 		]);
+	});
+
+	it('keeps a vault that only the org key opens', async () => {
+		await newVault(paul, 'v', true);
+		const ann = await onlyMia();
+		const grants = () =>
+			prisma.vaultGrant.findMany({ where: { vaultId: id('v') } });
+		const before = await grants();
+		expect(before).toMatchObject([{ granteeType: 'org' }]);
+
+		expect(await setPolicy(ann, off)).toBe('409 O-LM');
+		expect(await setRole(ann, there, 'member')).toBe('409 O-LM');
+		expect(await removeMember(ann, there)).toBe('409 O-LM');
+		expect(await grants()).toEqual(before);
+		expect(await orgKeyOf(other)).toMatchObject({ adminsSeeAll: true });
+
+		// Who accepts the loss replaces the key first
+		expect(await replaceOrgKey(ann)).toBe(204);
+		expect(await setPolicy(ann, off)).toBe(204);
+	});
+
+	it('keeps a team key that only the org key opens', async () => {
+		await newTeam(paul, 't', [], true);
+		const ann = await onlyMia();
+		const wraps = () =>
+			prisma.teamKeyGrant.findMany({ where: { teamId: id('t') } });
+		const before = await wraps();
+		expect(before).toMatchObject([{ granteeType: 'org' }]);
+
+		expect(await setPolicy(ann, off)).toBe('409 T-LK');
+		expect(await setRole(ann, there, 'member')).toBe('409 T-LK');
+		expect(await removeMember(ann, there)).toBe('409 T-LK');
+		expect(await wraps()).toEqual(before);
+
+		expect(await replaceOrgKey(ann)).toBe(204);
+		expect(await removeMember(ann, there)).toBe(204);
+		expect(await setPolicy(ann, off)).toBe(204);
 	});
 
 	it('does not let its owner see who else asks', async () => {

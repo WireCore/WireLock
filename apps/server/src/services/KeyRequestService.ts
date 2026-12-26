@@ -236,16 +236,31 @@ export async function openRequests(
 	});
 }
 
-/// 409 `O-LK` if only this member holds the org key and others stay without it.
+/// 409 `O-LK` if only this member holds the org key and others stay without it. If it is
+/// the last one who has it but cannot open it now, 409 `T-LK` with the teams whose key
+/// would be lost with it.
 export async function keepHolder(
 	tx: Tx,
 	{ id, organizationId }: OfMember
 ): Promise<void> {
-	const held = await holders(tx, organizationId);
-	if (held.length !== 1 || held[0] !== id) return;
 	const others = { organizationId, id: { not: id } };
-	if (await tx.member.count({ where: others }))
-		throw new ApiError(409, 'O-LK');
+	if (!(await tx.member.count({ where: others }))) return;
+	const held = await holders(tx, organizationId);
+	if (held.length === 1 && held[0] === id) throw new ApiError(409, 'O-LK');
+	if (held.length) return;
+	const orgKey = await tx.orgKey.findUnique({ where: { organizationId } });
+	if (!orgKey) return;
+	const { keyId } = orgKey;
+	const grants = await tx.orgKeyGrant.findMany({
+		where: { organizationId, keyId },
+	});
+	if (grants.length !== 1 || grants[0]!.memberId !== id) return;
+	const wraps = await orgWraps(tx, organizationId);
+	await keepTeamHolder(
+		tx,
+		organizationId,
+		wraps.map(({ teamId }) => teamId)
+	);
 }
 
 /// Takes the org key from a member, and the request for it. It is stale then: the
