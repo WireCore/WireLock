@@ -332,6 +332,11 @@ membership key to itself (`wirelock/vault-anchors/v1`). It stays when the access
 `epoch` is another one, the organisation is missing in an answer, or the own membership key gets a
 successor. It goes only with the whole copy.
 
+Beside it is, as `name`, what the vault was called when the device last read its name with an
+accepted key. It is optional: a list without it is valid. It only tells the person which vault a
+question is about, as what this device has last read and not as what the server says now. It has no
+part in the decision below, and a key that is refused never changes it.
+
 A device uses a vault key, to read or to seal, only if
 
 1. it has no anchor for this vault: seen for the first time,

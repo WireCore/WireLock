@@ -31,8 +31,12 @@ const hashAt = (lineage: Lineage | undefined, version: number) =>
 		? Reflect.get<Lineage, string>(lineage, String(version))
 		: undefined;
 
-export const isSameAnchor = (a?: Anchor | null, b?: Anchor | null): boolean =>
-	JSON.stringify(a) === JSON.stringify(b);
+// Whether they are about the same key. The name does not count.
+export const isSameAnchor = (a?: Anchor | null, b?: Anchor | null): boolean => {
+	const keyOf = (one?: Anchor | null) =>
+		one && [one.version, one.hash, one.lineage];
+	return JSON.stringify(keyOf(a)) === JSON.stringify(keyOf(b));
+};
 
 export function moveAnchor(
 	{ now, moved }: KnownAnchors,
@@ -41,6 +45,17 @@ export function moveAnchor(
 ): void {
 	if (!moved.has(vault)) moved.set(vault, now.get(vault));
 	now.set(vault, next);
+}
+
+// What the vault is called, read with the accepted key
+export function nameAnchor(
+	anchors: KnownAnchors,
+	vault: string,
+	name: string
+): void {
+	const anchor = anchors.now.get(vault);
+	if (anchor && anchor.name !== name)
+		moveAnchor(anchors, vault, { ...anchor, name });
 }
 
 // Whether the key may be used. `sealed`: the lineage which came with it
@@ -69,6 +84,7 @@ export async function admit(
 	const next = {
 		...{ version, hash },
 		lineage: { ...lineage, ...(isSame && anchor.lineage) },
+		...(anchor?.name !== undefined && { name: anchor.name }),
 	};
 	if (!isSameAnchor(anchor, next)) moveAnchor(anchors, vault, next);
 	return true;

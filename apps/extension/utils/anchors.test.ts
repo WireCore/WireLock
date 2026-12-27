@@ -27,8 +27,9 @@ import {
 	work,
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
+import { nameAnchor } from './anchors';
 import { openVaults } from './open';
-import { acceptVaultKey } from './orgKeys';
+import { acceptVaultKey, readKnown } from './orgKeys';
 import { ITEM, VAULT, readRecords } from './records';
 import { createReplicaStore, removeCopy, serverArea } from './serverArea';
 import { saveAnchors, openKnown, readOrgs } from './sharedKeys';
@@ -662,6 +663,64 @@ it('forgets what was not stored if another page was faster', async () => {
 		expect(await take(slow, 'two')).toBe(true);
 		expect(await saveAnchors(ann.opened, org.id, slow)).toBe(true);
 		expect((await read()).anchors.now.has(idOf('two'))).toBe(true);
+	});
+});
+
+describe('the name of a vault', () => {
+	const kept = () =>
+		ann.on(async () => {
+			const known = await readKnown(ann.opened, org.id);
+			if (!known || typeof known === 'string') throw new Error();
+			return known.anchors.now.get(id)?.name;
+		});
+
+	// By another device
+	async function renamed(title: string) {
+		const { key, version = 1 } = (await openedBy(ann))!;
+		Object.assign(vault(), {
+			name: await sealVaultName(id, version, key, title),
+			...{ seq: vault().seq + 1, revision: vault().revision + 1 },
+		});
+	}
+
+	it('is kept as last read, and follows each new one', async () => {
+		expect(await kept()).toBe('Secret');
+		await renamed('Marketing');
+		await work(ann);
+		expect(await kept()).toBe('Marketing');
+		await renew(1);
+		expect(await kept()).toBe('Marketing');
+	});
+
+	it('is never that of a refused key, and stays with an accepted one', async () => {
+		await renamed('Marketing');
+		await work(ann);
+		await plant(2);
+		await work(ann);
+		expect(await reasons(ann)).toEqual(['vaultKey']);
+		expect(await kept()).toBe('Marketing');
+		const [{ vault: key }] = await warnings(ann);
+		await ann.on(() => acceptVaultKey(ann.opened, org.id, key!));
+		expect(await kept()).toBe('Marketing');
+		await work(ann);
+		// Read with the key which was accepted
+		expect(await kept()).toBe('Secret');
+	});
+
+	it('decides nothing: another page may have stored another one', async () => {
+		await ann.on(async () => {
+			const read = async () => {
+				const known = await readKnown(ann.opened, org.id);
+				if (!known || typeof known === 'string') throw new Error();
+				return known;
+			};
+			const [one, two] = [await read(), await read()];
+			nameAnchor(one.anchors, id, 'One');
+			nameAnchor(two.anchors, id, 'Two');
+			expect(await saveAnchors(ann.opened, org.id, one)).toBe(true);
+			expect(await saveAnchors(ann.opened, org.id, two)).toBe(true);
+		});
+		expect(await kept()).toBe('Two');
 	});
 });
 

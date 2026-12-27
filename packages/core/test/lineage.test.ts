@@ -123,12 +123,19 @@ describe('the anchors', () => {
 			await expect(call()).rejects.toMatchObject(core('decrypt'));
 	});
 
+	it('keep the name of a vault, if there is one', async () => {
+		const named = { [VAULT]: { ...anchors[VAULT]!, name: 'Team' } };
+		const sealed = await sealAnchors('user', 'org', named, me);
+		expect(await openAnchors('user', 'org', sealed, me)).toEqual(named);
+	});
+
 	it('are refused in another form', async () => {
 		const good = anchors[VAULT]!;
 		for (const value of [
 			...[null, [], { [VAULT]: null }],
 			{ [VAULT]: { ...good, version: 0 } },
 			{ [VAULT]: { ...good, hash: 'x' } },
+			{ [VAULT]: { ...good, name: 1 } },
 			{ [VAULT]: { ...good, lineage: { 2: HASH } } },
 		]) {
 			const sealed = await sealTo(

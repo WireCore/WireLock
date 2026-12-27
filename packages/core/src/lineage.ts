@@ -29,6 +29,8 @@ export interface Anchor {
 	version: number;
 	hash: string;
 	lineage: Lineage;
+	// Of the vault, as last read. Only to show it: it decides nothing.
+	name?: string;
 }
 // By vault
 export type Anchors = Record<string, Anchor>;
@@ -112,9 +114,12 @@ function checkAnchors(value: Anchors): Anchors {
 	if (!isObject(value)) throw new CoreError('format');
 	const anchors = Object.entries(value).map(([id, anchor]) => {
 		checkRecord(anchor, { version: isVersion, hash: isHash });
-		const { version, hash } = anchor;
+		const { version, hash, name } = anchor;
+		if (name !== undefined && !isString(name))
+			throw new CoreError('format');
 		const lineage = checkLineage(anchor.lineage, version);
-		return [id, { version, hash, lineage }] as const;
+		const named = name !== undefined && { name };
+		return [id, { version, hash, lineage, ...named }] as const;
 	});
 	// As with the pins
 	return Object.setPrototypeOf(Object.fromEntries(anchors), null) as Anchors;

@@ -17,7 +17,7 @@ import {
 	type Pins,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { admit, isSameAnchor, type KnownAnchors } from './anchors';
+import { admit, isSameAnchor, nameAnchor, type KnownAnchors } from './anchors';
 import {
 	ORG,
 	checkPin,
@@ -507,8 +507,10 @@ export async function openWrap(
 		const found = { ...vault, name: '', version };
 		// First: a name which does not open must not hide a key that is refused
 		if (!(await admit(known.anchors, id, found, lineage))) return null;
-		if (name !== undefined)
+		if (name !== undefined) {
 			found.name = await openVaultName(id, version, vault.key, name);
+			nameAnchor(known.anchors, id, found.name);
+		}
 		return found;
 	} catch {
 		return null;
