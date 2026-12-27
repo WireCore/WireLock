@@ -446,8 +446,8 @@ export const readPending = async (keys?: string[]): Promise<Pending> =>
 
 // By `wl1:` key: the changes in vaults to which this account has lost the access. They
 // wait for its return, and nothing shows them: `isHidden`.
-export async function hiddenChanges(): Promise<string[]> {
-	const pending = Object.entries(await readPending()).filter(
+export async function hiddenChanges(queue?: Pending): Promise<string[]> {
+	const pending = Object.entries(queue ?? (await readPending())).filter(
 		([key]) => !key.startsWith(VAULT_KEY)
 	);
 	if (pending.length === 0) return [];

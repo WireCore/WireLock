@@ -37,13 +37,13 @@ const _stale = shallowRef<StaleKey[]>([]);
 const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
 
-// By `wl1:` key: changes in vaults without access any more
-const _hidden = shallowRef<string[]>([]);
+// By `wl1:` key: changes in vaults without access any more, as of the last sync
+const _found = shallowRef<string[]>([]);
+const _hidden = computed(() =>
+	_found.value.filter((key) => Object.hasOwn(_pending.value, key))
+);
 const _count = computed(
-	() =>
-		Object.keys(_pending.value).filter(
-			(key) => !_hidden.value.includes(key)
-		).length
+	() => Object.keys(_pending.value).length - _hidden.value.length
 );
 const _shownConflicts = computed(() =>
 	_conflicts.value.filter((key) => !_hidden.value.includes(key))
@@ -95,8 +95,8 @@ async function readConflicts() {
 let lastHidden = 0;
 async function readHidden() {
 	const turn = ++lastHidden;
-	const found = await hiddenChanges();
-	if (turn === lastHidden) _hidden.value = found;
+	const found = await hiddenChanges(_pending.value);
+	if (turn === lastHidden) _found.value = found;
 }
 
 // By `wl1:` key. Only once the server was emptied: before that, a sync may
@@ -210,7 +210,8 @@ async function load() {
 	_stale.value = (await orgReportItem.getValue())?.stale ?? [];
 	watch([status, userKey], () => void goOn());
 	watch(status, () => void readVaults().catch(report));
-	watch([_pending, status], () => void readHidden().catch(report));
+	// Not with each change of the queue: only a sync takes a vault away
+	watch(status, () => void readHidden().catch(report));
 	watch(
 		[_pending, status, userKey],
 		() => void readNotOpening().catch(report)
@@ -254,7 +255,7 @@ export function useSync() {
 		pendingCount: _count,
 		// `wl1:` keys of entries and vaults which only the user can merge
 		conflicts: _shownConflicts,
-		hidden: _hidden as Readonly<typeof _hidden>,
+		hidden: _hidden,
 		refused: _refused,
 		dismiss,
 		discard,
