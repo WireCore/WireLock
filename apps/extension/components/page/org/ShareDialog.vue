@@ -377,8 +377,10 @@
 					<Alert v-if="left" status="warn">
 						{{ t('share.stillReaches', { ways: left }) }}
 					</Alert>
-					<p class="text-pretty">{{ t('share.renewed') }}</p>
-					<p class="text-pretty">{{ t('share.staysKnown') }}</p>
+					<template v-else>
+						<p class="text-pretty">{{ t('share.renewed') }}</p>
+						<p class="text-pretty">{{ t('share.staysKnown') }}</p>
+					</template>
 					<OrgFailure v-if="failure" :failure="failure" />
 					<div class="flex flex-wrap justify-end gap-2">
 						<Button variant="text" data-cancel @click="close">
