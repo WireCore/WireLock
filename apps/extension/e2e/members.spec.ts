@@ -430,7 +430,8 @@ test('leaves only after a question about what was never sent', async () => {
 	const id = await org.share('Gemeinsam', 'Erste', bob.who, 'write');
 	await askForSync(bob.page);
 	await expect(row(bob.page, 'Erste')).toBeVisible();
-	await org.setRight(id, bob.who, 'read');
+	// With the right known, the form would offer the own vault
+	bob.who.line.cut();
 	await bob.page.locator('[data-vault]').last().click();
 	await bob.page.locator('[data-new]').click();
 	const form = dialogOf(bob.page);
@@ -441,6 +442,8 @@ test('leaves only after a question about what was never sent', async () => {
 	await field(form, 'Titel').fill('Nur hier');
 	await button(form, 'Speichern').click();
 	await expect(row(bob.page, 'Nur hier')).toBeVisible();
+	await org.setRight(id, bob.who, 'read');
+	bob.who.line.mend();
 
 	await inMenu(bob.page, 'Organisation');
 	await button(bob.page, 'Organisation verlassen').click();
