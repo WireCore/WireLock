@@ -139,12 +139,23 @@ describe('a shared vault', () => {
 		expect(bodies).not.toContain(id);
 	});
 
-	it('is not renamed here', async () => {
-		const page = await open();
+	it('is neither made here nor turned into a private one', async () => {
+		await open();
+		const { serverArea } = await import('../utils/serverArea');
+		const key = `wl1:vault:${id}`;
+		const record = Reflect.get(await serverArea.get(key), key) as object;
 		const before = await browser.storage.local.get(null);
-		await expect(page.store.renameVault(id, 'Other')).rejects.toMatchObject(
-			{ code: 'shared' }
-		);
+		for (const change of [
+			{ [key]: { ...record, org: undefined, name: 'x' } },
+			{ [`wl1:vault:${idOf('new')}`]: record },
+		])
+			await expect(serverArea.set(change)).rejects.toMatchObject({
+				code: 'shared',
+			});
+		// Nor does anything but its name change
+		await expect(
+			serverArea.set({ [key]: { ...record, name: 'x', right: 'read' } })
+		).rejects.toMatchObject({ code: 'changed' });
 		expect(await browser.storage.local.get(null)).toEqual(before);
 	});
 
@@ -178,13 +189,10 @@ describe('a shared vault', () => {
 		expect([renewing.value, stale.value]).toEqual([undefined, []]);
 	});
 
-	it('is neither deleted nor the last own one', async () => {
+	it('is not the last own one', async () => {
 		const page = await open();
 		const { store } = page;
 		const [own] = store.vaults.value;
-		await expect(store.deleteVault(id)).rejects.toMatchObject({
-			code: 'shared',
-		});
 		await expect(store.deleteVault(own.id)).rejects.toMatchObject({
 			code: 'inUse',
 		});

@@ -112,7 +112,7 @@
 		});
 	});
 	// Without the right to write only the version of the server can stay
-	const isDenied = (now?: OpenMerge) => now?.kind === 'item' && !!now.denied;
+	const isDenied = (now?: OpenMerge) => !!now?.denied;
 	const intro = computed(() => {
 		const now = merge.value;
 		if (!now) return '';

@@ -19,6 +19,7 @@ import {
 	createVault,
 	openItem,
 	openVault,
+	openVaultName,
 	randomId,
 	sealItem,
 	withVaultName,
@@ -59,7 +60,12 @@ export type OpenMerge = { key: string; seen: Seen } & (
 			// In its vault the user may only read: the version of the server stays
 			denied?: true;
 	  } & Partial<MergedEntry>)
-	| { kind: 'vault'; mine: string | null; theirs: string | null }
+	| {
+			kind: 'vault';
+			mine: string | null;
+			theirs: string | null;
+			denied?: true;
+	  }
 );
 
 // `both`: as two entries
@@ -149,17 +155,30 @@ export async function openMerge(
 	if (!record || !mark || !other || record.key !== other.key) return null;
 	const seen = { record, mark };
 	if (key.startsWith(VAULT)) {
-		const nameOf = (vault: StoredRecord) =>
-			openVault(
-				key.slice(VAULT.length),
-				vault as VaultRecord,
-				opened.userKey
-			).then(
-				({ name }) => name,
+		// Sealed anew first: `sealWaiting`
+		if (record.nameVersion !== undefined) return null;
+		const id = key.slice(VAULT.length);
+		const shared = isShared(record) && (await vaultKeys(now, opened)(id));
+		const nameOf = async (vault: StoredRecord) => {
+			if (!isShared(record))
+				return openVault(
+					...([id, vault as VaultRecord, opened.userKey] as const)
+				).then(
+					({ name }) => name,
+					() => null
+				);
+			if (!shared) return null;
+			const { version, key: by } = shared;
+			return openVaultName(id, version!, by, vault.name!).catch(
 				() => null
 			);
-		const [mine, theirs] = [await nameOf(record), await nameOf(other)];
-		return { key, seen, kind: 'vault', mine, theirs };
+		};
+		const rights = rightsOf(record as AnyVault, now.vaults.has(id));
+		return {
+			...{ key, seen, kind: 'vault' },
+			...{ mine: await nameOf(record), theirs: await nameOf(other) },
+			...(!may(rights, 'manage') && { denied: true as const }),
+		};
 	}
 	if ([record, other].some(({ v }) => !hasItsKey(now, v!))) return null;
 	const vaults = vaultKeys(now, opened);
@@ -247,11 +266,16 @@ export async function resolve(
 		const vault = await vaults(entry.v);
 		return vault && sealEntry(entry, id, vault);
 	};
-	const vaultId = ('merged' in merge && merge.mine?.v) || seen.record.v;
+	const vaultId =
+		merge.kind === 'vault'
+			? key.slice(VAULT.length)
+			: ('merged' in merge && merge.mine?.v) || seen.record.v;
 	const vault = now.records.get(VAULT + vaultId) as AnyVault | undefined;
 	const rights = rightsOf(vault, now.vaults.has(vaultId ?? ''));
 	// The server would refuse anything but its own version
-	if (choice !== 'theirs' && !may(rights)) throw new StorageError('right');
+	const needed = merge.kind === 'vault' ? 'manage' : 'write';
+	if (choice !== 'theirs' && !may(rights, needed))
+		throw new StorageError('right');
 	const id = key.slice(ITEM.length);
 	if (choice === 'both') {
 		// The version of the server keeps the id, as other devices know it. Here

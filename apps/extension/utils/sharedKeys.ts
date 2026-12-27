@@ -529,7 +529,7 @@ export async function openWrap(
 
 export async function openShared(
 	id: string,
-	{ via, team, from = '', key: wrap, version = 0, lineage, name }: AnyVault,
+	{ via, team, from = '', key: wrap, version = 0, ...vault }: AnyVault,
 	known: Known,
 	keys: Keys
 ) {
@@ -539,8 +539,19 @@ export async function openShared(
 			: via === 'org'
 				? keys.org
 				: keys.teams.get(team ?? '');
-	const sent = { from, wrap, version, lineage, name };
-	return recipient ? openWrap(id, sent, recipient, known) : null;
+	const { lineage, name, nameVersion } = vault;
+	// A name from here which waits for the new key: `sealWaiting`. Until then the one
+	// which was read last.
+	const isWaiting = nameVersion !== undefined;
+	const sent = {
+		...{ from, wrap, version, lineage },
+		...(!isWaiting && { name }),
+	};
+	const found = recipient && (await openWrap(id, sent, recipient, known));
+	if (!found) return null;
+	return isWaiting
+		? { ...found, name: known.anchors.now.get(id)?.name ?? '' }
+		: found;
 }
 
 type SharedKey = NonNullable<Awaited<ReturnType<typeof openShared>>>;

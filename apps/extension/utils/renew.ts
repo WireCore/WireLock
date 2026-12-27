@@ -916,7 +916,9 @@ export async function sealWaiting(
 		const name = `${id}:${kv}`;
 		if (!old.has(name)) old.set(name, openKept(id, grant, known, opened));
 		const to = { vault: id, version: now.version, key: now.key };
-		const seal = async (): Promise<StoredRecord | null> => {
+		// Renamed elsewhere, too: a question for the user, for which both have to open
+		let isAsked = false;
+		const seal = async (): Promise<StoredRecord> => {
 			const from = await old.get(name)!;
 			if (!isName) {
 				const item = key.slice(ITEM.length);
@@ -926,14 +928,11 @@ export async function sealWaiting(
 			const open = ({ name }: StoredRecord) =>
 				openVaultName(id, from.version, from.key, name!);
 			const mine = await open(record);
-			// Renamed elsewhere, too: a question for the user
-			if (
-				mark.theirs &&
-				(!mark.base || (await open(mark.base)) !== now.name)
-			)
-				return null;
+			isAsked =
+				!!mark.theirs &&
+				(!mark.base || (await open(mark.base)) !== now.name);
 			const next = {
-				...(mark.theirs?.record ?? record),
+				...((!isAsked && mark.theirs?.record) || record),
 				name: await sealVaultName(id, now.version, now.key, mine),
 			};
 			delete next.nameVersion;
@@ -943,7 +942,7 @@ export async function sealWaiting(
 		const next = await seal().catch(() => null);
 		if (!next) continue;
 		const seen = { record, mark };
-		const write = mark.theirs ? writeMerge : writeSealed;
+		const write = mark.theirs && !isAsked ? writeMerge : writeSealed;
 		hasSealed =
 			(await write(store, key, seen, next, vault.key)) || hasSealed;
 	}

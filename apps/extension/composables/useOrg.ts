@@ -4,7 +4,6 @@ import {
 	type MemberDto,
 	type OrgDto,
 	type Right,
-	type StoredRecord,
 } from '@wirelock/client';
 import { fingerprint } from '@wirelock/core';
 import {
@@ -22,10 +21,10 @@ import {
 import * as requests from '../utils/orgs';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
-import { VAULT, StorageError } from '../utils/records';
+import { StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
-import { createReplicaStore, discardChanges } from '../utils/serverArea';
+import { discardChanges, unsentIn } from '../utils/serverArea';
 import {
 	ORGS,
 	ORG_KEYS,
@@ -296,7 +295,7 @@ async function vaultOf({ org, vault }: OrgWarning) {
 		known && typeof known !== 'string' ? known.anchors.now : undefined;
 	return {
 		name: anchors?.get(vault.id)?.name || undefined,
-		waiting: (await unsentIn(org, vault.id)).length,
+		waiting: (await unsentIn({ vault: vault.id })).length,
 	};
 }
 
@@ -310,29 +309,13 @@ async function remove(id: string, member: string) {
 	await follow();
 }
 
-// `wl1:` keys of what waits here in the vaults of the organisation, or in one vault
-async function unsentIn(id: string, vault?: string): Promise<string[]> {
-	const { records, marks } = await createReplicaStore().read();
-	const isInside = (record?: StoredRecord | null) =>
-		!!record &&
-		(vault
-			? record.v === vault
-			: (record.org ?? records.get(VAULT + record.v)?.org) === id);
-	return [...marks].flatMap(([key, { base, sent, theirs }]) =>
-		key === VAULT + vault ||
-		[records.get(key), base, sent, theirs?.record].some(isInside)
-			? [key]
-			: []
-	);
-}
-
 // Syncs first. `LossError`: something is here which the server does not have, and which
 // is not in `accepted`; that is dropped with the vaults.
 async function leave(id: string, accepted: string[] = []): Promise<void> {
 	const memberId = _orgs.value.find((org) => org.id === id)?.memberId;
 	if (!memberId) throw new ApiError('NF', 404);
 	await refresh();
-	const unsent = await unsentIn(id);
+	const unsent = await unsentIn({ org: id });
 	if (unsent.some((key) => !accepted.includes(key)))
 		throw new LossError(new Map([['unsent', unsent]]));
 	await requests.removeMember(ask, id, memberId);

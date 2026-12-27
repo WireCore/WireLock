@@ -49,7 +49,7 @@ type StorageErrorCode =
 	| 'moving'
 	// The password was changed on another device, and has not opened here yet
 	| 'notOpened'
-	// Of a vault of an organisation: it is renamed and deleted elsewhere
+	// Of a vault of an organisation: it is made on the server, and never a private one
 	| 'shared'
 	// Of one, too: the person may not do that there, or not any more
 	| 'right'
@@ -87,6 +87,7 @@ export type AnyVault = VaultRecord &
 		| 'from'
 		| 'version'
 		| 'lineage'
+		| 'nameVersion'
 		| 'stale'
 	>;
 

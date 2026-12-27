@@ -5,6 +5,7 @@ import {
 	createVault as newVault,
 	movedId,
 	randomId,
+	sealVaultName,
 	withVaultName,
 } from '@wirelock/core';
 import type { NewTag, Place, ReadableItem, Tag, Vault } from '../types/items';
@@ -35,9 +36,11 @@ import { report } from '../utils/report';
 import { may, mayMove } from '../utils/rights';
 import {
 	createReplicaStore,
+	discardChanges,
 	isTooLarge,
 	readPending,
 	removeRecords,
+	unsentIn,
 } from '../utils/serverArea';
 import { ORGS, ORG_KEYS, VAULT_KEYS } from '../utils/sharedKeys';
 import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
@@ -64,6 +67,7 @@ import {
 import { useApp } from './useApp';
 import { useAuth } from './useAuth';
 import { useDuplicates } from './useDuplicates';
+import { LossError } from './useServer';
 import { useTransfer } from './useTransfer';
 
 const { userKey } = useAuth();
@@ -625,7 +629,15 @@ function ownVault({ records, vaults }: State, id: string) {
 	const vault = vaults.get(id);
 	const record = records.vaults.get(id);
 	if (!vault || !record) throw new StorageError('noVault');
-	return { record, key: vault.key };
+	return { record, ...vault };
+}
+
+// One of an organisation, or `false`. It is for all who have it, so whoever manages it
+function managed({ records, rights }: State, id: string): boolean {
+	if (!isShared(records.vaults.get(id))) return false;
+	if (isTurned(rights, id) || !may(rights.get(id), 'manage'))
+		throw new StorageError('right');
+	return true;
 }
 
 function checkedName(input: string, max: number): string {
@@ -649,16 +661,26 @@ function createVault(input: string): Promise<Vault> {
 function renameVault(id: string, input: string, known?: string): Promise<void> {
 	return changeVaults(async (state) => {
 		const typed = checkedName(input, MAX_VAULT_NAME);
-		const { record, key } = ownVault(state, id);
+		const isOfOrg = managed(state, id);
+		const { record, key, version } = ownVault(state, id);
 		const now = state.vaults.get(id)?.name ?? '';
 		const { name } =
 			known === undefined
 				? { name: typed }
 				: onlyChanged({ name: typed }, { name: known }, { name: now });
 		if (name === now) return;
-		await writeRecords(state.method, {
-			[VAULT + id]: await withVaultName(id, record, key, name),
-		});
+		let next: typeof record;
+		if (isOfOrg) {
+			next = { ...record };
+			next.name = await sealVaultName(id, version!, key, name);
+			delete next.nameVersion;
+		} else next = await withVaultName(id, record, key, name);
+		await writeRecords(
+			state.method,
+			{ [VAULT + id]: next },
+			[],
+			state.vaults
+		);
 	});
 }
 
@@ -683,13 +705,26 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 // With every entry which names it, readable or not. With a server only while it
 // is there: what the others have changed is known then, and nothing unsent goes.
 // One which the server has no more goes also if it does not open here.
-async function deleteVault(id: string): Promise<void> {
+// `LossError`, for one of an organisation: something in it cannot be sent, and is not in
+// `accepted`.
+async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
 	if (isOnServer && !(await syncInUse())) throw new StorageError('noServer');
+	const isLostNow = async () =>
+		isOnServer &&
+		((await statusItem.getValue()).lostVaults ?? []).includes(id);
+	const isOfOrg =
+		!(await isLostNow()) &&
+		(await changeVaults(async (state) => managed(state, id)));
+	if (isOfOrg) {
+		const unsent = await unsentIn({ vault: id });
+		if (unsent.some((key) => !accepted.includes(key)))
+			throw new LossError(new Map([['unsent', unsent]]));
+		await discardChanges(unsent);
+	}
 	return changeVaults(async (state) => {
-		const { lostVaults = [] } = await statusItem.getValue();
-		const isLost = isOnServer && lostVaults.includes(id);
+		const isLost = await isLostNow();
 		const owner = state.records.vaults.get(id)?.account;
 		if (!isLost || owner !== state.opened.accountId) ownVault(state, id);
 		let back = new Set<string>();
@@ -697,7 +732,10 @@ async function deleteVault(id: string): Promise<void> {
 			back = await checkRemovable(id);
 			// The user has not seen that yet
 			for (const i of entriesOf(state.records, id))
-				if (shown.get(i) !== JSON.stringify(state.records.items.get(i)))
+				if (
+					!accepted.includes(ITEM + i) &&
+					shown.get(i) !== JSON.stringify(state.records.items.get(i))
+				)
 					throw new StorageError('changed');
 		}
 		const own = [...state.vaults.keys()].filter(

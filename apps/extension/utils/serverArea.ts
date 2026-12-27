@@ -171,10 +171,18 @@ async function checkShared(
 		(now.records.get(VAULT_KEY + v) ?? undefined) as AnyVault | undefined;
 	for (const { key, value, before } of changes) {
 		if (key.startsWith(VAULT_KEY)) {
-			const isThere = now.vaults.has(key.slice(VAULT_KEY.length));
+			if (![value, before].some(isShared)) continue;
+			const id = key.slice(VAULT_KEY.length);
+			const isThere = now.vaults.has(id);
 			// One which the server has no more may go
-			if ((value || isThere) && [value, before].some(isShared))
+			if (!value && !isThere) continue;
+			// It is made and shared on the server, and never turns into a private one
+			if (!isThere || !isShared(before) || (value && !isShared(value)))
 				throw new StorageError('shared');
+			if (!may(rightsOf(before as AnyVault, isThere), 'manage'))
+				throw new StorageError('right');
+			if (value && !isRenamed(before!, value, opened.get(id)?.wrap))
+				throw new StorageError('changed');
 			continue;
 		}
 		const isOrg = (record: Stored) =>
@@ -203,6 +211,19 @@ async function checkShared(
 		)
 			throw new StorageError('changed');
 	}
+}
+
+// Whether only the name is another one, sealed with the key which the vault has now
+function isRenamed(
+	before: StoredRecord,
+	after: StoredRecord,
+	wrap: string | undefined
+): boolean {
+	const next = { ...before, name: after.name };
+	delete next.nameVersion;
+	return (
+		wrap === before.key && JSON.stringify(after) === JSON.stringify(next)
+	);
 }
 
 // The ids of the vaults which the server has
@@ -466,6 +487,25 @@ export async function hiddenChanges(queue?: Pending): Promise<string[]> {
 		])
 	);
 	return places.filter(({ v }) => isHidden(there, v)).map(({ key }) => key);
+}
+
+// By `wl1:` key: what waits here in a vault, or in those of an organisation
+export async function unsentIn(
+	place: { vault: string } | { org: string }
+): Promise<string[]> {
+	const { records, marks } = await createReplicaStore().read();
+	const isInside = (record?: StoredRecord | null) =>
+		!!record &&
+		('vault' in place
+			? record.v === place.vault
+			: (record.org ?? records.get(VAULT_KEY + record.v)?.org) ===
+				place.org);
+	return [...marks].flatMap(([key, { base, sent, theirs }]) =>
+		('vault' in place && key === VAULT_KEY + place.vault) ||
+		[records.get(key), base, sent, theirs?.record].some(isInside)
+			? [key]
+			: []
+	);
 }
 
 // Gives up changes which cannot be sent: hidden ones with their record, as nobody can
