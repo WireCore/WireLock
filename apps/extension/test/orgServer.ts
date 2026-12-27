@@ -119,6 +119,7 @@ const isFields = (sent: object, names: string[]): boolean =>
 function requireFields(sent: object, names: string[]): void {
 	if (!isFields(sent, names)) throw new Refusal('V-IP', 400);
 }
+const MAX_TEAMS = 200;
 const GRANT = ['granteeType', 'granteeId', 'keyId', 'from', 'wrap'];
 interface NewTeam {
 	id: string;
@@ -180,7 +181,9 @@ export class OrgServer {
 			([name, { right }]) =>
 				right === 'manage' &&
 				(!name.startsWith('team:') ||
-					this.teams.get(name.slice(5))!.wraps.size > 0)
+					[...this.teams.get(name.slice(5))!.wraps.keys()].some(
+						(to) => to !== 'org'
+					))
 		);
 	private reachedBy = (grantee: string) =>
 		grantee.startsWith('team:')
@@ -419,7 +422,10 @@ export class OrgServer {
 				if (!who || (method === 'DELETE' && !team.members.has(who)))
 					return no('NF', 404);
 				if (method === 'POST') team.members.add(who);
-				else if (!this.leaveTeam(team, who)) return no('T-LK');
+				else {
+					const refusal = this.leaveTeam(team, who);
+					if (refusal) return say(409, refusal);
+				}
 			} else if (method === 'DELETE') {
 				const vaultIds = [...this.vaults.values()]
 					.filter(({ grants }) => grants.has(`team:${id}`))
@@ -551,6 +557,7 @@ export class OrgServer {
 			)
 				return no('V-IP', 400);
 			if (!this.isManager(person)) return no('A-NATR', 403);
+			if (this.teams.size >= MAX_TEAMS) return no('T-FL');
 			if (this.teams.has(teamId)) return no('EX');
 			const { publicKey, grants } = key;
 			// Whoever makes it is in it exactly if they send a wrap for themselves
@@ -706,16 +713,27 @@ export class OrgServer {
 			])
 		);
 
-	// False: the others would lose its key by it
-	private leaveTeam(team: Team, person: string): boolean {
+	// The refusal, if others would lose its key or a manager by it
+	private leaveTeam(team: Team, person: string): object | undefined {
 		const { members, wraps, key } = team;
 		const isLast = wraps.has(person) && wraps.size === 1;
-		if (isLast && members.size > 1) return false;
+		if (isLast && members.size > 1) return { code: 'T-LK' };
 		const reached = this.vaultsOf(person);
+		const managed = reached.filter(({ grants }) => this.isManaged(grants));
+		const own = wraps.get(person);
 		members.delete(person);
-		if (wraps.delete(person)) key!.stale = true;
+		wraps.delete(person);
+		const vaultIds = managed
+			.filter(({ grants }) => !this.isManaged(grants))
+			.map(({ id }) => id);
+		if (vaultIds.length > 0) {
+			members.add(person);
+			wraps.set(person, own!);
+			return { code: 'O-LM', vaultIds };
+		}
+		if (own) key!.stale = true;
 		this.mark(reached.filter((vault) => !this.way(person, vault)));
-		return true;
+		return undefined;
 	}
 
 	private mark(vaults: Iterable<Vault>, isStale = true): void {
