@@ -27,7 +27,15 @@ import {
 } from '@wirelock/core';
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
-import { ORG, canVouch, checkPin, isPinned, isSettled } from './pins';
+import {
+	ORG,
+	canVouch,
+	checkPin,
+	isPinned,
+	isSettled,
+	movedPin,
+	trustedKey,
+} from './pins';
 import { VAULT, StorageError, type AnyVault } from './records';
 import { currentLogin, ownerOf, prove, request } from './server';
 import { createReplicaStore } from './serverArea';
@@ -167,16 +175,15 @@ function movePin(
 ): void {
 	const { pins, unsent } = known;
 	const old = new Map(Object.entries(pins)).get(subject);
-	if (old) keepOpen(known, subject, old.publicKey, org, vaults);
-	if (how === 'accepted') {
-		const given = new Set([
-			...known.given,
-			...(old ? [old.publicKey] : []),
-		]);
-		given.delete(publicKey);
-		known.given = [...given];
-	}
-	Reflect.set(pins, subject, { keyId, publicKey });
+	const sides = new Map(Object.entries(known.sides));
+	const next = { keyId, publicKey };
+	if (old) keepOpen(known, subject, trustedKey(old), org, vaults);
+	Reflect.set(
+		...([pins, subject] as const),
+		old ? movedPin(old, next, sides.get(subject)) : next
+	);
+	sides.delete(subject);
+	known.sides = Object.fromEntries(sides);
 	Reflect.set(unsent, subject, how);
 }
 
@@ -226,7 +233,7 @@ function look(
 ): boolean {
 	const found = checkPin(pins, subject, { keyId, publicKey });
 	if (found === 'new') {
-		Reflect.set(pins, subject, { keyId, publicKey, seen: true });
+		Reflect.set(pins, subject, { keyId, publicKey });
 		Reflect.set(unsent, subject, 'seen');
 	}
 	return found !== 'changed';
@@ -484,11 +491,7 @@ async function runOrg(
 		);
 		const body = { publicKey, from: me.publicKey, wrap };
 		const code = await refusalOf(ask('PUT', `${path}/keys`, body));
-		// Not only seen
-		if (!code) {
-			Reflect.set(pins, ORG, { keyId: 1, publicKey });
-			Reflect.set(known.unsent, ORG, 'moved');
-		}
+		if (!code) look(known, ORG, { keyId: 1, publicKey });
 		// As with the membership key
 		if (!code || ['O-KE', 'O-VER'].includes(code)) pass.hasChanged = true;
 	}

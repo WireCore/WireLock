@@ -21,6 +21,8 @@ import {
 	isDisputed,
 	isPinned,
 	mergePins,
+	trustedKey,
+	type Sides,
 	type Unsent,
 } from './pins';
 import { StorageError, type AnyVault } from './records';
@@ -54,8 +56,7 @@ export interface OrgState {
 	// Of the list on the server which is in `pins`
 	revision?: number;
 	unsent: Unsent;
-	// Public keys which the user has given up by accepting others
-	given: string[];
+	sides: Sides;
 	// Members who are owner or admin, as the list said last
 	managers: string[];
 	// Wraps which were here already when their sender got another key: they stay
@@ -65,7 +66,7 @@ export interface OrgState {
 
 export const newState = (userId: string): OrgState => ({
 	userId,
-	...{ unsent: {}, given: [], managers: [], former: [] },
+	...{ unsent: {}, sides: {}, managers: [], former: [] },
 });
 
 export interface Known extends Omit<
@@ -184,7 +185,7 @@ export async function openKnown(
 	isAccepted = false
 ): Promise<Known | NotKnown> {
 	const { id, key: record } = org;
-	const { userId, own, pins: sealed, made, managers, given } = before;
+	const { userId, own, pins: sealed, made, managers } = before;
 	if (!record) return 'closed';
 	const { keyId, publicKey, wrap } = record;
 	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
@@ -207,15 +208,15 @@ export async function openKnown(
 	} else if (!isMine && Object.keys(theirs).length === 0) return 'pins';
 
 	const known: Known = {
-		...{ userId, managers, given, key },
+		...{ userId, managers, key },
 		own: { keyId, publicKey, wrap },
 		former: [...before.former],
-		...mergePins(mine ?? {}, before.unsent, theirs, given),
+		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
 	};
 	for (const [subject, pin] of Object.entries(mine ?? {})) {
 		const now = new Map(Object.entries(known.pins)).get(subject)!;
 		if (now.publicKey !== pin.publicKey && !isDisputed(now))
-			keepOpen(known, subject, pin.publicKey, org, vaults);
+			keepOpen(known, subject, trustedKey(pin), org, vaults);
 	}
 	return known;
 }

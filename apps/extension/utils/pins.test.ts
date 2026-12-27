@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { canVouch, checkPin, isPinned, isSettled, mergePins } from './pins';
+import type { Pins } from '@wirelock/core';
+import {
+	canVouch,
+	checkPin,
+	isPinned,
+	isSettled,
+	mergePins,
+	movedPin,
+} from './pins';
 
 const key = (letter: string) => letter.repeat(43);
 const pin = (letter: string, keyId = 1) => ({ keyId, publicKey: key(letter) });
@@ -55,80 +63,143 @@ describe('a vouch', () => {
 	});
 });
 
-describe('mergePins', () => {
-	// Only seen, so nobody has said whose it is
-	const seen = (letter: string, keyId = 1) => ({
-		...pin(letter, keyId),
-		seen: true as const,
+describe('a pin which moves', () => {
+	it('names the last three keys it came from', () => {
+		let next: Pins[string] = pin('a');
+		for (const [n, letter] of ['b', 'c', 'd', 'e'].entries())
+			next = movedPin(next, pin(letter, n + 2));
+		expect(next).toEqual(from('e', 5, 'dcb'));
+		// Back to one of them
+		expect(movedPin(next, pin('c', 1))).toEqual(from('c', 1, 'edb'));
+		expect(movedPin(pin('a', 2), pin('a'))).toEqual(pin('a'));
 	});
-	const merged = (own: Pin, other: Pin, how?: 'seen' | 'accepted') =>
-		mergePins({ ann: own }, how ? { ann: how } : {}, { ann: other });
-	type Pin = ReturnType<typeof pin> & { seen?: true };
-	const disputed = (keyId = 1) => ({ keyId, publicKey: 'A'.repeat(43) });
+
+	it('out of a contradiction names both sides, but no dispute', () => {
+		const next = movedPin(disputed('az'), pin('n', 3), [key('x')]);
+		expect(next).toEqual(from('n', 3, 'axz'));
+		expect(movedPin(disputed('a'), pin('a'), [key('x')])).toEqual(
+			from('a', 1, 'x')
+		);
+	});
+});
+
+const from = (letter: string, keyId: number, was: string) => ({
+	...pin(letter, keyId),
+	was: [...was].map(key),
+});
+const disputed = (was: string, keyId = 1) => from('A', keyId, was);
+
+describe('mergePins', () => {
+	const merged = (
+		own: Pins[string],
+		other: Pins[string],
+		how?: 'seen' | 'accepted'
+	) => mergePins({ ann: own }, how ? { ann: how } : {}, { ann: other });
+	const result = (own: Pins[string], other: Pins[string]) =>
+		merged(own, other).pins.ann;
 
 	it('joins what two devices have seen', () => {
 		expect(
 			mergePins(
-				{ ann: seen('a'), bob: seen('b') },
+				{ ann: pin('a'), bob: pin('b') },
 				{ ann: 'seen', bob: 'seen' },
-				{ ann: seen('a'), cem: seen('c') }
+				{ ann: pin('a'), cem: pin('c') }
 			)
 		).toEqual({
-			pins: { ann: seen('a'), bob: seen('b'), cem: seen('c') },
+			pins: { ann: pin('a'), bob: pin('b'), cem: pin('c') },
 			unsent: { bob: 'seen' },
+			sides: {},
+		});
+		expect(result(from('a', 1, 'xy'), from('a', 1, 'yzv'))).toEqual(
+			from('a', 1, 'xyz')
+		);
+		// The number is the one which was accepted here
+		expect(result(pin('a'), pin('a', 2))).toEqual(pin('a'));
+	});
+
+	it('takes another key only if it came from the one here', () => {
+		for (const keyId of [1, 2, 3])
+			expect(result(pin('a', 2), from('b', keyId, 'xa'))).toEqual(
+				from('b', keyId, 'xa')
+			);
+		for (const other of [pin('x', 9), from('x', 9, 'yz'), pin('x')])
+			expect(result(pin('a', 2), other)).toEqual(
+				disputed('a', Math.max(2, other.keyId))
+			);
+	});
+
+	it('keeps its own if that came from the other one', () => {
+		for (const keyId of [1, 2, 3])
+			expect(result(from('b', 2, 'a'), pin('a', keyId))).toEqual(
+				from('b', 2, 'a')
+			);
+	});
+
+	it('does not choose if each one came from the other', () => {
+		const [own, other] = [from('a', 1, 'x'), from('x', 2, 'a')];
+		expect(result(own, other)).toEqual(disputed('ax', 2));
+		// The older one again
+		expect(result(disputed('ax', 2), other)).toEqual(disputed('ax', 2));
+		expect(result(disputed('ax', 2), own)).toEqual(own);
+		// Unless the user has just clicked
+		expect(merged(own, other, 'accepted')).toMatchObject({
+			pins: { ann: own },
+			unsent: { ann: 'accepted' },
 		});
 	});
 
-	it('takes a higher number only if somebody has vouched for it', () => {
-		for (const own of [seen('a'), pin('a')])
-			expect(merged(own, pin('x', 2)).pins.ann).toEqual(pin('x', 2));
-		expect(merged(pin('a'), seen('x', 2)).pins.ann).toEqual(pin('a'));
-		expect(merged(seen('a'), seen('x', 2)).pins.ann).toEqual(disputed(2));
-	});
-
-	it('takes no older list of the server', () => {
-		for (const other of [pin('a'), seen('a')])
-			expect(merged(pin('x', 2), other)).toEqual({
-				pins: { ann: pin('x', 2) },
-				unsent: {},
-			});
-		// The same key, before it was accepted
-		expect(merged(pin('a'), seen('a')).pins.ann).toEqual(pin('a'));
-		expect(merged(seen('a'), pin('a')).pins.ann).toEqual(pin('a'));
-	});
-
-	it('keeps a contradiction until somebody decides', () => {
-		const { pins, unsent } = merged(seen('a'), seen('x'), 'seen');
-		expect(pins).toEqual({ ann: disputed() });
+	it('trusts neither key of a contradiction, and tells the others', () => {
+		const { pins, unsent, sides } = merged(pin('a'), pin('x'), 'seen');
+		expect(pins).toEqual({ ann: disputed('a') });
+		expect(unsent).toEqual({ ann: 'moved' });
+		expect(sides).toEqual({ ann: [key('x')] });
 		for (const letter of ['a', 'x'])
 			expect(checkPin(pins, 'ann', pin(letter))).toBe('changed');
 		expect(isPinned(pins, pins.ann.publicKey)).toBe(false);
 		const vouch = { subject: 'ann', keyId: 9, from: pins.ann.publicKey };
 		expect(canVouch(pins, vouch, ['ann'])).toBe(false);
 		expect(isSettled(pins, { ...vouch, keyId: 1 })).toBe(false);
-		// The other devices have to hear of it
-		expect(unsent).toEqual({ ann: 'moved' });
-		// Whatever older list comes
-		for (const other of [seen('a'), seen('x'), seen('x', 3)])
-			expect(mergePins(pins, {}, { ann: other }).pins).toEqual(pins);
-		expect(merged(disputed(2), pin('x')).pins.ann).toEqual(disputed(2));
-		expect(merged(seen('x'), disputed()).pins.ann).toEqual(disputed());
-		// Decided on the other device
-		expect(merged(disputed(), pin('a')).pins.ann).toEqual(pin('a'));
-		// What was decided here needs no other word
-		expect(merged(pin('a'), disputed(2)).pins.ann).toEqual(pin('a'));
 	});
 
-	it('does not take back what the user has given up', () => {
-		const given = [key('x')];
-		const own = { ann: pin('a') };
-		const back = mergePins(own, {}, { ann: pin('x', 2) }, given);
-		expect(back.pins).toEqual(own);
-		const next = mergePins(own, {}, { ann: pin('y', 3) }, given);
-		expect(next.pins).toEqual({ ann: pin('y', 3) });
-		expect(merged(pin('a'), pin('x', 2), 'accepted')).toEqual({
-			pins: own,
+	it('ends a contradiction only by what leads from the key before', () => {
+		const own = disputed('a');
+		for (const other of [
+			pin('x'),
+			pin('x', 9),
+			from('x', 9, 'y'),
+			disputed('x'),
+		]) {
+			const after = mergePins({ ann: own }, {}, { ann: other });
+			expect(after.pins.ann).toEqual(own);
+			expect(after.sides).toEqual({ ann: [key('x')] });
+		}
+		expect(result(own, pin('a'))).toEqual(pin('a'));
+		expect(result(own, from('b', 2, 'xa'))).toEqual(from('b', 2, 'xa'));
+		const ended = mergePins(
+			{ ann: own },
+			{},
+			{ ann: pin('a') },
+			{
+				ann: [key('x')],
+			}
+		);
+		expect(ended.sides).toEqual({});
+	});
+
+	it('hears of a contradiction from another device', () => {
+		expect(result(pin('a'), disputed('a'))).toEqual(disputed('a'));
+		expect(result(pin('a'), disputed('x'))).toEqual(disputed('a'));
+		expect(merged(pin('a'), disputed('a'), 'accepted')).toEqual({
+			pins: { ann: pin('a') },
 			unsent: { ann: 'accepted' },
+			sides: {},
 		});
+		// It was decided here since
+		expect(result(from('b', 2, 'a'), disputed('a'))).toEqual(
+			from('b', 2, 'a')
+		);
+		expect(result(from('a', 1, 'x'), disputed('xa', 2))).toEqual(
+			from('a', 1, 'x')
+		);
 	});
 });

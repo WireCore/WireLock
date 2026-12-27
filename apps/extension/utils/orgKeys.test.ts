@@ -591,6 +591,9 @@ describe('trust', () => {
 	});
 });
 
+// Of those which have renewed theirs, by public key
+const keys = new Map<string, KeyPair>();
+
 // `name` has another membership key, and tells `to`
 async function renew(name: string, by: KeyPair, to: Person, keyId = 2) {
 	const person = org.members.get(name)!;
@@ -795,6 +798,168 @@ describe('the pins', () => {
 		await work(other);
 		expect(await warnings(other)).toMatchObject([{ reason: 'changed' }]);
 		expect(envelopes()).toHaveLength(count);
+	});
+
+	it('of a key which another device was made to trust are not taken', async () => {
+		const ann = await join('ann', 'owner');
+		const bob = await join('bob');
+		await work(ann);
+		await work(bob);
+		const member = org.members.get('bob')!;
+		const older = member.pins!;
+		const cem = await join('cem');
+		await work(cem);
+		await addTeam('team', bob, [cem]);
+		await work(bob);
+		const { wraps } = org.teams.get('team')!;
+		// The second device gets the list without Cem, and an invented key
+		member.pins = older;
+		member.pinsRevision++;
+		const evil = await createOrgKey();
+		const { publicKey } = evil;
+		const cemKey = org.members.get('cem')!;
+		cemKey.key = { ...cemKey.key!, publicKey };
+		const other = bob.otherDevice();
+		wraps.delete('cem');
+		await pass(other);
+		await renew('cem', evil, bob);
+		await work(other);
+		wraps.delete('cem');
+		const count = envelopes().length;
+		await work(bob);
+		expect(await warnings(bob)).toMatchObject([{ reason: 'changed' }]);
+		expect(envelopes()).toHaveLength(count);
+	});
+
+	it.each([1, 2, 4])(
+		'follow %i renewals which only the other device has heard of',
+		async (times) => {
+			const ann = await join('ann', 'owner');
+			const bob = await join('bob');
+			await work(ann);
+			await work(bob);
+			const other = bob.otherDevice();
+			await work(other);
+			// Each of the two is the one which hears of it, once
+			for (const [first, second] of [
+				[bob, other],
+				[other, bob],
+			]) {
+				const { keyId } = org.members.get('ann')!.key!;
+				let key = keys.get(org.members.get('ann')!.key!.publicKey);
+				key ??= await keyOf(ann);
+				for (let n = 1; n <= times; n++) {
+					key = await renew('ann', key, bob, keyId + n);
+					keys.set(key.publicKey, key);
+					await work(first);
+				}
+				expect(await warnings(first)).toEqual([]);
+				await addTeam('team', bob, [ann]);
+				await work(second);
+				const found = await warnings(second);
+				const { wraps } = org.teams.get('team')!;
+				if (times < 4) {
+					expect(found).toEqual([]);
+					expect(wraps.has('ann')).toBe(true);
+					continue;
+				}
+				// Offline for too long: one click, and the first one follows
+				expect(found).toMatchObject([{ reason: 'changed' }]);
+				expect(wraps.has('ann')).toBe(false);
+				await second.on(() =>
+					acceptPin(second.opened, found[0], found[0].key!)
+				);
+				for (const device of [second, first]) {
+					wraps.delete('ann');
+					await work(device);
+					expect(await warnings(device)).toEqual([]);
+					expect(wraps.has('ann')).toBe(true);
+				}
+				return;
+			}
+		}
+	);
+
+	it.each([0, 2])(
+		'of a key %i accepted on one device move on the other, and stay',
+		async (more) => {
+			const ann = await join('ann', 'owner');
+			const bob = await join('bob');
+			const member = org.members.get('ann')!;
+			await work(ann);
+			// First seen with number 2: the next one is lower or higher
+			member.key = {
+				...member.key!,
+				...(await createOrgKey()),
+				keyId: 2,
+			};
+			await work(bob);
+			const other = bob.otherDevice();
+			await work(other);
+			const { publicKey } = await createOrgKey();
+			member.key = { ...member.key, publicKey, keyId: 1 + more };
+			await addTeam('team', bob, [ann]);
+			await work(bob);
+			const [warning] = await warnings(bob);
+			expect(warning).toMatchObject({ key: { publicKey } });
+			await bob.on(() => acceptPin(bob.opened, warning, warning.key!));
+			for (const device of [bob, other, bob, other]) {
+				const { wraps } = org.teams.get('team')!;
+				wraps.delete('ann');
+				await work(device);
+				expect(await warnings(device)).toEqual([]);
+				expect(wraps.has('ann')).toBe(true);
+			}
+		}
+	);
+
+	it('of two devices which accept different keys stay until a click', async () => {
+		const ann = await join('ann', 'owner');
+		const bob = await join('bob');
+		await work(ann);
+		await work(bob);
+		const other = bob.otherDevice();
+		await work(other);
+		const member = org.members.get('ann')!;
+		await addTeam('team', bob, [ann]);
+		const { wraps } = org.teams.get('team')!;
+		const swap = async () => {
+			const { publicKey } = await createOrgKey();
+			member.key = { ...member.key!, publicKey, keyId: 2 };
+			wraps.delete('ann');
+		};
+		const accept = async (device: Person) => {
+			const [warning] = await warnings(device);
+			await device.on(() =>
+				acceptPin(device.opened, warning, warning.key!)
+			);
+		};
+		await swap();
+		const chosen = member.key!;
+		await pass(bob);
+		await swap();
+		await pass(other);
+		await accept(bob);
+		await accept(other);
+		await work(bob);
+		const count = envelopes().length;
+		await work(other);
+		await work(bob);
+		for (const device of [bob, other])
+			expect(await warnings(device)).toMatchObject([
+				{ reason: 'changed' },
+			]);
+		expect(envelopes()).toHaveLength(count);
+		// The click names both sides, so the other device follows
+		member.key = chosen;
+		await work(bob);
+		await accept(bob);
+		for (const device of [bob, other, bob]) {
+			wraps.delete('ann');
+			await work(device);
+			expect(await warnings(device)).toEqual([]);
+			expect(wraps.has('ann')).toBe(true);
+		}
 	});
 
 	it('which moved keep open on every device what was here', async () => {

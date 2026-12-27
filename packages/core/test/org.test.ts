@@ -701,7 +701,7 @@ describe('pins', () => {
 			org: { keyId: 2, publicKey: org.publicKey },
 			[MEMBER]: {
 				...{ keyId: 1, publicKey: admin.publicKey },
-				seen: true as const,
+				was: [org.publicKey, other.publicKey],
 			},
 		};
 		const sealed = await sealPins(USER, ORG, pins, me);
@@ -713,6 +713,19 @@ describe('pins', () => {
 		]) {
 			await expect(call()).rejects.toMatchObject(decrypt);
 		}
+	});
+
+	it('of 500 members fit what a server takes', async () => {
+		const { publicKey } = org;
+		const pin = {
+			...{ keyId: 0xffffffff, publicKey },
+			was: Array.from({ length: 3 }, () => publicKey),
+		};
+		const pins = Object.fromEntries(
+			Array.from({ length: 501 }, (_, n) => [`${n}`.padEnd(22, 'A'), pin])
+		);
+		const sealed = await sealPins(USER, ORG, pins, me);
+		expect(sealed.length).toBeLessThan(262_144);
 	});
 
 	it('do not open from someone else', async () => {
@@ -757,6 +770,10 @@ describe('pins', () => {
 			{ a: { keyId: 1 } },
 			{ a: { keyId: 1, publicKey: 'AAAA' } },
 			{ a: { keyId: 1, publicKey: `${publicKey}=` } },
+			{ a: { keyId: 1, publicKey, was: publicKey } },
+			{ a: { keyId: 1, publicKey, was: ['AAAA'] } },
+			{ a: { keyId: 1, publicKey, was: [5] } },
+			{ a: { keyId: 1, publicKey, was: Array(4).fill(publicKey) } },
 		]) {
 			await expect(
 				openPins(USER, ORG, await sealText(JSON.stringify(bad)), me)

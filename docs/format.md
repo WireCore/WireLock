@@ -174,7 +174,7 @@ The pins are the public keys a person has seen of the other members and of the
 organisation. The plaintext is JSON, by member ID and `org`:
 
 ```ts
-Record<string, { keyId: number; publicKey: string; seen?: true }>;
+Record<string, { keyId: number; publicKey: string; was?: string[] }>;
 ```
 
 IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
@@ -185,17 +185,27 @@ A pin whose public key is 32 zero bytes is **disputed**: two devices of the pers
 seen different keys. No key exchange takes that value, so nothing can be sealed to it or
 come from it, and no vouch moves it. Only the person can replace it.
 
-`seen: true` marks a key that this person has only seen: nobody has vouched for it, and
-they have not accepted it. When two devices of the person have different pins for the same
-subject:
+`was` holds the public keys a pin came from, the newest first, at most 3 of 32 bytes each;
+missing: none. A vouch that moves a pin puts the key before in front, and so does the person
+when they accept another key. When they decide a dispute, these are the keys of both sides, as
+far as the device knows them. With 3 of them for each of 500 members the sealed list has about
+167,000 characters.
 
-- One with the mark never replaces another key. Two of them, or one with the mark and a
-  higher `keyId` than the other's without it, make a contradiction: a pin with the mark
-  becomes disputed, with the higher `keyId`, and one without it stays.
-- One without the mark replaces another key if its `keyId` is higher. It also ends a
-  dispute, or replaces a pin with the mark, if its `keyId` is the same.
-- A device does not take back a key that the person has given up on it. After a server was
-  restored they may accept a key with a lower `keyId`: that takes one click on each device.
+Another device of the person takes over a pin by that alone. A `keyId` never decides about
+it, as a server can give an older list, or make up a key with any number. For one subject:
+
+- The same key on both sides: `was` of both, one's own first, and one's own `keyId`.
+- The key here is in `was` of the other pin: the other one is taken.
+- The other key is in `was` of the pin here: the pin here stays.
+- Neither, or both: the pin becomes disputed. Its `was` begins with the key this device
+  trusted before, followed by that key's `was`.
+- A dispute ends by itself only if the other device has the key trusted before, or one that
+  came from it and is not itself in `was` here. Otherwise it takes a click. If the other pin is
+  a dispute, the key it trusted before counts as the other key.
+
+So a device that has missed more than 3 changes of a key asks the person once. After a
+server was restored, they may accept a key with a lower `keyId`; a device that knows the
+later one as its successor asks as well.
 
 A server can answer with an older state. A device therefore keeps its own membership key
 record and its pins as long as it has a copy, also when the organisation is missing in a

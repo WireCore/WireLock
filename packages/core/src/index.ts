@@ -43,6 +43,7 @@ export {
 } from './item.ts';
 export { checkKdf } from './kdf.ts';
 export {
+	MAX_WAS,
 	createMembershipKey,
 	createOrgKey,
 	createTeamKey,
