@@ -297,8 +297,10 @@ What a proof does not tell:
 - **Whoever has the vault key can make one**, also somebody who may only read. Together with the
   server they can bring in anybody, as they could pass on the key itself.
 - Who is in a team is not proven: see above. So a server which has kept the old wrap for a team can
-  still open a vault that was taken from the team to an invented member of it, as it was then, until
-  the vault has its next key.
+  still open a vault that was taken from the team to an invented member of it, as it was then. It can
+  have kept the entries of that time too, so the next key of the vault protects only what comes
+  later. For members invented later it ends with the next key of the team: they never get the old
+  one.
 - A server can keep on naming somebody who was removed. Their old grant has a proof that opens, so
   they would get each new key, **for good**: a renewal does not end that. What tells is a device
   that remembers the withdrawal.
