@@ -124,6 +124,22 @@ async function pair() {
 	return { ann, bob, org };
 }
 
+// As a pass would find them, while the lock of the passes lets no other one begin
+const plantWarnings = (page: Page, org: string, warnings: object[]) =>
+	page.evaluate(
+		([warnings, id]) =>
+			new Promise<void>((done) => {
+				void navigator.locks.request('wirelock-orgs', async () => {
+					await chrome.storage.local.set({
+						'srv:orgReport': { warnings, waiting: [id], stale: [] },
+					});
+					done();
+					await new Promise(() => {});
+				});
+			}),
+		[warnings, org] as const
+	);
+
 test('goes from a new organisation to an entry which the invited person sees', async () => {
 	const ann = await person();
 	const bob = await person();
@@ -365,19 +381,10 @@ test('says each reason in words of its own, and to a manager what to do', async 
 	];
 	await inMenu(ann.page, 'Organisation');
 	await expect(memberRow(ann.page, ann.who.email)).toBeVisible();
-	// As a pass would find them, while the lock of the passes lets no other one begin
-	await ann.page.evaluate(
-		([warnings, id]) =>
-			new Promise<void>((done) => {
-				void navigator.locks.request('wirelock-orgs', async () => {
-					await chrome.storage.local.set({
-						'srv:orgReport': { warnings, waiting: [id], stale: [] },
-					});
-					done();
-					await new Promise(() => {});
-				});
-			}),
-		[cases.map(([warning]) => warning), org.id] as const
+	await plantWarnings(
+		ann.page,
+		org.id,
+		cases.map(([warning]) => warning)
 	);
 	await button(ann.page, 'Prüfen').first().click();
 	const all = ann.page.locator('[data-warning]');
@@ -397,6 +404,25 @@ test('says each reason in words of its own, and to a manager what to do', async 
 	await expect(all.nth(11)).toContainText(
 		'jemanden, der diesen Tresor verwaltet'
 	);
+	// The lock is still taken, as by a renewal in another window
+	await button(all.nth(4), ACCEPT).click();
+	await expect(all.nth(4)).toContainText('Du kannst weitermachen');
+	expect(await button(all.nth(5), ACCEPT).isEnabled()).toBe(true);
+});
+
+test('names the person of a warning once the server answers again', async () => {
+	const { ann, bob, org } = await pair();
+	const people = await org.members();
+	const { id, key } = people.find(({ email }) => email === bob.who.email)!;
+	ann.who.line.losesAnswer = /\/members$/;
+	const warning = { org: org.id, reason: 'confirm', member: id, key };
+	await plantWarnings(ann.page, org.id, [warning]);
+	await ann.page.evaluate(() => (location.hash = 'keys'));
+	const shown = ann.page.locator('[data-warning]');
+	await expect(shown).toContainText('Ein Mitglied');
+	ann.who.line.losesAnswer = undefined;
+	await askForSync(ann.page);
+	await expect(shown).toContainText(bob.who.email);
 });
 
 test('leaves only after a question about what was never sent', async () => {

@@ -1081,7 +1081,8 @@
 		"vaultLast": "This is about the vault last seen here as “{name}”",
 		"vaultUnknown": "WireLock does not know on this device what this vault is called. Its id begins with {id}.",
 		"vaultWaiting": "{n} change to this vault still waits to be sent here. | {n} changes to this vault still wait to be sent here.",
-		"actionOf": "{action}: {whose}"
+		"actionOf": "{action}: {whose}",
+		"slow": "WireLock is still working on other keys. You can carry on, this key is accepted afterwards. Keep this window open until then."
 	},
 	"warning": {
 		"changedMember": {

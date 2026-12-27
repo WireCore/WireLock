@@ -1,5 +1,6 @@
 // What the views of an organisation show and do
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { createMembershipKey, fingerprint } from '@wirelock/core';
 import { bookmark, closePages } from '../test/pages';
@@ -338,6 +339,41 @@ describe('the members', () => {
 			const before = ann.server.calls.length;
 			expect(await own.members(org.id)).toHaveLength(502);
 			expect(ann.server.calls.length - before).toBeLessThan(5);
+		});
+	});
+
+	it('are not read without end while the server names a new key each time', async () => {
+		const keys: string[] = [];
+		for (let n = 0; n < 99; n++) keys.push((await swap('ben')).now);
+		await work(ann);
+		await onPage(ann, async () => {
+			const own = await view();
+			const { useServer } = await import('./useServer');
+			const { status } = useServer();
+			const { intercept } = ann.server;
+			let [reads, syncs] = [0, 0];
+			ann.server.intercept = (call) => {
+				if (call.path.endsWith('/sync')) syncs++;
+				if (call.method === 'GET' && call.path.endsWith('/members'))
+					org.members.get('ben')!.key!.publicKey =
+						keys[reads++ % keys.length];
+				return intercept(call);
+			};
+			// As the tab with the members does
+			let running: Promise<unknown> | undefined;
+			const stop = watch(
+				() => status.value.syncedAt,
+				() =>
+					(running ??= own
+						.members(org.id)
+						.finally(() => (running = undefined))),
+				{ immediate: true }
+			);
+			await new Promise((done) => setTimeout(done, 1200));
+			stop();
+			expect(syncs).toBeGreaterThan(1);
+			expect(syncs).toBeLessThan(8);
+			expect(own.warnings.value).toMatchObject([{ reason: 'changed' }]);
 		});
 	});
 

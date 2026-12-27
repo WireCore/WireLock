@@ -1081,7 +1081,8 @@
 		"vaultLast": "Um diesen Tresor geht es, zuletzt hier: „{name}“",
 		"vaultUnknown": "Wie dieser Tresor heißt, weiß WireLock auf diesem Gerät nicht. Seine Kennung beginnt mit {id}.",
 		"vaultWaiting": "{n} Änderung an diesem Tresor wartet hier noch auf das Senden. | {n} Änderungen an diesem Tresor warten hier noch auf das Senden.",
-		"actionOf": "{action}: {whose}"
+		"actionOf": "{action}: {whose}",
+		"slow": "WireLock arbeitet gerade noch an anderen Schlüsseln. Du kannst weitermachen, die Annahme folgt danach. Lass dieses Fenster so lange offen."
 	},
 	"warning": {
 		"changedMember": {

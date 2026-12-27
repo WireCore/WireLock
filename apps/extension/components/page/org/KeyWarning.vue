@@ -54,8 +54,12 @@
 	watch(
 		[shown, pendingCount],
 		async ([now]) => {
-			const found = await vaultOf(now).catch(report);
-			if (now === shown.value) vault.value = found ?? undefined;
+			// Without the name, its id shows
+			const found = await vaultOf(now).catch((error: unknown) => {
+				report(error);
+				return { name: undefined, waiting: 0 };
+			});
+			if (now === shown.value) vault.value = found;
 		},
 		{ immediate: true }
 	);
@@ -88,6 +92,7 @@
 			!isOutdated.value &&
 			canAccept(shown.value) &&
 			!!prints.value &&
+			(!shown.value.vault || !!vault.value) &&
 			!shown.value.key === !prints.value.shown
 	);
 	const action = computed(() =>
@@ -115,9 +120,12 @@
 	});
 
 	const busy = ref(false);
+	// It waits for a pass over the keys, which can take minutes
+	const isSlow = ref(false);
 	async function submit() {
 		if (busy.value || !isReady.value) return;
 		busy.value = true;
+		const timer = setTimeout(() => (isSlow.value = true), 1500);
 		failure.value = undefined;
 		try {
 			await accept(shown.value);
@@ -127,6 +135,8 @@
 			report(error);
 			failure.value = orgFailureOf(error);
 		} finally {
+			clearTimeout(timer);
+			isSlow.value = false;
 			busy.value = false;
 		}
 	}
@@ -212,6 +222,7 @@
 			>
 				{{ action }}
 			</Button>
+			<p v-if="isSlow" role="status">{{ t('keys.slow') }}</p>
 		</div>
 	</Alert>
 </template>

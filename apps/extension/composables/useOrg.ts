@@ -183,8 +183,10 @@ async function look(id: string) {
 // What the views have read and the pins do not know yet, by organisation: the newest
 // list of each
 const _read = new Map<string, MemberDto[]>();
-// By member and key: a sync was made, as they may have renewed it
-const _asked = new Set<string>();
+// By member: the keys for which a sync was made, as they may have renewed theirs. Only for
+// the first few, or a server which names another one each time would keep it going.
+const _asked = new Map<string, Set<string>>();
+const MAX_ASKED = 3;
 let noting: Promise<void> | undefined;
 
 async function noteAll() {
@@ -195,12 +197,15 @@ async function noteAll() {
 		_read.delete(id);
 		const known = await readKnown(unlocked(), id);
 		if (!known || typeof known === 'string') continue;
-		const changed = changedOf(known, list)
-			.map(({ id: member, key }) => `${member} ${key!.publicKey}`)
-			.filter((one) => !_asked.has(one));
-		for (const one of changed) _asked.add(one);
+		let isNew = false;
+		for (const { id: member, key } of changedOf(known, list)) {
+			const asked = _asked.get(member) ?? new Set();
+			if (asked.has(key!.publicKey) || asked.size >= MAX_ASKED) continue;
+			_asked.set(member, asked.add(key!.publicKey));
+			isNew = true;
+		}
 		// The pass learns from them whether they have
-		if (changed.length > 0) await refreshKeys().catch(report);
+		if (isNew) await refreshKeys().catch(report);
 		await noteMembers(unlocked(), id, list, () =>
 			requests.listMembers(ask, id)
 		);
