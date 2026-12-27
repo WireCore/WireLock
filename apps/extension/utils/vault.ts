@@ -52,9 +52,14 @@ export const isVaultData = (key: string) => key.startsWith('wl1:');
 // the other way round: vault (accounts, vaults, method), items (entries),
 // session (`withSessionLock`). None of them is reentrant. Before them come those of
 // the sync (`withSyncLock`) and of the keys of organisations (`orgKeys.ts`), which
-// nobody holds together.
+// nobody holds together. After all of them, for a short write only, the one of the
+// accepted vault keys: `withAnchorsLock`.
 export function withVaultLock<T>(task: () => Promise<T>): Promise<T> {
 	return navigator.locks.request('wirelock-vault', task);
+}
+
+export function withAnchorsLock<T>(task: () => Promise<T>): Promise<T> {
+	return navigator.locks.request('wirelock-anchors', task);
 }
 
 export function withItemsLock<T>(task: () => Promise<T>): Promise<T> {

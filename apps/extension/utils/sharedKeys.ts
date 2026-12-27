@@ -4,17 +4,20 @@
 // vaults: without the user key nothing is left.
 import { ApiError, INVALID, type OrgDto } from '@wirelock/client';
 import {
+	openAnchors,
 	openMembershipKey,
 	openOrgKey,
 	openPins,
 	openTeamKey,
 	openVaultKey,
 	openVaultName,
+	sealAnchors,
 	sealPins,
 	type KeyPair,
 	type Pins,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
+import { admit, isSameAnchor, type KnownAnchors } from './anchors';
 import {
 	ORG,
 	checkPin,
@@ -28,13 +31,16 @@ import {
 	type Unsent,
 } from './pins';
 import { StorageError, type AnyVault } from './records';
+import { report } from './report';
 import type { request } from './server';
 import { copyAccountId } from './serverArea';
-import { withItemsLock } from './vault';
+import { withAnchorsLock, withItemsLock } from './vault';
 
 export const ORGS = 'srv:orgs';
 // By organisation. Nothing in it is readable without the user key, but ids.
 export const ORG_KEYS = 'srv:orgKeys';
+// By organisation, too: `AnchorStore`
+export const VAULT_KEYS = 'srv:vaultKeys';
 
 // The own membership key as the server has it: `wrap` opens with the user key
 export type OwnRecord = Pick<
@@ -79,6 +85,16 @@ export interface Known extends Omit<
 	own: OwnRecord;
 	key: KeyPair;
 	pins: Pins;
+	anchors: KnownAnchors;
+}
+
+// The vault keys which this device has accepted, sealed to the own key `own`, which may
+// have got a successor since. `ids`: of the vaults in it. If it does not open, they still
+// count as known, so that no other key passes for the first one.
+interface AnchorStore {
+	own: OwnRecord;
+	ids: string[];
+	sealed: string;
 }
 
 export interface Sent {
@@ -144,10 +160,14 @@ export const saveState = (
 export async function saveKnown(
 	opened: Opened,
 	{ id }: OrgDto,
-	{ key, pins, ...state }: Known
+	{ key, pins, ...known }: Known
 ): Promise<string> {
-	const sealed = await sealPins(state.userId, id, pins, key);
-	await saveState(opened, id, { ...state, pins: sealed });
+	const { userId, own, revision, unsent, sides, managers, former } = known;
+	const sealed = await sealPins(userId, id, pins, key);
+	await saveState(opened, id, {
+		...{ userId, own, pins: sealed, revision },
+		...{ unsent, sides, managers, former },
+	});
 	return sealed;
 }
 
@@ -235,6 +255,71 @@ async function openOwn(
 	return openMembershipKey(userId, id, key, userKey).catch(() => null);
 }
 
+async function readAnchors(
+	id: string,
+	{ userId, own, key }: Pick<Known, 'userId' | 'own' | 'key'>,
+	opened: Opened
+): Promise<{ all: Record<string, AnchorStore>; now: KnownAnchors['now'] }> {
+	const all = (Reflect.get(await local().get(VAULT_KEYS), VAULT_KEYS) ??
+		{}) as Record<string, AnchorStore>;
+	const store = new Map(Object.entries(all)).get(id);
+	if (!store) return { all, now: new Map() };
+	const by =
+		store.own.publicKey === own.publicKey
+			? key
+			: await openOwn(id, { ...store.own, stale: false }, userId, opened);
+	const anchors = new Map(
+		Object.entries(
+			(by &&
+				(await openAnchors(userId, id, store.sealed, by).catch(
+					() => null
+				))) ??
+				{}
+		)
+	);
+	const now = store.ids.map(
+		(vault) => [vault, anchors.get(vault) ?? null] as const
+	);
+	return { all, now: new Map(now) };
+}
+
+// Before anything is done with a key which was accepted. False: another page was
+// faster with other ones, which are in `known` now.
+export const saveAnchors = async (
+	opened: Opened,
+	id: string,
+	known: Known
+): Promise<boolean> => {
+	const { anchors, own, key, userId } = known;
+	if (anchors.moved.size === 0) return true;
+	return withAnchorsLock(async () => {
+		// `removeCopy` must not be undone
+		if ((await copyAccountId()) !== opened.accountId)
+			throw new StorageError('locked');
+		const { all, now } = await readAnchors(id, known, opened);
+		const behind = [...anchors.moved].filter(
+			([vault, before]) =>
+				!isSameAnchor(now.get(vault), before) &&
+				!isSameAnchor(now.get(vault), anchors.now.get(vault))
+		);
+		if (behind.length === 0) {
+			for (const vault of anchors.moved.keys())
+				now.set(vault, anchors.now.get(vault)!);
+			const list = [...now].flatMap(([vault, anchor]) =>
+				anchor ? [[vault, anchor] as const] : []
+			);
+			const sealed = await sealAnchors(
+				...([userId, id, Object.fromEntries(list), key] as const)
+			);
+			const store = { own, ids: [...now.keys()], sealed };
+			await local().set({ [VAULT_KEYS]: { ...all, [id]: store } });
+		}
+		anchors.now = now;
+		anchors.moved.clear();
+		return behind.length === 0;
+	});
+};
+
 // Why nothing opens. `closed`: the own membership key does not. `own`: it is not
 // the one which was in use here, nor a later one. `pins`: this device does not know
 // the key and the server has no pins, although whoever made it has stored some.
@@ -299,9 +384,11 @@ export async function openKnown(
 	// The same after a click: only what the list leads to goes along
 	if (!isKnown && isAccepted) mine = laterPins(mine ?? {}, theirs);
 
+	const now = { keyId, publicKey, wrap };
+	const anchors = await readAnchors(id, { userId, own: now, key }, opened);
 	const known: Known = {
-		...{ userId, managers, key },
-		own: { keyId, publicKey, wrap },
+		...{ userId, managers, key, own: now },
+		anchors: { now: anchors.now, moved: new Map(), refused: new Map() },
 		former: isKnown || !isAccepted ? [...before.former] : [],
 		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
 	};
@@ -389,10 +476,33 @@ export async function openKeys(org: OrgDto, known: Known): Promise<Keys> {
 	return keys;
 }
 
-// `null`: from an unknown sender, or it does not open
+// The key of a shared vault, and its name if there is a sealed one. Every use of such a key
+// comes through here. `null`: from an unknown sender, it does not open, or it is not the
+// one which this device has accepted, nor a successor (`known.anchors.refused`).
+export async function openWrap(
+	id: string,
+	sent: Sent & { version: number; lineage?: string; name?: string },
+	recipient: KeyPair,
+	known: Known
+) {
+	const { from, wrap: key, version, lineage, name } = sent;
+	if (!trusts(known, sent)) return null;
+	try {
+		const vault = await openVaultKey(id, { from, key, version }, recipient);
+		const opened =
+			name === undefined
+				? ''
+				: await openVaultName(id, version, vault.key, name);
+		const found = { ...vault, name: opened, version };
+		return (await admit(known.anchors, id, found, lineage)) ? found : null;
+	} catch {
+		return null;
+	}
+}
+
 export async function openShared(
 	id: string,
-	{ via, team, from = '', key, version = 0, name }: AnyVault,
+	{ via, team, from = '', key: wrap, version = 0, lineage, name }: AnyVault,
 	known: Known,
 	keys: Keys
 ) {
@@ -402,13 +512,27 @@ export async function openShared(
 			: via === 'org'
 				? keys.org
 				: keys.teams.get(team ?? '');
-	if (!recipient || !trusts(known, { from, wrap: key })) return null;
-	try {
-		const vault = await openVaultKey(id, { from, key, version }, recipient);
-		const opened = await openVaultName(id, version, vault.key, name);
-		return { ...vault, name: opened, version };
-	} catch {
-		return null;
+	const sent = { from, wrap, version, lineage, name };
+	return recipient ? openWrap(id, sent, recipient, known) : null;
+}
+
+type SharedKey = NonNullable<Awaited<ReturnType<typeof openShared>>>;
+
+// Those of an organisation which open. What was accepted with it is stored then.
+export async function openAll(
+	id: string,
+	vaults: [string, AnyVault][],
+	known: Known,
+	keys: Keys,
+	opened: Opened
+): Promise<Map<string, SharedKey>> {
+	for (;;) {
+		const open = new Map<string, SharedKey>();
+		for (const [vaultId, vault] of vaults) {
+			const shared = await openShared(vaultId, vault, known, keys);
+			if (shared) open.set(vaultId, shared);
+		}
+		if (await saveAnchors(opened, id, known)) return open;
 	}
 }
 
@@ -431,12 +555,15 @@ export async function openSharedKeys(
 		const known = await openKnown(org, before, opened, vaults);
 		if (typeof known === 'string') continue;
 		const keys = await openKeys(org, known);
-		for (const [id, vault] of inside) {
-			const shared = await openShared(id, vault, known, keys);
-			if (!shared) continue;
-			const { name, key, version } = shared;
+		// What cannot be stored as accepted is not used
+		const found = await openAll(
+			...([org.id, inside, known, keys, opened] as const)
+		).catch((error: unknown) => {
+			report(error);
+			return new Map<string, SharedKey>();
+		});
+		for (const [id, { name, key, version }] of found)
 			open.set(id, { name, key, version });
-		}
 	}
 	return open;
 }

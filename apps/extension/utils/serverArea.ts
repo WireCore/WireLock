@@ -7,6 +7,7 @@
 //   srv:vaults         what of each vault was synced last, by id
 //   srv:orgs           the organisations of the account with their pins and teams
 //   srv:orgKeys        by organisation: the pins of this device (`sharedKeys.ts`)
+//   srv:vaultKeys      by organisation: the vault keys it has accepted (`anchors.ts`)
 //   srv:orgReport      what the last pass over the keys has found (`orgKeys.ts`)
 //   srv:kept           by id of a shared vault: old grants, and access that was lost
 //   srv:sealed         account records of before a recovery
@@ -34,7 +35,12 @@ import {
 import { randomId, type AccountRecord } from '@wirelock/core';
 import { StorageError, isShared } from './records';
 import { report } from './report';
-import { withItemsLock, withVaultLock, type StorageArea } from './vault';
+import {
+	withAnchorsLock,
+	withItemsLock,
+	withVaultLock,
+	type StorageArea,
+} from './vault';
 
 const COPY = 'srv:';
 const RECORD = 'srv:wl1:';
@@ -443,12 +449,14 @@ export const copyAccountId = async (): Promise<string | undefined> =>
 // Call inside the items lock. Everything but the login, the status and a move
 // which is not finished, with what was not sent. `kept`: more which stays.
 export async function removeCopy(kept: string[] = []): Promise<void> {
-	const all = await local().get(null);
-	await local().remove(
-		Object.keys(all).filter(
-			(k) =>
-				k.startsWith(COPY) &&
-				![LOGIN, STATUS, MOVE, ...kept].includes(k)
-		)
-	);
+	await withAnchorsLock(async () => {
+		const all = await local().get(null);
+		await local().remove(
+			Object.keys(all).filter(
+				(k) =>
+					k.startsWith(COPY) &&
+					![LOGIN, STATUS, MOVE, ...kept].includes(k)
+			)
+		);
+	});
 }

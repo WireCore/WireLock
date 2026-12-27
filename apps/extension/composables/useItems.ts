@@ -25,7 +25,7 @@ import {
 } from '../utils/records';
 import { report } from '../utils/report';
 import { removeRecords } from '../utils/serverArea';
-import { ORGS, ORG_KEYS } from '../utils/sharedKeys';
+import { ORGS, ORG_KEYS, VAULT_KEYS } from '../utils/sharedKeys';
 import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
@@ -560,7 +560,7 @@ function listen() {
 	);
 	// The way to the key of a shared vault is another one
 	browser.storage.onChanged.addListener((changes, area) => {
-		const isOther = [ORGS, ORG_KEYS].some((key) => {
+		const isOther = [ORGS, ORG_KEYS, VAULT_KEYS].some((key) => {
 			const { oldValue = [], newValue = [] } =
 				Reflect.get(changes, key) ?? {};
 			return JSON.stringify(oldValue) !== JSON.stringify(newValue);

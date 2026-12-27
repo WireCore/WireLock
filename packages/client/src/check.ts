@@ -86,6 +86,11 @@ const isShort: Check = (value) =>
 	typeof value === 'string' && value.length <= 4096;
 const isSymmetric: Check = (value) =>
 	isShort(value) && isEnvelope(value as string, 'a256gcm');
+// 64 hashes, as many as the core keeps
+const isLineage: Check = (value) =>
+	isString(value) &&
+	(value as string).length <= 5120 &&
+	isEnvelope(value as string, 'a256gcm');
 const isToUserKey: Check = (value) =>
 	isShort(value) && isEnvelope(value as string, 'x25519a-hkdf-a256gcm');
 const isContent: Check = (value) =>
@@ -159,6 +164,7 @@ const hasShared = has({
 	team: optional(isName),
 	from: isPublicKey,
 	version: isNumber,
+	lineage: optional(isLineage),
 	stale: isBoolean,
 	exposedAt: optional(isCount),
 } satisfies Record<keyof Shared, Check>);
@@ -277,6 +283,7 @@ const isOldTeam = has({
 } satisfies Record<keyof OldTeam, Check>);
 const isOldVault = has({
 	...{ ...sent, vaultId: isId, keyVersion: isNumber },
+	lineage: optional(isLineage),
 	proof: optional(isSymmetric),
 } satisfies Record<keyof OldVault, Check>);
 

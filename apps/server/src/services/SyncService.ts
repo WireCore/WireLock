@@ -268,7 +268,7 @@ const revisionOf = (teams: TeamDto[]) =>
 
 /// How the person comes to a vault of an organisation.
 function sharedOf(
-	{ organizationId, keyStale, exposedAt }: Vault,
+	{ organizationId, keyStale, lineage, exposedAt }: Vault,
 	{ right, via, grant }: Access
 ) {
 	const { from, keyVersion, granteeId } = grant!;
@@ -281,6 +281,7 @@ function sharedOf(
 		...(via === 'team' && { team: granteeId }),
 		from,
 		version: keyVersion,
+		...(lineage !== null && { lineage }),
 		stale: keyStale,
 		...(exposedAt && { exposedAt: exposedAt.getTime() }),
 	};

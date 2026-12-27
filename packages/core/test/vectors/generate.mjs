@@ -307,7 +307,31 @@ const sharedVaultKey = fixed('shared vault key', 32);
 const sharedItemKey = fixed('shared item key', 32);
 const [sharedItemId, sharedContent] = contents[1];
 const sharedVersion = 2;
+const hashOfKey = (version, raw) =>
+	b64u(
+		createHash('sha256')
+			.update(
+				aad(
+					'wirelock/vault-key-hash/v1',
+					id('shared vault'),
+					version,
+					raw
+				)
+			)
+			.digest()
+	);
+const firstVaultKey = fixed('shared vault key before', 32);
+const lineage = { 1: hashOfKey(1, firstVaultKey) };
 const shared = {
+	before: b64u(firstVaultKey),
+	hash: hashOfKey(sharedVersion, sharedVaultKey),
+	lineage,
+	sealedLineage: seal(
+		'shared vault lineage',
+		sharedVaultKey,
+		JSON.stringify(lineage),
+		aad('wirelock/vault-lineage/v1', id('shared vault'), sharedVersion)
+	),
 	id: id('shared vault'),
 	version: sharedVersion,
 	name: vaultName,

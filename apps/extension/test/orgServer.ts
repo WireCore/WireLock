@@ -62,6 +62,7 @@ interface Vault {
 	seq: number;
 	epoch: string;
 	version: number;
+	lineage?: string;
 	stale: boolean;
 	// By `member:<person>`, `team:<id>` or `org`
 	grants: Map<string, Grant>;
@@ -83,6 +84,7 @@ type Body = Record<string, never> & {
 	epoch: string;
 	seq: number;
 	name: string;
+	lineage: string;
 	proof: string;
 	pinsRevision: number;
 	org?: Sent & { keyId: number };
@@ -182,12 +184,13 @@ export class OrgServer {
 
 	wrap(person: string, vault: Vault): { key: string; shared: Shared } {
 		const { grant, via, team, right } = this.way(person, vault)!;
-		const { version, stale } = vault;
+		const { version, lineage, stale } = vault;
 		return {
 			key: grant.wrap,
 			shared: {
 				...{ org: this.id, right, via, ...(team && { team }) },
 				...{ from: grant.from, version, stale },
+				...(lineage && { lineage }),
 			},
 		};
 	}
@@ -517,7 +520,7 @@ export class OrgServer {
 			});
 		const vaultsOf = (grantee: string) =>
 			[...this.vaults.values()].flatMap(
-				({ id: vaultId, version: keyVersion, grants }) => {
+				({ id: vaultId, version: keyVersion, lineage, grants }) => {
 					const sent = grants.get(grantee);
 					if (!sent) return [];
 					const { proof, ...rest } = sent;
@@ -525,6 +528,7 @@ export class OrgServer {
 					return [
 						{
 							...{ vaultId, keyVersion, ...rest },
+							...(lineage && { lineage }),
 							...(isTeam && proof && { proof }),
 						},
 					];
@@ -777,7 +781,8 @@ export class OrgServer {
 		const set = { version: vault.version + 1, grants };
 		const store = (sent: Body) => {
 			requireFields(sent, [
-				...['epoch', 'seq', 'version', 'name', 'grants', 'items'],
+				...['epoch', 'seq', 'version', 'name', 'lineage'],
+				...['grants', 'items'],
 			]);
 			if (sent.epoch !== vault.epoch) throw new Refusal('S-EP');
 			if (sent.seq !== vault.seq) throw new Refusal('S-CF');
@@ -815,6 +820,7 @@ export class OrgServer {
 					...{ k, kv: sent.version, seq: ++vault.seq },
 				});
 			vault.name = sent.name;
+			vault.lineage = sent.lineage;
 			vault.version = sent.version;
 			vault.stale = false;
 			vault.revision++;

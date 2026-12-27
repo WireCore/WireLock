@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	createOrgKey,
+	openOrgKey,
+	openProof,
+	openTeamKey,
 	openVaultKey,
 	randomId,
 	sealItem,
@@ -347,6 +350,88 @@ describe('a stale key', () => {
 		expect(vaultOf(id).version).toBe(2);
 	});
 
+	it.each([
+		['502', () => new Response('', { status: 502 })],
+		['500', () => new Response('', { status: 500 })],
+		['413', () => new Response('<html>', { status: 413 })],
+		['no answer', () => Promise.reject(new TypeError('Failed'))],
+	])('which does not get through holds up nothing: %s', async (_, answer) => {
+		const { ann, id } = await begin();
+		const small = await share('Small', ann, { 'member:ann': 'manage' });
+		await work(ann);
+		[id, small].forEach(markStale);
+		const { fetch } = ann.server;
+		let tries = 0;
+		ann.server.fetch = async (url, init) => {
+			if (init?.method !== 'POST' || !url.endsWith(`${id}/renew`))
+				return fetch(url, init);
+			tries++;
+			return answer();
+		};
+		const { now } = Date;
+		let later = 0;
+		vi.spyOn(Date, 'now').mockImplementation(() => now() + later);
+		await work(ann);
+		expect(vaultOf(small).version).toBe(2);
+		expect(tries).toBe(1);
+		expect(await stale(ann)).toEqual([
+			expect.objectContaining({ id, reason: 'failed', fails: 1 }),
+		]);
+		expect(hintOf(await stale(ann), id, Date.now())).toBeUndefined();
+		// Five hours, with a sync every five minutes
+		for (let n = 0; n < 60; n++) {
+			later += 5 * 60_000;
+			await work(ann);
+		}
+		expect(tries).toBe(5);
+		expect(hintOf(await stale(ann), id, Date.now())?.reason).toBe('failed');
+		// The user does not wait
+		ann.server.fetch = fetch;
+		await ann.on(() => retryRenewal(ann.opened, org.id));
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+		expect(await stale(ann)).toEqual([]);
+	});
+
+	it('is known although the pass ends with an error', async () => {
+		const { ann, id } = await begin();
+		markStale(id);
+		const { fetch } = ann.server;
+		ann.server.fetch = (url, init) =>
+			url.endsWith('/renew')
+				? Promise.reject(new TypeError('Failed'))
+				: fetch(url, init);
+		expect(await quiet(ann)).toEqual(['POST sync']);
+		const [found] = await stale(ann);
+		expect(found).toMatchObject({ kind: 'vault', id });
+		expect(found.reason).toBeUndefined();
+		ann.server.fetch = fetch;
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+	});
+
+	it('leaves other organisations alone after too many requests', async () => {
+		const { ann, id } = await begin();
+		markStale(id);
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			call.path.endsWith('/renew')
+				? new Response(JSON.stringify({ code: 'RL' }), { status: 429 })
+				: intercept(call);
+		const paths = await ann.on(async () => {
+			await runSync();
+			const { 'srv:orgs': orgs } =
+				await browser.storage.local.get<Record<string, object[]>>(
+					'srv:orgs'
+				);
+			await browser.storage.local.set({
+				'srv:orgs': [...orgs, { ...orgs[0], id: 'org-2' }],
+			});
+			return pathsOf(ann, () => syncOrgKeys(ann.opened, () => true));
+		});
+		expect(paths).toEqual([`GET vaults/${id}/renew`]);
+	});
+
 	it('stays known since when, for whom may not renew it', async () => {
 		const { bob, id } = await begin();
 		vi.useFakeTimers({ toFake: ['Date'] });
@@ -537,6 +622,78 @@ describe('a renewal', () => {
 			expect(await shown(person)).toEqual([
 				['New name', 'In Shared', 'Unsent'],
 			]);
+	});
+
+	it('is sealed to the own key alone when it is adopted', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		const bob = await join('bob');
+		const cem = await join('cem', 'admin');
+		for (const person of [bob, cem, ann]) await work(person);
+		await confirm(ann);
+		await addTeam('team', ann, [bob]);
+		const id = await share('Shared', ann, { 'member:bob': 'read' });
+		for (const person of [ann, bob, cem]) await work(person);
+		const mine = org.writes
+			.filter(({ path }) => path.endsWith('/mine'))
+			.map(({ person, path, body }) => ({
+				...{ person, kind: path.split('/').at(-4)! },
+				body,
+			}));
+		expect(mine.map(({ person, kind }) => [person, kind]).sort()).toEqual([
+			['bob', 'teams'],
+			['bob', 'vaults'],
+			['cem', 'orgs'],
+		]);
+		const { publicKey: orgKey } = org.orgKey!;
+		const { publicKey: teamKey } = org.teams.get('team')!.key!;
+		for (const { person, kind, body } of mine) {
+			const { from, wrap, proof } = body as Record<string, string>;
+			const opens = async (by: Person) => {
+				const me = await keyOf(by);
+				const to = {
+					...{ type: 'member' as const, id: org.memberId(person) },
+					publicKey: me.publicKey,
+				};
+				if (kind === 'orgs')
+					return openOrgKey(
+						...([org.id, 1, to.id, wrap, me, from, orgKey] as const)
+					);
+				if (kind === 'teams')
+					return openTeamKey(
+						...(['team', 1, to, wrap, me, from, teamKey] as const)
+					);
+				const sent = { from, key: wrap, version: 1 };
+				const { key } = await openVaultKey(id, sent, me);
+				expect(await openProof(id, 1, key, to, proof)).toBe(from);
+				return key;
+			};
+			for (const by of [ann, bob, cem])
+				if (by.name === person) {
+					expect(from).toBe((await keyOf(by)).publicKey);
+					await opens(by);
+				} else await expect(opens(by)).rejects.toThrow();
+		}
+	});
+
+	it('leaves what waits as it is once the page is locked', async () => {
+		const { ann, cem, id } = await begin();
+		const first = await edit(cem, id, 'First');
+		const second = await edit(cem, id, 'Second');
+		markStale(id);
+		await work(ann);
+		await cem.on(async () => {
+			await runSync();
+			let isOpen = true;
+			browser.storage.onChanged.addListener((changes) => {
+				if (Object.keys(changes).some((k) => k.includes(ITEM)))
+					isOpen = false;
+			});
+			await syncOrgKeys(cem.opened, () => isOpen);
+			const { items } = await readRecords(serverArea);
+			const kvs = [first, second].map((item) => items.get(item)!.kv);
+			expect(kvs.sort()).toEqual([1, 2]);
+		});
 	});
 
 	it('does not wait for own changes in the same vault', async () => {
@@ -1101,6 +1258,13 @@ describe('the hint about a vault', () => {
 				reason ?? 'order'
 			);
 		}
+	});
+
+	it('does not take the reason of a key which has nothing to do with it', () => {
+		const team = one({ kind: 'team', id: 't', reason: 'unproven' });
+		const vault = one({ reason: 'order' });
+		expect(hintOf([team, vault], 'v', 1)).toBeUndefined();
+		expect(hintOf([team, vault], 'v', DAY)).toEqual(vault);
 	});
 
 	it('names a team without a proof at once', () => {

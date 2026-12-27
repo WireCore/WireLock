@@ -240,6 +240,7 @@ async function vaultBody(
 		seq,
 		version: keyVersion + 1,
 		name: sealed('renewed'),
+		lineage: sealed('lineage'),
 		grants: await grantsFor(by, to, 48),
 		items: items.map((name) => ({ id: id(name), k: sealed('new') })),
 	};
@@ -969,6 +970,7 @@ describe('renewing a vault', () => {
 		expect(vault).toEqual({
 			...old,
 			name: body.name,
+			lineage: body.lineage,
 			keyVersion: 2,
 			keyStale: false,
 			revision: expect.any(Number) as number,
@@ -1805,6 +1807,68 @@ describe('the proof of a grant', () => {
 	});
 });
 
+describe('the lineage of a vault key', () => {
+	beforeEach(async () => {
+		await addOrgKey(olga, adam);
+		await newTeam(olga, 't', [mia], true);
+		await newVault(olga, 'v', true);
+		await shareTeam(olga, 'v', 't', 'read');
+	});
+	const seen = async (who: Member) =>
+		(await new Device(who).page()).vaults.find((v) => v.shared)!.shared;
+
+	it('comes with every new version, in a strict form', async () => {
+		const body = await vaultBody(olga, 'v', [olga, 't', 'org']);
+		const longest = `wl1.a256gcm.${base64(12)}.${base64(3793)}`;
+		const before = await dump();
+		for (const lineage of [
+			...[undefined, null, '', 'x', wrap(48), 5],
+			`wl1.a256gcm.${base64(12)}.${base64(4000)}`,
+			longest.replace('a256gcm', 'other'),
+		])
+			expect(await postRenewal(olga, 'v', { ...body, lineage })).toBe(
+				'400 V-IP'
+			);
+		expect(await dump()).toBe(before);
+		expect(
+			await postRenewal(olga, 'v', { ...body, lineage: longest })
+		).toBe(204);
+		expect(await seen(mia)).toMatchObject({ version: 2, lineage: longest });
+	});
+
+	it('goes to whoever has the vault, and into what a renewal takes', async () => {
+		for (const who of [olga, adam, mia])
+			expect(await seen(who)).not.toHaveProperty('lineage');
+		const paths: [Member, string][] = [
+			[olga, `orgs/${org}/membership-key/renew`],
+			[olga, `orgs/${org}/keys/renew`],
+			[olga, `teams/${id('t')}/keys/renew`],
+		];
+		const taken = async () => {
+			await prisma.orgKey.updateMany({ data: { stale: true } });
+			const found: unknown[] = [];
+			for (const [who, path] of paths) {
+				const isTeam = path.startsWith('teams');
+				if (isTeam)
+					await prisma.orgKey.updateMany({ data: { stale: false } });
+				const res = await call('GET', path, who.headers);
+				const { vaults } = res.json<{
+					vaults: { lineage?: string }[];
+				}>();
+				found.push(vaults.map(({ lineage }) => lineage));
+			}
+			return found;
+		};
+		expect(await taken()).toEqual([[undefined], [undefined], [undefined]]);
+		const body = await vaultBody(olga, 'v', [olga, 't', 'org']);
+		expect(await postRenewal(olga, 'v', body)).toBe(204);
+		const { lineage } = body;
+		for (const who of [olga, adam, mia])
+			expect(await seen(who)).toMatchObject({ lineage });
+		expect(await taken()).toEqual([[lineage], [lineage], [lineage]]);
+	});
+});
+
 describe('what a renewal needs', () => {
 	const get = async <T>(who: Member, path: string) => {
 		const res = await call('GET', path, who.headers);
@@ -2136,6 +2200,7 @@ describe('what a renewal needs', () => {
 			seq,
 			version: set.version,
 			name: sealed('renewed'),
+			lineage: sealed('lineage'),
 			grants: grantsOf(olga.key, set.grants, 48),
 			items: [{ id: id('x'), k: sealed('new') }],
 		};
@@ -2740,6 +2805,7 @@ describe('with real keys', () => {
 				seq,
 				version: 2,
 				name: await sealVaultName(old.id, 2, made.key, 'Renewed'),
+				lineage: sealed('lineage'),
 				grants: await Promise.all(
 					to.map((one) =>
 						grantFor(made, 2, one, one.type === 'member' ? 1 : 2)

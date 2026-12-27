@@ -31,8 +31,10 @@ import {
 } from '@wirelock/core';
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
+import { moveAnchor, type ShownKey } from './anchors';
 import { ORG, canVouch, checkPin, isConfirmed, isSettled } from './pins';
 import {
+	askForKey,
 	renewStale,
 	sealWaiting,
 	staleIn,
@@ -47,11 +49,13 @@ import {
 	isRefusal,
 	look,
 	movePin,
+	openAll,
 	openKeys,
 	newState,
 	openKnown,
 	openShared,
 	readOrgs,
+	saveAnchors,
 	saveKnown,
 	saveState,
 	trusts,
@@ -73,12 +77,19 @@ export interface OrgWarning {
 	// `changed`: another key than the pinned one. `sender`: something is there from
 	// somebody whose key is not pinned. `confirm`: something waits until the user has
 	// compared this key: a key for this member, or without `member` what gets
-	// sealed to the organisation. The others are about the own membership key, and
+	// sealed to the organisation. `vaultKey`: this vault has another key than the one
+	// this device has accepted, and it is closed until then; `vaultOlder`: one from
+	// before, as after a restored backup. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
-	reason: 'changed' | 'confirm' | 'sender' | NotKnown;
+	reason:
+		| ('changed' | 'confirm' | 'sender')
+		| ('vaultKey' | 'vaultOlder')
+		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
 	// `own` and `pins` for `acceptOwn`; missing: it has none.
 	key?: PublicKey;
+	// With `vaultKey` and `vaultOlder`, for `acceptVaultKey`
+	vault?: ShownKey & { id: string };
 }
 
 export interface OrgKeyReport {
@@ -487,6 +498,9 @@ async function runOrg(
 	const keys = await openKeys(org, known);
 	if (keys.isRefused || wraps.some((sent) => !trusts(known, sent)))
 		warn({ reason: 'sender' });
+	const inside = [...pass.vaults].filter(([, { org: of }]) => of === org.id);
+	await openAll(org.id, inside, known, keys, opened);
+	for (const id of known.anchors.refused.keys()) warn(askForKey(known, id)!);
 	pass.hasChanged =
 		(await sealWaiting(pass, org, known, keys)) || pass.hasChanged;
 	const renew = async () => {
@@ -579,34 +593,50 @@ async function runOrgKeys(
 		...{ opened, ask, isOpen, onProgress, last, tries },
 		...{ replica, vaults: vaultsIn(replica), left: MAX_SENT },
 		...{ report: { waiting: [], warnings: [] }, stale: new Map() },
-		hasChanged: false,
+		...{ hasChanged: false, isOver: false },
+	};
+	// What was found before still counts
+	const keepLast = (org: OrgDto) => {
+		const { warnings, waiting } = pass.report;
+		if (!pass.stale.has(org.id))
+			pass.stale.set(org.id, staleIn(org, pass.vaults, last?.stale));
+		pass.report = {
+			waiting: [
+				...waiting.filter((id) => id !== org.id),
+				...(last?.waiting.filter((id) => id === org.id) ?? []),
+			],
+			warnings: [
+				...warnings.filter((w) => w.org !== org.id),
+				...(last?.warnings.filter((w) => w.org === org.id) ?? []),
+			],
+		};
 	};
 	const { states } = await readOrgs();
 	for (const org of orgs) {
 		if (org.resting) continue;
+		if (pass.isOver) {
+			keepLast(org);
+			continue;
+		}
 		// If the server refuses something else, or answers wrongly, the other
 		// organisations go on
 		const run = runOrg(pass, org, states.get(org.id));
 		await refusalOf(run).catch((error: unknown) => {
-			if (!(error instanceof ApiError && error.code === INVALID))
+			if (!(error instanceof ApiError || error instanceof Unreachable))
 				throw error;
-			// What was found before still counts
-			const { warnings, waiting } = pass.report;
-			pass.stale.set(org.id, staleIn(org, pass.vaults, last?.stale));
-			pass.report = {
-				waiting: [
-					...waiting.filter((id) => id !== org.id),
-					...(last?.waiting.filter((id) => id === org.id) ?? []),
-				],
-				warnings: [
-					...warnings.filter((w) => w.org !== org.id),
-					...(last?.warnings.filter((w) => w.org === org.id) ?? []),
-				],
-			};
+			keepLast(org);
+			const isAboutIt =
+				error instanceof ApiError &&
+				(error.code === INVALID || error.status >= 500);
+			pass.isOver = !isAboutIt;
 		});
 	}
 	const stale = [...pass.stale.values()].flat();
-	return { report: { ...pass.report, stale }, hasChanged: pass.hasChanged };
+	return {
+		report: { ...pass.report, stale },
+		// With the next sync, not before
+		hasChanged: pass.hasChanged && !pass.isOver,
+	};
 }
 
 // With the names which the server has: one which waits here can be sealed with an
@@ -655,14 +685,7 @@ export async function syncOrgKeys(
 		} catch (error) {
 			// The next page which is open begins again
 			if (error instanceof StorageError) return false;
-			if (!(error instanceof ApiError || error instanceof Unreachable))
-				throw error;
-			// With the next sync, not before
-			await store(opened, {
-				...{ waiting: [], warnings: [], stale: [] },
-				...{ ...last, at },
-			});
-			return false;
+			throw error;
 		}
 	});
 	if (hasChanged && ++rounds <= MAX_ROUNDS) return !!(await syncInUse());
@@ -756,6 +779,32 @@ export const acceptOwn = (
 		}
 	);
 
+// The user lets the key pass which a warning `vaultKey` or `vaultOlder` names, and no
+// other one: what waits in the vault is sealed to it then.
+export const acceptVaultKey = (
+	opened: Opened,
+	id: string,
+	{ id: vault, version, hash }: NonNullable<OrgWarning['vault']>
+): Promise<void> =>
+	answer(
+		...([opened, id] as const),
+		({ vault: shown }) =>
+			shown?.id === vault &&
+			shown.version === version &&
+			shown.hash === hash,
+		undefined,
+		async (org, before) => {
+			const known = await openKnown(
+				...([org, before, opened, await readVaults()] as const)
+			);
+			if (typeof known === 'string') throw new StorageError('locked');
+			// The rest of its lineage comes with the key
+			moveAnchor(known.anchors, vault, { version, hash, lineage: {} });
+			if (!(await saveAnchors(opened, id, known)))
+				throw new StorageError('changed');
+		}
+	);
+
 // The user wants the stale keys of an organisation to be tried again now, whatever
 // they waited for. Afterwards the pass has to run: `syncNow`.
 export const retryRenewal = (opened: Opened, id: string): Promise<void> =>
@@ -766,7 +815,9 @@ export const retryRenewal = (opened: Opened, id: string): Promise<void> =>
 		await store(opened, {
 			...{ waiting, warnings },
 			stale: stale.map((one) =>
-				one.org === id ? { ...one, seen: undefined } : one
+				one.org === id
+					? { ...one, seen: undefined, until: undefined }
+					: one
 			),
 		});
 	});

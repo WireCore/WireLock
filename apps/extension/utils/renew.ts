@@ -4,6 +4,8 @@
 // server stores as a whole or not at all: whatever ends it here leaves the old key.
 import {
 	ApiError,
+	INVALID,
+	Unreachable,
 	entriesOf,
 	isMembershipKeySet,
 	isOrgKeySet,
@@ -22,6 +24,7 @@ import {
 	createOrgKey,
 	createSharedVault,
 	createTeamKey,
+	hashVaultKey,
 	openMembershipKey,
 	openOrgKey,
 	openProof,
@@ -31,6 +34,7 @@ import {
 	openVaultName,
 	proveGrant,
 	rewrapItemKey,
+	sealLineage,
 	sealPins,
 	sealVaultName,
 	vouch,
@@ -49,7 +53,8 @@ import {
 	isRefusal,
 	look,
 	openShared,
-	trusts,
+	openWrap,
+	saveAnchors,
 	type Ask,
 	type Keys,
 	type Known,
@@ -61,11 +66,12 @@ import {
 // does not, or is from nobody known. `right`: this person may not renew it, or lacks
 // a key for it. `unproven`: only the server says that a vault is shared with a team; in
 // `ids` the teams, for the key of a team the vaults. `order`: another key comes first.
-// `limit`: too many requests for now.
-// `refused`: the server does not take it, or answers otherwise each time.
+// `limit`: too many requests for now. `failed`: the request did not go through, though the
+// server was there. `refused`: the server does not take it, or what it says does not fit
+// each time.
 export type WaitReason =
 	| ('confirm' | 'changed' | 'items' | 'closed')
-	| ('right' | 'unproven' | 'order' | 'limit' | 'refused');
+	| ('right' | 'unproven' | 'order' | 'limit' | 'failed' | 'refused');
 
 export interface StaleKey {
 	org: string;
@@ -80,6 +86,9 @@ export interface StaleKey {
 	asks?: OrgWarning[];
 	// What it was tried with. Nothing is sent again before that is another one.
 	seen?: string;
+	// How often it has `failed` in a row, and when it is tried again
+	fails?: number;
+	until?: number;
 }
 
 export type OnProgress = (vault: string, done: number, all: number) => void;
@@ -93,6 +102,8 @@ export interface RenewalPass {
 	vaults: Map<string, AnyVault>;
 	left: number;
 	hasChanged: boolean;
+	// Too many requests, or no answer: nothing more until the next sync
+	isOver: boolean;
 	onProgress: OnProgress;
 	// Renewals which another sync has to follow, since one has come by itself
 	tries: Map<string, number>;
@@ -109,6 +120,8 @@ const MAX_TRIES = 3;
 const PORTION = 200;
 const MAX_IDS = 100;
 const DAY = 24 * 60 * 60_000;
+// After the first failure; twice as long after each one more, but a day at most
+const PAUSE = 10 * 60_000;
 // The server takes 2 minutes for the body alone
 const VAULT_TIMEOUT = 5 * 60_000;
 // Something has changed since the last sync, or somebody else was faster
@@ -130,6 +143,17 @@ class Stop extends Error {
 }
 
 const inUrl = encodeURIComponent;
+
+// After its `GET`, so the server is there: without an answer it is about this request
+const send = (
+	{ ask }: RenewalPass,
+	path: string,
+	body: object,
+	timeout?: number
+): Promise<unknown> =>
+	ask('POST', path, body, undefined, timeout).catch((error: unknown) => {
+		throw error instanceof Unreachable ? new Stop('failed') : error;
+	});
 
 // In the order in which they are renewed. `last`: what the pass before has found
 export const staleIn = (
@@ -163,14 +187,19 @@ export function hintOf(
 ): (StaleKey & { reason: WaitReason }) | undefined {
 	const own = stale.find(({ kind, id }) => kind === 'vault' && id === vault);
 	if (!own) return undefined;
-	const isUrgent = ({ reason }: StaleKey) =>
-		!!reason && !['right', 'order', 'limit'].includes(reason);
-	// What it waits for says more than that it waits
+	const isUrgent = ({ reason, fails = 0 }: StaleKey) =>
+		reason === 'failed'
+			? fails >= 3
+			: !!reason && !['right', 'order', 'limit'].includes(reason);
+	// What it waits for says more than that it waits. The keys of teams can be others
+	// than those which have the vault.
 	const first =
 		own.reason === 'order' &&
 		stale.find(
 			(one) =>
-				one.org === own.org && one.kind !== 'vault' && isUrgent(one)
+				one.org === own.org &&
+				(one.kind === 'own' || one.kind === 'org') &&
+				isUrgent(one)
 		);
 	const { reason = 'order', ...found } = first || own;
 	return isUrgent({ ...found, reason }) || now - own.since >= DAY
@@ -248,24 +277,42 @@ const teamPair = ({ keys }: Place, id: string) =>
 interface OldVault extends Sent {
 	vaultId: string;
 	keyVersion: number;
+	lineage?: string;
 	proof?: string;
 }
 
+// What to ask the user about a vault key which is not used until then
+export function askForKey(
+	{ anchors }: Known,
+	id: string
+): Pick<OrgWarning, 'reason' | 'vault'> | undefined {
+	const shown = anchors.refused.get(id);
+	if (!shown) return undefined;
+	const { isOlder, version, hash } = shown;
+	const reason = isOlder ? 'vaultOlder' : 'vaultKey';
+	return { reason, vault: { id, version, hash } };
+}
+
 async function openOld(
-	{ pass, known, keys }: Place,
-	{ vaultId, keyVersion, from, wrap }: OldVault,
+	{ pass, org, known, keys }: Place,
+	{ vaultId, keyVersion: version, ...sent }: OldVault,
 	old: KeyPair
 ) {
 	const vault = pass.vaults.get(vaultId);
-	const open =
-		vault?.version === keyVersion &&
-		(await openShared(vaultId, vault, known, keys));
-	const grant = { from, key: wrap, version: keyVersion };
+	if (vault && vault.version !== version) throw new Stop('behind');
+	// The other way also for one which this person does not see
 	const found =
-		open ||
-		(trusts(known, { from, wrap }) &&
-			(await openVaultKey(vaultId, grant, old).catch(() => null)));
-	if (!found) throw new Stop('closed', { ids: [vaultId] });
+		(vault && (await openShared(vaultId, vault, known, keys))) ||
+		(await openWrap(vaultId, { ...sent, version }, old, known));
+	if (!found) {
+		const ask = askForKey(known, vaultId);
+		throw new Stop('closed', {
+			ids: [vaultId],
+			...(ask && { asks: [{ org: org.id, ...ask }] }),
+		});
+	}
+	if (!(await saveAnchors(pass.opened, org.id, known)))
+		throw new Stop('behind');
 	return found;
 }
 
@@ -375,7 +422,7 @@ async function renewOwn(place: Place): Promise<void> {
 		return { keyId, from: publicKey, wrap };
 	};
 	const me = { type: 'member', id: org.memberId } as const;
-	await pass.ask('POST', path, {
+	await send(pass, path, {
 		...record,
 		pinsRevision: org.pinsRevision ?? 0,
 		pins: await sealPins(userId, org.id, pins, key),
@@ -411,7 +458,7 @@ async function renewOrg(place: Place): Promise<void> {
 	const pair = await createOrgKey();
 	const { publicKey } = pair;
 	const asOrg = { type: 'org', id: org.id } as const;
-	await pass.ask('POST', path, {
+	await send(pass, path, {
 		...{ keyId, publicKey },
 		grants: await Promise.all(
 			set.grants.map(async ({ memberId, keyId: own, publicKey: to }) => ({
@@ -481,7 +528,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	if (unproven.length > 0) throw new Stop('unproven', { ids: unproven });
 	const pair = await createTeamKey();
 	const { publicKey } = pair;
-	await pass.ask('POST', path, {
+	await send(pass, path, {
 		...{ keyId, publicKey },
 		grants: await Promise.all(
 			set.grants.map(async (to) => {
@@ -599,8 +646,14 @@ async function renewVault(place: Place, id: string): Promise<void> {
 	}
 	if (closed.length > 0)
 		throw new Stop('items', { ids: closed.slice(0, MAX_IDS) });
+	const { version: before, raw: used } = old;
+	const lineage = {
+		...known.anchors.now.get(id)!.lineage,
+		[before]: await hashVaultKey(id, before, used),
+	};
 	const body = {
 		...{ epoch: base.epoch, seq: base.seq, version, items },
+		lineage: await sealLineage(id, version, key, lineage),
 		name: await sealVaultName(id, version, key, old.name),
 		grants: await Promise.all(
 			grants.map(
@@ -616,7 +669,7 @@ async function renewVault(place: Place, id: string): Promise<void> {
 			)
 		),
 	};
-	await ask('POST', path, body, undefined, VAULT_TIMEOUT);
+	await send(pass, path, body, VAULT_TIMEOUT);
 }
 
 // Why this device does not even ask
@@ -646,7 +699,7 @@ function hindrance(place: Place, { kind, id }: StaleKey): Stop | undefined {
 // What it depends on whether another try can end otherwise. At the latest the next day:
 // a sync does not show all of it.
 function stateOf(
-	{ pass, org }: Place,
+	{ pass, org, known }: Place,
 	{ kind, id, ids = [] }: StaleKey
 ): string {
 	const { key, orgKey, pinsRevision, teamsRevision, vouches } = org;
@@ -656,7 +709,7 @@ function stateOf(
 		...[pinsRevision, teamsRevision],
 		...vaults.map((one) => {
 			const { seq, epoch } = pass.replica.vaults.get(one) ?? {};
-			return [seq, epoch];
+			return [seq, epoch, known.anchors.now.get(one)?.hash];
 		}),
 		Math.floor(Date.now() / DAY),
 	]);
@@ -676,10 +729,12 @@ export async function renewStale(
 ): Promise<void> {
 	const place = { pass, org, known, keys };
 	// What was answered since is no question any more
-	const isOpenAsk = ({ member = ORG, reason, key }: OrgWarning) =>
-		reason === 'confirm'
-			? !isConfirmed(known.pins, member)
-			: checkPin(known.pins, member, key!) !== 'same';
+	const isOpenAsk = ({ member = ORG, reason, key, vault }: OrgWarning) =>
+		vault
+			? known.anchors.now.get(vault.id)?.hash !== vault.hash
+			: reason === 'confirm'
+				? !isConfirmed(known.pins, member)
+				: checkPin(known.pins, member, key!) !== 'same';
 	const rewarn = ({ asks = [] }: StaleKey) =>
 		asks.filter(isOpenAsk).forEach(warn);
 	// Something was sent already, so what is known here is not what the server has
@@ -696,6 +751,8 @@ export async function renewStale(
 			delete one.ids;
 			delete one.asks;
 			delete one.seen;
+			delete one.until;
+			if (reason !== 'failed') delete one.fails;
 			Object.assign(one, { reason, ...more });
 			if (isFinal) one.seen = stateOf(place, one);
 			rewarn(one);
@@ -705,7 +762,7 @@ export async function renewStale(
 			wait(stop.reason as WaitReason, stop.more);
 			continue;
 		}
-		if (one.seen === stateOf(place, one)) {
+		if (one.seen === stateOf(place, one) || (one.until ?? 0) > Date.now()) {
 			rewarn(one);
 			continue;
 		}
@@ -722,6 +779,11 @@ export async function renewStale(
 			if (tries >= MAX_TRIES) return wait(reason, more, true);
 			pass.hasChanged = true;
 		};
+		const fail = () => {
+			const fails = (one.fails ?? 0) + 1;
+			const until = Date.now() + Math.min(PAUSE * 2 ** (fails - 1), DAY);
+			wait('failed', { fails, until });
+		};
 		try {
 			if (one.kind === 'own') await renewOwn(place);
 			else if (one.kind === 'org') await renewOrg(place);
@@ -733,6 +795,7 @@ export async function renewStale(
 			if (error instanceof Stop) {
 				const { reason, more } = error;
 				if (reason === 'behind') again('refused');
+				else if (reason === 'failed') fail();
 				else if (reason === 'new') {
 					again('refused');
 					return;
@@ -743,10 +806,14 @@ export async function renewStale(
 				else wait(reason, more, true);
 			} else if (error instanceof ApiError && error.code === 'RL') {
 				wait('limit');
-				pass.left = 0;
-				pass.hasChanged = false;
+				pass.isOver = true;
 				return;
-			} else if (!isRefusal(error)) throw error;
+			} else if (
+				error instanceof ApiError &&
+				(error.status >= 500 || error.code === INVALID)
+			)
+				fail();
+			else if (!isRefusal(error)) throw error;
 			// A vouch for the old own key has come since
 			else if (error.code === 'R-ORD' && one.kind === 'own')
 				again('order');
@@ -790,7 +857,7 @@ async function openKept(
 // of vaults. Afterwards the next sync sends them. Without the network.
 // shortcut: one write for each, which reads the whole copy: slow with thousands of them
 export async function sealWaiting(
-	{ opened, replica, vaults }: RenewalPass,
+	{ opened, isOpen, replica, vaults }: RenewalPass,
 	org: OrgDto,
 	known: Known,
 	keys: Keys
@@ -809,6 +876,7 @@ export async function sealWaiting(
 	const old = new Map<string, ReturnType<typeof openKept>>();
 	let hasSealed = false;
 	for (const key of waiting) {
+		if (!isOpen()) throw new StorageError('locked');
 		const record = records.get(key);
 		const mark = marks.get(key)!;
 		if (!record) continue;

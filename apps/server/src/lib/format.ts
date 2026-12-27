@@ -64,6 +64,8 @@ const holds = (length: number) =>
 	);
 export const memberProof = holds(32);
 export const teamProof = holds(0);
+/// 64 hashes by version, as JSON
+export const lineage = envelope('a256gcm', [NONCE], 5120);
 export const sealedName = symmetric;
 export const itemKey = symmetric;
 /// The private key of a membership or an organisation, sealed to a public key.

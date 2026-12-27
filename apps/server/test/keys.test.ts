@@ -144,6 +144,7 @@ describe('POST keys/me', () => {
 				keyVersion: 1,
 				keyStale: false,
 				exposedAt: null,
+				lineage: null,
 				revision: (await get()).revision,
 				seq: 1,
 				epoch: expect.stringMatching(/^[\w-]{22}$/) as string,

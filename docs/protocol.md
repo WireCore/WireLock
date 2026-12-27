@@ -886,6 +886,7 @@ interface RenewedVault {
 	seq: number; // of a finished sync
 	version: number; // of the new key
 	name: string; // sealed anew
+	lineage: string; // under the new key: the hashes of the ones before
 	grants: (ForGrantee & { proof?: string })[]; // everybody with a grant; no `proof` for the org
 	items: { id: Id; k: string }[]; // every entry that is no tombstone, also in the trash
 }
@@ -899,7 +900,7 @@ type Grantee = {
 	publicKey: string;
 };
 type OldTeam = OfTeam & { publicKey: string };
-type OldVault = OfVault & { right: string };
+type OldVault = OfVault & { right: string; lineage?: string }; // as in `Shared`
 
 interface MembershipKeySet {
 	keyId: number; // of the new key, as in the next two
@@ -955,6 +956,11 @@ a renewal of a team key this goes for each of `vaults`, or a server could get th
 vault sealed to the team. If the proof for a team is missing or does not open, send nothing:
 somebody with `manage` has to withdraw the grant, or withdraw it and share the vault again.
 
+**It could also name another vault key**, in sync or in what a renewal takes. Before a device uses
+one, it compares it with the last one that it has accepted:
+[format.md](format.md#lineage-of-a-vault-key). Whoever renews a vault sends a `lineage`, at most
+5120 characters. The server only checks the form, and gives it out with the vault.
+
 - **Based on the current key.** `keyId` or `version` is the number after it, else `R-VER`. A
   `publicKey` that equals the current one is `V-IP`, also in `PUT …/keys`.
 - **Exactly the current recipients**, each once and by the current number of their key, else
@@ -986,6 +992,9 @@ somebody with `manage` has to withdraw the grant, or withdraw it and share the v
   it, until the renewal is through.
 - **The body of a vault renewal** has to be there within 2 minutes, else the connection is
   closed without an answer, and nothing has happened. The renewal itself may take longer.
+- **`seq` has to be the current one.** A device that leaves out an entry of the answer, because it has
+  another one with the same `id` elsewhere, keeps a lower `seq` for this vault. Its renewals are
+  `S-CF` until that is solved. Another device can renew the vault meanwhile.
 - After a lost answer the same request is `R-VER`, `R-NS`, `S-CF` or `R-ORD`: sync tells whether it was
   done.
 
@@ -1446,6 +1455,8 @@ interface Shared {
 	team?: string; // only with `via: 'team'`: which one
 	from: string; // who made the wrap
 	version: number; // of the vault key in it
+	// under that key: format.md, "Lineage of a vault key"; missing with version 1
+	lineage?: string;
 	stale: boolean; // it should get a new key
 	exposedAt?: number; // in ms: somebody who had access lost it then; missing: nothing to do
 }

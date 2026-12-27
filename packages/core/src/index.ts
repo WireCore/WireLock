@@ -43,6 +43,17 @@ export {
 } from './item.ts';
 export { checkKdf } from './kdf.ts';
 export {
+	MAX_LINEAGE,
+	hashVaultKey,
+	openAnchors,
+	openLineage,
+	sealAnchors,
+	sealLineage,
+	type Anchor,
+	type Anchors,
+	type Lineage,
+} from './lineage.ts';
+export {
 	MAX_WAS,
 	createMembershipKey,
 	createOrgKey,

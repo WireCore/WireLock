@@ -5,6 +5,7 @@ import { ApiError } from '../lib/errors.js';
 import {
 	id,
 	itemKey,
+	lineage,
 	memberProof,
 	publicKey,
 	sealedName,
@@ -72,6 +73,7 @@ const renewed = z.strictObject({
 	seq: z.int().nonnegative(),
 	version,
 	name: sealedName,
+	lineage,
 	grants: z.array(
 		z.discriminatedUnion('granteeType', [
 			grantee,

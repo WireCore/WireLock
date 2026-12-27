@@ -703,7 +703,8 @@ async function renew(by: Member, path: string, over: object = {}) {
 }
 async function renewVault(by: Member, name: string) {
 	const { epoch, seq } = await vaultOf(name);
-	const over = { epoch, seq, name: sealed('renewed'), items: [] };
+	const names = { name: sealed('renewed'), lineage: sealed('lineage') };
+	const over = { epoch, seq, ...names, items: [] };
 	return (await renew(by, `vaults/${id(name)}/renew`, over))();
 }
 const suspend = () => event('org.suspended', { company: 'c1' });

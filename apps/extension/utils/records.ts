@@ -69,7 +69,14 @@ export class StorageError extends Error {
 export type AnyVault = VaultRecord &
 	Pick<
 		StoredRecord,
-		'org' | 'right' | 'via' | 'team' | 'from' | 'version' | 'stale'
+		| 'org'
+		| 'right'
+		| 'via'
+		| 'team'
+		| 'from'
+		| 'version'
+		| 'lineage'
+		| 'stale'
 	>;
 
 export interface Records {

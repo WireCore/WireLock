@@ -118,15 +118,21 @@ interface Grantee {
 	granteeId: string;
 }
 
-/// The wraps in all living vaults of one grantee, for a team with the proofs
+/// The wraps in all living vaults of one grantee, with the lineage of the vault key, for a
+/// team also with the proofs
 async function grantsOf(tx: Tx, grantee: Grantee) {
 	const grants = await tx.vaultGrant.findMany({
 		where: { ...grantee, vault: { name: { not: null } } },
+		include: { vault: { select: { lineage: true } } },
 	});
-	return grants.map(({ vaultId, keyVersion, right, from, wrap, proof }) => ({
-		...{ vaultId, keyVersion, right, from, wrap },
-		proof: grantee.granteeType === 'team' && proof ? proof : undefined,
-	}));
+	return grants.map((grant) => {
+		const { vaultId, keyVersion, right, from, wrap, proof, vault } = grant;
+		return {
+			...{ vaultId, keyVersion, right, from, wrap },
+			lineage: vault.lineage ?? undefined,
+			proof: grantee.granteeType === 'team' && proof ? proof : undefined,
+		};
+	});
 }
 
 /// Replaces these wraps of one grantee, who keeps the right to each vault, and a team also
@@ -628,6 +634,7 @@ export const renewVault = (
 		/// The one after the current version
 		version: number;
 		name: string;
+		lineage: string;
 		grants: ForGrantee[];
 		items: { id: string; k: string }[];
 	}
@@ -640,7 +647,7 @@ export const renewVault = (
 		const [vault] = await lockVaults(tx, [vaultId]);
 		// Deleted while this waited
 		if (!vault || vault.name === null) throw new ApiError(404, 'NF');
-		const { version, name, grants, items } = sent;
+		const { version, name, lineage, grants, items } = sent;
 		if (sent.epoch !== vault.epoch) throw new ApiError(409, 'S-EP');
 		if (sent.seq !== vault.seq) throw new ApiError(409, 'S-CF');
 		requireNext(version, vault.keyVersion + 1);
@@ -712,6 +719,7 @@ export const renewVault = (
 			where,
 			data: {
 				name,
+				lineage,
 				keyVersion: version,
 				keyStale: false,
 				...(ending.some((g) => g.keyVersion === vault.keyVersion) && {

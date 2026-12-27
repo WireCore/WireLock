@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
 	fingerprint,
+	hashVaultKey,
 	importUserKey,
 	openAccount,
 	openBackup,
 	openItem,
+	openLineage,
 	openMembershipKey,
 	openOrgKey,
 	openPending,
@@ -253,5 +255,17 @@ describe('vectors', () => {
 		);
 		const toTeam = { type: 'team', id: teamId } as const;
 		expect(await openProof(id, version, key, toTeam, team)).toBe('');
+	});
+
+	it('follows the lineage of a shared vault', async () => {
+		const { id, version, lineage } = shared;
+		const before = fromBase64Url(shared.before);
+		expect(await hashVaultKey(id, 1, before)).toBe(lineage[1]);
+		const raw = fromBase64Url(shared.raw);
+		expect(await hashVaultKey(id, version, raw)).toBe(shared.hash);
+		const key = await importAesKey(raw);
+		expect(
+			await openLineage(id, version, key, shared.sealedLineage)
+		).toEqual(lineage);
 	});
 });

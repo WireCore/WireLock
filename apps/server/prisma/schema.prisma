@@ -206,6 +206,8 @@ model Vault {
   /// The `keyId` of the user key that `key` is sealed to, only of a private one
   userKeyId      Int           @default(1)
   keyVersion     Int           @default(1)
+  /// The hashes of the earlier vault keys, under the current one; from version 2 on
+  lineage        String?       @db.Text
   /// Somebody who could read it no longer can: it should get a new key.
   keyStale       Boolean       @default(false)
   /// When that last was somebody who lost the right to it, not by a reset or the

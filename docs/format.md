@@ -59,23 +59,25 @@ Who sends the wraps of an organisation is in
 The AAD is `domain || 0x00`, followed by every field as
 `u32 big-endian length || bytes`.
 
-| Domain                            | Fields                                                                    | Used for                                             |
-| --------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `wirelock/user-key/v1`            | accountId, keyId, kind (`password` or `recovery`)                         | user key (pkcs8) under the Argon2id key              |
-| `wirelock/recovery-pending/v1`    | accountId, keyId, salt of the recovery wrap (text)                        | recovery key not yet acknowledged, to the user key   |
-| `wirelock/vault-key/v1`           | vaultId, vaultKeyVersion                                                  | vault key, to the user key or a grantee              |
-| `wirelock/vault-name/v1`          | vaultId, vaultKeyVersion                                                  | vault name under the vault key                       |
-| `wirelock/grant-proof/v1`         | vaultId, vaultKeyVersion, granteeType (`member` or `team`), granteeId     | proof of a grant, under the vault key                |
-| `wirelock/item-key/v1`            | vaultId, vaultKeyVersion, itemId                                          | item key under the vault key                         |
-| `wirelock/item/v1`                | itemId, itemKeyVersion, schemaVersion                                     | content under the item key                           |
-| `wirelock/backup/v1`              | version, `createdAt` as decimal text                                      | content of a backup under its Argon2id key           |
-| `wirelock/membership-key/v1`      | userId, orgId, keyId                                                      | membership key (pkcs8), to the user key              |
-| `wirelock/org-key/v1`             | orgId, keyId, memberId                                                    | org key (pkcs8), to a membership key                 |
-| `wirelock/team-key/v1`            | teamId, keyId, granteeType (`member` or `org`), granteeId                 | team key (pkcs8), to a membership key or the org key |
-| `wirelock/membership-recovery/v1` | orgId, orgKeyId, memberId, membershipKeyId                                | membership key (pkcs8), to the org key               |
-| `wirelock/membership-release/v1`  | userId, orgId, keyId of the membership key                                | membership key (pkcs8), to a new user key            |
-| `wirelock/key-change/v1`          | orgId, subject (member id or `org`), new keyId, memberId of the recipient | a new public key (32 bytes), to a membership key     |
-| `wirelock/pins/v1`                | userId, orgId                                                             | pins (JSON), to the own membership key               |
+| Domain                            | Fields                                                                    | Used for                                              |
+| --------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `wirelock/user-key/v1`            | accountId, keyId, kind (`password` or `recovery`)                         | user key (pkcs8) under the Argon2id key               |
+| `wirelock/recovery-pending/v1`    | accountId, keyId, salt of the recovery wrap (text)                        | recovery key not yet acknowledged, to the user key    |
+| `wirelock/vault-key/v1`           | vaultId, vaultKeyVersion                                                  | vault key, to the user key or a grantee               |
+| `wirelock/vault-name/v1`          | vaultId, vaultKeyVersion                                                  | vault name under the vault key                        |
+| `wirelock/grant-proof/v1`         | vaultId, vaultKeyVersion, granteeType (`member` or `team`), granteeId     | proof of a grant, under the vault key                 |
+| `wirelock/vault-lineage/v1`       | vaultId, vaultKeyVersion                                                  | hashes of the earlier vault keys, under the vault key |
+| `wirelock/item-key/v1`            | vaultId, vaultKeyVersion, itemId                                          | item key under the vault key                          |
+| `wirelock/item/v1`                | itemId, itemKeyVersion, schemaVersion                                     | content under the item key                            |
+| `wirelock/backup/v1`              | version, `createdAt` as decimal text                                      | content of a backup under its Argon2id key            |
+| `wirelock/membership-key/v1`      | userId, orgId, keyId                                                      | membership key (pkcs8), to the user key               |
+| `wirelock/org-key/v1`             | orgId, keyId, memberId                                                    | org key (pkcs8), to a membership key                  |
+| `wirelock/team-key/v1`            | teamId, keyId, granteeType (`member` or `org`), granteeId                 | team key (pkcs8), to a membership key or the org key  |
+| `wirelock/membership-recovery/v1` | orgId, orgKeyId, memberId, membershipKeyId                                | membership key (pkcs8), to the org key                |
+| `wirelock/membership-release/v1`  | userId, orgId, keyId of the membership key                                | membership key (pkcs8), to a new user key             |
+| `wirelock/key-change/v1`          | orgId, subject (member id or `org`), new keyId, memberId of the recipient | a new public key (32 bytes), to a membership key      |
+| `wirelock/pins/v1`                | userId, orgId                                                             | pins (JSON), to the own membership key                |
+| `wirelock/vault-anchors/v1`       | userId, orgId                                                             | anchors (JSON), to the own membership key             |
 
 Key ids and versions are whole numbers from 1 to 2^32-1; anything else is
 rejected. `itemKeyVersion`, `schemaVersion` and the version of a backup are 1.
@@ -294,12 +296,64 @@ What a proof does not tell:
 
 - **Whoever has the vault key can make one**, also somebody who may only read. Together with the
   server they can bring in anybody, as they could pass on the key itself.
-- A server can keep back that somebody was removed, until the vault has a new key.
 - Who is in a team is not proven: see above.
-- It is only as good as the vault key it is opened with. Any pinned member can have sent that, also
-  one whom the server has invented: it can give a device another key for a vault, with another name.
-  None of the entries from before open with it, but the server can read what this device saves there
-  from then on.
+- A server can keep on naming somebody who was removed. Their old grant has a proof that opens, so
+  they get each new key, **for good**: a renewal does not end that. What tells is a device that
+  remembers the withdrawal.
+
+### Lineage of a vault key
+
+A wrap says who has sealed a vault key, but any pinned member can have done that, also one whom
+the server has invented. So a server could plant a key that it knows, and a device would seal
+everything that waits to it, and all entries after a new `epoch`. Two things prevent that.
+
+**The lineage** goes with each version of a vault key after the first: a symmetric envelope under
+that key, bound to the vault and the version. The plaintext is JSON, the hashes of the earlier
+keys by version, the newest 64:
+
+```ts
+Record<string, string>; // { "1": "<43 characters>", "2": … }
+```
+
+Every version is lower than that of the vault key, and every hash is 32 bytes. Otherwise the whole
+list is rejected. The hash of a vault key is
+
+```
+SHA-256("wirelock/vault-key-hash/v1" || 0x00 || fields)
+```
+
+with vaultId, version and the raw key (32 bytes) as the fields, encoded as in an AAD. Whoever
+renews a vault key takes over the list that the own device has accepted, and adds the hash of the
+old key.
+
+**The anchor** of a vault is the last key that a device has accepted: version, hash and lineage. It
+is stored on the device only, for each organisation in one list that is sealed from the own
+membership key to itself (`wirelock/vault-anchors/v1`). It stays when the access is lost, the
+`epoch` is another one, the organisation is missing in an answer, or the own membership key gets a
+successor. It goes only with the whole copy.
+
+A device uses a vault key, to read or to seal, only if
+
+1. it has no anchor for this vault: seen for the first time,
+2. version and hash are those of the anchor, or
+3. the version is higher, and the lineage opens with the new key and has the hash of the anchor at
+   the version of the anchor.
+
+After that it is the anchor. In any other case the vault is closed, and nothing is sealed to that
+key, until the person accepts exactly this key. If it is in the lineage of the anchor, the server
+has gone back to an older state, as after a restored backup. That takes the click as well: a
+server can bring it about at any time. If the list of anchors is there but does not open, as after
+a recovery of the account, each vault that was in it takes a click.
+
+What this does not tell:
+
+- **The first key that a device sees of a vault is on trust**, also on a new device of the same
+  person. It does not ask the others.
+- **Whoever has had a vault key knows its hash.** Together with the server they can make a lineage
+  for a key of their own, also after they were removed.
+- A device that has missed more than 64 versions asks.
+
+### The key of a shared vault
 
 A shared vault has a random key like a private one, which is not bound to a
 person. Its name and item keys are sealed as in a private vault, with the
@@ -369,6 +423,7 @@ tells such a vault from a private one:
 	version: number; // of the vault key
 	stale: boolean; // somebody lost the access since
 	exposedAt?: number;
+	lineage?: string; // from version 2 on
 	nameVersion?: number; // the key of `name`, if not `version`
 }
 'wl1:item:<itemId>': {

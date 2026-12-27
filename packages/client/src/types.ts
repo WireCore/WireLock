@@ -28,6 +28,8 @@ export interface Shared {
 	from: string;
 	// Of the vault key in it
 	version: number;
+	// The hashes of the keys before, under that key; missing with version 1
+	lineage?: string;
 	stale: boolean;
 	exposedAt?: number;
 }
@@ -125,6 +127,7 @@ export type OldTeam = Sent & {
 export type OldVault = Sent & {
 	vaultId: string;
 	keyVersion: number;
+	lineage?: string;
 	proof?: string;
 };
 
@@ -293,6 +296,7 @@ export interface StoredRecord {
 	team?: string;
 	from?: string;
 	version?: number;
+	lineage?: string;
 	stale?: boolean;
 	exposedAt?: number;
 	// What sealed `name`, if not `version`: like `kv` of an entry
