@@ -3,7 +3,12 @@ import { shallowRef, watch } from 'vue';
 import { sealItem } from '@wirelock/core';
 import type { Item, ReadableItem, Tag, Trashed, Vault } from '../types/items';
 import { openItems, openVaults } from '../utils/open';
-import { StorageError, readRecords, type Records } from '../utils/records';
+import {
+	StorageError,
+	isShared,
+	readRecords,
+	type Records,
+} from '../utils/records';
 import { report } from '../utils/report';
 import { purgeExpired } from '../utils/trash';
 import {
@@ -61,18 +66,26 @@ async function read(call: number) {
 	const { items, trash, tags } = await openItems(records, vaults, opened);
 	// A newer call has read newer data, and a locked page shows nothing
 	if (call !== generation || accountId.value !== opened.accountId) return;
+	const inShared = (id: string) => isShared(records.vaults.get(id));
 	_items.value = items;
-	_trash.value = trash;
+	// Nothing of an organisation can be restored or deleted here
+	_trash.value = trash.filter((i) => !inShared(i.vaultId));
 	_tags.value = tags;
 	_vaults.value = [...vaults]
-		.map(([id, { name }]) => ({
+		.map(([id, { name }]): Vault => ({
 			id,
 			name,
+			...(inShared(id) && { shared: true }),
 			size:
 				entriesOf(records, id).length -
 				tags.filter((tag) => tag.vaultId === id).length,
 		}))
-		.sort((a, b) => a.name.localeCompare(b.name));
+		// The first one is where new entries go: an own one
+		.sort(
+			(a, b) =>
+				Number(!!a.shared) - Number(!!b.shared) ||
+				a.name.localeCompare(b.name)
+		);
 }
 
 // A superseded call ends as the newest one does: only then are the items there

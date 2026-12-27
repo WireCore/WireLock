@@ -40,6 +40,7 @@ import {
 	ACCOUNT,
 	ITEM,
 	VAULT,
+	isShared,
 	keysOf,
 	parseRecords,
 	type Records,
@@ -365,12 +366,15 @@ export async function fetchAll(
 	return now;
 }
 
+// Without the vaults of organisations, which stay when the account goes
 export const seenAccount = (
 	accountId: string,
-	{ revisions, vaults }: Replica
+	{ records, revisions, vaults }: Replica
 ): SeenAccount => ({
 	revision: revisions.get(ACCOUNT + accountId) ?? 0,
-	vaults: Object.fromEntries(vaults),
+	vaults: Object.fromEntries(
+		[...vaults].filter(([id]) => !isShared(records.get(VAULT + id)))
+	),
 });
 
 // ---- To the server --------------------------------------------------------

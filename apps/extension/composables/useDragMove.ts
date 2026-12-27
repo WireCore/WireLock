@@ -53,6 +53,7 @@ export function useDragMove(items: Ref<ReadableItem[]>) {
 				['cycle', 'folder.cycle'],
 				['full', 'storage.full'],
 				['itemTooLarge', 'settings.itemLimit'],
+				['shared', 'storage.shared'],
 			]);
 			notify({
 				title: t(titles.get(code) ?? 'entry.moveFailed'),

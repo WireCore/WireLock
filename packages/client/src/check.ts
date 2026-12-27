@@ -10,7 +10,9 @@ import {
 import type {
 	ChangeResult,
 	ItemDto,
+	KeyRequest,
 	KeysDto,
+	MemberDto,
 	OrgDto,
 	RefusalCode,
 	SealedKeys,
@@ -19,6 +21,7 @@ import type {
 	SyncAnswer,
 	TeamDto,
 	VaultDto,
+	VouchDto,
 } from './types.ts';
 
 // Characters of the content of an entry
@@ -225,6 +228,48 @@ const isOrg = has({
 	requests: optional(isCount),
 	vouches: optional(isCount),
 } satisfies Record<keyof OrgDto, Check>);
+
+export const isMembers = list(
+	has({
+		id: isId,
+		userId: isName,
+		name: isString,
+		email: isString,
+		role: isOneOf('owner', 'admin', 'member'),
+		resting: isBoolean,
+		ending: isBoolean,
+		key: nullable(has({ keyId: isNumber, publicKey: isPublicKey })),
+	} satisfies Record<keyof MemberDto, Check>)
+) as (value: unknown) => value is MemberDto[];
+
+export const isVouches = list(
+	has({
+		id: isName,
+		subject: (value) => value === 'org' || isId(value),
+		keyId: isNumber,
+		from: isPublicKey,
+		wrap: isToUserKey,
+	} satisfies Record<keyof VouchDto, Check>)
+) as (value: unknown) => value is VouchDto[];
+
+const requestKinds = new Map<unknown, Check>(
+	Object.entries({
+		org_key: has({ memberId: isId, orgKeyId: isNumber }),
+		vault_org: has({ vaultId: isId, keyVersion: isNumber }),
+		team_key: has({ teamId: isName, memberId: isId, teamKeyId: isNumber }),
+		team_org: has({ teamId: isName, teamKeyId: isNumber }),
+	} satisfies Record<KeyRequest['kind'], Check>)
+);
+const hasRequest = has({ keyId: isNumber, publicKey: isPublicKey });
+export const isKnownRequest = (request: {
+	kind: string;
+}): request is KeyRequest => requestKinds.has(request.kind);
+// Also those of a later version, which are skipped: the last `id` of a page counts
+export const isKeyRequests = list((value) => {
+	if (!has({ id: isName, kind: isString })(value)) return false;
+	const kind = requestKinds.get((value as KeyRequest).kind);
+	return !kind || (hasRequest(value) && kind(value));
+}) as (value: unknown) => value is { id: string; kind: string }[];
 
 const isRecovery = has({
 	next: nullable(

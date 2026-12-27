@@ -50,7 +50,9 @@ export const isVaultData = (key: string) => key.startsWith('wl1:');
 
 // Locks across all pages and the background. Always taken in this order, never
 // the other way round: vault (accounts, vaults, method), items (entries),
-// session (`withSessionLock`). None of them is reentrant.
+// session (`withSessionLock`). None of them is reentrant. Before them come those of
+// the sync (`withSyncLock`) and of the keys of organisations (`orgKeys.ts`), which
+// nobody holds together.
 export function withVaultLock<T>(task: () => Promise<T>): Promise<T> {
 	return navigator.locks.request('wirelock-vault', task);
 }

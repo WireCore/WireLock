@@ -1,5 +1,12 @@
 export { createApi, type Api } from './api.ts';
-export { MAX_CONTENT, isKeys } from './check.ts';
+export {
+	MAX_CONTENT,
+	isKeyRequests,
+	isKeys,
+	isKnownRequest,
+	isMembers,
+	isVouches,
+} from './check.ts';
 export { ApiError, createCall, INVALID, Unreachable } from './http.ts';
 export {
 	chooseSide,

@@ -43,6 +43,8 @@ export interface Vault {
 	name: string;
 	// All entries which name it, also those which no list shows, but no tags
 	size: number;
+	// Of an organisation: only for reading
+	shared?: true;
 }
 
 // Where an entry lies, or a form puts it

@@ -6,6 +6,8 @@
 //   srv:mark:wl1:…     what of it the server does not have yet: the queue
 //   srv:vaults         what of each vault was synced last, by id
 //   srv:orgs           the organisations of the account with their pins and teams
+//   srv:orgKeys        by organisation: the pins of this device (`sharedKeys.ts`)
+//   srv:orgReport      what the last pass over the keys has found (`orgKeys.ts`)
 //   srv:kept           by id of a shared vault: old grants, and access that was lost
 //   srv:sealed         account records of before a recovery
 //   srv:unmoved        moves that left the entry where it was, until a sync tells
@@ -30,11 +32,13 @@ import {
 	type VaultState,
 } from '@wirelock/client';
 import { randomId, type AccountRecord } from '@wirelock/core';
+import { StorageError, isShared } from './records';
 import { report } from './report';
 import { withItemsLock, withVaultLock, type StorageArea } from './vault';
 
 const COPY = 'srv:';
 const RECORD = 'srv:wl1:';
+const VAULT = 'srv:wl1:vault:';
 const ACCOUNT = 'wl1:account:';
 const REVISION = 'srv:rev:';
 const VAULTS = 'srv:vaults';
@@ -85,6 +89,7 @@ async function change(
 			)
 		)
 	);
+	await refuseShared(data, stored);
 	const written = new Map<string, unknown>();
 	const gone: string[] = [];
 	for (const [key, value] of data) {
@@ -120,6 +125,29 @@ async function change(
 	});
 	// Removed already: what stays behind is not shown
 	if (gone.length > 0) await local().remove(gone).catch(report);
+}
+
+// Every change by the user comes through here: none touches a vault of an
+// organisation, or puts something into one.
+// shortcut: these vaults are only for reading, until the forms know their rights and
+// seal with the version of their key
+async function refuseShared(
+	data: Map<string, unknown>,
+	stored: Map<string, unknown>
+): Promise<void> {
+	const records = [...data].flatMap(([key, value]) => [
+		value,
+		stored.get(COPY + key),
+	]);
+	const places = records.flatMap((record) => {
+		const { v } = (record ?? {}) as StoredRecord;
+		return v === undefined ? [] : [VAULT + v];
+	});
+	const vaults = await local().get<Record<string, unknown>>([
+		...new Set(places),
+	]);
+	if ([...records, ...Object.values(vaults)].some(isShared))
+		throw new StorageError('shared');
 }
 
 export const serverArea: StorageArea = {

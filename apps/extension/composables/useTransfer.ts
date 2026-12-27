@@ -8,7 +8,13 @@ import {
 import type { ReadableItem, Tag } from '../types/items';
 import { readable } from '../utils/items';
 import { openContent, openItems } from '../utils/open';
-import { ITEM, VAULT, StorageError, writeRecords } from '../utils/records';
+import {
+	ITEM,
+	VAULT,
+	StorageError,
+	isShared,
+	writeRecords,
+} from '../utils/records';
 import { planRestore, type OnDuplicate } from '../utils/transfer';
 import { backupTime, isTrashed } from '../utils/trash';
 import { withItemsLock } from '../utils/vault';
@@ -52,20 +58,22 @@ async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
 	show(account, { items, tags: newTags });
 }
 
-// All vaults of the account as they are stored now, with the trash. `unreadable`:
-// how many entries are missing in it.
+// All vaults of the account as they are stored now, with the trash, but none of an
+// organisation. `unreadable`: how many entries are missing in it.
 async function backupContent(): Promise<{
 	content: BackupContent;
 	unreadable: number;
 }> {
 	return withItemsLock(async () => {
 		const { opened, records, vaults } = await current();
-		const items = new Map(
-			[...vaults.keys()].map((id) => [id, [] as BackupItem[]])
+		const own = [...vaults].filter(
+			([id]) => !isShared(records.vaults.get(id))
 		);
+		const items = new Map(own.map(([id]) => [id, [] as BackupItem[]]));
 		let unreadable = 0;
 		await Promise.all(
 			[...records.items].map(async ([id, record]) => {
+				if (isShared(record)) return;
 				const account = records.vaults.get(record.v)?.account;
 				if (account !== undefined && account !== opened.accountId)
 					return;
@@ -78,7 +86,7 @@ async function backupContent(): Promise<{
 				});
 			})
 		);
-		const all = [...vaults].map(([id, { name }]) => ({
+		const all = own.map(([id, { name }]) => ({
 			id,
 			name,
 			items: items.get(id) ?? [],
@@ -87,22 +95,22 @@ async function backupContent(): Promise<{
 	});
 }
 
-// Into the open account: all in one write or nothing. The list follows with the
-// next load.
+// Into the open account: all in one write or nothing, and as if there were no vaults
+// of organisations. The list follows with the next load.
 function restoreBackup(content: BackupContent, mode: OnDuplicate) {
 	return changeVaults(async ({ method, opened, records, vaults }) => {
+		const isOwn = (id: string) => !isShared(records.vaults.get(id));
+		const inOwn = ({ vaultId }: { vaultId: string }) => isOwn(vaultId);
 		const { items, trash, tags } = await openItems(records, vaults, opened);
 		const plan = planRestore(
 			content,
 			{
-				vaults: [...vaults].map(([id, { name }]) => ({
-					id,
-					name,
-					size: 0,
-				})),
-				items: readable(items),
-				trash,
-				tags,
+				vaults: [...vaults]
+					.filter(([id]) => isOwn(id))
+					.map(([id, { name }]) => ({ id, name, size: 0 })),
+				items: readable(items).filter(inOwn),
+				trash: trash.filter(inOwn),
+				tags: tags.filter(inOwn),
 				takenIds: new Set([
 					...records.vaults.keys(),
 					...records.items.keys(),

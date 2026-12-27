@@ -80,6 +80,44 @@ export interface OrgDto {
 	vouches?: number;
 }
 
+export interface MemberDto {
+	// Of the membership
+	id: string;
+	userId: string;
+	name: string;
+	email: string;
+	role: OrgDto['role'];
+	resting: boolean;
+	ending: boolean;
+	key: { keyId: number; publicKey: string } | null;
+}
+
+// Who renewed a key tells it to each member: `subject` is a member id or `org`
+export interface VouchDto {
+	id: string;
+	subject: string;
+	keyId: number;
+	from: string;
+	wrap: string;
+}
+
+// Somebody needs a key. `keyId` and `publicKey` are those it is to be sealed to.
+export type KeyRequest = {
+	id: string;
+	keyId: number;
+	publicKey: string;
+} & (
+	| { kind: 'org_key'; memberId: string; orgKeyId: number }
+	| { kind: 'vault_org'; vaultId: string; keyVersion: number }
+	| {
+			kind: 'team_key';
+			teamId: string;
+			memberId: string;
+			teamKeyId: number;
+	  }
+	| { kind: 'team_org'; teamId: string; teamKeyId: number }
+);
+
 export interface ItemDto {
 	id: string;
 	v: string;

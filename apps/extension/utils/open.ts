@@ -7,10 +7,15 @@ import {
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import type { Item, Tag, Trashed } from '../types/items';
-import type { Records } from './records';
+import { isShared, type AnyVault, type Records } from './records';
+import { openSharedKeys } from './sharedKeys';
 import { isTrashed } from './trash';
 
-export type OpenVaults = Map<string, { name: string; key: CryptoKey }>;
+// `version`: of the key, only of a vault of an organisation
+export type OpenVaults = Map<
+	string,
+	{ name: string; key: CryptoKey; version?: number }
+>;
 
 // The vaults of the account, without those which do not open
 export async function openVaults(
@@ -18,13 +23,20 @@ export async function openVaults(
 	opened: Opened
 ): Promise<OpenVaults> {
 	const open: OpenVaults = new Map();
+	const shared = new Map<string, AnyVault>();
 	for (const [id, record] of vaults) {
 		if (record.account !== opened.accountId) continue;
+		if (isShared(record)) {
+			shared.set(id, record);
+			continue;
+		}
 		await openVault(id, record, opened.userKey).then(
 			(vault) => open.set(id, vault),
 			() => {}
 		);
 	}
+	for (const [id, vault] of await openSharedKeys(shared, opened))
+		open.set(id, vault);
 	return open;
 }
 
@@ -34,7 +46,9 @@ export async function openContent(
 	vaults: OpenVaults
 ): Promise<ItemContent | null> {
 	const vault = vaults.get(record.v);
-	return vault ? openItem(id, record, vault.key).catch(() => null) : null;
+	return vault
+		? openItem(id, record, vault.key, vault.version).catch(() => null)
+		: null;
 }
 
 // A folder which is in another vault now is none, one which is damaged or not

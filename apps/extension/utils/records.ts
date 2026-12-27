@@ -1,4 +1,5 @@
 // The `wl1:` records of docs/format.md in a storage area
+import type { StoredRecord } from '@wirelock/client';
 import type { AccountRecord, ItemRecord, VaultRecord } from '@wirelock/core';
 import type { SavingMethod } from '../types/items';
 import { isTooLarge } from './serverArea';
@@ -46,7 +47,9 @@ type StorageErrorCode =
 	// A move to or from the server has to end first
 	| 'moving'
 	// The password was changed on another device, and has not opened here yet
-	| 'notOpened';
+	| 'notOpened'
+	// Of a vault of an organisation: here it is only for reading
+	| 'shared';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;
@@ -62,11 +65,19 @@ export class StorageError extends Error {
 	}
 }
 
+// With `org`: of an organisation, see `StoredRecord`
+export type AnyVault = VaultRecord &
+	Pick<StoredRecord, 'org' | 'right' | 'via' | 'team' | 'from' | 'version'>;
+
 export interface Records {
 	accounts: Map<string, AccountRecord>;
-	vaults: Map<string, VaultRecord>;
-	items: Map<string, ItemRecord>;
+	vaults: Map<string, AnyVault>;
+	items: Map<string, ItemRecord & Pick<StoredRecord, 'kv'>>;
 }
+
+// Of a vault of an organisation, or an entry in one
+export const isShared = (record?: unknown): boolean =>
+	field(record, 'org') !== undefined || field(record, 'kv') !== undefined;
 
 const field = (value: unknown, name: string): unknown =>
 	typeof value === 'object' && value !== null
@@ -84,7 +95,8 @@ export function parseRecords(data: Record<string, unknown>): Records {
 	for (const [key, value] of Object.entries(data)) {
 		if (key.startsWith(ACCOUNT)) {
 			if (
-				field(value, 'keyId') === 1 &&
+				Number.isSafeInteger(field(value, 'keyId')) &&
+				(field(value, 'keyId') as number) >= 1 &&
 				typeof field(value, 'publicKey') === 'string'
 			)
 				records.accounts.set(
@@ -93,10 +105,7 @@ export function parseRecords(data: Record<string, unknown>): Records {
 				);
 		} else if (key.startsWith(VAULT)) {
 			if (typeof field(value, 'account') === 'string')
-				records.vaults.set(
-					key.slice(VAULT.length),
-					value as VaultRecord
-				);
+				records.vaults.set(key.slice(VAULT.length), value as AnyVault);
 		} else if (key.startsWith(ITEM)) {
 			records.items.set(
 				key.slice(ITEM.length),

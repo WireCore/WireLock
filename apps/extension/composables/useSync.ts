@@ -5,6 +5,7 @@ import {
 	sendMissingKeys,
 	sortMerges,
 } from '../utils/afterSync';
+import { syncOrgKeys } from '../utils/orgKeys';
 import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import {
@@ -102,13 +103,17 @@ function finish(): Promise<void> {
 	const run = async () => {
 		do {
 			again = false;
-			if (!userKey.value || !accountId.value || !hasWork()) return;
+			if (!userKey.value) return;
 			if ((await storedMethod()) !== 'server') return;
+			if (!userKey.value || !accountId.value) return;
 			const opened = {
 				userKey: userKey.value,
 				accountId: accountId.value,
 			};
-			await finishSync(opened);
+			if (hasWork()) await finishSync(opened);
+			// It has to be the same unlock all the time
+			const isOpen = () => userKey.value === opened.userKey;
+			await syncOrgKeys(opened, isOpen);
 		} while (again);
 	};
 	return (finishing = run()

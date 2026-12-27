@@ -312,7 +312,8 @@
 		"fullText": "Your browser allows 100 KB. This no longer fits and was not saved.",
 		"failed": "Saving did not work. Nothing was changed. Try again.",
 		"deviceFull": "No more space in the storage of this browser. Nothing was saved.",
-		"tooLarge": "A single entry on the server can be about 750 KB at most. Nothing was saved."
+		"tooLarge": "A single entry on the server can be about 750 KB at most. Nothing was saved.",
+		"shared": "You can only read a shared vault here. Nothing was changed."
 	},
 	"unreadable": {
 		"title": "Unreadable entry",

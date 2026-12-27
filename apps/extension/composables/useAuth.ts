@@ -232,7 +232,7 @@ async function updateAccount(
 
 // A damaged one counts as none: the settings can create a new key
 const pendingOf = ({ accountId, userKey }: Opened, record: AccountRecord) =>
-	openPending(accountId, record, userKey).catch(() => null);
+	openPending(accountId, record, userKey, record.keyId).catch(() => null);
 
 const isMemory = (error: unknown) =>
 	error instanceof CoreError && error.code === 'memory';
@@ -246,13 +246,15 @@ async function openWithSecret(
 	secret: string
 ): Promise<UserKey | null> {
 	const before = await readBefore(accountId);
-	const attempt = openAccount(accountId, record, kind, secret);
+	const open = (stored: AccountRecord) =>
+		openAccount(accountId, stored, kind, secret, stored.keyId);
+	const attempt = open(record);
 	if (!before) return attempt;
 	const userKey = await attempt.catch((error: unknown) => {
 		if (isMemory(error)) throw error;
 		return null;
 	});
-	if (!userKey) return openAccount(accountId, before, kind, secret);
+	if (!userKey) return open(before);
 	// The recovery key only opens to replace both parts: `storeAccount` drops it
 	// then, but the server may not answer
 	if (kind === 'password') await dropBefore(accountId);
@@ -303,12 +305,16 @@ async function isPasswordUsed(
 	const { accounts } = await readRecords(area);
 	for (const [id, record] of accounts)
 		if (
-			await openAccount(id, record, 'password', password).catch(
-				(error: unknown) => {
-					if (isMemory(error)) throw error;
-					return null;
-				}
-			)
+			await openAccount(
+				id,
+				record,
+				'password',
+				password,
+				record.keyId
+			).catch((error: unknown) => {
+				if (isMemory(error)) throw error;
+				return null;
+			})
 		)
 			return true;
 	return false;
@@ -445,13 +451,15 @@ export function useAuth() {
 				accountId,
 				found.record,
 				userKey,
-				newPwd
+				newPwd,
+				found.record.keyId
 			);
 			// Replace the used key
 			const { record } = await withNewRecoveryKey(
 				accountId,
 				found.record,
-				userKey
+				userKey,
+				found.record.keyId
 			);
 			await updateAccount(found, method, {
 				password,
@@ -475,7 +483,8 @@ export function useAuth() {
 				accountId,
 				record,
 				userKey,
-				newPwd
+				newPwd,
+				record.keyId
 			);
 			await updateAccount(opened, method, { password });
 			return true;
@@ -501,7 +510,8 @@ export function useAuth() {
 			const renewed = await withNewRecoveryKey(
 				accountId,
 				record,
-				userKey
+				userKey,
+				record.keyId
 			);
 			await updateAccount(opened, method, {
 				recovery: renewed.record.recovery,

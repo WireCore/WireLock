@@ -11,12 +11,18 @@ import {
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { createApi } from '@wirelock/client';
+import { createApi, type MemberDto } from '@wirelock/client';
 import {
 	createAccount,
+	createSharedVault,
+	createTeamKey,
 	createVault,
+	openMembershipKey,
+	proofTag,
 	randomId,
 	sealItem,
+	wrapTeamKey,
+	wrapVaultKey,
 	type ItemContent,
 	type UserKey,
 } from '@wirelock/core';
@@ -120,7 +126,7 @@ export class ServerAccount {
 		readonly email: string,
 		readonly accountId: string,
 		readonly vaultId: string,
-		private readonly userKey: UserKey,
+		readonly userKey: UserKey,
 		private readonly vaultKey: CryptoKey,
 		private readonly token: string
 	) {}
@@ -166,6 +172,30 @@ export class ServerAccount {
 	}
 
 	signIn = () => signIn(this.line.origin, 'sign-in', this.email);
+
+	api = () => createApi(this.line.origin, async () => this.token);
+
+	// A request as another device of this account
+	async ask(method: string, path: string, body?: object): Promise<unknown> {
+		const answer = await fetch(`${this.line.origin}/api/v1/${path}`, {
+			method,
+			headers: {
+				authorization: `Bearer ${this.token}`,
+				...(body && { 'content-type': 'application/json' }),
+			},
+			body: body && JSON.stringify(body),
+		});
+		const text = await answer.text();
+		expect(answer.ok, `${method} ${path}: ${text}`).toBe(true);
+		return text ? (JSON.parse(text) as unknown) : undefined;
+	}
+
+	async org(id: string) {
+		const { accountId } = this;
+		const known = { accountId, keys: 0, vaults: {} };
+		const { orgs = [] } = await this.api().sync(known);
+		return orgs.find((org) => org.id === id)!;
+	}
 
 	// As after the sign-in on a device without a vault, which `server-setup.spec.ts`
 	// goes through
@@ -248,6 +278,149 @@ export class ServerAccount {
 			const results = await api.changes({ epochs, changes });
 			expect(results.every(({ ok }) => ok)).toBe(true);
 		}
+	}
+}
+
+// What the owner of an organisation does there without a view for it yet. The keys
+// come from their browser: open it first.
+export class ServerOrg {
+	private constructor(
+		private readonly owner: ServerAccount,
+		readonly id: string,
+		private readonly memberId: string
+	) {}
+
+	static async create(owner: ServerAccount): Promise<ServerOrg> {
+		const joined = await owner.ask('POST', 'orgs', { name: 'Firma' });
+		const { id, memberId } = joined as { id: string; memberId: string };
+		return new ServerOrg(owner, id, memberId);
+	}
+
+	async add(person: ServerAccount): Promise<void> {
+		const body = { email: person.email, role: 'member' };
+		const path = `orgs/${this.id}/invites`;
+		const invite = await this.owner.ask('POST', path, body);
+		const { code } = invite as { code: string };
+		await person.ask('POST', `org-invites/${code}/accept`);
+	}
+
+	members = () =>
+		this.owner.ask('GET', `orgs/${this.id}/members`) as Promise<
+			MemberDto[]
+		>;
+	private memberOf = async (person: ServerAccount) =>
+		(await this.members()).find(({ email }) => email === person.email)!;
+
+	// As the server has it now, with the own membership key
+	private async state() {
+		const org = await this.owner.org(this.id);
+		const { userId } = await this.memberOf(this.owner);
+		const me = await openMembershipKey(
+			...([userId, this.id, org.key!, this.owner.userKey] as const)
+		);
+		return { me, from: me.publicKey, orgKey: org.orgKey! };
+	}
+
+	private async prove(): Promise<void> {
+		const { owner } = this;
+		const challenge = await owner.ask('POST', 'keys/me/proof/challenge');
+		const { id, serverPublicKey, nonce } = challenge as Record<
+			'id' | 'serverPublicKey' | 'nonce',
+			string
+		>;
+		const tag = await proofTag(owner.userKey, serverPublicKey, nonce);
+		await owner.ask('POST', 'keys/me/proof', { id, tag });
+	}
+
+	// With one note in it, shared for reading. `team`: as `addTeam` returns it
+	async share(
+		name: string,
+		note: string,
+		to: ServerAccount | { id: string; publicKey: string }
+	): Promise<void> {
+		await this.prove();
+		const { me, from, orgKey } = await this.state();
+		const vault = await createSharedVault(name);
+		const { id } = vault;
+		const grant = async (publicKey: string) => ({
+			...{ keyId: 1, keyVersion: 1, from },
+			wrap: await wrapVaultKey(id, 1, vault.raw, me, publicKey),
+		});
+		const own = {
+			...{ granteeType: 'member', granteeId: this.memberId },
+			...{ right: 'manage', ...(await grant(from)) },
+		};
+		const org = {
+			...{ granteeType: 'org', granteeId: this.id },
+			...(await grant(orgKey.publicKey)),
+		};
+		const body = { id, name: vault.name, grants: [own, org] };
+		const created = await this.owner.ask(
+			...(['POST', `orgs/${this.id}/vaults`, body] as const)
+		);
+		const isPerson = to instanceof ServerAccount;
+		const member = isPerson ? await this.memberOf(to) : undefined;
+		const team = isPerson ? undefined : to;
+		await this.owner.ask('POST', `vaults/${id}/grants`, {
+			granteeType: isPerson ? 'member' : 'team',
+			granteeId: member?.id ?? team!.id,
+			right: 'read',
+			...(await grant(member?.key?.publicKey ?? team!.publicKey)),
+		});
+		const item = randomId();
+		const { k, d } = await sealItem(id, vault.key, item, {
+			...{ type: 'note', title: note, content: '' },
+			...{ parentId: null, createdAt: Date.now() },
+		});
+		const { epoch } = created as { epoch: string };
+		const results = await this.owner.api().changes({
+			epochs: { [id]: epoch },
+			changes: [
+				{
+					kind: 'item',
+					id: item,
+					revision: 0,
+					v: id,
+					k,
+					d,
+					t: null,
+					kv: 1,
+				},
+			],
+		});
+		expect(results).toMatchObject([{ ok: true }]);
+	}
+
+	// With the owner in it
+	async addTeam(name: string): Promise<{ id: string; publicKey: string }> {
+		await this.prove();
+		const { me, from, orgKey } = await this.state();
+		const id = randomId();
+		const key = await createTeamKey();
+		const grant = async (
+			granteeType: 'member' | 'org',
+			granteeId: string,
+			publicKey: string
+		) => ({
+			...{ granteeType, granteeId, keyId: 1, from },
+			wrap: await wrapTeamKey(
+				...([id, 1, { type: granteeType, id: granteeId }] as const),
+				...([key, me, publicKey] as const)
+			),
+		});
+		const { publicKey } = key;
+		const grants = [
+			await grant('member', this.memberId, from),
+			await grant('org', this.id, orgKey.publicKey),
+		];
+		const body = { id, name, key: { publicKey, grants } };
+		await this.owner.ask('POST', `orgs/${this.id}/teams`, body);
+		return { id, publicKey };
+	}
+
+	async addToTeam(id: string, person: ServerAccount): Promise<void> {
+		const member = await this.memberOf(person);
+		await this.owner.ask('POST', `teams/${id}/members/${member.id}`);
 	}
 }
 

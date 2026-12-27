@@ -41,6 +41,7 @@
 		if (code.value === 'tooLarge') return 'storage.tooLarge';
 		if (code.value === 'deviceFull') return 'storage.deviceFull';
 		if (code.value === 'cycle') return 'folder.cycle';
+		if (code.value === 'shared') return 'storage.shared';
 		return props.noInput ? 'storage.failed' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input

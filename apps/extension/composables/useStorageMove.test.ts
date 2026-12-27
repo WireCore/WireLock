@@ -73,7 +73,7 @@ describe('useStorageMove', () => {
 	};
 	const LATER_VERSION = {
 		...LATE_VAULT,
-		'wl1:account:late': { keyId: 2, publicKey: 'p' },
+		'wl1:account:late': { keyId: 0, publicKey: 'p' },
 	};
 	it.each([
 		['a vault without its account', LATE_VAULT, 'browsercloud', 'local'],

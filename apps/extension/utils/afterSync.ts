@@ -27,7 +27,7 @@ import {
 	type VaultRecord,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { ACCOUNT, ITEM, VAULT } from './records';
+import { ACCOUNT, ITEM, VAULT, isShared } from './records';
 import { report } from './report';
 import { createKeys, loginItem, ownerOf } from './server';
 import { conflictKey, createReplicaStore } from './serverArea';
@@ -542,7 +542,8 @@ export async function sendMissingKeys(
 	const account = records.get(ACCOUNT + accountId);
 	const vaults = new Map<string, VaultRecord>();
 	for (const [key, record] of records)
-		if (key.startsWith(VAULT) && record)
+		// Those of organisations are not of this account
+		if (key.startsWith(VAULT) && record && !isShared(record))
 			vaults.set(key.slice(VAULT.length), record as VaultRecord);
 	if (!account || vaults.size === 0) return;
 	await createKeys(accountId, account as unknown as AccountRecord, vaults, {

@@ -17,12 +17,14 @@ import {
 	ITEM,
 	VAULT,
 	StorageError,
+	isShared,
 	readRecords,
 	writeRecords,
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
 import { removeRecords } from '../utils/serverArea';
+import { ORGS, ORG_KEYS } from '../utils/sharedKeys';
 import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
@@ -353,6 +355,7 @@ async function emptyTrash(ids?: string[]): Promise<void> {
 				.filter(
 					([, { v, t }]) =>
 						isTrashed(t) &&
+						!isShared(records.vaults.get(v)) &&
 						records.vaults.get(v)?.account === opened.accountId
 				)
 				.map(([id]) => id);
@@ -524,8 +527,10 @@ async function deleteVault(id: string): Promise<void> {
 				if (shown.get(i) !== JSON.stringify(state.records.items.get(i)))
 					throw new StorageError('changed');
 		}
-		if (state.vaults.size === 1 && state.vaults.has(id))
-			throw new StorageError('inUse');
+		const own = [...state.vaults.keys()].filter(
+			(other) => !isShared(state.records.vaults.get(other))
+		);
+		if (own.length === 1 && own[0] === id) throw new StorageError('inUse');
 		const gone = [
 			VAULT + id,
 			...entriesOf(state.records, id).map((i) => ITEM + i),
@@ -552,6 +557,16 @@ function listen() {
 				void load().catch(report);
 		}
 	);
+	// The way to the key of a shared vault is another one
+	browser.storage.onChanged.addListener((changes, area) => {
+		const isOther = [ORGS, ORG_KEYS].some((key) => {
+			const { oldValue = [], newValue = [] } =
+				Reflect.get(changes, key) ?? {};
+			return JSON.stringify(oldValue) !== JSON.stringify(newValue);
+		});
+		if (area === 'local' && isOther && userKey.value)
+			void load().catch(report);
+	});
 }
 
 export function useItems() {

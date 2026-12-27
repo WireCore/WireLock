@@ -3,6 +3,10 @@ import {
 	ApiError,
 	createApi,
 	Unreachable,
+	isKeyRequests,
+	isKnownRequest,
+	isMembers,
+	isVouches,
 	type Change,
 	type SyncRequest,
 } from '../src/index.ts';
@@ -324,5 +328,46 @@ describe('the form of an answer', () => {
 		const results = [{ ...refused, current: item }];
 		const request = { epochs: {}, changes: [change] };
 		expect(await answering({ results }).changes(request)).toEqual(results);
+	});
+});
+
+describe('the lists of an organisation', () => {
+	const member = {
+		...{ id: id('member'), userId: 'u', name: '', email: 'a@example.com' },
+		...{ role: 'member', resting: false, ending: false },
+		key: { keyId: 1, publicKey: from },
+	};
+
+	it('have members with an id which is no reserved word', () => {
+		expect(isMembers([member, { ...member, key: null }])).toBe(true);
+		for (const wrong of [
+			{ id: 'org' },
+			{ role: 'boss' },
+			{ key: { keyId: 0, publicKey: from } },
+			{ key: { keyId: 1, publicKey: 'short' } },
+		])
+			expect(isMembers([{ ...member, ...wrong }])).toBe(false);
+	});
+
+	it('have vouches for members and the organisation', () => {
+		const vouch = { id: 'v', subject: 'org', keyId: 2, from, wrap };
+		expect(isVouches([vouch, { ...vouch, subject: member.id }])).toBe(true);
+		expect(isVouches([{ ...vouch, subject: 'team' }])).toBe(false);
+		expect(isVouches([{ ...vouch, wrap: name }])).toBe(false);
+	});
+
+	it('have requests, also of a kind which is not known yet', () => {
+		const to = { id: 'r', keyId: 1, publicKey: from };
+		const known = {
+			...to,
+			kind: 'vault_org',
+			vaultId: VAULT,
+			keyVersion: 1,
+		};
+		const later = { id: 's', kind: 'later' };
+		expect(isKeyRequests([known, later])).toBe(true);
+		expect([known, later].map(isKnownRequest)).toEqual([true, false]);
+		expect(isKeyRequests([{ ...known, keyVersion: 0 }])).toBe(false);
+		expect(isKeyRequests([{ ...to, kind: 'team_key' }])).toBe(false);
 	});
 });

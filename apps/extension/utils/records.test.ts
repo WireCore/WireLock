@@ -209,7 +209,7 @@ describe('readRecords', () => {
 	it('keeps malformed records out', async () => {
 		await sync().set({
 			'wl1:account:a': 'x',
-			'wl1:account:b': { keyId: 2, publicKey: 'p' },
+			'wl1:account:b': { keyId: 0, publicKey: 'p' },
 			'wl1:vault:a': 5,
 			'wl1:vault:b': { account: 5 },
 			'wl1:item:a': 'sealed',
@@ -218,6 +218,13 @@ describe('readRecords', () => {
 		expect(accounts.size + vaults.size).toBe(0);
 		// It belongs to no vault, but it is there
 		expect([...items]).toEqual([['a', { v: '', k: '', d: '' }]]);
+	});
+
+	it('takes an account whose key was replaced by a recovery', async () => {
+		const account = { keyId: 2, publicKey: 'p' };
+		await sync().set({ 'wl1:account:A': account });
+		const { accounts } = await readRecords(sync());
+		expect([...accounts]).toEqual([['A', account]]);
 	});
 
 	it('ignores data of earlier versions', async () => {

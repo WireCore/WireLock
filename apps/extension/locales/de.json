@@ -312,7 +312,8 @@
 		"fullText": "Dein Browser erlaubt 100 KB. Das passt nicht mehr hinein und wurde nicht gespeichert.",
 		"failed": "Das Speichern hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal.",
 		"deviceFull": "Kein Platz mehr im Speicher dieses Browsers. Es wurde nichts gespeichert.",
-		"tooLarge": "Ein einzelner Eintrag darf auf dem Server höchstens rund 750 KB groß sein. Es wurde nichts gespeichert."
+		"tooLarge": "Ein einzelner Eintrag darf auf dem Server höchstens rund 750 KB groß sein. Es wurde nichts gespeichert.",
+		"shared": "In einem geteilten Tresor kannst du hier nur lesen. Es wurde nichts geändert."
 	},
 	"unreadable": {
 		"title": "Unlesbarer Eintrag",

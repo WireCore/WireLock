@@ -181,6 +181,15 @@ IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
 list is rejected. Unknown fields of a pin are dropped. IDs of users, members,
 organisations and teams have no fixed form.
 
+A pin whose public key is 32 zero bytes is **disputed**: two devices of the person have
+seen different keys. No key exchange takes that value, so nothing can be sealed to it or
+come from it, and no vouch moves it. Only the person can replace it.
+
+**There is no pin for the key of a team.** Something is sealed to a team key only by a
+device that can open that key itself, by its own wrap or by the one for the
+organisation with the org key, and whose public key is the one the server names. Both wraps
+come from a pinned member.
+
 A shared vault has a random key like a private one, which is not bound to a
 person. Its name and item keys are sealed as in a private vault, with the
 version of its key. When the vault gets a new key, the version rises and every

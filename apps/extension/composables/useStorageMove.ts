@@ -19,6 +19,7 @@ import {
 	ITEM,
 	VAULT,
 	StorageError,
+	isShared,
 	keysOf,
 	parseRecords,
 	readRecords,
@@ -69,10 +70,13 @@ type Data = Record<string, unknown>;
 // Of a vault in an area which is not synced with the server
 const NO_STATE = { seq: 0, epoch: '' };
 
+// Without the vaults of organisations: they exist only on their server
 async function vaultData(method: SavingMethod): Promise<Data> {
 	const all = await areaOf(method).get(null);
 	return Object.fromEntries(
-		Object.entries(all).filter(([key]) => isVaultData(key))
+		Object.entries(all).filter(
+			([key, record]) => isVaultData(key) && !isShared(record)
+		)
 	);
 }
 

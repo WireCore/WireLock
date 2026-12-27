@@ -409,14 +409,12 @@ export type KeyChange = Partial<
 	Pick<AccountRecord, 'password' | 'recovery' | 'pending'>
 >;
 
-// Returns the new revision. The proof is made for every change: it counts once,
-// and only for the session it was made in.
-export async function changeKeys(
+// That this device has the user key. It counts only for the session it was made
+// in: once for a change of the account, 10 minutes for keys of organisations.
+export async function prove(
 	userKey: UserKey,
-	revision: number,
-	change: KeyChange,
 	login?: Login & { token: string }
-): Promise<number> {
+): Promise<void> {
 	const { id, serverPublicKey, nonce } = await request(
 		'POST',
 		`${KEYS}/proof/challenge`,
@@ -426,6 +424,16 @@ export async function changeKeys(
 	);
 	const tag = await proofTag(userKey, serverPublicKey, nonce);
 	await request('POST', `${KEYS}/proof`, { id, tag }, undefined, login);
+}
+
+// Returns the new revision
+export async function changeKeys(
+	userKey: UserKey,
+	revision: number,
+	change: KeyChange,
+	login?: Login & { token: string }
+): Promise<number> {
+	await prove(userKey, login);
 	const body = { revision, change };
 	const answer = await request('PUT', KEYS, body, isRevision, login);
 	return answer.revision;
