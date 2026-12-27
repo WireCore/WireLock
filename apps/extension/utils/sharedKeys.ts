@@ -326,6 +326,8 @@ export const saveAnchors = async (
 				isSameAnchor(anchors.now.get(vault), anchor);
 			if (isDone) anchors.moved.delete(vault);
 			else anchors.moved.set(vault, anchor);
+			// Never stored: the next try accepts it anew
+			if (behind.length > 0 && !now.has(vault)) anchors.now.delete(vault);
 		}
 		for (const [vault, anchor] of now)
 			if (!anchors.moved.has(vault)) anchors.now.set(vault, anchor);

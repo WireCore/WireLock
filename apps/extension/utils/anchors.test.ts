@@ -631,6 +631,40 @@ it('stores what was accepted while another one is being stored', async () => {
 	});
 });
 
+it('forgets what was not stored if another page was faster', async () => {
+	await ann.on(async () => {
+		const { orgs, states } = await readOrgs();
+		const read = async () => {
+			const known = await openKnown(
+				...([orgs[0], states.get(org.id)!, ann.opened] as const),
+				new Map()
+			);
+			if (typeof known === 'string') throw new Error(known);
+			return known;
+		};
+		const { admit } = await import('./anchors');
+		const [slow, fast] = [await read(), await read()];
+		const take = async ({ anchors }: typeof slow, name: string) =>
+			admit(anchors, idOf(name), {
+				...(await createSharedVault('x', idOf(name))),
+				version: 1,
+			});
+		await take(slow, 'one');
+		await take(slow, 'two');
+		await take(fast, 'one');
+		expect(await saveAnchors(ann.opened, org.id, fast)).toBe(true);
+		expect(await saveAnchors(ann.opened, org.id, slow)).toBe(false);
+		// Accepted once more by the next try, and stored then
+		expect(slow.anchors.now.has(idOf('two'))).toBe(false);
+		expect(slow.anchors.now.get(idOf('one'))).toEqual(
+			fast.anchors.now.get(idOf('one'))
+		);
+		expect(await take(slow, 'two')).toBe(true);
+		expect(await saveAnchors(ann.opened, org.id, slow)).toBe(true);
+		expect((await read()).anchors.now.has(idOf('two'))).toBe(true);
+	});
+});
+
 describe('a name which does not open', () => {
 	it('does not hide a planted key', async () => {
 		await plant(2, { name: vault().name });
