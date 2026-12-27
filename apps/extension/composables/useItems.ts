@@ -49,6 +49,7 @@ import {
 	_items,
 	_tags,
 	_trash,
+	_shared,
 	_vaults,
 	changeVaults,
 	current,
@@ -272,18 +273,36 @@ async function save(
 	known?: ReadableItem
 ): Promise<ReadableItem> {
 	const written = await writing(async () => {
-		const { id: shown, ...fields } = item;
+		const { id: given, ...fields } = item;
+		let shown = given;
 		let { vaultId } = item;
 		const state = await current();
 		const { method, opened, records, vaults, rights } = state;
-		// Gone from the vault of an organisation, or that is out of reach: the id is
-		// still the one it has there
-		const there = records.items.get(shown);
+		// Gone from the vault of an organisation, or that is out of reach, or does not
+		// open: the id is still the one it has there, and that one stays for the others
+		let there = records.items.get(shown);
+		// Another window has moved it across that border: the form follows, unless the
+		// user has chosen a place too
+		if (
+			method === 'server' &&
+			known &&
+			!there &&
+			known.vaultId === vaultId &&
+			known.parentId === fields.parentId
+		)
+			for (const other of vaults.keys()) {
+				const copy = await movedId(shown, other);
+				if (!records.items.has(copy)) continue;
+				shown = copy;
+				there = records.items.get(copy);
+				break;
+			}
 		const from = there?.v ?? known?.vaultId ?? vaultId;
 		const isLost =
 			method === 'server' &&
 			from !== vaultId &&
-			(!records.vaults.has(from) || (!there && rights.has(from)));
+			(!records.vaults.has(from) ||
+				(rights.has(from) && (!there || !vaults.has(from))));
 		const id = isLost ? await movedId(shown, vaultId) : shown;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
@@ -713,6 +732,8 @@ export function useItems() {
 		trash: _trash,
 		tags: _tags,
 		vaults: _vaults,
+		// Those of organisations, also what does not open
+		sharedCount: _shared,
 		ownVaults,
 		writable,
 		writableItems,

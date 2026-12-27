@@ -241,7 +241,7 @@ export async function knownLosses(): Promise<Map<Loss, string[]>> {
 	return losses;
 }
 
-const covers = (accepted: Losses, found: Losses): boolean =>
+export const covers = (accepted: Losses, found: Losses): boolean =>
 	[...found].every(
 		([loss, keys]) =>
 			accepted.has(loss) &&

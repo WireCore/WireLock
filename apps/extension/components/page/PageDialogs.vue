@@ -57,6 +57,7 @@
 		v-model:open="folderDialog"
 		:folder="editedFolder"
 		:place="place"
+		@moved="emit('moved', $event)"
 	/>
 	<VaultDialog
 		v-if="vaultDialog"

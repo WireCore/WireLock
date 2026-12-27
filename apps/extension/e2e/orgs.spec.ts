@@ -79,6 +79,13 @@ const versionOf = async (person: ServerAccount, id: string) => {
 	const { shared } = vaults.find((one) => one.id === id)!;
 	return [shared!.version, shared!.stale];
 };
+const pendingOf = (page: Page) =>
+	page.evaluate(
+		async () =>
+			Object.entries(await chrome.storage.local.get(null)).filter(
+				([key, mark]) => key.startsWith('srv:mark:') && mark !== null
+			).length
+	);
 const rightOf = (page: Page, id: string) =>
 	page.evaluate(async (name) => {
 		const { [name]: found } = await chrome.storage.local.get(name);
@@ -463,6 +470,9 @@ test('moves a folder into the team and back, after a question', async () => {
 		.click();
 	await expect(field(dialogOf(two), 'Ordner')).toBeVisible();
 	await expect(field(dialogOf(two), 'Tresor')).toHaveCount(0);
+	await expect(dialogOf(two)).toContainText(
+		'würde in „Gemeinsam“ endgültig gelöscht'
+	);
 	await two.keyboard.press('Escape');
 
 	// Dropping asks, too
@@ -481,6 +491,71 @@ test('moves a folder into the team and back, after a question', async () => {
 	await expect(folder(two)).toHaveCount(0);
 });
 
+test('says the same about every way to move, with the server and without', async () => {
+	const { one, ann } = await pair('write');
+	const told = async (page: Page) => {
+		const toast = page.getByText('Wird verschoben', { exact: true });
+		await expect(toast).toBeVisible();
+		await page
+			.locator('[data-scope="toast"]')
+			.getByRole('button', { name: 'Schließen' })
+			.click();
+		await expect(toast).toBeHidden();
+	};
+	const toOwn = async (within: Page | Locator) => {
+		const places = field(within, 'Tresor');
+		const names = await places.locator('option').allTextContents();
+		const own = names.find((name) => name.trim() !== 'Gemeinsam')!;
+		await places.selectOption({ label: own });
+	};
+	// The form of the page
+	await row(one, 'Erste').click();
+	const detail = detailOf(one);
+	await button(detail, 'Bearbeiten').click();
+	await toOwn(detail);
+	await button(detail, 'Speichern').click();
+	await told(one);
+	await expect(row(one, 'Erste')).toHaveCount(1);
+
+	// The dialogs, offline
+	const nav = one.getByRole('navigation');
+	await button(nav, 'Ordner anlegen').click();
+	await field(dialogOf(one), 'Name').fill('Reise');
+	await button(dialogOf(one), 'Ordner anlegen').click();
+	const folder = nav.locator('[data-folder]').filter({ hasText: 'Reise' });
+	await expect(folder).toHaveCount(1);
+	ann.line.cut();
+	await folder.click();
+	await button(one, 'Ordner-Aktionen').click();
+	await button(dialogOf(one), 'Umbenennen').click();
+	await field(dialogOf(one), 'Tresor').selectOption({ label: 'Gemeinsam' });
+	await button(dialogOf(one), 'Speichern').click();
+	await told(one);
+	await nav.locator('[data-vault]').first().click();
+	await row(one, 'Erste').click();
+	await button(detail, 'Verschieben').click();
+	await field(dialogOf(one), 'Tresor').selectOption({ label: 'Gemeinsam' });
+	await button(dialogOf(one), 'Verschieben').click();
+	await told(one);
+
+	// The form of the popup
+	ann.line.mend();
+	await askForSync(one);
+	await vault(one, 'Gemeinsam').click();
+	await expect(row(one, 'Erste')).toBeVisible();
+	const popup = await popupOf(one);
+	await expect(popup.locator('[data-row]', { hasText: 'Erste' })).toHaveCount(
+		1,
+		{ timeout: 15_000 }
+	);
+	await popup.locator('[data-row]', { hasText: 'Erste' }).click();
+	const edit = button(popup, 'Bearbeiten');
+	if (await edit.isVisible()) await edit.click();
+	await toOwn(popup);
+	await button(popup, 'Speichern').click();
+	await told(popup);
+});
+
 test('keeps what was typed when the right or the access is gone', async () => {
 	const { two, org, id, bob } = await pair('write');
 	await two.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -488,6 +563,8 @@ test('keeps what was typed when the right or the access is gone', async () => {
 	const detail = detailOf(two);
 	await button(detail, 'Bearbeiten').click();
 	await field(detail, 'Notiz').fill('Lange getippt');
+	await detail.getByRole('combobox', { name: 'Tags' }).fill('Eilig');
+	await two.keyboard.press('Enter');
 	await org.setRight(id, bob, 'read');
 	await askForSync(two);
 	// The view under the form follows the right
@@ -501,7 +578,7 @@ test('keeps what was typed when the right or the access is gone', async () => {
 	await button(detail, 'Meinen Text kopieren').press('Enter');
 	await expect
 		.poll(() => two.evaluate(() => navigator.clipboard.readText()))
-		.toContain('Lange getippt');
+		.toMatch(/Lange getippt\s+Eilig$/);
 
 	// No access at all: the text goes on into the own vault only if asked to
 	await org.setRight(id, bob);
@@ -511,6 +588,72 @@ test('keeps what was typed when the right or the access is gone', async () => {
 	await button(detail, 'Speichern').click();
 	await expect(detail).toContainText('Du hast keinen Zugriff mehr');
 	await expect(field(detail, 'Notiz')).toHaveValue('Lange getippt');
+});
+
+test('leaves only the version of the server without the right to write', async () => {
+	const { one, two, org, id, bob } = await pair('write');
+	bob.line.cut();
+	for (const [page, text] of [
+		[two, 'Von Bob'],
+		[one, 'Von Ann'],
+	] as const) {
+		await row(page, 'Erste').click();
+		await button(detailOf(page), 'Bearbeiten').click();
+		await field(detailOf(page), 'Notiz').fill(text);
+		await button(detailOf(page), 'Speichern').click();
+		await expect(detailOf(page).getByText(text)).toBeVisible();
+	}
+	await askForSync(one);
+	await expect.poll(() => pendingOf(one)).toBe(0);
+	await org.setRight(id, bob, 'read');
+	bob.line.mend();
+	await askForSync(two);
+	const notice = two.locator('[data-notice]');
+	await expect(notice).toBeVisible({ timeout: 15_000 });
+	await expect.poll(() => rightOf(two, id), { timeout: 15_000 }).toBe('read');
+	const later = button(notice, 'Später');
+	if (await later.isVisible()) await later.click();
+	await button(notice, 'Lösen').click();
+	await expect(two.getByText('darfst du nur noch lesen')).toBeVisible();
+	await expect(two.getByRole('radio', { name: /Von Bob/ })).toBeDisabled();
+	await expect(two.getByRole('radio', { name: /Von Ann/ })).toBeChecked();
+	await expect(button(two, 'Beide als eigene Einträge behalten')).toHaveCount(
+		0
+	);
+	await button(two, 'Auswahl übernehmen').click();
+	await expect(two.getByText('Alle Fassungen sind geklärt')).toBeVisible();
+	await expect(notice).toBeHidden();
+	await expect.poll(() => pendingOf(two)).toBe(0);
+});
+
+test('asks before unsent changes of a shared vault go with the account', async () => {
+	const { two, bob } = await pair('write');
+	bob.line.cut();
+	await row(two, 'Erste').click();
+	await button(detailOf(two), 'Bearbeiten').click();
+	await field(detailOf(two), 'Notiz').fill('Nicht gesendet');
+	await button(detailOf(two), 'Speichern').click();
+	await expect(detailOf(two).getByText('Nicht gesendet')).toBeVisible();
+	bob.line.mend();
+	await bob.erase();
+	await askForSync(two);
+	const notice = two.locator('[data-notice]');
+	await expect(notice).toContainText('wurden auf dem Server gelöscht', {
+		timeout: 15_000,
+	});
+	await button(notice, 'In diesem Browser behalten').click();
+	const dialog = dialogOf(two);
+	await expect(dialog).toContainText('aus deinen eigenen Tresoren');
+	await button(dialog, 'In diesem Browser behalten').press('Enter');
+	await expect(dialog).toContainText(
+		'1 Änderung gibt es nur auf diesem Gerät'
+	);
+	await expect(dialog).toContainText('Sie liegt in einem geteilten Tresor');
+	expect(await pendingOf(two)).toBe(1);
+	await button(dialog, 'Trotzdem fortfahren').press('Enter');
+	await expect(dialog).toBeHidden();
+	await expect(notice).toHaveCount(0);
+	await expect(row(two, 'Erste')).toHaveCount(0);
 });
 
 test('says how many changes wait in a vault without access, and gives them up', async () => {
@@ -534,6 +677,11 @@ test('says how many changes wait in a vault without access, and gives them up', 
 	await expect(row(two, 'Erste')).toBeHidden();
 	await two.reload();
 	await expect(notice).toContainText('1 Änderung von dir');
+	const popup = await popupOf(two);
+	await expect(popup.locator('[data-notice]')).toContainText(
+		'1 Änderung wartet'
+	);
+	await popup.close();
 	await button(notice, 'Änderungen verwerfen').focus();
 	await two.keyboard.press('Enter');
 	const ask = two.getByRole('alertdialog');

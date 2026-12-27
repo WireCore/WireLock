@@ -62,14 +62,16 @@ const MAX_ROUNDS = 8;
 // Only one at a time per device
 export async function syncOnce(
 	api: Api,
-	store: ReplicaStore
+	store: ReplicaStore,
+	// Of the caller, who has them also if the sync fails
+	refused: SyncResult['refused'] = new Map()
 ): Promise<SyncResult> {
 	const result: SyncResult = {
 		pulled: 0,
 		pushed: 0,
 		toMerge: [],
 		reset: false,
-		refused: new Map(),
+		refused,
 		toReseal: [],
 		lostVaults: [],
 		toConfirm: [],
@@ -77,7 +79,6 @@ export async function syncOnce(
 		toSeal: [],
 		unmoved: [],
 	};
-	const { refused } = result;
 	let missing = new Set<string>();
 	for (let round = 1; round <= MAX_ROUNDS; round++) {
 		const start = await store.read();

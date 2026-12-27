@@ -469,15 +469,21 @@ export async function hiddenChanges(queue?: Pending): Promise<string[]> {
 }
 
 // Gives up changes which cannot be sent: hidden ones with their record, as nobody can
-// open them here, others for what the server has.
+// open them here, others for what the server has. If a request without an answer did
+// arrive, the next pull brings that.
 export const discardChanges = (keys: string[]): Promise<void> =>
 	createReplicaStore().apply((now) => {
 		const given = keys.flatMap((key) => {
 			const mark = now.marks.get(key);
 			const v = (now.records.get(key) ?? mark?.base)?.v ?? '';
-			// The answer to it, or the choice of the user, is still open
-			if (!mark || (!isHidden(now, v) && (mark.sent || mark.theirs)))
-				return [];
+			const vault = now.records.get(VAULT_KEY + v) as
+				AnyVault | undefined;
+			const isOpen =
+				mark?.theirs ||
+				(mark?.sent !== undefined &&
+					may(rightsOf(vault, now.vaults.has(v))));
+			// The answer to it, or the choice of the user, is still to come
+			if (!mark || (!isHidden(now, v) && isOpen)) return [];
 			const base = isHidden(now, v) ? null : mark.base;
 			return [{ key, base, revision: base ? mark.revision : undefined }];
 		});

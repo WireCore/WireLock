@@ -20,8 +20,13 @@
 
 	const { t } = useI18n();
 	const { userKey } = useAuth();
-	const { items, trash, vaults, ownVaults, backupContent } = useItems();
-	const shared = computed(() => vaults.value.length - ownVaults.value.length);
+	const {
+		items,
+		trash,
+		vaults,
+		sharedCount: shared,
+		backupContent,
+	} = useItems();
 
 	const password = ref('');
 	const repeat = ref('');

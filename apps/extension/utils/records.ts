@@ -53,8 +53,10 @@ type StorageErrorCode =
 	| 'shared'
 	// Of one, too: the person may not do that there, or not any more
 	| 'right'
-	// The person has no access to it any more, or its key is not accepted
+	// The person has no access to it any more
 	| 'noAccess'
+	// It is there, but its key does not open or was not accepted
+	| 'closed'
 	// The entry is on its way into another vault
 	| 'onTheWay';
 

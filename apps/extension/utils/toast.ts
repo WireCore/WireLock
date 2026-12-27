@@ -12,6 +12,15 @@ export function notify(options: Parameters<typeof toast>[0]): void {
 	toast(options);
 }
 
+// Out of or into a vault of an organisation: the copy is there, the old one goes with
+// the next sync
+export const notifyMoved = (t: (key: string) => string): void =>
+	notify({
+		title: t('page.moved'),
+		description: t('page.movedText'),
+		type: 'success',
+	});
+
 // Not `notify`: every deletion keeps its own way back
 export function notifyTrashed(
 	t: (key: string) => string,

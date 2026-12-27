@@ -202,3 +202,12 @@ export async function addTeam(id: string, by: Person, members: Person[]) {
 	});
 	return team;
 }
+
+// The server hands out a key for the vault which `who` cannot open
+export function closeVault(org: OrgServer, vault: string, who: string) {
+	const { grants } = org.vaults.get(vault)!;
+	const [, other] = [...grants].find(([to]) => to !== `member:${who}`)!;
+	const grant = grants.get(`member:${who}`)!;
+	grants.set(`member:${who}`, { ...grant, wrap: other.wrap });
+	org.touch();
+}

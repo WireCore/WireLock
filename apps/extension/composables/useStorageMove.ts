@@ -63,7 +63,13 @@ import {
 import { useApp } from './useApp';
 import { useAuth } from './useAuth';
 import type { ConflictSource } from './useConflicts';
-import { LossError, knownLosses, useServer } from './useServer';
+import {
+	LossError,
+	covers,
+	knownLosses,
+	useServer,
+	type Losses,
+} from './useServer';
 
 type Data = Record<string, unknown>;
 
@@ -492,8 +498,12 @@ export function useStorageMove() {
 	// The vaults were deleted on the server, and this device still has something
 	// which was never sent: all of it becomes the vaults of this browser, in one
 	// write. Asks no server. As long as the user has to choose between two
-	// versions, `LossError`: only this device may still have the other one.
-	async function keepHere(source?: CopySource): Promise<void> {
+	// versions, `LossError`: only this device may still have the other one. The same with
+	// changes in shared vaults, which do not come along, until they are `accepted`.
+	async function keepHere(
+		source?: CopySource,
+		accepted: Losses = new Map()
+	): Promise<void> {
 		const own = opened();
 		await withSyncLock(async () => {
 			const store = createReplicaStore();
@@ -521,8 +531,22 @@ export function useStorageMove() {
 						throw new StorageError('changed');
 					if (await readBefore(own.accountId))
 						throw new StorageError('notOpened');
+					const pending = await readPending();
+					const { records } = await store.read();
+					const shared = Object.entries(pending)
+						.filter(([key, { base, sent, theirs }]) =>
+							[
+								...[records.get(key), base, sent],
+								theirs?.record,
+							].some(isShared)
+						)
+						.map(([key]) => key);
+					const losses: Losses = new Map(
+						shared.length > 0 ? [['unsent', shared]] : []
+					);
+					if (!covers(accepted, losses)) throw new LossError(losses);
 					// Without a queue, a copy which stays behind loses nothing
-					const sent = Object.keys(await readPending()).map((key) => [
+					const sent = Object.keys(pending).map((key) => [
 						markKey(key),
 						null,
 					]);
@@ -635,7 +659,8 @@ export function useStorageMove() {
 		copyConflicts,
 		fromServer: (method: Source, source?: CopySource) =>
 			whileMoving(() => fromServer(method, source)),
-		keepHere: (source?: CopySource) => whileMoving(() => keepHere(source)),
+		keepHere: (...args: Parameters<typeof keepHere>) =>
+			whileMoving(() => keepHere(...args)),
 		erase,
 		// Without a copy nothing is lost
 		forgetServer: () => signOut(),

@@ -111,9 +111,12 @@
 			};
 		});
 	});
+	// Without the right to write only the version of the server can stay
+	const isDenied = (now?: OpenMerge) => now?.kind === 'item' && !!now.denied;
 	const intro = computed(() => {
 		const now = merge.value;
 		if (!now) return '';
+		if (isDenied(now)) return t('conflict.denied');
 		if (now.mine === null && now.theirs === null)
 			return t('conflict.bothClosed');
 		if (now.mine === null || now.theirs === null)
@@ -229,7 +232,7 @@
 	}
 	function show(next: OpenMerge | undefined) {
 		merge.value = next;
-		choices.value = {};
+		choices.value = isDenied(next) ? { whole: 'theirs' } : {};
 		isNewer.value = isIncomplete.value = false;
 		failure.value = '';
 	}
@@ -252,11 +255,13 @@
 		const same = list.find(({ key }) => key === now.key);
 		if (same && !isDone) {
 			// The marks tell; reading alone opens everything anew
-			if (JSON.stringify(same.seen) === JSON.stringify(now.seen)) return;
+			const isSeen =
+				JSON.stringify(same.seen) === JSON.stringify(now.seen);
+			if (isSeen && isDenied(same) === isDenied(now)) return;
 			const kept = keptChoices(now, same, choices.value);
 			show(same);
-			choices.value = kept;
-			isNewer.value = true;
+			Object.assign(choices.value, kept);
+			isNewer.value = !isSeen;
 			return;
 		}
 		if (list.length === 0) return end(true);
@@ -320,11 +325,12 @@
 		busy.value = kind;
 		failure.value = said.value = '';
 		let isDone = false;
+		let code = '';
 		try {
 			isDone = await task(now);
 			await refresh();
 		} catch (error) {
-			const code = error instanceof StorageError ? error.code : '';
+			code = error instanceof StorageError ? error.code : '';
 			failure.value =
 				code === 'deviceFull'
 					? 'storage.deviceFull'
@@ -332,11 +338,14 @@
 						? 'storage.tooLarge'
 						: 'storage.failed';
 			if (!code) report(error);
-			if (!isDone) return;
+			// Gone since the versions were read: they show with what is left to choose
+			if (code === 'right') await refresh().catch(report);
+			else if (!isDone) return;
 		} finally {
 			busy.value = undefined;
 		}
 		await follow(isDone);
+		if (code === 'right') failure.value = 'storage.right';
 	}
 	async function apply() {
 		const missing = fields.value.find(
@@ -440,6 +449,7 @@
 						v-for="{ side, title, text } in sides"
 						:key="side"
 						:value="side"
+						:disabled="side === 'mine' && isDenied(merge)"
 						class="items-start gap-3 rounded-xl border px-4 py-3.5"
 						:class="
 							choices[field.name] === side

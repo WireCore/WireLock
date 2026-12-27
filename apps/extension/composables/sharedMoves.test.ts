@@ -1,7 +1,7 @@
 // Moves into and out of a shared vault: a copy, and the deletion once the server has it
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { movedId } from '@wirelock/core';
+import { copyId, movedId } from '@wirelock/core';
 import {
 	bookmark,
 	closePages,
@@ -10,9 +10,10 @@ import {
 	type Page,
 } from '../test/pages';
 import { idOf, type OrgServer, type Person } from '../test/orgServer';
-import { onPage, setRight, team } from '../test/orgSteps';
+import { closeVault, onPage, setRight, team } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
+import { readPending } from '../utils/serverArea';
 import { runSync, statusItem } from '../utils/syncRunner';
 
 let org: OrgServer;
@@ -114,6 +115,125 @@ describe('a move', () => {
 				code: 'onTheWay',
 			});
 		});
+	});
+
+	it('makes the next copy if the entry was left, and is moved again', async () => {
+		await onPage(ann, async (page) => {
+			const { store } = page;
+			const own = ownOf(page);
+			const to = { vaultId: own, parentId: null };
+			await store.moveItem(N, to);
+			const entry = store.items.value.find((i) => i.id === N);
+			await store.save({ ...entry, title: 'Newer' } as ReadableItem);
+			await runSync();
+			const first = await movedId(N, own);
+			expect(await store.moveItem(N, to)).toBe(copyId(first, 1));
+			await runSync();
+			await store.load();
+			expect(titles(page, own)).toEqual(['In Team', 'Newer']);
+			expect(titles(page, id)).toEqual([]);
+		});
+	});
+
+	it('goes on by itself if the page is closed before the sync', async () => {
+		await onPage(ann, (page) =>
+			page.store.moveItem(N, { vaultId: ownOf(page), parentId: null })
+		);
+		expect(org.items.get(N)!.k).not.toBeNull();
+		// Locked, in the background
+		await ann.on(() => runSync());
+		await onPage(ann, async (page) => {
+			expect(titles(page, ownOf(page))).toEqual(['In Team']);
+			expect(titles(page, id)).toEqual([]);
+		});
+		expect(org.items.get(N)!.k).toBeNull();
+	});
+
+	it('leaves the entry if the server claims a right, but refuses', async () => {
+		const wrap = org.wrap.bind(org);
+		org.wrap = (...args) => {
+			const found = wrap(...args);
+			return { ...found, shared: { ...found.shared, right: 'manage' } };
+		};
+		org.touch();
+		await onPage(ben, async (page) => {
+			await runSync();
+			await page.store.load();
+			const own = ownOf(page);
+			await page.store.moveItem(N, { vaultId: own, parentId: null });
+			await runSync();
+			await runSync();
+			await page.store.load();
+			expect(titles(page, own)).toEqual(['In Team']);
+			expect(titles(page, id)).toEqual(['In Team']);
+			const { undone = [], unmoved = [] } = await statusItem.getValue();
+			expect([...undone, ...unmoved.map(({ key }) => key)]).toEqual([
+				`wl1:item:${N}`,
+			]);
+			expect(await readPending()).toEqual({});
+		});
+		expect(org.items.get(N)!.k).not.toBeNull();
+	});
+
+	it('is followed by a form which another window has overtaken', async () => {
+		await onPage(ann, async (page) => {
+			const { store } = page;
+			const own = ownOf(page);
+			const entry = store.items.value.find(
+				(i) => i.id === N
+			) as ReadableItem;
+			await store.moveItem(N, { vaultId: own, parentId: null });
+			await runSync();
+			const typed = { ...entry, title: 'Typed' } as ReadableItem;
+			const saved = await store.save(typed, [], [], entry);
+			expect(saved).toMatchObject({
+				id: await movedId(N, own),
+				vaultId: own,
+			});
+			await runSync();
+			await store.load();
+			expect(titles(page, own)).toEqual(['Typed']);
+			expect(titles(page, id)).toEqual([]);
+		});
+	});
+
+	it('is none out of a vault which does not open: the entry stays for the others', async () => {
+		await onPage(ann, async (page) => {
+			const { store } = page;
+			const own = ownOf(page);
+			const entry = store.items.value.find(
+				(i) => i.id === N
+			) as ReadableItem;
+			const { usePlace } = await import('./usePlace');
+			const form = usePlace();
+			form.begin(N, entry);
+			closeVault(org, id, 'ann');
+			await runSync();
+			const typed = { ...entry, title: 'Typed' } as ReadableItem;
+			const error: unknown = await store
+				.save(typed, [], [], entry)
+				.catch((e: unknown) => e);
+			expect(error).toMatchObject({ code: 'noVault' });
+			// Not that the access is gone
+			expect(await form.refused(error)).toMatchObject({ code: 'closed' });
+			expect(form.chosen().vaultId).toBe(own);
+			// It counts as shared all the same
+			expect(store.vaults.value).toHaveLength(1);
+			expect(store.sharedCount.value).toBe(1);
+
+			const saved = await store.save(
+				{ ...typed, ...form.chosen() },
+				[],
+				[],
+				entry
+			);
+			expect(saved.vaultId).toBe(own);
+			await runSync();
+			await runSync();
+			await store.load();
+			expect(titles(page, own)).toEqual(['Typed']);
+		});
+		expect(org.items.get(N)!.k).not.toBeNull();
 	});
 
 	it('from the form takes what was typed along', async () => {

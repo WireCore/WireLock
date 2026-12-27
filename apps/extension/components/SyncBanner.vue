@@ -47,6 +47,7 @@
 		giveUp,
 		seen,
 		unmoved,
+		unmovedText,
 		conflicts,
 		notKept,
 		pendingCount,
@@ -123,12 +124,6 @@
 			report(error);
 		}
 	}
-	const unmovedText = () => {
-		const reasons = new Set(unmoved.value.map(({ reason }) => reason));
-		if (reasons.size > 1) return t('sync.unmovedText');
-		if (reasons.has('A-NATR')) return t('sync.unmovedRight');
-		return t(reasons.has('lost') ? 'sync.unmovedLost' : 'sync.unmovedText');
-	};
 
 	const shown = computed(() => {
 		const n = pendingCount.value;
@@ -191,7 +186,11 @@
 			case 'lostAccess': {
 				const { length } = waiting.value;
 				return {
-					title: t('sync.lostAccess'),
+					// Without room for the text, the number goes here
+					title:
+						props.popup && length > 0
+							? t('sync.lostAccessShort', { n: length }, length)
+							: t('sync.lostAccess'),
 					text: t('sync.lostAccessText', { n: length }, length),
 				};
 			}
@@ -210,7 +209,7 @@
 				const { length } = unmoved.value;
 				return {
 					title: t('sync.unmoved', { n: length }, length),
-					text: unmovedText(),
+					text: t(unmovedText.value),
 				};
 			}
 			case 'returned':

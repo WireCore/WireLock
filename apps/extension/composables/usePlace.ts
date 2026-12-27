@@ -6,7 +6,13 @@ import { useItems } from './useItems';
 
 // The vault and the folder which a form chooses for an entry
 export function usePlace() {
-	const { items: stored, vaults, ownVaults, load } = useItems();
+	const {
+		items: stored,
+		vaults,
+		ownVaults,
+		load,
+		hasVaultRecord,
+	} = useItems();
 	const items = computed(() => readable(stored.value));
 
 	let id = '';
@@ -86,9 +92,14 @@ export function usePlace() {
 		let told = error;
 		if (error.code === 'noVault') {
 			const gone = vaultId;
-			if (shared.has(gone)) told = new StorageError('noAccess');
 			// This page may not know yet
 			await load().catch(() => {});
+			if (shared.has(gone))
+				told = new StorageError(
+					(await hasVaultRecord(gone).catch(() => false))
+						? 'closed'
+						: 'noAccess'
+				);
 			vaultId = ownVaults.value.find((v) => v.id !== gone)?.id ?? '';
 		} else if (error.code !== 'cycle') return error;
 		place.value = { vaultId, parentId: null };

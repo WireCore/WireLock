@@ -36,9 +36,9 @@
 	}>();
 
 	const { t } = useI18n();
-	const { notice, pendingCount, isInSync } = useSyncNotice();
+	const { notice, unsentCount, isInSync } = useSyncNotice();
 	const place = computed(() => {
-		const n = pendingCount.value;
+		const n = unsentCount.value;
 		if (props.savingMethod === 'local')
 			return { color: 'bg-muted', text: t('setup.local') };
 		if (props.savingMethod === 'browsercloud')

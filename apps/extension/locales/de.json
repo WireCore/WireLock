@@ -320,6 +320,7 @@
 		"shared": "Ein geteilter Tresor wird hier noch nicht umbenannt oder gelöscht. Es wurde nichts geändert.",
 		"right": "Dein Recht in diesem Tresor reicht dafür nicht mehr aus. Es wurde nichts gespeichert.",
 		"noAccess": "Du hast keinen Zugriff mehr auf diesen Tresor. Es wurde nichts gespeichert.",
+		"closed": "Dieser Tresor lässt sich gerade nicht öffnen, weil sein Schlüssel hier nicht angenommen ist. Der Eintrag dort bleibt, wie er ist. Es wurde nichts gespeichert.",
 		"copyTyped": "Meinen Text kopieren",
 		"onTheWay": "Dieser Eintrag wird gerade in einen anderen Tresor verschoben. Versuch es nach dem nächsten Abgleich noch einmal.",
 		"unmerged": "Dieser Eintrag wurde auch auf einem anderen Gerät geändert. Löse zuerst den Konflikt.",
@@ -781,6 +782,7 @@
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
 		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier.",
 		"lostAccess": "Du hast keinen Zugriff mehr auf einen geteilten Tresor",
+		"lostAccessShort": "Kein Zugriff mehr auf einen geteilten Tresor, {n} Änderung wartet | Kein Zugriff mehr auf einen geteilten Tresor, {n} Änderungen warten",
 		"lostAccessText": "Er ist von diesem Gerät verschwunden. | Er ist von diesem Gerät verschwunden. {n} Änderung von dir war noch nicht auf dem Server. Sie bleibt verschlüsselt hier, bis du wieder Zugriff hast. | Er ist von diesem Gerät verschwunden. {n} Änderungen von dir waren noch nicht auf dem Server. Sie bleiben verschlüsselt hier, bis du wieder Zugriff hast.",
 		"noRight": "{n} Änderung darf nicht mehr gespeichert werden | {n} Änderungen dürfen nicht mehr gespeichert werden",
 		"noRightText": "In dem geteilten Tresor kannst du nur noch lesen. Die Änderungen gibt es nur auf diesem Gerät, bis du wieder schreiben darfst.",
@@ -792,6 +794,7 @@
 		"unmovedText": "Im neuen Tresor ist alles angekommen. Am alten Ort wurde inzwischen etwas geändert. Lösche, was du dort nicht mehr brauchst.",
 		"unmovedRight": "Im neuen Tresor ist alles angekommen. Am alten Ort darfst du nicht mehr endgültig löschen.",
 		"unmovedLost": "Im neuen Tresor ist alles angekommen. Auf den alten Tresor hast du keinen Zugriff mehr.",
+		"unmovedMixed": "Im neuen Tresor ist alles angekommen. Dass die alten noch da sind, hat verschiedene Gründe: Dort wurde etwas geändert, du darfst dort nicht mehr endgültig löschen, oder du hast keinen Zugriff mehr.",
 		"discard": "Änderungen verwerfen",
 		"later": "Später",
 		"seen": "Verstanden",
@@ -805,14 +808,16 @@
 		"decide": "Zu manchen Einträgen gibt es zwei Fassungen. Wähle zuerst, welche bleiben soll. Danach kannst du alles in diesem Browser behalten.",
 		"keep": "In diesem Browser behalten",
 		"keepTitle": "In diesem Browser behalten?",
-		"keepText": "Alle Einträge von diesem Gerät bleiben, auch was nie gesendet wurde. WireLock speichert sie dann nur in diesem Browser und meldet dich vom Server ab.",
+		"keepText": "Alle Einträge aus deinen eigenen Tresoren bleiben, auch was nie gesendet wurde. Geteilte Tresore verschwinden aus diesem Browser. WireLock speichert deine Einträge dann nur in diesem Browser und meldet dich vom Server ab.",
 		"notKept": "Was ein anderes Gerät geändert hat und sich hier nicht öffnen lässt, bleibt nicht erhalten.",
 		"delete": "Auf diesem Gerät löschen",
 		"deleteTitle": "Tresore auf diesem Gerät löschen?",
 		"deleteText": "Auf dem Server gibt es sie nicht mehr. Mit den Änderungen verschwindet auch alles andere, was auf diesem Gerät davon liegt.",
 		"unsent": "{n} Änderung gibt es nur auf diesem Gerät | {n} Änderungen gibt es nur auf diesem Gerät",
 		"unsentText": "Sie geht endgültig verloren. | Sie gehen endgültig verloren.",
-		"unmergedText": "Beide Fassungen gehen auf diesem Gerät endgültig verloren."
+		"unmergedText": "Beide Fassungen gehen auf diesem Gerät endgültig verloren.",
+		"sharedText": "Sie liegt in einem geteilten Tresor und geht endgültig verloren. | Sie liegen in geteilten Tresoren und gehen endgültig verloren.",
+		"anyway": "Trotzdem fortfahren"
 	},
 	"older": {
 		"title": "Der Server hat ältere Schlüssel",
@@ -941,6 +946,7 @@
 		"moving": "Am neuen Ort liegt davon eine andere Fassung. Wähle je Feld, was bleiben soll.",
 		"oneClosed": "Eine der beiden Fassungen lässt sich hier nicht öffnen. Wähle, welche bleiben soll. Die andere ist danach weg.",
 		"bothClosed": "Hier lässt sich keine der beiden Fassungen öffnen. Vielleicht klappt es auf einem anderen Gerät, dann entscheide dort. Sonst wähle, welche bleiben soll. Die andere ist danach weg.",
+		"denied": "In diesem geteilten Tresor darfst du nur noch lesen. Darum bleibt die Fassung vom Server. Kopiere vorher, was du von deiner brauchst.",
 		"since": "dort seit {date}",
 		"trashed": "im Papierkorb seit {date}",
 		"mine": "Dieses Gerät",
@@ -1004,7 +1010,8 @@
 		"reach": "Alle mit Zugriff auf „{to}“ sehen danach diesen Ordner. | Alle mit Zugriff auf „{to}“ können danach 1 Eintrag lesen, mit Notiz und Tags. | Alle mit Zugriff auf „{to}“ können danach {n} Einträge lesen, mit Notizen und Tags.",
 		"leaveTitle": "Andere Personen verlieren den Zugriff",
 		"leave": "Alle anderen sehen diesen Ordner in „{from}“ danach nicht mehr. Du behältst ihn für dich in „{to}“. | Alle anderen können 1 Eintrag aus „{from}“ danach nicht mehr lesen. Du behältst ihn für dich in „{to}“. | Alle anderen können {n} Einträge aus „{from}“ danach nicht mehr lesen. Du behältst sie für dich in „{to}“.",
-		"part": "Wer nur Zugriff auf „{from}“ hat, verliert ihn."
+		"part": "Wer nur Zugriff auf „{from}“ hat, verliert ihn.",
+		"stuck": "Andere Tresore stehen hier nicht zur Wahl: Der Eintrag würde in „{name}“ endgültig gelöscht, und das darf nur, wer den Tresor verwaltet."
 	},
 	"rights": {
 		"readOnly": "Du kannst hier nur lesen",

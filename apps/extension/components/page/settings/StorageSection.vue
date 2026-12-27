@@ -35,7 +35,7 @@
 		useStorageMove();
 	const { accountId } = useAuth();
 	const { login } = useServer();
-	const { notice, pendingCount, isInSync } = useSyncNotice();
+	const { notice, unsentCount, isInSync } = useSyncNotice();
 
 	const isCloud = computed(() => props.savingMethod === 'browsercloud');
 	const place = computed(
@@ -140,7 +140,7 @@
 					{{ t('sync.problem') }}
 				</Badge>
 				<Badge v-else-if="!isInSync" variant="info">
-					{{ t('sync.pending', { n: pendingCount }, pendingCount) }}
+					{{ t('sync.pending', { n: unsentCount }, unsentCount) }}
 				</Badge>
 				<Badge v-else variant="success">
 					{{ t('sync.connected') }}

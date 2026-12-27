@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref, shallowRef, watch } from 'vue';
+	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -12,6 +12,7 @@
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
 	import { titleOf } from '@@/utils/items';
+	import { may } from '@@/utils/rights';
 	import type { Place, ReadableItem } from '@@/types/items';
 
 	// `to`: where it was dropped
@@ -21,8 +22,15 @@
 	const emit = defineEmits<{ moved: [id: string] }>();
 
 	const { t } = useI18n();
-	const { items, load, moveItem } = useItems();
+	const { items, vaults, load, moveItem } = useItems();
 	const { place, begin, settle, chosen, refused, vaultName } = usePlace();
+	// Why there is no other vault to choose: leaving this one deletes there for good
+	const stuckIn = computed(() => {
+		const vault = vaults.value.find((v) => v.id === props.item.vaultId);
+		return vault && !vault.gone && may(vault) && !may(vault, 'manage')
+			? vault.name
+			: undefined;
+	});
 	const failed = shallowRef<unknown>(null);
 	const busy = ref(false);
 	// Moving needs the entry as stored now
@@ -91,6 +99,9 @@
 					:item="item"
 					autofocus
 				/>
+				<p v-if="stuckIn" class="text-sm text-pretty text-muted">
+					{{ t('place.stuck', { name: stuckIn }) }}
+				</p>
 				<Alert v-if="failed && !loaded" status="danger">
 					{{ t('start.error') }}
 					<Button variant="link" @click="read">

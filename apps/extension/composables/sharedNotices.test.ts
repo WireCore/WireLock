@@ -7,7 +7,7 @@ import { onPage, setRight, share, team, work } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
 import { hiddenChanges, readPending } from '../utils/serverArea';
-import { runSync, statusItem } from '../utils/syncRunner';
+import { runSync, statusItem, updateStatus } from '../utils/syncRunner';
 
 let org: OrgServer;
 let ann: Person;
@@ -150,4 +150,171 @@ it('tells that something deleted for good is back', async () => {
 		expect((await statusItem.getValue()).undone).toEqual([`wl1:item:${N}`]);
 	});
 	expect(org.items.get(N)!.k).not.toBeNull();
+});
+
+it.each(['never arrived', 'arrived'])(
+	'gives up a change whose answer was lost, if it %s',
+	async (how) => {
+		await onPage(ben, async (page) => {
+			const entry = page.store.items.value[0] as ReadableItem;
+			await page.store.save({ ...entry, title: 'Mine' } as ReadableItem);
+			const { server } = ben;
+			const { intercept } = server;
+			const isLost = ({ path }: { path: string }) =>
+				path.endsWith('/changes');
+			if (how === 'arrived')
+				server.after = (call) => {
+					if (isLost(call)) throw new TypeError('lost');
+				};
+			else
+				server.intercept = (call) => {
+					if (isLost(call)) throw new TypeError('lost');
+					return intercept(call);
+				};
+			await expect(runSync()).rejects.toThrow();
+			server.after = () => {};
+			server.intercept = intercept;
+			const { sent } = Object.values(await readPending())[0];
+			expect(sent).toBeDefined();
+			setRight(org, id, 'ben', 'read');
+			if (how === 'arrived') {
+				// Before the next sync can tell that it did
+				const { discardChanges } = await import('../utils/serverArea');
+				const key = `srv:wl1:vault:${id}`;
+				const { [key]: vault } = await browser.storage.local.get(key);
+				await browser.storage.local.set({
+					[key]: { ...(vault as object), right: 'read' },
+				});
+				await discardChanges([`wl1:item:${N}`]);
+			} else {
+				await runSync();
+				const { notice, giveUp } = await notices();
+				await vi.waitFor(() => expect(notice.value).toBe('noRight'));
+				await giveUp();
+				await vi.waitFor(() => expect(notice.value).toBeUndefined());
+			}
+			expect(await readPending()).toEqual({});
+			await runSync();
+			await page.store.load();
+			const title = how === 'arrived' ? 'Mine' : 'In Team';
+			expect(page.store.items.value).toMatchObject([{ title }]);
+			expect(await knownLosses()).toBeUndefined();
+		});
+	}
+);
+
+it('is not up to date while hidden changes wait, and tells of new ones', async () => {
+	await share('Other', ann, {
+		'member:ann': 'manage',
+		'member:ben': 'write',
+	});
+	await work(ben);
+	await onPage(ben, async (page) => {
+		const other = page.store.vaults.value.find((v) => v.name === 'Other')!;
+		await add(page, A);
+		await page.store.save({ ...bookmark(idOf('o')), vaultId: other.id });
+		setRight(org, id, 'ben');
+		await runSync();
+		const { notice, seen, isInSync, waiting } = await notices();
+		await vi.waitFor(() => expect(notice.value).toBe('lostAccess'));
+		await seen();
+		await vi.waitFor(() => expect(notice.value).toBeUndefined());
+		expect(isInSync.value).toBe(false);
+		// Another one, put off apart from it
+		const there = page.store.items.value.find(
+			(i) => i.vaultId === other.id && i.type === 'note'
+		);
+		await page.store.save({ ...there, title: 'Late' } as ReadableItem);
+		setRight(org, other.id, 'ben', 'read');
+		await runSync();
+		await vi.waitFor(() => expect(notice.value).toBe('noRight'));
+		expect(waiting.value).toHaveLength(1);
+		await seen();
+		await vi.waitFor(() => expect(notice.value).toBeUndefined());
+		// And that one lost too: more than what was put off
+		setRight(org, other.id, 'ben');
+		await runSync();
+		await vi.waitFor(() => expect(waiting.value).toHaveLength(2));
+		expect(notice.value).toBe('lostAccess');
+	});
+});
+
+it('gives no single reason for moves which stayed for several', async () => {
+	await onPage(ann, async () => {
+		const { unmovedText } = await notices();
+		const tell = (...reasons: ('changed' | 'lost' | 'A-NATR')[]) =>
+			updateStatus((now) => ({
+				...now,
+				unmoved: reasons.map((reason, i) => ({ key: `${i}`, reason })),
+			}));
+		for (const [reasons, text] of [
+			[['changed'], 'sync.unmovedText'],
+			[['A-NATR'], 'sync.unmovedRight'],
+			[['lost'], 'sync.unmovedLost'],
+			[['lost', 'changed'], 'sync.unmovedMixed'],
+		] as const) {
+			await tell(...reasons);
+			await vi.waitFor(() => expect(unmovedText.value).toBe(text));
+		}
+	});
+});
+
+it('keeps nothing of a shared vault in this browser before the user knows', async () => {
+	await share('Other', ann, {
+		'member:ann': 'manage',
+		'member:ben': 'write',
+	});
+	await work(ben);
+	await onPage(ben, async (page) => {
+		const { store, move } = page;
+		const other = store.vaults.value.find((v) => v.name === 'Other')!;
+		const own = store.vaults.value.find((v) => !v.shared)!;
+		await add(page, A);
+		await store.save({ ...bookmark(idOf('o')), vaultId: other.id });
+		await store.save({ ...bookmark(idOf('p')), vaultId: own.id });
+		// One of them is hidden, and what is private counts as nothing lost
+		setRight(org, id, 'ben');
+		ben.server.data.maxItems = 0;
+		org.vaults.get(other.id)!.grants.get('member:ben')!.right = 'read';
+		await runSync();
+		await updateStatus((now) => ({ ...now, stopped: true }));
+		const { LossError } = await import('./useServer');
+		const before = await browser.storage.local.get(null);
+		const error: unknown = await move.keepHere().catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(LossError);
+		const { losses } = error as InstanceType<typeof LossError>;
+		expect([...losses.keys()]).toEqual(['unsent']);
+		expect([...losses.get('unsent')!].sort()).toEqual(
+			[A, idOf('o')].map((i) => `wl1:item:${i}`)
+		);
+		expect(await browser.storage.local.get(null)).toEqual(before);
+		// Less than what is lost is not enough
+		const one = new Map([['unsent', losses.get('unsent')!.slice(1)]]);
+		await expect(
+			move.keepHere(undefined, one as typeof losses)
+		).rejects.toBeInstanceOf(LossError);
+		await move.keepHere(undefined, losses);
+		await store.load();
+		expect(store.items.value.map((i) => i.id)).toEqual([idOf('p')]);
+	});
+});
+
+it('tells of an undone deletion although the sync fails afterwards', async () => {
+	setRight(org, id, 'ben', 'manage');
+	await work(ben);
+	await onPage(ben, async (page) => {
+		const { store } = page;
+		const own = store.vaults.value.find((v) => !v.shared)!;
+		await store.moveToTrash(N);
+		await store.emptyTrash([N]);
+		await store.save({ ...bookmark(A), vaultId: own.id });
+		setRight(org, id, 'ben', 'write');
+		ben.server.after = ({ path }) => {
+			if (path.endsWith('/changes')) throw new TypeError('lost');
+		};
+		await expect(runSync()).rejects.toThrow();
+		ben.server.after = () => {};
+		await runSync();
+		expect((await statusItem.getValue()).undone).toEqual([`wl1:item:${N}`]);
+	});
 });

@@ -27,6 +27,12 @@ export const may = (
 	needed: 'write' | 'manage' = 'write'
 ): boolean => right === undefined || allows({ right }, needed);
 
+// Whether what leaves the vault is lost for others
+export const isTakenAway = ({
+	shared,
+	gone,
+}: Rights & { shared?: true }): boolean => !!shared && !gone;
+
 // Into another vault. What leaves one is deleted there for good.
 export const mayMove = (from: Rights = {}, to: Rights = {}): boolean =>
 	(from.gone || may(from, 'manage')) && may(to);

@@ -40,7 +40,7 @@
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { tags, writable, load, save } = useItems();
+	const { tags, vaults, writable, load, save } = useItems();
 	onMounted(() => {
 		// Reads them itself
 		if (props.submitNow) return void submit();
@@ -124,7 +124,10 @@
 
 	// To copy where it cannot be saved any more
 	const typed = computed(() =>
-		[title.value, url.value, content.value, note.value]
+		[
+			...[title.value, url.value, content.value, note.value],
+			tagNames.value.join(', '),
+		]
 			.filter(Boolean)
 			.join('\n\n')
 	);
@@ -190,8 +193,11 @@
 	function tagChanges(vaultId: string) {
 		const now = new Map(tags.value.map((tag) => [tag.id, tag.name]));
 		const names = new Set(tagNames.value.map(tagKey));
+		// It becomes a copy, which has none yet
+		const isLost =
+			known && !vaults.value.some(({ id }) => id === known?.vaultId);
 		const isAdded = (key: string) =>
-			!shownKeys.has(key) || takenAway.has(key);
+			isLost || !shownKeys.has(key) || takenAway.has(key);
 		return {
 			added: withColors(
 				tagNames.value.filter((name) => isAdded(tagKey(name))),

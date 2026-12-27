@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { AnyVault } from './records';
-import { may, mayMove, rightsOf, type Rights } from './rights';
+import { isTakenAway, may, mayMove, rightsOf, type Rights } from './rights';
 
 it('allows what the right in the vault does, and everything in a private one', () => {
 	const all: [Rights, write: boolean, manage: boolean][] = [
@@ -25,4 +25,12 @@ it('lets entries only leave a vault which the server has no more', () => {
 	expect(may(gone)).toBe(false);
 	expect(mayMove(gone, {})).toBe(true);
 	expect(mayMove({}, gone)).toBe(false);
+});
+
+it('takes nothing from others in a private vault, or one nobody has any more', () => {
+	expect(isTakenAway({})).toBe(false);
+	expect(isTakenAway({ shared: true, right: 'manage' })).toBe(true);
+	expect(isTakenAway({ shared: true, right: 'read', gone: true })).toBe(
+		false
+	);
 });

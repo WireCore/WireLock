@@ -40,6 +40,7 @@ export const _items = shallowRef<Item[]>([]);
 export const _trash = shallowRef<Trashed[]>([]);
 export const _tags = shallowRef<Tag[]>([]);
 export const _vaults = shallowRef<Vault[]>([]);
+export const _shared = ref(0);
 let generation = 0;
 let newest: Promise<void>;
 let clearing: Promise<void> | undefined;
@@ -52,6 +53,7 @@ watch(
 		_trash.value = [];
 		_tags.value = [];
 		_vaults.value = [];
+		_shared.value = 0;
 		clearing = undefined;
 	},
 	{ flush: 'sync' }
@@ -86,6 +88,7 @@ async function read(call: number) {
 	_items.value = items;
 	_trash.value = trash;
 	_tags.value = tags;
+	_shared.value = rights.size;
 	_vaults.value = [...vaults]
 		.map(([id, { name }]): Vault => ({
 			id,

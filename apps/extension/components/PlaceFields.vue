@@ -4,7 +4,7 @@
 	import { Alert, Field, NativeSelect } from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
 	import { descendantIds, readable, folderOptions } from '@@/utils/items';
-	import { mayMove } from '@@/utils/rights';
+	import { isTakenAway, mayMove } from '@@/utils/rights';
 	import type { Place, ReadableItem } from '@@/types/items';
 
 	// The vault, if there are several, and one of its folders
@@ -47,7 +47,8 @@
 		const { item } = props;
 		if (!item || !from.value || !to || from.value.id === to.id)
 			return undefined;
-		if (!from.value.shared && !to.shared) return undefined;
+		const leaves = isTakenAway(from.value);
+		if (!leaves && !to.shared) return undefined;
 		const all = readable(items.value);
 		const ids = new Set(descendantIds(all, item.id));
 		const n = all.filter(
@@ -59,7 +60,7 @@
 			title: t(reach ? 'place.reachTitle' : 'place.leaveTitle'),
 			text: [
 				reach || t('place.leave', names, n),
-				reach && from.value.shared && t('place.part', names),
+				reach && leaves && t('place.part', names),
 			]
 				.filter(Boolean)
 				.join(' '),

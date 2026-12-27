@@ -47,7 +47,12 @@
 	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { report } from '@@/utils/report';
-	import { notify, notifyTrashed, toaster } from '@@/utils/toast';
+	import {
+		notify,
+		notifyMoved,
+		notifyTrashed,
+		toaster,
+	} from '@@/utils/toast';
 	import { trashRoots } from '@@/utils/trash';
 	import { duplicateGroups } from '@@/utils/url';
 	import { readable, unreadableOf } from '@@/utils/items';
@@ -363,8 +368,20 @@
 		// It is in the list already. What the user does while that is read again
 		// has to stay.
 		void load().catch(() => {});
+		const before = editing.value;
 		editing.value = undefined;
 		selectedId.value = item.id;
+		if (before && before.id !== item.id) {
+			// Out of one which is out of reach, nothing moves: it is a copy
+			if (vaults.value.some((v) => v.id === before.vaultId))
+				notifyMoved(t);
+			else
+				notify({
+					title: t('entry.saved'),
+					description: placeName(item as Entry),
+					type: 'success',
+				});
+		}
 		// It does not match the search any more
 		if (searching.value && indexOf(item.id) < 0) {
 			const next =
@@ -409,12 +426,7 @@
 		if (!editing.value) selectedId.value = id;
 		await load().catch(() => {});
 		await focus('h1');
-		if (!gone)
-			notify({
-				title: t('page.moved'),
-				description: t('page.movedText'),
-				type: 'success',
-			});
+		if (!gone) notifyMoved(t);
 	}
 
 	const open = (urls: string[]) => void openLinks(urls, 'tab', t);

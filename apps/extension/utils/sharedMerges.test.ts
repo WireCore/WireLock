@@ -6,6 +6,7 @@ import { idOf, type OrgServer, type Person } from '../test/orgServer';
 import { onPage, setRight, team, work } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
+import { fieldsOf } from '../composables/useConflicts';
 import { closeMerge, finishSync, openMerge } from './afterSync';
 import { createReplicaStore } from './serverArea';
 import { runSync, updateStatus } from './syncRunner';
@@ -126,5 +127,48 @@ it('gets another id if somebody else has it, sealed for the vault', async () => 
 		expect(inside).toMatchObject([{ url: 'https://example.com' }]);
 		expect(inside[0].id).not.toBe(A);
 		expect(org.items.get(inside[0].id)).toMatchObject({ kv: 1 });
+	});
+});
+
+it('is shown as a whole if the right is gone, and hers clears everything', async () => {
+	await both({ title: 'Hers' }, { note: 'His' }, () =>
+		setRight(org, id, 'ben', 'read')
+	);
+	await onPage(ben, async (page) => {
+		const { useConflicts } = await import('../composables/useConflicts');
+		const view = useConflicts();
+		await view.refresh();
+		const [merge] = view.merges.value!;
+		expect(merge).toMatchObject({
+			denied: true,
+			mine: { content: { note: 'His' } },
+			theirs: { content: { title: 'Hers' } },
+		});
+		expect(fieldsOf(merge).map(({ name }) => name)).toEqual(['whole']);
+		expect(view.canKeepBoth(merge)).toBe(false);
+		expect(await view.settle(merge, { whole: 'theirs' })).toBe(true);
+		expect(view.merges.value).toHaveLength(1);
+		await view.refresh();
+		expect(view.merges.value).toEqual([]);
+		expect(await find(page)).toMatchObject({ title: 'Hers' });
+		expect(await browser.storage.local.get(`srv:conflict:${A}`)).toEqual(
+			{}
+		);
+		// Nothing is in the way of moving away any more
+		const { knownLosses } = await import('../composables/useServer');
+		expect([...(await knownLosses())]).toEqual([]);
+	});
+});
+
+it('goes on without a question once the right is back', async () => {
+	await both({ title: 'Hers' }, { note: 'His' }, () =>
+		setRight(org, id, 'ben', 'read')
+	);
+	setRight(org, id, 'ben', 'write');
+	await onPage(ben, async (page) => {
+		await runSync();
+		await finishSync(ben.opened);
+		await runSync();
+		expect(await find(page)).toMatchObject({ title: 'Hers', note: 'His' });
 	});
 });

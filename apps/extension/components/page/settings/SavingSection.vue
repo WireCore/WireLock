@@ -19,7 +19,7 @@
 		contextMenuItem,
 		defaultPlace,
 		defaultPlaceItem,
-		isElsewhere,
+		isOtherPlace,
 	} from '@@/utils/quickSave';
 	import { report } from '@@/utils/report';
 	import {
@@ -82,7 +82,7 @@
 			readable(stored.value),
 			storedPlace.value
 		);
-		return isElsewhere(place, storedPlace.value);
+		return isOtherPlace(place, storedPlace.value);
 	});
 
 	const shortcut = ref('');

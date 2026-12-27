@@ -27,6 +27,8 @@
 	// `place`: where a new folder goes
 	const props = defineProps<{ folder?: Folder; place: Place }>();
 	const open = defineModel<boolean>('open', { required: true });
+	// Into or out of a vault of an organisation, with the id of the copy
+	const emit = defineEmits<{ moved: [id: string] }>();
 
 	const { t } = useI18n();
 	const { writable, load, save } = useItems();
@@ -92,7 +94,7 @@
 				}
 			}
 			const { folder } = props;
-			await save(
+			const saved = await save(
 				{
 					id,
 					...chosen(),
@@ -113,6 +115,7 @@
 				}
 			);
 			open.value = false;
+			if (saved.id !== id) emit('moved', saved.id);
 		} catch (error) {
 			if (error instanceof ChangedError) {
 				other.value = start.value = error.theirs.name;

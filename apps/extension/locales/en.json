@@ -320,6 +320,7 @@
 		"shared": "A shared vault cannot be renamed or deleted here yet. Nothing was changed.",
 		"right": "Your right in this vault is no longer enough for that. Nothing was saved.",
 		"noAccess": "You no longer have access to this vault. Nothing was saved.",
+		"closed": "This vault does not open right now because its key is not accepted here. The entry there stays as it is. Nothing was saved.",
 		"copyTyped": "Copy my text",
 		"onTheWay": "This entry is just being moved to another vault. Try again after the next sync.",
 		"unmerged": "This entry was changed on another device too. Solve the conflict first.",
@@ -781,6 +782,7 @@
 		"lostVault": "The server no longer has the vault “{name}”.",
 		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here.",
 		"lostAccess": "You no longer have access to a shared vault",
+		"lostAccessShort": "No more access to a shared vault, {n} change waiting | No more access to a shared vault, {n} changes waiting",
 		"lostAccessText": "It has disappeared from this device. | It has disappeared from this device. {n} change of yours was not on the server yet. It stays here, encrypted, until you have access again. | It has disappeared from this device. {n} changes of yours were not on the server yet. They stay here, encrypted, until you have access again.",
 		"noRight": "{n} change may no longer be saved | {n} changes may no longer be saved",
 		"noRightText": "You can only read in the shared vault now. The changes exist only on this device until you may write again.",
@@ -792,6 +794,7 @@
 		"unmovedText": "Everything has arrived in the new vault. Something was changed in the old place in the meantime. Delete what you no longer need there.",
 		"unmovedRight": "Everything has arrived in the new vault. You may no longer delete for good in the old place.",
 		"unmovedLost": "Everything has arrived in the new vault. You no longer have access to the old one.",
+		"unmovedMixed": "Everything has arrived in the new vault. There are several reasons why the old ones are still there: something was changed there, you may no longer delete for good there, or you no longer have access.",
 		"discard": "Discard changes",
 		"later": "Later",
 		"seen": "Got it",
@@ -805,14 +808,16 @@
 		"decide": "Some entries have two versions. First choose which one to keep. After that you can keep everything in this browser.",
 		"keep": "Keep in this browser",
 		"keepTitle": "Keep in this browser?",
-		"keepText": "All entries of this device stay, including what was never sent. WireLock then stores them only in this browser and signs you out of the server.",
+		"keepText": "All entries of your own vaults stay, including what was never sent. Shared vaults disappear from this browser. WireLock then stores your entries only in this browser and signs you out of the server.",
 		"notKept": "What another device has changed and does not open here is not kept.",
 		"delete": "Delete on this device",
 		"deleteTitle": "Delete the vaults on this device?",
 		"deleteText": "They no longer exist on the server. Along with the changes, everything else of them on this device goes too.",
 		"unsent": "{n} change exists only on this device | {n} changes exist only on this device",
 		"unsentText": "It will be lost for good. | They will be lost for good.",
-		"unmergedText": "Both versions on this device will be lost for good."
+		"unmergedText": "Both versions on this device will be lost for good.",
+		"sharedText": "It is in a shared vault and will be lost for good. | They are in shared vaults and will be lost for good.",
+		"anyway": "Continue anyway"
 	},
 	"older": {
 		"title": "The server has older keys",
@@ -941,6 +946,7 @@
 		"moving": "The new place has another version of it. For each field, choose what should stay.",
 		"oneClosed": "One of the two versions does not open here. Choose which one should stay. The other one is gone afterwards.",
 		"bothClosed": "Neither version opens here. It may work on another device; if so, decide there. Otherwise choose which one should stay. The other one is gone afterwards.",
+		"denied": "You can only read in this shared vault now. So the version of the server stays. Copy what you need from yours first.",
 		"since": "there since {date}",
 		"trashed": "in the trash since {date}",
 		"mine": "This device",
@@ -1004,7 +1010,8 @@
 		"reach": "Everyone with access to “{to}” will see this folder. | Everyone with access to “{to}” will be able to read 1 entry, with its note and tags. | Everyone with access to “{to}” will be able to read {n} entries, with notes and tags.",
 		"leaveTitle": "Other people lose access",
 		"leave": "Everyone else will no longer see this folder in “{from}”. You keep it for yourself in “{to}”. | Everyone else will no longer be able to read 1 entry from “{from}”. You keep it for yourself in “{to}”. | Everyone else will no longer be able to read {n} entries from “{from}”. You keep them for yourself in “{to}”.",
-		"part": "Those who only have access to “{from}” lose it."
+		"part": "Those who only have access to “{from}” lose it.",
+		"stuck": "Other vaults are not offered here: the entry would be deleted for good in “{name}”, and only those who manage the vault may do that."
 	},
 	"rights": {
 		"readOnly": "You can only read here",

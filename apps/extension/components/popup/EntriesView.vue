@@ -65,12 +65,18 @@
 		canSave,
 		defaultPlace,
 		defaultPlaceItem,
-		isElsewhere,
+		isOtherPlace,
 		type QuickSave,
 	} from '@@/utils/quickSave';
 	import { findSame } from '@@/utils/url';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
-	import { notify, notifyTrashed, toast, toaster } from '@@/utils/toast';
+	import {
+		notify,
+		notifyMoved,
+		notifyTrashed,
+		toast,
+		toaster,
+	} from '@@/utils/toast';
 	import { trashRoots } from '@@/utils/trash';
 	import {
 		readable,
@@ -246,7 +252,7 @@
 		() =>
 			!folder.value &&
 			!vault.value &&
-			isElsewhere(pagePlace.value, storedPlace.value)
+			isOtherPlace(pagePlace.value, storedPlace.value)
 	);
 
 	// Instead of the list, until the user signs in or goes on without
@@ -450,6 +456,15 @@
 		const shown = view.value;
 		const isNew =
 			shown.name === 'save' || (shown.name === 'note' && !shown.item);
+		const before =
+			shown.name === 'entry' || shown.name === 'note'
+				? shown.item
+				: undefined;
+		// Out of one which is out of reach, nothing moves: it is a copy
+		const isMoved =
+			!!before &&
+			before.id !== item.id &&
+			vaults.value.some((v) => v.id === before.vaultId);
 		await load().catch(() => {});
 		const stored = latest(item);
 		// What the user has opened meanwhile stays, with its input
@@ -469,6 +484,7 @@
 		// After the watcher which closes toasts
 		await nextTick();
 		if (gone) return;
+		if (isMoved) return notifyMoved(t);
 		notify({
 			title: t('entry.saved'),
 			description: placeName(stored),
@@ -559,12 +575,7 @@
 	});
 	async function moved() {
 		await load().catch(() => {});
-		if (!gone)
-			notify({
-				title: t('page.moved'),
-				description: t('page.movedText'),
-				type: 'success',
-			});
+		if (!gone) notifyMoved(t);
 	}
 </script>
 
@@ -1023,6 +1034,7 @@
 			v-model:open="folderDialog"
 			:folder="editedFolder"
 			:place="newPlace"
+			@moved="moved"
 		/>
 		<DeleteDialog
 			v-if="deleting"

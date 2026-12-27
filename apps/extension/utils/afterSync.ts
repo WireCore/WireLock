@@ -56,6 +56,8 @@ export type OpenMerge = { key: string; seen: Seen } & (
 			kind: 'item';
 			mine: Entry | null;
 			theirs: Entry | null;
+			// In its vault the user may only read: the version of the server stays
+			denied?: true;
 	  } & Partial<MergedEntry>)
 	| { kind: 'vault'; mine: string | null; theirs: string | null }
 );
@@ -164,7 +166,12 @@ export async function openMerge(
 	const open = (stored?: StoredRecord | null) =>
 		openEntry(key, stored, vaults);
 	const [mine, theirs] = [await open(record), await open(other)];
-	const both = { key, seen, kind: 'item' as const, mine, theirs };
+	const vault = now.records.get(VAULT + record.v) as AnyVault | undefined;
+	const denied = !isCopy && !may(rightsOf(vault, now.vaults.has(record.v!)));
+	const both = {
+		...{ key, seen, kind: 'item' as const, mine, theirs },
+		...(denied && { denied: true as const }),
+	};
 	if (!mine || !theirs) return both;
 	if (isCopy) return { ...both, ...compareEntries(mine, theirs) };
 	const base = await open(mark.base);
@@ -174,7 +181,8 @@ export async function openMerge(
 	const merged = canCompare
 		? mergeEntry(base, sent, mine, theirs)
 		: mergeEntry(null, undefined, mine, theirs);
-	return { ...both, ...merged };
+	const isTheirs = merged.conflicts.length === 0 && merged.from === 'theirs';
+	return denied && !isTheirs ? both : { ...both, ...merged };
 }
 
 // Of those with a version of another device: what the user can decide, and what
@@ -204,7 +212,7 @@ export function decided(merge: OpenMerge): Decision | undefined {
 // Two of the same folder, tag or vault would tear apart what is in them. One in
 // the trash would come back, and one whose vault is gone could not stay.
 export function canKeepBoth(now: Replica, merge: OpenMerge): boolean {
-	if (merge.kind === 'vault') return false;
+	if (merge.kind === 'vault' || merge.denied) return false;
 	const { mine, theirs } = merge;
 	const isEntry = (entry: Entry | null) =>
 		['bookmark', 'note'].includes(entry?.content.type ?? '') &&

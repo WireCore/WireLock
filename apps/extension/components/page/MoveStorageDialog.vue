@@ -16,7 +16,11 @@
 	import MoveToServer from './server/MoveToServer.vue';
 	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
-	import { LossError, useServer } from '@@/composables/useServer';
+	import {
+		LossError,
+		useServer,
+		type Losses,
+	} from '@@/composables/useServer';
 	import { useItems } from '@@/composables/useItems';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import {
@@ -57,8 +61,7 @@
 		openMove,
 	} = useStorageMove();
 	const { login, status } = useServer();
-	const { vaults, ownVaults } = useItems();
-	const shared = computed(() => vaults.value.length - ownVaults.value.length);
+	const { sharedCount: shared } = useItems();
 
 	const PLACES = {
 		server: { icon: Server, label: 'setup.server' },
@@ -154,6 +157,9 @@
 	// Why the move failed, if known
 	const reason = ref<Failure>();
 	const busy = ref(false);
+	// Changes in shared vaults which would be gone: shown, and given up with the next try
+	const losses = shallowRef<Losses>();
+	const lossCount = computed(() => losses.value?.get('unsent')?.length ?? 0);
 	// Maybe for good, and then there is another way
 	const isServerAway = computed(
 		() =>
@@ -189,7 +195,7 @@
 			return true;
 		}
 		if (isStopped.value) {
-			await keepHere(source.value);
+			await keepHere(source.value, losses.value);
 			notify({ title: t('serverMove.done'), type: 'success' });
 			return true;
 		}
@@ -232,8 +238,13 @@
 			if (code === 'occupied' || code === 'differs')
 				occupied.value = true;
 			else {
-				if (isStopped.value && error instanceof LossError)
-					reason.value = { text: 'stopped.decide' };
+				const isLoss = isStopped.value && error instanceof LossError;
+				if (isLoss && error.losses.has('unsent')) {
+					// Nothing has failed: it asks, maybe with another number
+					losses.value = error.losses;
+					return;
+				}
+				if (isLoss) reason.value = { text: 'stopped.decide' };
 				else if (
 					isFromServer ||
 					code === 'full' ||
@@ -483,6 +494,18 @@
 					}}
 					{{ t('move.failed') }}
 				</Alert>
+				<!-- Always there: a new live region is not announced -->
+				<div role="status" :class="{ 'sr-only': lossCount === 0 }">
+					<Alert
+						v-if="lossCount > 0"
+						status="warn"
+						:title="
+							t('stopped.unsent', { n: lossCount }, lossCount)
+						"
+					>
+						{{ t('stopped.sharedText', lossCount) }}
+					</Alert>
+				</div>
 				<Alert v-if="isServerAway" status="info">
 					{{ t('serverMove.goneForGood') }}
 				</Alert>
@@ -541,7 +564,15 @@
 							isFromServer && !isStopped && !fresh.isFilled()
 						"
 					>
-						{{ t(isStopped ? 'stopped.keep' : 'settings.move') }}
+						{{
+							t(
+								lossCount > 0
+									? 'stopped.anyway'
+									: isStopped
+										? 'stopped.keep'
+										: 'settings.move'
+							)
+						}}
 					</Button>
 				</div>
 			</form>

@@ -70,7 +70,8 @@ export function fieldsOf(merge: OpenMerge): ConflictField[] {
 	if (
 		!merge.mine ||
 		!merge.theirs ||
-		merge.mine.content.type !== merge.theirs.content.type
+		merge.mine.content.type !== merge.theirs.content.type ||
+		merge.denied
 	)
 		return [{ name: 'whole', mine, theirs }];
 	return conflicts.map((name) => {

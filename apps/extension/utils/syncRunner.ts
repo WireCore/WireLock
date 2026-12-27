@@ -105,7 +105,11 @@ export function codeOf(error: unknown): string {
 	return /quota/i.test(String(error)) ? 'deviceFull' : 'other';
 }
 
-async function saveFailure(error: unknown): Promise<void> {
+async function saveFailure(
+	error: unknown,
+	refused: SyncResult['refused']
+): Promise<void> {
+	const undone = await undoneIn(refused);
 	// Nothing to wait for: the user has to sign in
 	const isOver = error instanceof ApiError && error.code === 'A-UA';
 	await updateStatus((now) => {
@@ -121,6 +125,7 @@ async function saveFailure(error: unknown): Promise<void> {
 				offlineSince: offlineSince ?? Date.now(),
 			}),
 			error: isOffline(error) ? undefined : codeOf(error),
+			...(undone.length > 0 && { undone: union(now.undone, undone) }),
 			failures,
 			retryAt: isOver
 				? undefined
@@ -132,6 +137,17 @@ async function saveFailure(error: unknown): Promise<void> {
 		await browser.alarms.create(RETRY, { when: Date.now() + left });
 }
 
+// What the user has removed for good, and is back
+async function undoneIn(refused: SyncResult['refused']): Promise<string[]> {
+	const pending = await readPending([...refused.keys()]);
+	return [...refused].flatMap(([key, code]) =>
+		(code === 'A-NATR' && !Object.hasOwn(pending, key)) ||
+		(code === 'S-CF' && key.startsWith(VAULT))
+			? [key]
+			: []
+	);
+}
+
 const union = (before: string[] = [], more: string[]) => [
 	...new Set([...before, ...more]),
 ];
@@ -141,13 +157,9 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 	const { toConfirm: before = [] } = await statusItem.getValue();
 	const asked = [...new Set([...before, ...result.toConfirm])];
 	const there = await serverArea.get(asked.map((id) => VAULT + id));
-	const pending = await readPending([...refused.keys()]);
-	const undone = [...refused].flatMap(([key, code]) =>
-		(code === 'A-NATR' && !Object.hasOwn(pending, key)) ||
-		(code === 'S-CF' && key.startsWith(VAULT))
-			? [key]
-			: []
-	);
+	// A move which has left its entry is told as that
+	const left = new Set(result.unmoved.map(({ key }) => key));
+	const undone = (await undoneIn(refused)).filter((key) => !left.has(key));
 	const synced = await syncedVaults();
 	await updateStatus((now) => ({
 		owner: keys === 'missing' || keys === 'other' ? now.owner : owner,
@@ -220,10 +232,12 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 		if (ownerOf(login) !== owner) throw new Error('another login');
 		return (used = login.token);
 	};
+	const refused: SyncResult['refused'] = new Map();
 	try {
 		const result = await syncOnce(
 			createApi(start.origin, token),
-			createReplicaStore()
+			createReplicaStore(),
+			refused
 		);
 		if (result.reset)
 			await withVaultLock(() =>
@@ -241,7 +255,7 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 	} catch (error) {
 		if (error instanceof ApiError && error.code === 'A-UA')
 			await expireToken(used);
-		await saveFailure(error);
+		await saveFailure(error, refused);
 		throw error;
 	}
 }

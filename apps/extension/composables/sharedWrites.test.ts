@@ -16,7 +16,7 @@ import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
 import { placeIn } from '../utils/items';
 import { openVaults } from '../utils/open';
-import { defaultPlace, isElsewhere } from '../utils/quickSave';
+import { defaultPlace, isOtherPlace } from '../utils/quickSave';
 import { ITEM, readRecords, writeRecords } from '../utils/records';
 import { serverArea } from '../utils/serverArea';
 import { runSync, statusItem } from '../utils/syncRunner';
@@ -196,7 +196,7 @@ it('a vault which is only for reading is offered nowhere for writing', async () 
 			writable: writable.length,
 			items: store.writableItems.value.length,
 			own: own.id,
-			isElsewhere: isElsewhere(standard, stored),
+			isOtherPlace: isOtherPlace(standard, stored),
 			places: [
 				placeIn(writable, folder, theirs),
 				placeIn(writable, undefined, theirs),
@@ -206,7 +206,7 @@ it('a vault which is only for reading is offered nowhere for writing', async () 
 	};
 	await onPage(ben, async ({ store }) => {
 		expect(places(store)).toMatchObject({
-			...{ writable: 2, items: 1, isElsewhere: false },
+			...{ writable: 2, items: 1, isOtherPlace: false },
 			places: [id, id, id],
 		});
 	});
@@ -215,7 +215,7 @@ it('a vault which is only for reading is offered nowhere for writing', async () 
 	await onPage(ben, async ({ store }) => {
 		const { own, ...rest } = places(store);
 		expect(rest).toEqual({
-			...{ writable: 1, items: 0, isElsewhere: true },
+			...{ writable: 1, items: 0, isOtherPlace: true },
 			places: [own, own, own],
 		});
 		expect([store.mayIn(id), store.mayIn(own, 'manage')]).toEqual([

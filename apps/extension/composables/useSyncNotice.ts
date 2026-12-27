@@ -1,4 +1,4 @@
-import { computed, effectScope, ref, watch } from 'vue';
+import { computed, effectScope, ref, shallowRef, watch } from 'vue';
 import { withoutLogin } from '../utils/enter';
 import { report } from '../utils/report';
 import { askForSync } from '../utils/syncRunner';
@@ -116,8 +116,9 @@ function create() {
 	// `keepHere` leaves these versions behind
 	const notKept = computed(() => notOpening.value.length > 0);
 
-	// Until this page is opened again
-	const isLater = ref(false);
+	// By `wl1:` key: the changes put off until this page is opened again
+	const later = shallowRef(new Set<string>());
+	const isNew = (keys: string[]) => keys.some((key) => !later.value.has(key));
 
 	// The one which matters most: first what keeps everything from getting
 	// through, then a whole vault, then single entries. A conflict comes before a refused
@@ -143,9 +144,8 @@ function create() {
 		if (lostVaults.value.length > 0) return 'lostVault';
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
-		if (lost.length > 0 || (hidden.value.length > 0 && !isLater.value))
-			return 'lostAccess';
-		if (withoutRight.value.length > 0 && !isLater.value) return 'noRight';
+		if (lost.length > 0 || isNew(hidden.value)) return 'lostAccess';
+		if (isNew(withoutRight.value)) return 'noRight';
 		if (codes.includes('S-SL')) return 'oldKey';
 		if (undone.length > 0) return 'undone';
 		if (unmoved.length > 0) return 'unmoved';
@@ -153,8 +153,12 @@ function create() {
 	});
 
 	// Whether the server has everything, also while there is nothing to tell
+	// Also what waits where the user has no access any more
+	const unsentCount = computed(
+		() => pendingCount.value + hidden.value.length
+	);
 	const isInSync = computed(
-		() => pendingCount.value === 0 && !status.value.keys
+		() => unsentCount.value === 0 && !status.value.keys
 	);
 
 	// The changes which `giveUp` discards
@@ -171,12 +175,22 @@ function create() {
 	};
 	async function seen() {
 		const { value } = notice;
-		if (waiting.value.length > 0) isLater.value = true;
+		later.value = new Set([...later.value, ...waiting.value]);
 		if (value === 'lostAccess') await dismiss('lost');
 		else if (value === 'undone' || value === 'unmoved')
 			await dismiss(value);
 	}
 	const unmoved = computed(() => status.value.unmoved ?? []);
+	const unmovedText = computed(() => {
+		const reasons = new Set(
+			unmoved.value.map(({ reason }) =>
+				['A-NATR', 'lost'].includes(reason) ? reason : 'changed'
+			)
+		);
+		if (reasons.size > 1) return 'sync.unmovedMixed';
+		if (reasons.has('A-NATR')) return 'sync.unmovedRight';
+		return reasons.has('lost') ? 'sync.unmovedLost' : 'sync.unmovedText';
+	});
 
 	// The id of the one which the notice is about
 	const vault = computed(() =>
@@ -208,9 +222,11 @@ function create() {
 		giveUp,
 		seen,
 		unmoved,
+		unmovedText,
 		conflicts,
 		notKept,
 		pendingCount,
+		unsentCount,
 		isInSync,
 		isWithoutLogin,
 		goOn,

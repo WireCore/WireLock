@@ -43,7 +43,7 @@ export async function takeQuickSave(): Promise<QuickSave | null> {
 
 // Where `stored` puts a new entry: into its folder, also if that is in another
 // vault now. Without the folder if it is gone, in the first private vault if the
-// vault is, or if nothing may be written there any more: `isElsewhere`
+// vault is, or if nothing may be written there any more: `isOtherPlace`
 export function defaultPlace(
 	vaults: Vault[],
 	items: ReadableItem[],
@@ -63,7 +63,7 @@ export function defaultPlace(
 }
 
 // Whether `place`, from `defaultPlace`, is not where the user wanted it
-export const isElsewhere = (place: Place, stored: Place | null): boolean =>
+export const isOtherPlace = (place: Place, stored: Place | null): boolean =>
 	!!stored?.vaultId &&
 	place.parentId === null &&
 	place.vaultId !== stored.vaultId;
