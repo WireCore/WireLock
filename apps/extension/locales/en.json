@@ -1589,5 +1589,33 @@
 		"leaveTitle": "Leave the team “{name}”?",
 		"leaveText": "You lose the access at once to the vaults which are shared with you only through this team. You only come back if an owner or admin adds you again.",
 		"left": "You are not in the team “{name}” any more"
+	},
+	"exit": {
+		"title": "Change after an exit",
+		"text": "Somebody has lost the access to these vaults. What is listed here has stayed the same since. Check whether it still holds a secret link or login, and change that at the service itself.",
+		"nothing": "There is nothing to check.",
+		"unknown": "WireLock cannot know what was really read. And changing an entry here does not change the password at the service.",
+		"missing": "Entries which were deleted for good or changed since are not listed, even if they were only moved. The server says when that was. Somebody can have read those entries, too.",
+		"device": "Only this device remembers what you mark as done here.",
+		"lost": "Somebody has lost the access to this vault.",
+		"lostOn": "Somebody lost the access to this vault on {date}.",
+		"edited": "last changed on {date}",
+		"trashed": "in the trash",
+		"here": "changed here, not sent yet",
+		"done": "Done",
+		"show": "View",
+		"showOf": "View: {title}",
+		"open": "Nothing left | One entry left | {n} entries left",
+		"closed": "One entry cannot be opened here. It counts as left. | {n} entries cannot be opened here. They count as left.",
+		"clear": "Done for everyone",
+		"clearTitle": "“{name}” done for everyone?",
+		"stillOpen": "Nothing is left on this device. | One entry is still left on this device. | {n} entries are still left on this device.",
+		"clearText": "The list then disappears for everyone who manages this vault, even if they are not finished yet. It only comes back when somebody else loses the access.",
+		"cleared": "Done for everyone",
+		"hint": "Somebody has lost the access to “{name}”",
+		"hintAll": "Somebody has lost the access to {n} vaults",
+		"toCheck": "Nothing is left. You can finish this for everyone. | One entry has stayed the same since. Check whether you have to change it. | {n} entries have stayed the same since. Check what you have to change.",
+		"check": "Check entries",
+		"back": "Back to the organisation"
 	}
 }

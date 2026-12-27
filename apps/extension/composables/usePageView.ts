@@ -35,6 +35,7 @@ const SECTIONS = [
 	'conflicts',
 	'org',
 	'keys',
+	'exposed',
 ] as const;
 export type Section = (typeof SECTIONS)[number] | null;
 export const hashSection = (): Section =>
@@ -129,6 +130,7 @@ export function usePageView(
 				: undefined) ??
 			(section.value === 'org' ? t('org.title') : undefined) ??
 			(section.value === 'keys' ? t('keys.title') : undefined) ??
+			(section.value === 'exposed' ? t('exit.title') : undefined) ??
 			(query.value.trim() ? t('search.heading') : undefined) ??
 			folder.value?.name ??
 			vault.value?.name ??
@@ -169,7 +171,8 @@ export function usePageView(
 			return null;
 		// It is reached from there
 		if (section.value === 'duplicates') return 'transfer';
-		if (section.value === 'keys') return 'org';
+		if (section.value === 'keys' || section.value === 'exposed')
+			return 'org';
 		if (section.value) return section.value;
 		return folder.value?.id ?? vault.value?.id ?? kind.value;
 	});

@@ -629,3 +629,192 @@ test('finds somebody among 500 to share with', async () => {
 	await button(dialog, 'Teilen').click();
 	await expect(grantOf(one, bob.email)).toBeVisible();
 });
+
+const teamRow = (page: Page, name: string) =>
+	page.locator('[data-team]').filter({ hasText: name });
+async function pick(page: Page, search: string) {
+	const who = dialogOf(page).getByRole('combobox', {
+		name: 'Person aufnehmen',
+	});
+	await who.fill(search);
+	await expect(
+		page.getByRole('option', { name: search, exact: true })
+	).toBeVisible();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('option').first()).toBeHidden();
+}
+
+test('makes a team, shares with it, and lists what to change after somebody is out', async () => {
+	test.setTimeout(180_000);
+	const { org, ann, others, pages } = await begin(3);
+	const [bob, cem] = others;
+	const [one, two] = pages;
+	const evil = '<b>Team</b> & {n} | @:x';
+	one.setDefaultTimeout(15_000);
+
+	// By keyboard
+	await openTab(one, 'Teams');
+	await expect(one.getByText('Hier ist noch kein Team.')).toBeVisible();
+	await button(one, 'Team anlegen').focus();
+	await one.keyboard.press('Enter');
+	const dialog = dialogOf(one);
+	await expect(field(dialog, 'Name')).toBeFocused();
+	await one.keyboard.type(evil);
+	await pick(one, bob.email);
+	await button(dialog, 'Aufnehmen').focus();
+	await one.keyboard.press('Enter');
+	await expect(
+		dialog.locator('[data-person]').filter({ hasText: bob.email })
+	).toContainText('kommt dazu');
+	await expect(dialog.locator('[data-follows]')).toContainText(
+		'sieht alle Einträge in den Tresoren dieses Teams'
+	);
+	await button(dialog, 'Anlegen').focus();
+	await one.keyboard.press('Enter');
+	await expect(one.getByText('Team angelegt')).toBeVisible();
+	await expect(teamRow(one, evil)).toContainText(bob.email);
+	await expect(one.locator('main table b')).toHaveCount(0);
+
+	// The new team can be chosen at once
+	await make(one, 'Gemeinsam');
+	await act(one, 'Gemeinsam', 'Freigaben');
+	await choose(one, evil);
+	await button(dialog, 'Teilen').click();
+	await expect(grantOf(one, evil)).toBeVisible();
+	await one.keyboard.press('Escape');
+	const id = (await idOf(ann))!;
+	await org.write(ann, id, 'Alt');
+	await org.write(ann, id, 'Noch einer');
+	await synced(two, async () => {
+		await inMenu(two, /^Gemeinsam/).click({ timeout: 1_000 });
+		await expect(row(two, 'Alt')).toBeVisible({ timeout: 1_000 });
+	});
+	await expect(two.getByText('den Zugriff auf „Gemeinsam“')).toHaveCount(0);
+	await openTab(two, 'Teams');
+	await expect(button(two, 'Team anlegen')).toHaveCount(0);
+	await button(two, `Team ${evil} ansehen`).click();
+	await expect(button(dialogOf(two), 'Team verlassen')).toBeVisible();
+	await two.keyboard.press('Escape');
+
+	// Another one, whose key the server swaps before it is saved
+	await openTab(one, 'Teams');
+	await button(one, `Team ${evil} verwalten`).click();
+	await pick(one, cem.email);
+	await button(dialog, 'Aufnehmen').click();
+	await expect(dialog.locator('[data-follows]')).toContainText('Gemeinsam');
+	await org.swapKey(cem);
+	await button(dialog, 'Speichern').click();
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Diese Person wurde nicht aufgenommen.'
+	);
+	await button(dialog, 'Abbrechen').click();
+	await expect(dialog).toBeHidden();
+	await expect(teamRow(one, evil)).not.toContainText(cem.email);
+
+	// Deleting has to wait, and shows the way
+	await button(one, `Team ${evil} verwalten`).click();
+	await button(dialog, 'Team löschen').click();
+	const gone = one.getByRole('alertdialog');
+	await expect(gone).toContainText('Gemeinsam');
+	await button(gone, 'Team löschen').click();
+	await expect(dialog.getByRole('alert')).toBeVisible();
+	await expect(button(dialog, /„Gemeinsam“/)).toBeVisible();
+	await button(dialog, 'Abbrechen').click();
+
+	// Out of the team: the vault goes, and its key gets a successor
+	const [before] = await versionOf(ann, id);
+	await button(one, `Team ${evil} verwalten`).click();
+	await button(dialog, `${bob.email} aus dem Team entfernen`).click();
+	await expect(dialog.locator('[data-follows]')).toContainText('Gemeinsam');
+	await expect(dialog.locator('[data-follows]')).toContainText(
+		'Was schon gelesen wurde'
+	);
+	await button(dialog, 'Speichern').click();
+	await expect(dialog).toBeHidden();
+	await expect(teamRow(one, evil)).not.toContainText(bob.email);
+	await synced(two, () =>
+		expect(inMenu(two, /^Gemeinsam/)).toBeHidden({ timeout: 1_000 })
+	);
+	await synced(one, async () =>
+		expect(await versionOf(ann, id)).toEqual([before + 1, false])
+	);
+
+	// What he could read, at the organisation and at the vault
+	const hint = one.getByText('den Zugriff auf „Gemeinsam“ verloren');
+	await expect(hint).toBeVisible();
+	await inMenu(one, /^Gemeinsam/).click();
+	await expect(hint).toBeVisible();
+	await expect(one.getByText('2 Einträge sind seitdem')).toBeVisible();
+	await button(one, 'Einträge prüfen').focus();
+	await one.keyboard.press('Enter');
+	await expect(one).toHaveURL(/#exposed$/);
+	await expect(one.getByRole('heading', { level: 1 })).toBeFocused();
+	const list = one.getByRole('region', { name: 'Gemeinsam', exact: true });
+	await expect(list).toContainText('2 Einträge offen');
+	await expect(one.locator('main')).not.toContainText(bob.email);
+	const done = (title: string) =>
+		list.getByRole('checkbox', { name: `Erledigt : ${title}` });
+	await done('Alt').focus();
+	await one.keyboard.press('Space');
+	await expect(list).toContainText('Ein Eintrag offen');
+	// Only this device knows it, also after another start
+	await one.reload();
+	await expect(done('Alt')).toBeChecked();
+	await expect(done('Noch einer')).not.toBeChecked();
+
+	// A changed one leaves the list by itself
+	await button(list, 'Ansehen: Noch einer').click();
+	await expect(row(one, 'Noch einer')).toBeFocused();
+	await button(one, 'Bearbeiten').click();
+	await field(one, 'Titel').fill('Neu gemacht');
+	await button(one, 'Speichern').click();
+	await expect(row(one, 'Neu gemacht')).toBeVisible();
+	await synced(one, () =>
+		expect(one.getByText('Es ist nichts mehr offen.')).toBeVisible({
+			timeout: 1_000,
+		})
+	);
+	await button(one, 'Einträge prüfen').click();
+	await expect(list.getByRole('listitem')).toHaveCount(1);
+
+	// Somebody else is out meanwhile: nothing is cleared by what showed before
+	await button(list, 'Für alle erledigt').click();
+	await expect(dialog).toContainText('ist nichts mehr offen');
+	await expect(dialog).toContainText('für alle, die diesen Tresor verwalten');
+	await sql(
+		`UPDATE Vault SET exposedAt = UTC_TIMESTAMP(3), revision = revision + 1, seq = seq + 1 WHERE id = '${id}'`
+	);
+	await button(dialog, 'Für alle erledigt').click();
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Es wurde nichts abgehakt.'
+	);
+	await button(dialog, 'Abbrechen').click();
+	await expect(list).toContainText('2 Einträge offen');
+	await button(list, 'Für alle erledigt').click();
+	await expect(dialog).toContainText('noch 2 Einträge offen');
+	await button(dialog, 'Für alle erledigt').click();
+	await expect(dialog).toBeHidden();
+	await expect(one.getByText('Es gibt nichts zu prüfen.')).toBeVisible();
+	await expect(one.getByRole('heading', { level: 1 })).toBeFocused();
+	await button(one, 'Zurück zur Organisation').click();
+	await expect(hint).toHaveCount(0);
+
+	// Without the vault the team can go
+	await openTab(one, 'Tresore');
+	await act(one, 'Gemeinsam', 'Freigaben');
+	await button(dialog, `${evil} den Zugriff entziehen`).click();
+	await button(dialog, 'Entziehen').click();
+	await expect(grantOf(one, evil)).toHaveCount(0);
+	await expect(async () => {
+		await one.keyboard.press('Escape');
+		await expect(dialog).toBeHidden({ timeout: 500 });
+	}).toPass({ timeout: 10_000 });
+	await openTab(one, 'Teams');
+	await button(one, `Team ${evil} verwalten`).click();
+	await button(dialog, 'Team löschen').click();
+	await button(gone, 'Team löschen').click();
+	await expect(one.getByText('Team gelöscht')).toBeVisible();
+	await expect(one.getByText('Hier ist noch kein Team.')).toBeVisible();
+	await expect(one.getByRole('heading', { level: 1 })).toBeFocused();
+});

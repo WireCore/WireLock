@@ -7,6 +7,7 @@
 	import NothingFound from '@@/components/NothingFound.vue';
 	import ReadOnlyHint from '@@/components/page/ReadOnlyHint.vue';
 	import RenewalHint from '@@/components/page/RenewalHint.vue';
+	import ExposedHint from '@@/components/page/org/ExposedHint.vue';
 	import FolderActions from '@@/components/page/FolderActions.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
@@ -103,6 +104,7 @@
 			@left="emit('focusHeading')"
 			@share="emit('vaultAction', 'share')"
 		/>
+		<ExposedHint v-if="vault?.shared" :vault="vault.id" class="mx-6 mb-3" />
 
 		<ActiveTags
 			v-model="tagKeys"

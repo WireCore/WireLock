@@ -43,12 +43,12 @@ export const _tags = shallowRef<Tag[]>([]);
 export const _vaults = shallowRef<Vault[]>([]);
 export const _shared = ref(0);
 // The vaults which somebody can read no more since `at`, for who manages them. `entries`:
-// those with the same content since, and whether another one waits here for the server.
+// those with the same content since. `isHere`: another one waits here for the server.
 export interface Exposed {
 	id: string;
 	org: string;
 	at: number;
-	entries: Map<string, boolean>;
+	entries: Map<string, { isHere: boolean; editedAt?: number }>;
 }
 export const _exposed = shallowRef<Exposed[]>([]);
 // Where this page has seen each entry since it was unlocked, and its private vaults.
@@ -107,14 +107,19 @@ async function exposedIn(
 			found.set(id, { id, org, at, entries: new Map() });
 	}
 	if (found.size === 0) return [];
-	const marks = new Map(Object.entries(await readPending()));
-	for (const [id, { v, d, editedAt }] of items) {
-		const vault = found.get(v);
+	const same = [...items].filter(([, { v, editedAt = 0 }]) => {
+		const at = found.get(v)?.at;
+		return at !== undefined && editedAt <= at;
+	});
+	const marks = new Map(
+		Object.entries(await readPending(same.map(([id]) => ITEM + id)))
+	);
+	for (const [id, { v, d, editedAt }] of same) {
 		const mark = marks.get(ITEM + id);
 		// Nobody had a new one
-		if (!vault || mark?.base === null) continue;
-		if (editedAt === undefined || editedAt <= vault.at)
-			vault.entries.set(id, !!mark && mark.base.d !== d);
+		if (mark?.base === null) continue;
+		const isHere = !!mark && mark.base.d !== d;
+		found.get(v)!.entries.set(id, { isHere, editedAt });
 	}
 	return [...found.values()];
 }

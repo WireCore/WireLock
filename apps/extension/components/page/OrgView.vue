@@ -23,6 +23,7 @@
 		TabsTrigger,
 	} from '@wirecore/wirelayer-vue';
 	import ConfirmDialog from './org/ConfirmDialog.vue';
+	import ExposedHint from './org/ExposedHint.vue';
 	import FingerprintLine from './org/FingerprintLine.vue';
 	import InviteDialog from './org/InviteDialog.vue';
 	import LeaveDialog from './org/LeaveDialog.vue';
@@ -172,6 +173,7 @@
 				:org="org.id"
 				@left="focusHeading"
 			/>
+			<ExposedHint v-if="!org.resting" :org="org.id" />
 			<Alert v-if="isWaiting" status="info" :title="t('org.waiting')">
 				{{
 					t(

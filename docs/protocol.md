@@ -1190,7 +1190,8 @@ interface OrgGrant {
 - **Who loses access** may have kept the key. Every vault they could read before and not after
   is `stale` from then on: it should get a [new key](#renewing-keys). `exposedAt` says when a
   vault was last exposed to somebody who has to stay out. They may have read what was in it:
-  compare it with `editedAt` of the entries, change what matters, and clear it by
+  compare it with `editedAt` of the entries ([how](format.md#after-an-exit), and what a server
+  that lies can hide), change what matters, and clear it by
   `DELETE /vaults/<id>/exposure` with that time. If somebody else has gone since, it is `S-CF`
   and stays. This counts too for a vault that a manager reached in no way but could have opened:
   by the org key and the wrap of a team key. If a team loses a vault whose key the org has, and

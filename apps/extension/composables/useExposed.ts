@@ -18,6 +18,7 @@ export interface ExposedEntry {
 	item: Bookmark | Note;
 	isTrashed: boolean;
 	state: ExposedState;
+	editedAt?: number;
 }
 
 const TICKED = 'srv:ticked';
@@ -113,12 +114,13 @@ const vaults = computed(() => {
 		const done = new Set(mine?.at === at ? mine.ids : []);
 		const list: ExposedEntry[] = [];
 		let closed = 0;
-		for (const [entry, isHere] of entries) {
+		for (const [entry, { isHere, editedAt }] of entries) {
 			const { item, isTrashed = false } = all.get(entry) ?? {};
 			if (!item || item.type === 'unreadable') closed++;
 			else if (item.type !== 'folder')
 				list.push({
 					...{ item, isTrashed },
+					editedAt: isDate(editedAt) ? editedAt : undefined,
 					state: isHere ? 'here' : done.has(entry) ? 'done' : 'open',
 				});
 		}

@@ -28,6 +28,7 @@
 	import TagsView from '@@/components/page/TagsView.vue';
 	import TransferView from '@@/components/page/TransferView.vue';
 	import TrashView from '@@/components/page/TrashView.vue';
+	import ExposedView from '@@/components/page/ExposedView.vue';
 	import InvitesView from '@@/components/page/InvitesView.vue';
 	import KeysView from '@@/components/page/KeysView.vue';
 	import OrgView from '@@/components/page/OrgView.vue';
@@ -249,7 +250,7 @@
 			if (now === 'invites' && (cloud || method !== 'server'))
 				setView('settings', false);
 			if (method === 'server') return;
-			if (now === 'conflicts' || now === 'org' || now === 'keys')
+			if (['conflicts', 'org', 'keys', 'exposed'].includes(now ?? ''))
 				setView(null, false);
 		},
 		{ immediate: true }
@@ -341,6 +342,18 @@
 			},
 			rowOf(item.id)
 		);
+	}
+	// In its vault, from another view
+	function showEntry({ id, vaultId: place }: Entry) {
+		show(() => {
+			clear();
+			kind.value = 'all';
+			vaultId.value = place;
+			trail.value = [];
+			selectedId.value = id;
+			if (narrowNow.value) detailOpen.value = true;
+			void focusRow(id);
+		});
 	}
 	function closeDetail() {
 		// The dialog returns the focus to its row
@@ -640,6 +653,10 @@
 			/>
 			<OrgView v-else-if="section === 'org'" />
 			<KeysView v-else-if="section === 'keys'" />
+			<ExposedView
+				v-else-if="section === 'exposed' && loaded"
+				@show="showEntry"
+			/>
 			<TrashView v-else-if="section === 'trash' && loaded" />
 			<TagsView v-else-if="section === 'tags' && loaded" />
 			<TransferView

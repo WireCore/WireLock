@@ -78,6 +78,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | `wirelock/key-change/v1`          | orgId, subject (member id or `org`), new keyId, memberId of the recipient | a new public key (32 bytes), to a membership key      |
 | `wirelock/pins/v1`                | userId, orgId                                                             | pins (JSON), to the own membership key                |
 | `wirelock/vault-anchors/v1`       | userId, orgId                                                             | anchors (JSON), to the own membership key             |
+| `wirelock/exposure-ticked/v1`     | accountId                                                                 | entries ticked off (JSON), to the own user key        |
 
 Key ids and versions are whole numbers from 1 to 2^32-1; anything else is
 rejected. `itemKeyVersion`, `schemaVersion` and the version of a backup are 1.
@@ -400,6 +401,21 @@ The fingerprint of a public key, for people to compare, is the first 16 bytes of
 `SHA-256("wirelock/fingerprint/v1" || 0x00 || public_key)`, shown as 32
 upper-case hex digits in groups of 4 with spaces between them.
 
+### After an exit
+
+`exposedAt` of a vault says when somebody last lost the access to it, `editedAt` of an entry
+when its content was last changed. An entry is still the one which that person could read if its
+`editedAt` is missing or not after `exposedAt`. An entry which was changed on the device has none
+until the server has given it one.
+
+Both times come from the server, and nothing proves them. A server which lies can hide that
+somebody has left, or that an entry has not changed since. It can also name an exit that never
+was. It gets no content that way, but a list made from these times is never complete for sure.
+
+What a person has ticked off in that list stays on the device, in `srv:ticked`. It is sealed from
+the user key to itself, as JSON by vault: `{ at, ids }`, the `exposedAt` for which it holds and the
+ids of the entries. With another `exposedAt` it counts no more.
+
 ## Key derivation
 
 Argon2id version 0x13, 32 bytes of output, 16 bytes of random salt. Parameters
@@ -454,7 +470,7 @@ tells such a vault from a private one:
 	from: string; // public key of the sender
 	version: number; // of the vault key
 	stale: boolean; // somebody lost the access since
-	exposedAt?: number;
+	exposedAt?: number; // see "After an exit"
 	lineage?: string; // from version 2 on
 	nameVersion?: number; // the key of `name`, if not `version`
 }

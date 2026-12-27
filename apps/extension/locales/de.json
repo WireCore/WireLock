@@ -1589,5 +1589,33 @@
 		"leaveTitle": "Team „{name}“ verlassen?",
 		"leaveText": "Du verlierst sofort den Zugriff auf die Tresore, die nur über dieses Team mit dir geteilt sind. Zurück kommst du nur, wenn dich ein Inhaber oder Admin wieder aufnimmt.",
 		"left": "Du bist nicht mehr im Team „{name}“"
+	},
+	"exit": {
+		"title": "Nach Austritt ändern",
+		"text": "Jemand hat den Zugriff auf diese Tresore verloren. Was hier steht, ist seitdem gleich geblieben. Prüfe, ob darin noch ein geheimer Link oder Zugang steckt, und ändere ihn beim jeweiligen Dienst.",
+		"nothing": "Es gibt nichts zu prüfen.",
+		"unknown": "WireLock kann nicht wissen, was wirklich gelesen wurde. Und: Einen Eintrag hier zu ändern, ändert noch nicht das Passwort beim Dienst.",
+		"missing": "Nicht dabei ist, was endgültig gelöscht oder seitdem geändert wurde, auch wenn es nur verschoben wurde. Wann das war, sagt der Server. Auch solche Einträge kann jemand gelesen haben.",
+		"device": "Was du hier als erledigt markierst, merkt sich nur dieses Gerät.",
+		"lost": "Jemand hat den Zugriff auf diesen Tresor verloren.",
+		"lostOn": "Jemand hat am {date} den Zugriff auf diesen Tresor verloren.",
+		"edited": "zuletzt geändert am {date}",
+		"trashed": "im Papierkorb",
+		"here": "hier geändert, noch nicht gesendet",
+		"done": "Erledigt",
+		"show": "Ansehen",
+		"showOf": "Ansehen: {title}",
+		"open": "Nichts mehr offen | Ein Eintrag offen | {n} Einträge offen",
+		"closed": "Ein Eintrag lässt sich hier nicht öffnen. Er zählt als offen. | {n} Einträge lassen sich hier nicht öffnen. Sie zählen als offen.",
+		"clear": "Für alle erledigt",
+		"clearTitle": "„{name}“ für alle erledigt?",
+		"stillOpen": "Auf diesem Gerät ist nichts mehr offen. | Auf diesem Gerät ist noch ein Eintrag offen. | Auf diesem Gerät sind noch {n} Einträge offen.",
+		"clearText": "Die Liste verschwindet dann für alle, die diesen Tresor verwalten, auch wenn sie noch nicht fertig sind. Sie kommt erst wieder, wenn noch jemand den Zugriff verliert.",
+		"cleared": "Für alle erledigt",
+		"hint": "Jemand hat den Zugriff auf „{name}“ verloren",
+		"hintAll": "Jemand hat den Zugriff auf {n} Tresore verloren",
+		"toCheck": "Es ist nichts mehr offen. Du kannst das für alle abschließen. | Ein Eintrag ist seitdem gleich geblieben. Prüfe, ob du ihn ändern musst. | {n} Einträge sind seitdem gleich geblieben. Prüfe, was du ändern musst.",
+		"check": "Einträge prüfen",
+		"back": "Zurück zur Organisation"
 	}
 }

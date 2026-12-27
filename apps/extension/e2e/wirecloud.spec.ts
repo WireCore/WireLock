@@ -831,6 +831,10 @@ test.describe('with a vault from the server', () => {
 		await inDialog('Abbrechen').click();
 		await expect(page.getByText('Zu viel')).toHaveCount(0);
 
+		await tab('Teams');
+		await expect(page.getByText('Hier ist noch kein Team.')).toBeVisible();
+		await expect(button('Team anlegen')).toHaveCount(0);
+
 		await tab('Einstellungen');
 		await expect(
 			button('Ausschalten: Admins sehen alle Tresore')

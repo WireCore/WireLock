@@ -88,7 +88,11 @@
 	}
 	// Somebody can get the key at any time
 	watch(() => props.org, readWaiting);
-	onMounted(read);
+	onMounted(async () => {
+		await read();
+		// It was not there when the dialog opened
+		if (!props.team) void focusOn('[data-autofocus]');
+	});
 
 	// Asked for once somebody is to come or go
 	const vaults = shallowRef<{ ids: string[]; isAll: boolean }>();
