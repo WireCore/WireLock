@@ -4,6 +4,7 @@
 	import ActiveTags from '@@/components/ActiveTags.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
 	import NothingFound from '@@/components/NothingFound.vue';
+	import RenewalHint from '@@/components/page/RenewalHint.vue';
 	import FolderActions from '@@/components/page/FolderActions.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
@@ -81,6 +82,8 @@
 				@select="emit('vaultAction', $event)"
 			/>
 		</div>
+
+		<RenewalHint v-if="vault" :key="vault.id" :vault="vault" />
 
 		<ActiveTags
 			v-model="tagKeys"

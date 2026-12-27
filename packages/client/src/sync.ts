@@ -128,7 +128,7 @@ export async function syncOnce(
 	const now = await store.read();
 	const { records, marks, kept, unmoved } = now;
 	const draft = new Draft(now);
-	result.toSeal = toSeal(draft);
+	result.toSeal = toSeal(now);
 	for (const [key, { theirs }] of marks) {
 		const record = records.get(key);
 		if (!theirs || !record) continue;

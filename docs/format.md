@@ -218,8 +218,15 @@ list from the server can only be without it.
 
 **The keys of teams are passed on without that.** A server can put an invented member into a
 team. A device that has the key of the team sees that member for the first time, gives them the
-key, and with it the server opens every vault shared with this team. No other vault is reached
-that way.
+key, and with it the server opens every vault shared with this team. **The same goes for the
+new key of a vault.** A server can call any vault stale and name an invented member among those
+who have a grant. Whoever renews it pins that member and seals the new key to them. Members who
+are pinned already must have the pinned key, in both cases.
+
+A new org key comes without a vouch to the person who has renewed it. Their devices take it as
+the successor of the pinned one if its `keyId` is higher and it is sealed to them by their own
+membership key: only a device of the person does that, and only for a key it has made or taken
+itself. The mark stays, as after a vouch.
 
 Another device of the person takes over a pin by that alone. A `keyId` never decides about
 it, as a server can give an older list, or make up a key with any number. For one subject:

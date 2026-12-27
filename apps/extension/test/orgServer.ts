@@ -8,8 +8,17 @@ import {
 	type AccountRecord,
 	type VaultRecord,
 } from '@wirelock/core';
-import type { KeyRequest, OrgDto, Right, Shared } from '@wirelock/client';
-import type { FakeOrg } from '../../../packages/client/test/fakeOrg.ts';
+import type {
+	GranteeKey,
+	KeyRequest,
+	OrgDto,
+	Right,
+	Shared,
+} from '@wirelock/client';
+import type {
+	FakeOrg,
+	StoredItem,
+} from '../../../packages/client/test/fakeOrg.ts';
 import type { Opened } from '../composables/useAuth';
 import { TestServer, signIn } from './server';
 
@@ -32,6 +41,8 @@ interface Member {
 	pins?: string;
 	pinsRevision: number;
 	recovery?: { orgKeyId: number; keyId: number; wrap: string };
+	// The holders of the org key can have opened it
+	escrowed?: boolean;
 	vouches: (Sent & { id: string; subject: string; keyId: number })[];
 }
 interface Team {
@@ -67,13 +78,56 @@ type Body = Record<string, never> & {
 	keyVersion: number;
 	orgKeyId: number;
 	teamKeyId: number;
+	version: number;
+	epoch: string;
+	seq: number;
+	name: string;
+	pinsRevision: number;
+	org?: Sent & { keyId: number };
+	grants: (Sent & GranteeKey & { memberId: string })[];
+	teams: (Sent & { teamId: string; keyId: number })[];
+	vaults: (Sent & { vaultId: string; keyVersion: number })[];
+	vouches: { memberId: string; keyId: number; wrap: string }[];
+	recoveries?: { memberId: string; keyId: number; wrap: string | null }[];
+	items: { id: string; k: string }[];
 };
+
+class Refusal extends Error {
+	constructor(
+		readonly code: string,
+		readonly status = 409
+	) {
+		super(code);
+	}
+}
+
+// The server takes nothing else, and nothing less
+function requireFields(sent: object, names: string[]): void {
+	const isSame =
+		JSON.stringify(Object.keys(sent).sort()) ===
+		JSON.stringify([...names].sort());
+	if (!isSame) throw new Refusal('V-IP', 400);
+}
+
+// Exactly those of `current`, by the fields `names`, and with the fields `more`
+function requireSet(
+	sent: object[],
+	current: object[],
+	names: string[],
+	more: string[]
+): void {
+	sent.forEach((one) => requireFields(one, [...names, ...more]));
+	const nameOf = (one: object) =>
+		JSON.stringify(names.map((name) => Reflect.get(one, name) as unknown));
+	const [a, b] = [sent, current].map((list) => list.map(nameOf).sort());
+	if (JSON.stringify(a) !== JSON.stringify(b)) throw new Refusal('R-SET');
+}
 
 export class OrgServer {
 	readonly id = 'org-1';
 	readonly isGone = false;
 	readonly maxItems = Infinity;
-	readonly items = new Map<string, never>();
+	readonly items = new Map<string, StoredItem>();
 	readonly members = new Map<string, Member>();
 	readonly teams = new Map<string, Team>();
 	readonly vaults = new Map<string, Vault>();
@@ -86,6 +140,7 @@ export class OrgServer {
 	// Changes an answer, as a server could which lies
 	lie: (path: string, answer: unknown) => unknown = (_, answer) => answer;
 	private proven = new Set<string>();
+	private vouchCount = 0;
 
 	join(person: string, role: Role = 'member'): void {
 		this.members.set(person, {
@@ -262,7 +317,9 @@ export class OrgServer {
 			new Response(
 				data === undefined
 					? null
-					: JSON.stringify(this.lie(path, data)),
+					: JSON.stringify(
+							status === 200 ? this.lie(path, data) : data
+						),
 				{ status }
 			);
 		const no = (code: string, status = 409) => say(status, { code });
@@ -311,8 +368,20 @@ export class OrgServer {
 		if (route === 'PUT orgs membership-key/recovery') {
 			if (sent.orgKeyId !== this.orgKey?.keyId) return no('O-VER');
 			member.recovery = sent;
+			member.escrowed = true;
 			return say(204);
 		}
+		if (rest.at(-1) === 'renew')
+			try {
+				const isOwn = rest[0] === 'membership-key';
+				const found = this.renewal(person, kind, id, isOwn);
+				if (method === 'GET') return say(200, found.set);
+				found.store(sent);
+				return say(204);
+			} catch (error) {
+				if (!(error instanceof Refusal)) throw error;
+				return no(error.code, error.status);
+			}
 		if (sent.from !== member.key.publicKey) return no('V-IP', 400);
 		const { from, wrap } = sent;
 		if (route === 'PUT orgs keys') {
@@ -365,6 +434,370 @@ export class OrgServer {
 			return say(204);
 		}
 		throw new Error(`No route: ${route}`);
+	}
+
+	private mark(vaults: Iterable<Vault>, isStale = true): void {
+		for (const vault of vaults) {
+			vault.stale ||= isStale;
+			vault.revision++;
+			vault.seq++;
+		}
+	}
+
+	private vaultsOf = (person: string) =>
+		[...this.vaults.values()].filter((vault) => this.way(person, vault));
+
+	// Whatever still names a key which is gone as its sender
+	private markSentBy(publicKey: string): void {
+		const isFrom = ({ from }: Sent) => from === publicKey;
+		if (this.orgKey && [...this.orgKey.wraps.values()].some(isFrom))
+			this.orgKey.stale = true;
+		for (const { key, wraps } of this.teams.values())
+			if (key && [...wraps.values()].some(isFrom)) key.stale = true;
+		this.mark(
+			[...this.vaults.values()].filter(({ grants }) =>
+				[...grants.values()].some(isFrom)
+			)
+		);
+	}
+
+	// Somebody goes, or is taken from it
+	leave(person: string): void {
+		const reached = this.vaultsOf(person);
+		const { key } = this.members.get(person)!;
+		if (this.orgKey?.wraps.delete(person)) {
+			this.orgKey.stale = true;
+			for (const { key: team, wraps } of this.teams.values())
+				if (team && wraps.has('org')) team.stale = true;
+			for (const other of this.members.values())
+				if (other.key && other.escrowed) other.key.stale = true;
+		}
+		for (const team of this.teams.values()) {
+			team.members.delete(person);
+			if (team.wraps.delete(person)) team.key!.stale = true;
+		}
+		for (const { grants } of this.vaults.values())
+			grants.delete(`member:${person}`);
+		this.mark(reached);
+		this.members.delete(person);
+		if (key) this.markSentBy(key.publicKey);
+	}
+
+	// What a renewal takes now, and what it does: docs/protocol.md, "Renewing keys"
+	private renewal(
+		person: string,
+		kind: string,
+		id: string,
+		isOwn: boolean
+	): { set: object; store: (sent: Body) => void } {
+		const member = this.members.get(person)!;
+		const me = member.key!;
+		const { orgKey } = this;
+		const holdsOrg = !!orgKey?.wraps.has(person);
+		const keyOf = ([name, { id: memberId, key }]: [string, Member]) =>
+			key
+				? [
+						{
+							...{ name, memberId, keyId: key.keyId },
+							publicKey: key.publicKey,
+						},
+					]
+				: [];
+		const all = [...this.members].flatMap(keyOf);
+		const others = all.filter(({ name }) => name !== person);
+		const teamsOf = (grantee: string) =>
+			[...this.teams.values()].flatMap(({ id: teamId, key, wraps }) => {
+				const sent = wraps.get(grantee);
+				if (!sent || !key) return [];
+				const { keyId, publicKey } = key;
+				return [{ teamId, keyId, publicKey, ...sent }];
+			});
+		const vaultsOf = (grantee: string) =>
+			[...this.vaults.values()].flatMap(
+				({ id: vaultId, version: keyVersion, grants }) => {
+					const sent = grants.get(grantee);
+					return sent ? [{ vaultId, keyVersion, ...sent }] : [];
+				}
+			);
+		const nameless = (list: typeof all) =>
+			list.map(({ memberId, keyId, publicKey }) => ({
+				...{ memberId, keyId, publicKey },
+			}));
+		const opened = [...this.teams.values()].filter(
+			({ wraps }) => wraps.has(person) || (holdsOrg && wraps.has('org'))
+		);
+
+		const rewrap = (sent: Body, grantee: string, vaults: string) => {
+			for (const { teamId, from, wrap } of sent.teams ?? [])
+				this.teams.get(teamId)!.wraps.set(grantee, { from, wrap });
+			for (const { vaultId, from, wrap } of sent.vaults)
+				Object.assign(this.vaults.get(vaultId)!.grants.get(vaults)!, {
+					...{ from, wrap },
+				});
+		};
+		const tell = (sent: Body, subject: string, from: string) => {
+			for (const { memberId, wrap } of sent.vouches)
+				this.members.get(this.personOf(memberId)!)!.vouches.push({
+					...{ id: `vouch-${++this.vouchCount}`, subject },
+					...{ keyId: sent.keyId, from, wrap },
+				});
+		};
+		const requireFrom = (publicKey: string, ...lists: Sent[][]) => {
+			if (lists.flat().some(({ from }) => from !== publicKey))
+				throw new Refusal('V-IP', 400);
+		};
+		const requireNext = (sent: unknown, next: number) => {
+			if (sent !== next) throw new Refusal('R-VER');
+		};
+		const requireOther = (sent: Body, old: string) => {
+			if (sent.publicKey === old) throw new Refusal('V-IP', 400);
+		};
+		const byGrantee = ['granteeType', 'granteeId', 'keyId'];
+		const byMember = ['memberId', 'keyId'];
+		const byTeam = ['teamId', 'keyId'];
+		const byVault = ['vaultId', 'keyVersion'];
+		const sealed = ['from', 'wrap'];
+
+		if (kind === 'orgs' && isOwn) {
+			if (member.vouches.length > 0) throw new Refusal('R-ORD');
+			const own = orgKey?.wraps.get(person);
+			const set = {
+				keyId: member.lastKeyId + 1,
+				org: own
+					? {
+							...{ keyId: orgKey!.keyId, ...own },
+							publicKey: orgKey!.publicKey,
+						}
+					: null,
+				teams: teamsOf(person),
+				vaults: vaultsOf(`member:${person}`),
+				vouches: nameless(others),
+			};
+			const store = (sent: Body) => {
+				requireFields(sent, [
+					...['keyId', 'publicKey', 'wrap', 'pinsRevision', 'pins'],
+					...['teams', 'vaults', 'vouches', ...(own ? ['org'] : [])],
+				]);
+				requireNext(sent.keyId, set.keyId);
+				if (sent.pinsRevision !== member.pinsRevision)
+					throw new Refusal('S-CF');
+				const { keyId, publicKey, wrap } = sent;
+				requireOther(sent, me.publicKey);
+				const lists = [sent.org ? [sent.org] : []];
+				requireFrom(publicKey, ...lists, sent.teams, sent.vaults);
+				requireSet(sent.teams, set.teams, byTeam, sealed);
+				requireSet(sent.vaults, set.vaults, byVault, sealed);
+				requireSet(sent.vouches, set.vouches, byMember, ['wrap']);
+				const reached = this.vaultsOf(person);
+				member.key = { keyId, publicKey, wrap, stale: false };
+				member.lastKeyId = keyId;
+				member.pins = sent.pins;
+				member.pinsRevision++;
+				delete member.recovery;
+				delete member.escrowed;
+				if (sent.org) {
+					const { from, wrap } = sent.org;
+					orgKey!.wraps.set(person, { from, wrap });
+					orgKey!.stale = true;
+				}
+				rewrap(sent, person, `member:${person}`);
+				tell(sent, member.id, me.publicKey);
+				for (const team of opened) team.key!.stale = true;
+				this.mark(reached);
+				this.markSentBy(me.publicKey);
+			};
+			return { set, store };
+		}
+
+		if (kind === 'orgs') {
+			if (!this.isManager(person) || !orgKey || !holdsOrg)
+				throw new Refusal('A-NATR', 403);
+			if (!orgKey.stale) throw new Refusal('R-NS');
+			if (me.stale) throw new Refusal('R-ORD');
+			const managers = all.filter(({ name }) => this.isManager(name));
+			const recoveries = [...this.members.values()].flatMap(
+				({ id: memberId, key, recovery }) =>
+					key && recovery
+						? [
+								{
+									...{ memberId, keyId: key.keyId },
+									publicKey: key.publicKey,
+									wrap: recovery.wrap,
+								},
+							]
+						: []
+			);
+			const set = {
+				...{ keyId: orgKey.keyId + 1, grants: nameless(managers) },
+				...{ teams: teamsOf('org'), vaults: vaultsOf('org') },
+				...{ vouches: nameless(others), recoveries },
+			};
+			const store = (sent: Body) => {
+				requireFields(sent, [
+					...['keyId', 'publicKey', 'grants', 'teams', 'vaults'],
+					...['vouches', 'recoveries'],
+				]);
+				requireNext(sent.keyId, set.keyId);
+				requireOther(sent, orgKey.publicKey);
+				const { keyId, publicKey, grants, teams, vaults } = sent;
+				requireFrom(me.publicKey, grants, teams, vaults);
+				requireSet(grants, set.grants, byMember, sealed);
+				requireSet(teams, set.teams, byTeam, sealed);
+				requireSet(vaults, set.vaults, byVault, sealed);
+				requireSet(sent.vouches, set.vouches, byMember, ['wrap']);
+				const sentBack = sent.recoveries ?? [];
+				requireSet(sentBack, recoveries, byMember, ['wrap']);
+				this.orgKey = {
+					...{ keyId, publicKey, stale: false },
+					wraps: new Map(
+						grants.map(({ memberId, from, wrap }) => [
+							this.personOf(memberId)!,
+							{ from, wrap },
+						])
+					),
+				};
+				rewrap(sent, 'org', 'org');
+				const got = vaults.map(({ vaultId }) => vaultId);
+				this.mark(
+					got.map((vaultId) => this.vaults.get(vaultId)!),
+					false
+				);
+				tell(sent, 'org', orgKey.publicKey);
+				for (const { memberId, keyId: of, wrap } of sentBack) {
+					const to = this.members.get(this.personOf(memberId)!)!;
+					if (wrap)
+						to.recovery = { orgKeyId: keyId, keyId: of, wrap };
+					else delete to.recovery;
+				}
+			};
+			return { set, store };
+		}
+
+		const orgGrantee = orgKey && {
+			...{ granteeType: 'org' as const, granteeId: this.id },
+			...{ keyId: orgKey.keyId, publicKey: orgKey.publicKey },
+		};
+		const asGrantee = ({
+			memberId,
+			keyId,
+			publicKey,
+		}: (typeof all)[0]) => ({
+			...{ granteeType: 'member' as const, granteeId: memberId },
+			...{ keyId, publicKey },
+		});
+		const nameOf = ({
+			granteeType,
+			granteeId,
+		}: Omit<GranteeKey, 'keyId'>) =>
+			granteeType === 'member' ? this.personOf(granteeId)! : granteeId;
+		if (kind === 'teams') {
+			const team = this.teams.get(id);
+			if (!team?.key) throw new Refusal('NF', 404);
+			if (!this.isManager(person) || !opened.includes(team))
+				throw new Refusal('A-NATR', 403);
+			if (me.stale || orgKey?.stale) throw new Refusal('R-ORD');
+			const old = team.key;
+			const set = {
+				keyId: old.keyId + 1,
+				grants: [
+					...all
+						.filter(({ name }) => team.members.has(name))
+						.map(asGrantee),
+					...(orgGrantee ? [orgGrantee] : []),
+				],
+				vaults: vaultsOf(`team:${id}`),
+			};
+			const store = (sent: Body) => {
+				requireFields(sent, [
+					...['keyId', 'publicKey', 'grants', 'vaults'],
+				]);
+				requireNext(sent.keyId, set.keyId);
+				requireOther(sent, old.publicKey);
+				const { keyId, publicKey, grants, vaults } = sent;
+				requireFrom(me.publicKey, grants, vaults);
+				requireSet(grants, set.grants, byGrantee, sealed);
+				requireSet(vaults, set.vaults, byVault, sealed);
+				team.key = { keyId, publicKey, stale: false };
+				team.wraps = new Map(
+					grants.map((one) => [
+						one.granteeType === 'org' ? 'org' : nameOf(one),
+						{ from: one.from, wrap: one.wrap },
+					])
+				);
+				rewrap(sent, id, `team:${id}`);
+				this.mark(
+					vaults.map(({ vaultId }) => this.vaults.get(vaultId)!),
+					false
+				);
+			};
+			return { set, store };
+		}
+
+		const vault = this.vaults.get(id);
+		const way = vault && this.way(person, vault);
+		if (!way) throw new Refusal('NF', 404);
+		if (way.right !== 'manage') throw new Refusal('A-NATR', 403);
+		const grants = [...vault.grants].flatMap(([grantee, { right }]) => {
+			const [type, to] = grantee.split(':');
+			const team = type === 'team' ? this.teams.get(to)!.key : null;
+			const found =
+				type === 'member'
+					? all.filter(({ name }) => name === to).map(asGrantee)
+					: type === 'org'
+						? [orgGrantee!]
+						: team
+							? [
+									{
+										granteeType: 'team' as const,
+										...{ granteeId: to, keyId: team.keyId },
+										publicKey: team.publicKey,
+									},
+								]
+							: [];
+			if (team?.stale) throw new Refusal('R-ORD');
+			return found.map((one) => ({ ...one, right }));
+		});
+		if (me.stale || (vault.grants.has('org') && orgKey!.stale))
+			throw new Refusal('R-ORD');
+		const set = { version: vault.version + 1, grants };
+		const store = (sent: Body) => {
+			requireFields(sent, [
+				...['epoch', 'seq', 'version', 'name', 'grants', 'items'],
+			]);
+			if (sent.epoch !== vault.epoch) throw new Refusal('S-EP');
+			if (sent.seq !== vault.seq) throw new Refusal('S-CF');
+			requireNext(sent.version, set.version);
+			requireFrom(me.publicKey, sent.grants);
+			requireSet(sent.grants, grants, byGrantee, sealed);
+			const living = [...this.items.values()].filter(
+				({ v, k }) => v === id && k !== null
+			);
+			requireSet(sent.items, living, ['id'], ['k']);
+			vault.grants = new Map(
+				sent.grants.map((one) => [
+					one.granteeType === 'org'
+						? 'org'
+						: `${one.granteeType}:${nameOf(one)}`,
+					{
+						...{ from: one.from, wrap: one.wrap },
+						right: grants.find(
+							({ granteeType: type, granteeId: to }) =>
+								type === one.granteeType && to === one.granteeId
+						)!.right,
+					},
+				])
+			);
+			for (const { id: item, k } of sent.items)
+				Object.assign(this.items.get(item)!, {
+					...{ k, kv: sent.version, seq: ++vault.seq },
+				});
+			vault.name = sent.name;
+			vault.version = sent.version;
+			vault.stale = false;
+			vault.revision++;
+			vault.seq++;
+		};
+		return { set, store };
 	}
 
 	after = '';

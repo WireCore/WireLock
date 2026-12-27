@@ -11,13 +11,14 @@ import {
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { createApi, type MemberDto } from '@wirelock/client';
+import { createApi, type MemberDto, type Right } from '@wirelock/client';
 import {
 	createAccount,
 	createSharedVault,
 	createTeamKey,
 	createVault,
 	openMembershipKey,
+	openVaultKey,
 	proofTag,
 	randomId,
 	sealItem,
@@ -332,12 +333,13 @@ export class ServerOrg {
 		await owner.ask('POST', 'keys/me/proof', { id, tag });
 	}
 
-	// With one note in it, shared for reading. `team`: as `addTeam` returns it
+	// With one note in it. `team`: as `addTeam` returns it
 	async share(
 		name: string,
 		note: string,
-		to: ServerAccount | { id: string; publicKey: string }
-	): Promise<void> {
+		to: ServerAccount | { id: string; publicKey: string },
+		right: Right = 'read'
+	): Promise<string> {
 		await this.prove();
 		const { me, from, orgKey } = await this.state();
 		const vault = await createSharedVault(name);
@@ -364,31 +366,65 @@ export class ServerOrg {
 		await this.owner.ask('POST', `vaults/${id}/grants`, {
 			granteeType: isPerson ? 'member' : 'team',
 			granteeId: member?.id ?? team!.id,
-			right: 'read',
+			right,
 			...(await grant(member?.key?.publicKey ?? team!.publicKey)),
 		});
-		const item = randomId();
-		const { k, d } = await sealItem(id, vault.key, item, {
-			...{ type: 'note', title: note, content: '' },
-			...{ parentId: null, createdAt: Date.now() },
-		});
 		const { epoch } = created as { epoch: string };
-		const results = await this.owner.api().changes({
-			epochs: { [id]: epoch },
-			changes: [
-				{
-					kind: 'item',
-					id: item,
-					revision: 0,
-					v: id,
-					k,
-					d,
-					t: null,
-					kv: 1,
-				},
-			],
+		await writeNote(this.owner, note, { ...vault, epoch, version: 1 });
+		return id;
+	}
+
+	// With the grant of their own
+	private async openAs(person: ServerAccount, id: string) {
+		const { accountId } = person;
+		const known = { accountId, keys: 0, vaults: {} };
+		const { vaults, orgs } = await person.api().sync(known);
+		const { userId } = await this.memberOf(person);
+		const me = await openMembershipKey(
+			...([userId, this.id, orgs![0].key!, person.userKey] as const)
+		);
+		const { key, epoch, shared } = vaults.find((one) => one.id === id)!;
+		const { from, version } = shared!;
+		const vault = await openVaultKey(id, { from, key, version }, me);
+		return { ...vault, id, epoch, version, me };
+	}
+
+	async grant(id: string, person: ServerAccount): Promise<void> {
+		await this.prove();
+		const { me, version, raw } = await this.openAs(this.owner, id);
+		const { id: granteeId, key } = await this.memberOf(person);
+		const { keyId, publicKey } = key!;
+		await this.owner.ask('POST', `vaults/${id}/grants`, {
+			...{ granteeType: 'member', granteeId, right: 'read' },
+			...{ keyId, keyVersion: version, from: me.publicKey },
+			wrap: await wrapVaultKey(id, version, raw, me, publicKey),
 		});
-		expect(results).toMatchObject([{ ok: true }]);
+	}
+
+	// As another device of somebody. `isDamaged`: with an item key which does not open
+	async write(
+		person: ServerAccount,
+		id: string,
+		note: string,
+		isDamaged = false
+	): Promise<void> {
+		const vault = await this.openAs(person, id);
+		const { key } = isDamaged ? await createSharedVault('') : vault;
+		await writeNote(person, note, { ...vault, key });
+	}
+
+	// The membership ends, and with it all access
+	async remove(person: ServerAccount): Promise<void> {
+		const { id } = await this.memberOf(person);
+		await this.owner.ask('DELETE', `orgs/${this.id}/members/${id}`);
+	}
+
+	// As after somebody has gone who could open it
+	async markKey(person: ServerAccount): Promise<void> {
+		const { id } = await this.memberOf(person);
+		await sql(
+			`UPDATE MembershipKey SET stale = 1 WHERE memberId = '${id}'`
+		);
 	}
 
 	// With the owner in it
@@ -422,6 +458,28 @@ export class ServerOrg {
 		const member = await this.memberOf(person);
 		await this.owner.ask('POST', `teams/${id}/members/${member.id}`);
 	}
+}
+
+async function writeNote(
+	person: ServerAccount,
+	title: string,
+	vault: { id: string; epoch: string; version: number; key: CryptoKey }
+): Promise<void> {
+	const { id: v, epoch, version: kv } = vault;
+	const id = randomId();
+	const { k, d } = await sealItem(
+		...([v, vault.key, id] as const),
+		{
+			...{ type: 'note', title, content: '' },
+			...{ parentId: null, createdAt: Date.now() },
+		},
+		kv
+	);
+	const results = await person.api().changes({
+		epochs: { [v]: epoch },
+		changes: [{ kind: 'item', id, revision: 0, v, k, d, t: null, kv }],
+	});
+	expect(results).toMatchObject([{ ok: true }]);
 }
 
 export async function signIn(

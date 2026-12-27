@@ -950,5 +950,20 @@
 		"lostVault": "The server no longer has the vault “{name}”. In it, the entry no longer syncs. Move it to another vault afterwards.",
 		"stuck": "The version of the server does not open here",
 		"stuckText": "The last sync has not changed that. It may work on another device. A backup saves the content of this device. You find it under “Import and export”."
+	},
+	"renewal": {
+		"running": "New key for “{name}”",
+		"progress": "{done} of {all} entries",
+		"runningText": "Everyone can go on working. Leave this tab open until it is done. If it stops, WireLock continues the next time you open it.",
+		"open": "“{name}” needs a new key",
+		"retry": "Renew now",
+		"confirm": "Somebody first has to confirm that the keys of the admins or of the organisation are genuine.",
+		"changed": "A person or the organisation has another key than before. Until that is cleared up, they get no new one.",
+		"items": "One entry cannot be opened. Delete it for good, then this goes on. | {n} entries cannot be opened. Delete them for good, then this goes on.",
+		"closed": "A key which is needed for this cannot be opened on this device.",
+		"right": "Only somebody who may manage the vault and has the keys for it can do this. It happens by itself as soon as they open WireLock.",
+		"order": "Something else in the organisation needs a new key first.",
+		"limit": "The server has had too many requests just now. WireLock tries again later.",
+		"refused": "The server has not accepted the new key."
 	}
 }

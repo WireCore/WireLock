@@ -2,7 +2,7 @@
 // the key of a team or the organisation, and with these the key of the vault. What
 // is opened stays in memory only and is opened anew each time, as with private
 // vaults: without the user key nothing is left.
-import type { OrgDto } from '@wirelock/client';
+import { ApiError, INVALID, type OrgDto } from '@wirelock/client';
 import {
 	openMembershipKey,
 	openOrgKey,
@@ -22,11 +22,13 @@ import {
 	isPinned,
 	laterPins,
 	mergePins,
+	movedPin,
 	trustedKey,
 	type Sides,
 	type Unsent,
 } from './pins';
 import { StorageError, type AnyVault } from './records';
+import type { request } from './server';
 import { copyAccountId } from './serverArea';
 import { withItemsLock } from './vault';
 
@@ -83,6 +85,22 @@ export interface Sent {
 	from: string;
 	wrap: string;
 }
+
+// The server does not take this one; anything else ends the pass
+export const isRefusal = (error: unknown): error is ApiError =>
+	error instanceof ApiError &&
+	error.status < 500 &&
+	!['A-UA', 'RL', INVALID].includes(error.code);
+
+// A request with the login whose copy is here
+export type Ask = <T = unknown>(
+	method: Parameters<typeof request>[0],
+	path: string,
+	body?: object,
+	check?: (answer: unknown) => answer is T,
+	// Of milliseconds, for a large body
+	timeout?: number
+) => Promise<T>;
 
 const local = () => browser.storage.local;
 
@@ -159,6 +177,52 @@ export function keepOpen(
 		if (from === publicKey && !former.includes(wrap)) former.push(wrap);
 }
 
+// Of a member, or of the organisation
+export interface PublicKey {
+	keyId: number;
+	publicKey: string;
+}
+
+export function movePin(
+	known: Known,
+	subject: string,
+	{ keyId, publicKey }: PublicKey,
+	how: 'moved' | 'accepted',
+	org: OrgDto,
+	vaults: Map<string, AnyVault>
+): void {
+	const { pins, unsent } = known;
+	const old = new Map(Object.entries(pins)).get(subject);
+	const sides = new Map(Object.entries(known.sides));
+	const next = {
+		...{ keyId, publicKey },
+		...(how === 'accepted' && { confirmed: true as const }),
+	};
+	if (old && old.publicKey !== publicKey)
+		keepOpen(known, subject, trustedKey(old), org, vaults);
+	Reflect.set(
+		...([pins, subject] as const),
+		old ? movedPin(old, next, sides.get(subject)) : next
+	);
+	sides.delete(subject);
+	known.sides = Object.fromEntries(sides);
+	Reflect.set(unsent, subject, how);
+}
+
+// Whether the key is the pinned one. The first one is remembered.
+export function look(
+	{ pins, unsent }: Known,
+	subject: string,
+	{ keyId, publicKey }: PublicKey
+): boolean {
+	const found = checkPin(pins, subject, { keyId, publicKey });
+	if (found === 'new') {
+		Reflect.set(pins, subject, { keyId, publicKey });
+		Reflect.set(unsent, subject, 'seen');
+	}
+	return found !== 'changed';
+}
+
 // Opens a membership key of one's own. After a recovery it is sealed otherwise.
 // shortcut: no such key opens here, until recoveries in organisations are built
 async function openOwn(
@@ -175,6 +239,27 @@ async function openOwn(
 // the one which was in use here, nor a later one. `pins`: this device does not know
 // the key and the server has no pins, although whoever made it has stored some.
 export type NotKnown = 'closed' | 'own' | 'pins';
+
+// Nobody vouches for a new org key to whoever has renewed it. But only a device of the
+// person can have sealed it with the own membership key, and does so with none but the
+// successor of the pinned one, or its own.
+async function followOrg(
+	known: Known,
+	org: OrgDto,
+	vaults: Map<string, AnyVault>
+): Promise<void> {
+	const { pins, key: me } = known;
+	const { orgKey } = org;
+	const pin = new Map(Object.entries(pins)).get(ORG);
+	if (!pin || isDisputed(pin) || orgKey?.own?.from !== me.publicKey) return;
+	const { keyId, publicKey, own } = orgKey;
+	if (keyId <= pin.keyId || publicKey === pin.publicKey) return;
+	const opened = await openOrgKey(
+		...([org.id, keyId, org.memberId, own.wrap] as const),
+		...([me, me.publicKey, publicKey] as const)
+	).catch(() => null);
+	if (opened) movePin(known, ORG, orgKey, 'moved', org, vaults);
+}
 
 // What this device knows of the organisation, with what others of the person have
 // stored on the server. `isAccepted`: the user takes the key as it is.
@@ -225,6 +310,11 @@ export async function openKnown(
 		if (now.publicKey !== pin.publicKey && !isDisputed(now))
 			keepOpen(known, subject, trustedKey(pin), org, vaults);
 	}
+	// The own key was renewed: what the old one has sealed for a team or the org
+	// stays open until that is renewed too
+	if (own && !isMine)
+		keepOpen(known, org.memberId, own.publicKey, org, vaults);
+	await followOrg(known, org, vaults);
 	return known;
 }
 

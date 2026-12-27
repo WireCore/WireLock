@@ -67,7 +67,10 @@ export class StorageError extends Error {
 
 // With `org`: of an organisation, see `StoredRecord`
 export type AnyVault = VaultRecord &
-	Pick<StoredRecord, 'org' | 'right' | 'via' | 'team' | 'from' | 'version'>;
+	Pick<
+		StoredRecord,
+		'org' | 'right' | 'via' | 'team' | 'from' | 'version' | 'stale'
+	>;
 
 export interface Records {
 	accounts: Map<string, AccountRecord>;

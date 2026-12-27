@@ -123,7 +123,8 @@ export function permissionOf(origin: string) {
 const send =
 	(
 		headers: Record<string, string> = {},
-		seen: (headers: Headers) => void = () => {}
+		seen: (headers: Headers) => void = () => {},
+		timeout = TIMEOUT
 	): NonNullable<Parameters<typeof createCall>[2]> =>
 	async (url, init) => {
 		const response = await fetch(url, {
@@ -137,7 +138,7 @@ const send =
 					navigator.language
 				),
 			},
-			signal: AbortSignal.timeout(TIMEOUT),
+			signal: AbortSignal.timeout(timeout),
 		});
 		seen(response.headers);
 		return response;
@@ -224,7 +225,8 @@ export async function request<T = unknown>(
 	path: string,
 	body?: unknown,
 	check: (answer: unknown) => answer is T = anything as never,
-	login?: Login & { token: string }
+	login?: Login & { token: string },
+	timeout?: number
 ): Promise<T> {
 	const used = login ?? (await currentLogin());
 	const { origin, token } = used;
@@ -232,7 +234,7 @@ export async function request<T = unknown>(
 	const call = createCall(
 		origin,
 		async () => token,
-		send({}, (headers) => (next = headers.get('set-auth-token')))
+		send({}, (headers) => (next = headers.get('set-auth-token')), timeout)
 	);
 	try {
 		return await call(method, path, body, check);

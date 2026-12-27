@@ -950,5 +950,20 @@
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr. Dort wird der Eintrag nicht mehr abgeglichen. Verschiebe ihn danach in einen anderen Tresor.",
 		"stuck": "Die Fassung vom Server lässt sich hier nicht öffnen",
 		"stuckText": "Auch der letzte Abgleich hat daran nichts geändert. Vielleicht klappt es auf einem anderen Gerät. Mit einem Backup sicherst du den Inhalt von diesem Gerät. Du findest es unter „Import und Export“."
+	},
+	"renewal": {
+		"running": "Neuer Schlüssel für „{name}“",
+		"progress": "{done} von {all} Einträgen",
+		"runningText": "Alle können dabei weiterarbeiten. Lass diesen Tab offen, bis es fertig ist. Bricht es ab, macht WireLock beim nächsten Öffnen weiter.",
+		"open": "„{name}“ braucht einen neuen Schlüssel",
+		"retry": "Jetzt erneuern",
+		"confirm": "Zuerst muss jemand bestätigen, dass die Schlüssel der Admins oder der Organisation echt sind.",
+		"changed": "Eine Person oder die Organisation hat einen anderen Schlüssel als bisher. Solange das nicht geklärt ist, bekommt sie keinen neuen.",
+		"items": "Ein Eintrag lässt sich nicht öffnen. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Lösche sie endgültig, dann geht es weiter.",
+		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
+		"right": "Das kann nur jemand, der den Tresor verwalten darf und die Schlüssel dafür hat. Es geht von selbst, sobald diese Person WireLock öffnet.",
+		"order": "Vorher braucht etwas anderes in der Organisation einen neuen Schlüssel.",
+		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
+		"refused": "Der Server hat den neuen Schlüssel nicht angenommen."
 	}
 }

@@ -1,0 +1,890 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import {
+	createOrgKey,
+	openVaultKey,
+	randomId,
+	sealItem,
+	sealVaultName,
+	wrapVaultKey,
+	type KeyPair,
+} from '@wirelock/core';
+import type { StoredRecord } from '@wirelock/client';
+import { closePages } from '../test/pages';
+import { OrgServer, Person, idOf } from '../test/orgServer';
+import {
+	addTeam,
+	confirm,
+	keyOf,
+	pass,
+	report,
+	share,
+	shown,
+	warnings,
+	work,
+} from '../test/orgSteps';
+import { keepNull } from '../test/storage';
+import { openVaults } from './open';
+import { retryRenewal, syncOrgKeys } from './orgKeys';
+import { ITEM, VAULT, readRecords } from './records';
+import { hintOf, type StaleKey } from './renew';
+import { createReplicaStore, serverArea } from './serverArea';
+import { runSync } from './syncRunner';
+
+let org: OrgServer;
+beforeEach(() => {
+	fakeBrowser.reset();
+	keepNull();
+	org = new OrgServer();
+});
+afterEach(() => {
+	closePages();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+async function join(name: string, role?: 'owner' | 'admin' | 'member') {
+	const person = await Person.create(name, org);
+	org.join(name, role);
+	return person;
+}
+
+// Ann is the owner, Cem an admin, Bob a member and in a team with Ann. All are known
+// to each other, and `Shared` is shared with everybody in some way.
+async function begin() {
+	const ann = await join('ann', 'owner');
+	await work(ann);
+	const bob = await join('bob');
+	const cem = await join('cem', 'admin');
+	await work(bob);
+	await work(cem);
+	await work(ann);
+	await confirm(ann);
+	await addTeam('team', ann, [bob]);
+	await work(ann);
+	const id = await share('Shared', ann, {
+		'member:ann': 'manage',
+		'team:team': 'write',
+	});
+	const all = [ann, bob, cem];
+	for (let round = 0; round < 2; round++)
+		for (const person of all) {
+			await work(person);
+			await confirm(person);
+		}
+	for (const person of all) {
+		expect(await warnings(person)).toEqual([]);
+		expect(await shown(person)).toEqual([['Shared', 'In Shared']]);
+	}
+	org.writes.length = 0;
+	return { ann, bob, cem, id, all };
+}
+
+const isStale = () =>
+	[
+		...[...org.members.values()].map(({ key }) => key),
+		...[org.orgKey, ...[...org.teams.values()].map(({ key }) => key)],
+		...org.vaults.values(),
+	].some((key) => key?.stale);
+
+// Everybody has an open page for a while
+async function settle(people: Person[]): Promise<void> {
+	for (let n = 0; n < 8; n++) {
+		for (const person of people) await work(person);
+		if (!isStale()) break;
+	}
+	for (const person of people) await work(person);
+	expect(isStale()).toBe(false);
+}
+
+const renewals = () =>
+	org.writes
+		.filter(({ path }) => path.endsWith('/renew'))
+		.map(({ person, path }) => `${person} ${path.slice(8, -6)}`);
+const vaultOf = (id: string) => org.vaults.get(id)!;
+const markStale = (id: string) =>
+	Object.assign(vaultOf(id), {
+		stale: true,
+		revision: vaultOf(id).revision + 1,
+		seq: vaultOf(id).seq + 1,
+	});
+const stale = async (person: Person) => (await report(person))?.stale ?? [];
+const noteOf = (title: string) => ({
+	...{ type: 'note' as const, title, content: '' },
+	...{ parentId: null, createdAt: 1 },
+});
+const openVault = (person: Person, id: string) =>
+	person.on(async () => {
+		const records = await readRecords(serverArea);
+		return (await openVaults(records, person.opened)).get(id)!;
+	});
+
+// Written by somebody with the key which `person` has open
+async function put(person: Person, vault: string, title: string) {
+	const id = idOf(title);
+	const { key, version = 1 } = await openVault(person, vault);
+	const sealed = await sealItem(vault, key, id, noteOf(title), version);
+	const { seq } = Object.assign(vaultOf(vault), {
+		seq: vaultOf(vault).seq + 1,
+	});
+	org.items.set(id, {
+		...{ ...sealed, id, t: null, revision: 1, kv: version },
+		...{ editedAt: 1, seq, moved: false },
+	});
+	return id;
+}
+
+// A change of the user on the device, not sent yet
+async function edit(
+	person: Person,
+	vault: string,
+	title: string,
+	id = randomId()
+) {
+	const { key, version } = await openVault(person, vault);
+	const sealed = await sealItem(vault, key, id, noteOf(title), version);
+	const record: StoredRecord = { ...sealed, kv: version };
+	await person.on(() =>
+		createReplicaStore().apply((now) => ({
+			records: new Map([[ITEM + id, record]]),
+			marks: new Map([
+				[
+					ITEM + id,
+					{
+						revision: now.revisions.get(ITEM + id) ?? 0,
+						base: now.records.get(ITEM + id) ?? null,
+					},
+				],
+			]),
+		}))
+	);
+	return id;
+}
+
+async function rename(person: Person, id: string, title: string) {
+	const { key, version = 1 } = await openVault(person, id);
+	const name = await sealVaultName(id, version, key, title);
+	await person.on(() =>
+		createReplicaStore().apply((now) => {
+			const base = now.records.get(VAULT + id)!;
+			const revision = now.revisions.get(VAULT + id)!;
+			return {
+				records: new Map([[VAULT + id, { ...base, name }]]),
+				marks: new Map([[VAULT + id, { revision, base }]]),
+			};
+		})
+	);
+}
+
+const pathsOf = async (person: Person, task: () => Promise<unknown>) => {
+	const { calls } = person.server;
+	const before = calls.length;
+	await task();
+	return calls
+		.slice(before)
+		.map(
+			({ method, path }) => `${method} ${path.slice('/api/v1/'.length)}`
+		);
+};
+const quiet = (person: Person) => pathsOf(person, () => work(person));
+
+describe('a stale key', () => {
+	it('of a vault is renewed after somebody has left, and all go on', async () => {
+		const { ann, bob, cem, id } = await begin();
+		const dan = await join('dan');
+		await work(dan);
+		const other = await share('With Dan', ann, {
+			'member:ann': 'manage',
+			'member:bob': 'write',
+			'member:dan': 'read',
+		});
+		for (const person of [ann, bob, cem, dan]) await work(person);
+		org.leave('dan');
+		expect(vaultOf(other).stale).toBe(true);
+		org.writes.length = 0;
+		await work(ann);
+		expect(renewals()).toEqual([`ann vaults/${other}`]);
+		expect(vaultOf(other)).toMatchObject({ version: 2, stale: false });
+		expect(vaultOf(id).version).toBe(1);
+		await work(bob);
+		await put(bob, other, 'By Bob');
+		for (const person of [ann, bob, cem]) {
+			await work(person);
+			expect((await shown(person)).sort()).toEqual([
+				['Shared', 'In Shared'],
+				['With Dan', 'By Bob', 'In With Dan'],
+			]);
+			expect(await warnings(person)).toEqual([]);
+			expect(await stale(person)).toEqual([]);
+			expect(await quiet(person)).toEqual(['POST sync']);
+		}
+	});
+
+	it('of every kind is renewed after an admin has left, without a click', async () => {
+		const { ann, bob, cem, id } = await begin();
+		org.recovery = true;
+		for (const person of [ann, bob, cem]) {
+			await work(person);
+			await confirm(person);
+		}
+		org.leave('cem');
+		for (const person of [ann, bob])
+			expect(org.members.get(person.name)!.key!.stale).toBe(true);
+		const other = ann.otherDevice();
+		await settle([ann, bob, other]);
+		expect(org.members.get('bob')!.key!.keyId).toBe(2);
+		expect(org.orgKey!.keyId).toBeGreaterThan(1);
+		expect(org.teams.get('team')!.key!.keyId).toBeGreaterThan(1);
+		expect(vaultOf(id).version).toBeGreaterThan(1);
+		const kinds = renewals().map((path) => path.split(/[ /]/)[1]);
+		expect(kinds.indexOf('orgs')).toBe(0);
+		expect(kinds.indexOf('teams')).toBeLessThan(kinds.indexOf('vaults'));
+		for (const person of [ann, bob, other]) {
+			expect(await shown(person)).toEqual([['Shared', 'In Shared']]);
+			expect(await warnings(person)).toEqual([]);
+			expect(await quiet(person)).toEqual(['POST sync']);
+		}
+		// The recovery wraps came along
+		expect(org.members.get('bob')!.recovery?.orgKeyId).toBe(
+			org.orgKey!.keyId
+		);
+	});
+
+	it('is taken from the other manager who was faster', async () => {
+		const { ann, cem, id } = await begin();
+		markStale(id);
+		await ann.on(runSync);
+		// He has not needed the org key yet, and seals to it now
+		await work(cem);
+		await confirm(cem);
+		expect(renewals()).toEqual([`cem vaults/${id}`]);
+		// Without a sync before
+		await ann.on(async () => {
+			await syncOrgKeys(ann.opened, () => true);
+		});
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+		expect(await warnings(ann)).toEqual([]);
+		expect(await shown(ann)).toEqual([['Shared', 'In Shared']]);
+	});
+
+	it('of a vault is tried again after somebody has written into it', async () => {
+		const { ann, bob, id } = await begin();
+		markStale(id);
+		let isWritten = false;
+		const key = await openVault(bob, id);
+		const item = idOf('Meanwhile');
+		const sealed = await sealItem(id, key.key, item, noteOf('Meanwhile'));
+		ann.server.after = ({ method, path }) => {
+			if (isWritten || method !== 'GET' || !path.endsWith('/renew'))
+				return;
+			isWritten = true;
+			org.items.set(item, {
+				...{ ...sealed, id: item, t: null, revision: 1, kv: 1 },
+				...{ editedAt: 1, seq: ++vaultOf(id).seq, moved: false },
+			});
+		};
+		await work(ann);
+		expect(renewals()).toHaveLength(2);
+		expect(vaultOf(id).version).toBe(2);
+		await work(bob);
+		expect(await shown(bob)).toEqual([
+			['Shared', 'In Shared', 'Meanwhile'],
+		]);
+	});
+
+	it('is tried three times, and then only after a change', async () => {
+		const { ann, id } = await begin();
+		markStale(id);
+		// Nobody has heard of this grantee when it is sent
+		org.lie = (path, answer) => {
+			if (!path.endsWith(`${id}/renew`)) return answer;
+			const { grants, ...rest } = answer as { grants: object[] };
+			return { ...rest, grants: grants.slice(1) };
+		};
+		await work(ann);
+		expect(renewals()).toHaveLength(3);
+		const [found] = await stale(ann);
+		expect(found).toMatchObject({ kind: 'vault', id, reason: 'refused' });
+		expect(await quiet(ann)).toEqual(['POST sync']);
+		org.lie = (_, answer) => answer;
+		expect(await quiet(ann)).toEqual(['POST sync']);
+		// The user wants it now
+		await ann.on(() => retryRenewal(ann.opened, org.id));
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+		expect(await stale(ann)).toEqual([]);
+	});
+
+	it('waits for a later sync when there were too many requests', async () => {
+		const { ann, id } = await begin();
+		markStale(id);
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			call.path.endsWith('/renew')
+				? new Response(JSON.stringify({ code: 'RL' }), { status: 429 })
+				: intercept(call);
+		const paths = await quiet(ann);
+		expect(paths).toEqual(['POST sync', `GET vaults/${id}/renew`]);
+		expect((await stale(ann))[0].reason).toBe('limit');
+		ann.server.intercept = intercept;
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+	});
+
+	it('stays known since when, for whom may not renew it', async () => {
+		const { bob, id } = await begin();
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(1_800_000_000_000);
+		markStale(id);
+		await work(bob);
+		vi.setSystemTime(1_800_100_000_000);
+		expect(await quiet(bob)).toEqual(['POST sync']);
+		expect(await stale(bob)).toEqual([
+			{
+				...{ org: org.id, kind: 'vault', id },
+				...{ since: 1_800_000_000_000, reason: 'right' },
+			},
+		]);
+	});
+
+	it('of the person waits as long as there is nobody to pin', async () => {
+		const ann = await join('ann');
+		await work(ann);
+		org.members.get('ann')!.key!.stale = true;
+		await work(ann);
+		expect(renewals()).toEqual([]);
+		expect((await stale(ann))[0]).toMatchObject({
+			...{ kind: 'own', reason: 'order' },
+		});
+		const other = ann.otherDevice();
+		await work(other);
+		const bob = await join('bob', 'owner');
+		await work(bob);
+		await work(ann);
+		expect(org.members.get('ann')!.key!.keyId).toBe(2);
+		await work(other);
+		await work(bob);
+		expect(await warnings(other)).toEqual([]);
+		expect(await warnings(bob)).toEqual([]);
+	});
+
+	it('is not renewed on a locked page, nor with a stale own key', async () => {
+		const { ann, id } = await begin();
+		markStale(id);
+		org.orgKey!.stale = true;
+		await ann.on(async () => {
+			await runSync();
+			let isOpen = true;
+			ann.server.after = ({ path }) => {
+				if (path.endsWith('/renew')) isOpen = false;
+			};
+			await syncOrgKeys(ann.opened, () => isOpen);
+			ann.server.after = () => {};
+		});
+		expect(renewals()).toEqual([]);
+		org.members.get('ann')!.key!.stale = true;
+		// The server refuses the own one for good
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			call.path.endsWith('membership-key/renew')
+				? new Response(JSON.stringify({ code: 'R-SET' }), {
+						status: 409,
+					})
+				: intercept(call);
+		expect(await quiet(ann)).not.toContain('GET orgs/org-1/keys/renew');
+		expect(renewals()).toEqual([]);
+		expect(
+			(await stale(ann)).map(({ kind, reason }) => [kind, reason])
+		).toEqual([
+			['own', 'refused'],
+			['org', 'order'],
+			['vault', 'order'],
+		]);
+	});
+});
+
+describe('a renewal', () => {
+	it('survives a page or an answer which is gone at any step', async () => {
+		for (const way of ['closed', 'lost'] as const)
+			for (let step = 1; ; step++) {
+				fakeBrowser.reset();
+				keepNull();
+				org = new OrgServer();
+				const { ann, bob, id } = await begin();
+				org.recovery = true;
+				for (const person of [ann, bob]) {
+					await work(person);
+					await confirm(person);
+				}
+				org.leave('cem');
+				const unsent = await edit(ann, id, 'Unsent');
+				let count = 0;
+				let isOpen = true;
+				ann.server.after = () => {
+					if (++count !== step) return;
+					if (way === 'lost') throw new TypeError('Failed to fetch');
+					isOpen = false;
+				};
+				await ann.on(async () => {
+					await runSync().catch(() => {});
+					for (let n = 0; n < 12 && isOpen; n++) {
+						const work = syncOrgKeys(ann.opened, () => isOpen);
+						if (!(await work.catch(() => false))) break;
+					}
+					// Another page of the browser later
+				});
+				ann.server.after = () => {};
+				const isOver = count < step;
+				await ann.on(() =>
+					browser.storage.local
+						.get('srv:status')
+						.then(({ 'srv:status': old }) =>
+							browser.storage.local.set({
+								'srv:status': {
+									...(old as object),
+									retryAt: undefined,
+								},
+							})
+						)
+				);
+				const other = ann.otherDevice();
+				await settle([ann, bob, other]);
+				const label = `${way} at ${step}`;
+				for (const person of [ann, bob, other]) {
+					expect(await warnings(person), label).toEqual([]);
+					expect(await shown(person), label).toEqual([
+						['Shared', 'In Shared', 'Unsent'],
+					]);
+				}
+				expect(org.items.has(unsent), label).toBe(true);
+				if (isOver) break;
+				expect(step).toBeLessThan(60);
+			}
+	}, 120_000);
+
+	it('takes what waits along: new, changed, renamed, and from long ago', async () => {
+		const { ann, cem, id } = await begin();
+		const first = await edit(cem, id, 'Written before');
+		await edit(cem, id, 'Changed here', idOf('item-Shared'));
+		await rename(cem, id, 'New name');
+		// Twice, while Cem is away
+		for (const version of [2, 3]) {
+			markStale(id);
+			await work(ann);
+			expect(vaultOf(id).version).toBe(version);
+		}
+		// Not sent before it is sealed anew
+		await pass(cem);
+		await work(cem);
+		expect(org.items.get(first)!.kv).toBe(3);
+		await work(ann);
+		expect(await shown(ann)).toEqual([
+			['New name', 'Changed here', 'Written before'],
+		]);
+		expect(await shown(cem)).toEqual(await shown(ann));
+	});
+
+	it('takes along what waited while the access was gone', async () => {
+		const { ann, bob, id } = await begin();
+		const vault = vaultOf(id);
+		const me = await keyOf(ann);
+		// Sealed by Ann with the key which the vault has now
+		const grant = async () => {
+			const { from, wrap } = vault.grants.get('member:ann')!;
+			const { version } = vault;
+			const sent = { from, key: wrap, version };
+			const { raw } = await openVaultKey(id, sent, me);
+			const { publicKey: to } = org.members.get('bob')!.key!;
+			vault.grants.set('member:bob', {
+				...{ right: 'manage', from: me.publicKey },
+				wrap: await wrapVaultKey(id, version, raw, me, to),
+			});
+			vault.revision++;
+			vault.seq++;
+		};
+		await grant();
+		await work(bob);
+		await edit(bob, id, 'Unsent');
+		await rename(bob, id, 'New name');
+		const { grants } = vault;
+		grants.delete('member:bob');
+		grants.delete('team:team');
+		markStale(id);
+		await work(bob);
+		expect(await shown(bob)).toEqual([]);
+		await work(ann);
+		expect(vault.version).toBe(2);
+		await grant();
+		await work(bob);
+		await work(ann);
+		for (const person of [ann, bob])
+			expect(await shown(person)).toEqual([
+				['New name', 'In Shared', 'Unsent'],
+			]);
+	});
+
+	it('does not wait for own changes in the same vault', async () => {
+		const { ann, bob, id } = await begin();
+		await edit(ann, id, 'Unsent');
+		const { fetch } = ann.server;
+		// They arrive only after the renewal
+		ann.server.fetch = (url, init) =>
+			url.endsWith('/changes') && vaultOf(id).version === 1
+				? Promise.resolve(
+						new Response(
+							JSON.stringify({
+								results: [{ id: 'x', ok: false, code: 'S-FL' }],
+							})
+						)
+					)
+				: fetch(url, init);
+		markStale(id);
+		await work(ann).catch(() => {});
+		ann.server.fetch = fetch;
+		await settle([ann]);
+		await work(bob);
+		expect(await shown(bob)).toEqual([['Shared', 'In Shared', 'Unsent']]);
+	});
+
+	it('stops at an entry which does not open, and names it', async () => {
+		const { ann, id } = await begin();
+		const bad = await put(ann, id, 'Bad');
+		const { k } = org.items.get(idOf('item-Shared'))!;
+		Object.assign(org.items.get(bad)!, { k });
+		markStale(id);
+		await work(ann);
+		expect(renewals()).toEqual([]);
+		expect(await stale(ann)).toEqual([
+			expect.objectContaining({ id, reason: 'items', ids: [bad] }),
+		]);
+		expect(await quiet(ann)).toEqual(['POST sync']);
+		// Deleted for good
+		Object.assign(org.items.get(bad)!, {
+			...{ k: null, d: null, seq: ++vaultOf(id).seq },
+			revision: 2,
+		});
+		await work(ann);
+		expect(vaultOf(id).version).toBe(2);
+		expect(await stale(ann)).toEqual([]);
+	});
+
+	it('tells how far it is, with many entries', async () => {
+		const { ann, id } = await begin();
+		const { key } = await openVault(ann, id);
+		for (let n = 0; n < 450; n++) {
+			const item = randomId();
+			org.items.set(item, {
+				...(await sealItem(id, key, item, noteOf(`${n}`))),
+				...{ id: item, t: null, revision: 1, kv: 1, editedAt: 1 },
+				...{ seq: ++vaultOf(id).seq, moved: false },
+			});
+		}
+		markStale(id);
+		const seen: [string, number, number][] = [];
+		await ann.on(async () => {
+			await runSync();
+			await syncOrgKeys(
+				ann.opened,
+				() => true,
+				(...now) => seen.push(now)
+			);
+		});
+		expect(seen).toEqual([0, 200, 400, 451].map((done) => [id, done, 451]));
+		expect(vaultOf(id).version).toBe(2);
+	});
+
+	it('of many vaults goes on after 50, and after one which cannot be', async () => {
+		const { ann, id } = await begin();
+		const ids = [id];
+		for (let n = 0; n < 60; n++)
+			ids.push(
+				await share(`Vault ${n}`, ann, { 'member:ann': 'manage' })
+			);
+		await work(ann);
+		await work(ann);
+		ids.forEach(markStale);
+		const bad = org.items.get(idOf('item-Shared'))!;
+		bad.k = org.items.get(idOf('item-Vault 1'))!.k;
+		bad.seq = ++vaultOf(id).seq;
+		org.writes.length = 0;
+		await work(ann);
+		expect(renewals()).toHaveLength(60);
+		expect((await stale(ann)).map((one) => one.id)).toEqual([id]);
+	});
+
+	it('of the org key drops a recovery wrap which does not open', async () => {
+		const { ann, bob } = await begin();
+		org.recovery = true;
+		for (const person of [ann, bob]) {
+			await work(person);
+			await confirm(person);
+		}
+		const [mine, his] = ['ann', 'bob'].map((n) => org.members.get(n)!);
+		his.recovery!.wrap = mine.recovery!.wrap;
+		org.orgKey!.stale = true;
+		org.writes.length = 0;
+		await work(ann);
+		expect(org.orgKey!.keyId).toBe(2);
+		expect(his.recovery).toBeUndefined();
+		expect(mine.recovery?.orgKeyId).toBe(2);
+	});
+
+	it('seals to a member only once the pin is stored', async () => {
+		const { ann, id } = await begin();
+		const dan = await join('dan');
+		await work(dan);
+		const { grants } = vaultOf(id);
+		grants.set('member:dan', { ...grants.get('org')!, right: 'read' });
+		markStale(id);
+		await work(ann);
+		const { paths } = ann.server;
+		const last = (end: string) =>
+			paths().findLastIndex((path) => path.endsWith(end));
+		expect(last('/pins')).toBeGreaterThan(0);
+		expect(last('/pins')).toBeLessThan(last('/renew'));
+		await work(dan);
+		expect(await shown(dan)).toEqual([['Shared', 'In Shared']]);
+	});
+
+	it('leaves a device which only reads with one version at a time', async () => {
+		const { ann, bob, id } = await begin();
+		vaultOf(id).grants.get('team:team')!.right = 'read';
+		await work(bob);
+		markStale(id);
+		await work(ann);
+		// Before its sync, and right after it
+		expect(await shown(bob)).toEqual([['Shared', 'In Shared']]);
+		await bob.on(runSync);
+		expect(await shown(bob)).toEqual([['Shared', 'In Shared']]);
+	});
+
+	it('of an own key is taken by the others and the own devices', async () => {
+		const { ann, bob, cem } = await begin();
+		const other = bob.otherDevice();
+		await work(other);
+		org.members.get('bob')!.key!.stale = true;
+		await work(bob);
+		expect(org.members.get('bob')!.key!.keyId).toBe(2);
+		await settle([ann, other, bob, cem]);
+		for (const person of [ann, bob, cem, other]) {
+			expect(await warnings(person)).toEqual([]);
+			expect(await shown(person)).toEqual([['Shared', 'In Shared']]);
+		}
+	});
+
+	it('of an own key keeps open what the old one has sealed', async () => {
+		const { ann } = await begin();
+		await share('For the team', ann, { 'team:team': 'manage' });
+		await work(ann);
+		const before = await shown(ann);
+		expect(before).toHaveLength(2);
+		org.members.get('ann')!.key!.stale = true;
+		// Only the own one, not what follows
+		await pass(ann);
+		expect(org.members.get('ann')!.key!.keyId).toBe(2);
+		expect(isStale()).toBe(true);
+		expect(await shown(ann)).toEqual(before);
+	});
+
+	it('of the org key is followed by the own devices before the pins are', async () => {
+		const { ann } = await begin();
+		const other = ann.otherDevice();
+		await work(other);
+		org.orgKey!.stale = true;
+		// The page is gone right after the answer
+		let isOpen = true;
+		ann.server.after = ({ method, path }) => {
+			if (method === 'POST' && path.endsWith('/keys/renew'))
+				isOpen = false;
+		};
+		await ann.on(async () => {
+			await runSync();
+			await syncOrgKeys(ann.opened, () => isOpen);
+		});
+		expect(org.orgKey!.keyId).toBe(2);
+		await work(other);
+		expect(await warnings(other)).toEqual([]);
+		expect(await shown(other)).toEqual([['Shared', 'In Shared']]);
+	});
+});
+
+// Each with what the server says about the renewal, and who is asked for what
+describe('a hostile answer to a renewal gets nothing', () => {
+	type Named = { memberId?: string; granteeId?: string; publicKey: string };
+	type Answer = Record<string, Named[]> & { keyId: number; version: number };
+	let stranger: KeyPair;
+	let crew: Awaited<ReturnType<typeof begin>>;
+	beforeEach(async () => {
+		stranger = await createOrgKey();
+		crew = await begin();
+	});
+	const change = (list: string, name: string) => (answer: Answer) => {
+		const isIt = ({ memberId, granteeId }: Named) =>
+			[memberId, granteeId].includes(name);
+		return {
+			...answer,
+			[list]: answer[list as 'grants'].map((one) =>
+				isIt(one) ? { ...one, publicKey: stranger.publicKey } : one
+			),
+		};
+	};
+	const invent = (list: string) => (answer: Answer) => ({
+		...answer,
+		[list]: [
+			...answer[list as 'grants'],
+			{
+				...{ memberId: idOf('m-eve'), granteeType: 'member' },
+				...{ granteeId: idOf('m-eve'), keyId: 1 },
+				publicKey: stranger.publicKey,
+			},
+		],
+	});
+	async function renew(
+		kind: 'own' | 'org' | 'team' | 'vault',
+		lie: (answer: Answer) => unknown
+	) {
+		const { ann, id } = crew;
+		if (kind === 'own') org.members.get('ann')!.key!.stale = true;
+		if (kind === 'org') org.orgKey!.stale = true;
+		if (kind === 'team') org.teams.get('team')!.key!.stale = true;
+		if (kind === 'vault') markStale(id);
+		org.lie = (path, answer) =>
+			path.endsWith('/renew') ? lie(answer as Answer) : answer;
+		await work(ann);
+		// A change would have to follow
+		await work(ann);
+		expect(renewals()).toEqual([]);
+		const [found] = (await stale(ann)).filter((one) => one.kind === kind);
+		return {
+			reason: found.reason,
+			asks: (await warnings(ann)).map(({ member, reason }) => [
+				...[member ?? 'org', reason],
+			]),
+		};
+	}
+
+	it('with another key of a member', async () => {
+		const bob = idOf('m-bob');
+		const cem = idOf('m-cem');
+		for (const [kind, list, name] of [
+			['own', 'vouches', bob],
+			['org', 'grants', cem],
+			['org', 'vouches', bob],
+			['team', 'grants', bob],
+			['vault', 'grants', idOf('m-dan')],
+		] as const) {
+			if (kind === 'vault') {
+				const { ann } = crew;
+				const dan = await join('dan');
+				await work(dan);
+				crew.id = await share('With Dan', ann, {
+					'member:ann': 'manage',
+					'member:dan': 'read',
+				});
+				await work(ann);
+				await work(dan);
+				org.writes.length = 0;
+			}
+			expect(await renew(kind, change(list, name))).toEqual({
+				...{ reason: 'changed', asks: [[name, 'changed']] },
+			});
+			org.lie = (_, answer) => answer;
+			await crew.ann.on(() => retryRenewal(crew.ann.opened, org.id));
+			await settle([crew.ann, crew.bob, crew.cem, crew.ann]);
+			org.writes.length = 0;
+			expect(await warnings(crew.ann)).toEqual([]);
+		}
+	});
+
+	it('with another key of the org or of a team', async () => {
+		for (const [kind, name] of [
+			['team', org.id],
+			['vault', org.id],
+		] as const) {
+			expect(await renew(kind, change('grants', name))).toEqual({
+				...{ reason: 'changed', asks: [['org', 'changed']] },
+			});
+			org.teams.get('team')!.key!.stale = false;
+			vaultOf(crew.id).stale = false;
+			org.lie = (_, answer) => answer;
+			await work(crew.ann);
+		}
+		expect(await renew('vault', change('grants', 'team'))).toEqual({
+			...{ reason: 'refused', asks: [] },
+		});
+	});
+
+	it('with an admin nobody knows', async () => {
+		const found = await renew('org', invent('grants'));
+		expect(found).toEqual({
+			...{ reason: 'confirm', asks: [[idOf('m-eve'), 'confirm']] },
+		});
+	});
+
+	it('with a wrap from nobody known', async () => {
+		const { ann } = crew;
+		const { publicKey } = org.members.get('ann')!.key!;
+		const raw = new Uint8Array(32);
+		const wrap = await wrapVaultKey(
+			...([idOf('unknown'), 1, raw, stranger, publicKey] as const)
+		);
+		expect(
+			await renew('own', (answer) => ({
+				...answer,
+				vaults: [
+					{
+						...{ vaultId: idOf('unknown'), keyVersion: 1, wrap },
+						from: stranger.publicKey,
+					},
+				],
+			}))
+		).toEqual({ reason: 'closed', asks: [] });
+		expect((await stale(ann))[0].ids).toEqual([idOf('unknown')]);
+	});
+
+	it('with contents which are not what this device has opened', async () => {
+		const swap = (answer: Answer) => ({
+			...answer,
+			teams: answer.teams.map((team) => ({
+				...{ ...team, publicKey: stranger.publicKey },
+			})),
+		});
+		const refused = { reason: 'refused', asks: [] };
+		expect(await renew('org', swap)).toEqual(refused);
+		org.orgKey!.stale = false;
+		expect(await renew('own', swap)).toEqual(refused);
+		org.members.get('ann')!.key!.stale = false;
+		const later = (answer: Answer) => ({ ...answer, version: 7 });
+		expect(await renew('vault', later)).toEqual(refused);
+	});
+});
+
+describe('the hint about a vault', () => {
+	const DAY = 24 * 60 * 60_000;
+	const one = (more: Partial<StaleKey>): StaleKey => ({
+		...{ org: 'org-1', kind: 'vault', id: 'v', since: 0, ...more },
+	});
+
+	it('shows at once what somebody has to do, the rest after a day', () => {
+		const items = one({ reason: 'items', ids: ['a'] });
+		expect(hintOf([items], 'v', 1)).toEqual(items);
+		expect(hintOf([items], 'other', 1)).toBeUndefined();
+		for (const reason of ['right', 'order', 'limit', undefined] as const) {
+			expect(hintOf([one({ reason })], 'v', DAY - 1)).toBeUndefined();
+			expect(hintOf([one({ reason })], 'v', DAY)?.reason).toBe(
+				reason ?? 'order'
+			);
+		}
+	});
+
+	it('names what the vault waits for', () => {
+		const own = one({ kind: 'own', id: 'org-1', reason: 'changed' });
+		const vault = one({ reason: 'order' });
+		expect(hintOf([own, vault], 'v', 1)).toEqual(own);
+		expect(
+			hintOf([{ ...own, org: 'org-2' }, vault], 'v', 1)
+		).toBeUndefined();
+	});
+});

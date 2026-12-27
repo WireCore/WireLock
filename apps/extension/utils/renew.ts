@@ -1,0 +1,779 @@
+// New keys for what somebody who is gone may still open: docs/protocol.md, "Renewing
+// keys". A part of the pass in `orgKeys.ts`, with the keys and pins which that has
+// opened, so an unlocked page does it by itself. Each renewal is one request which the
+// server stores as a whole or not at all: whatever ends it here leaves the old key.
+import {
+	ApiError,
+	entriesOf,
+	isMembershipKeySet,
+	isOrgKeySet,
+	isTeamKeySet,
+	isVaultSet,
+	toSeal,
+	writeMerge,
+	writeSealed,
+	type OldGrant,
+	type OrgDto,
+	type Replica,
+	type StoredRecord,
+} from '@wirelock/client';
+import {
+	createMembershipKey,
+	createOrgKey,
+	createSharedVault,
+	createTeamKey,
+	openMembershipKey,
+	openOrgKey,
+	openRecovery,
+	openTeamKey,
+	openVaultKey,
+	openVaultName,
+	rewrapItemKey,
+	sealPins,
+	sealVaultName,
+	vouch,
+	wrapOrgKey,
+	wrapRecovery,
+	wrapTeamKey,
+	wrapVaultKey,
+	type KeyPair,
+} from '@wirelock/core';
+import type { Opened } from '../composables/useAuth';
+import type { OrgWarning } from './orgKeys';
+import { ORG, checkPin, isConfirmed } from './pins';
+import { ITEM, StorageError, VAULT, type AnyVault } from './records';
+import { createReplicaStore } from './serverArea';
+import {
+	isRefusal,
+	look,
+	openShared,
+	trusts,
+	type Ask,
+	type Keys,
+	type Known,
+	type Sent,
+} from './sharedKeys';
+
+// Why a key is still stale. `confirm`, `changed`: the user has to look at the keys in
+// `asks`. `items`: the entries in `ids` do not open. `closed`: a wrap for this person
+// does not, or is from nobody known. `right`: this person may not renew it, or lacks
+// a key for it. `order`: another key comes first. `limit`: too many requests for now.
+// `refused`: the server does not take it, or answers otherwise each time.
+export type WaitReason =
+	| ('confirm' | 'changed' | 'items' | 'closed')
+	| ('right' | 'order' | 'limit' | 'refused');
+
+export interface StaleKey {
+	org: string;
+	kind: 'own' | 'org' | 'team' | 'vault';
+	// Of the team or the vault, else as `org`
+	id: string;
+	// When this device has seen it first: the server does not tell
+	since: number;
+	// Missing: it is being renewed
+	reason?: WaitReason;
+	ids?: string[];
+	asks?: OrgWarning[];
+	// What it was tried with. Nothing is sent again before that is another one.
+	seen?: string;
+}
+
+export type OnProgress = (vault: string, done: number, all: number) => void;
+
+// What the pass has in common for all organisations
+export interface RenewalPass {
+	opened: Opened;
+	ask: Ask;
+	isOpen: () => boolean;
+	replica: Replica;
+	vaults: Map<string, AnyVault>;
+	left: number;
+	hasChanged: boolean;
+	onProgress: OnProgress;
+	// Renewals which another sync has to follow, since one has come by itself
+	tries: Map<string, number>;
+}
+
+interface Place {
+	pass: RenewalPass;
+	org: OrgDto;
+	known: Known;
+	keys: Keys;
+}
+
+const MAX_TRIES = 3;
+const PORTION = 200;
+const MAX_IDS = 100;
+const DAY = 24 * 60 * 60_000;
+// The server takes 2 minutes for the body alone
+const VAULT_TIMEOUT = 5 * 60_000;
+// Something has changed since the last sync, or somebody else was faster
+const BEHIND = [
+	...['S-CF', 'S-EP', 'R-SET', 'R-VER', 'R-NS', 'NF'],
+	...['M-VER', 'O-VER', 'T-VER', 'V-VER', 'A-NATR'],
+];
+
+// Ends one renewal, before anything was sent
+class Stop extends Error {
+	constructor(
+		// `behind`: a sync, and again. `new`: somebody is seen for the first time, and
+		// the pin has to be stored first.
+		readonly reason: WaitReason | 'behind' | 'new',
+		readonly more: Pick<StaleKey, 'ids' | 'asks'> = {}
+	) {
+		super(reason);
+	}
+}
+
+const inUrl = encodeURIComponent;
+
+// In the order in which they are renewed. `last`: what the pass before has found
+export const staleIn = (
+	org: OrgDto,
+	vaults: Map<string, AnyVault>,
+	last: StaleKey[] = []
+): StaleKey[] => {
+	const all: [StaleKey['kind'], string][] = [
+		...(org.key?.stale ? [['own', org.id] as const] : []),
+		...(org.orgKey?.stale ? [['org', org.id] as const] : []),
+		...(org.teams ?? [])
+			.filter(({ key }) => key?.stale)
+			.map(({ id }) => ['team', id] as const),
+		...[...vaults]
+			.filter(([, vault]) => vault.org === org.id && vault.stale)
+			.map(([id]) => ['vault', id] as const),
+	].map(([kind, id]) => [kind, id]);
+	return all.map(([kind, id]) => ({
+		...(last.find(
+			(old) => old.org === org.id && old.kind === kind && old.id === id
+		) ?? { org: org.id, kind, id, since: Date.now() }),
+	}));
+};
+
+// What to say about a vault whose key is stale: what somebody has to do at once, the rest
+// only after a day, as it mostly passes by itself. `undefined`: nothing.
+export function hintOf(
+	stale: StaleKey[],
+	vault: string,
+	now = Date.now()
+): (StaleKey & { reason: WaitReason }) | undefined {
+	const own = stale.find(({ kind, id }) => kind === 'vault' && id === vault);
+	if (!own) return undefined;
+	const isUrgent = ({ reason }: StaleKey) =>
+		!!reason && !['right', 'order', 'limit'].includes(reason);
+	// What it waits for says more than that it waits
+	const first =
+		own.reason === 'order' &&
+		stale.find(
+			(one) =>
+				one.org === own.org && one.kind !== 'vault' && isUrgent(one)
+		);
+	const { reason = 'order', ...found } = first || own;
+	return isUrgent({ ...found, reason }) || now - own.since >= DAY
+		? { ...found, reason }
+		: undefined;
+}
+
+interface Recipient {
+	subject: string;
+	keyId: number;
+	publicKey: string;
+	needsClick?: boolean;
+}
+
+// Nobody can be left out, the server demands them all. So one whose key is not the
+// pinned one, or not confirmed where that is needed, stops the renewal.
+function check({ org, known }: Place, recipients: Recipient[]): void {
+	const asks: OrgWarning[] = [];
+	let isNew = false;
+	for (const { subject, keyId, publicKey, needsClick } of recipients) {
+		const key = { keyId, publicKey };
+		if (subject === org.memberId) {
+			const { own } = known;
+			if (own.keyId !== keyId || own.publicKey !== publicKey)
+				throw new Stop('behind');
+			continue;
+		}
+		const about = {
+			org: org.id,
+			...(subject !== ORG && { member: subject }),
+		};
+		const found = checkPin(known.pins, subject, key);
+		if (found === 'changed')
+			asks.push({ ...about, reason: 'changed', key });
+		else if (found === 'new') {
+			look(known, subject, key);
+			isNew = true;
+		} else if (needsClick && !isConfirmed(known.pins, subject))
+			asks.push({ ...about, reason: 'confirm', key });
+	}
+	if (asks.length > 0) {
+		const isChanged = asks.some(({ reason }) => reason === 'changed');
+		throw new Stop(isChanged ? 'changed' : 'confirm', { asks });
+	}
+	if (isNew) throw new Stop('new');
+}
+
+const asMembers = (
+	list: { memberId: string; keyId: number; publicKey: string }[],
+	needsClick = false
+): Recipient[] =>
+	list.map(({ memberId, ...key }) => ({
+		...{ ...key, subject: memberId, needsClick },
+	}));
+
+// The org key only counts as long as its pin does
+const orgRecipient = (org: OrgDto): Recipient[] =>
+	org.orgKey ? [{ ...org.orgKey, subject: ORG, needsClick: true }] : [];
+
+// A key pair which this device has opened from somebody it trusts, and only if the
+// server means the same one
+function pairOf(
+	pair: KeyPair | null | undefined,
+	{ publicKey }: { publicKey: string },
+	id: string
+): KeyPair {
+	if (!pair) throw new Stop('closed', { ids: [id] });
+	if (pair.publicKey !== publicKey) throw new Stop('behind');
+	return pair;
+}
+
+const teamPair = ({ keys }: Place, id: string) =>
+	keys.teams.get(id) ?? keys.forOrg.get(id);
+
+interface OldVault extends Sent {
+	vaultId: string;
+	keyVersion: number;
+}
+
+// The same vault keys for the new key `to` of a recipient who has them with `old`
+const sealVaults = (
+	{ pass, known, keys }: Place,
+	list: OldVault[],
+	old: KeyPair,
+	sender: KeyPair,
+	to: string
+) =>
+	Promise.all(
+		list.map(async ({ vaultId, keyVersion, from, wrap }) => {
+			const vault = pass.vaults.get(vaultId);
+			const open =
+				vault?.version === keyVersion &&
+				(await openShared(vaultId, vault, known, keys));
+			const grant = { from, key: wrap, version: keyVersion };
+			const found =
+				open ||
+				(trusts(known, { from, wrap }) &&
+					(await openVaultKey(vaultId, grant, old).catch(
+						() => null
+					)));
+			if (!found) throw new Stop('closed', { ids: [vaultId] });
+			return {
+				...{ vaultId, keyVersion, from: sender.publicKey },
+				wrap: await wrapVaultKey(
+					...([vaultId, keyVersion, found.raw, sender, to] as const)
+				),
+			};
+		})
+	);
+
+const sealTeams = (
+	place: Place,
+	list: { teamId: string; keyId: number; publicKey: string }[],
+	grantee: { type: 'member' | 'org'; id: string },
+	sender: KeyPair,
+	to: string
+) =>
+	Promise.all(
+		list.map(async ({ teamId, keyId, publicKey }) => {
+			const team = pairOf(teamPair(place, teamId), { publicKey }, teamId);
+			return {
+				...{ teamId, keyId, from: sender.publicKey },
+				wrap: await wrapTeamKey(
+					...([teamId, keyId, grantee, team, sender, to] as const)
+				),
+			};
+		})
+	);
+
+// Sealed by the key which `subject` had until now
+const vouchFor = (
+	{ org }: Place,
+	subject: string,
+	{ keyId, publicKey }: { keyId: number; publicKey: string },
+	old: KeyPair,
+	list: { memberId: string; keyId: number; publicKey: string }[]
+) =>
+	Promise.all(
+		list.map(async (to) => ({
+			...{ memberId: to.memberId, keyId: to.keyId },
+			wrap: await vouch(
+				...([org.id, subject, keyId, publicKey, old, to] as const)
+			),
+		}))
+	);
+
+async function renewOwn(place: Place): Promise<void> {
+	const { pass, org, known, keys } = place;
+	const { key: old, pins, userId } = known;
+	// With an empty list another device of the person would stop at the new key. As long
+	// as nobody else has a key, there is nobody to be safe from.
+	if (Object.keys(pins).length === 0) throw new Stop('order');
+	const path = `orgs/${inUrl(org.id)}/membership-key/renew`;
+	const set = await pass.ask('GET', path, undefined, isMembershipKeySet);
+	if (set.keyId <= known.own.keyId || !set.org !== !org.orgKey?.own)
+		throw new Stop('behind');
+	check(place, asMembers(set.vouches));
+	const { record, key } = await createMembershipKey(
+		...([userId, org.id, pass.opened.userKey, set.keyId] as const)
+	);
+	const { publicKey } = record;
+	const forOrg = async ({
+		keyId,
+		publicKey: current,
+	}: Pick<Recipient, 'keyId' | 'publicKey'>) => {
+		const pair = pairOf(keys.org, { publicKey: current }, org.id);
+		const wrap = await wrapOrgKey(
+			...([org.id, keyId, org.memberId, pair, key, publicKey] as const)
+		);
+		return { keyId, from: publicKey, wrap };
+	};
+	const me = { type: 'member', id: org.memberId } as const;
+	await pass.ask('POST', path, {
+		...record,
+		pinsRevision: org.pinsRevision ?? 0,
+		pins: await sealPins(userId, org.id, pins, key),
+		...(set.org && { org: await forOrg(set.org) }),
+		teams: await sealTeams(place, set.teams, me, key, publicKey),
+		vaults: await sealVaults(place, set.vaults, old, key, publicKey),
+		vouches: await vouchFor(place, org.memberId, record, old, set.vouches),
+	});
+}
+
+// Nobody replaces the key here. The pin of this device follows by itself: see
+// `openKnown`.
+async function renewOrg(place: Place): Promise<void> {
+	const { pass, org, known, keys } = place;
+	const { key: me } = known;
+	const { keyId: current } = org.orgKey!;
+	const old = keys.org!;
+	const path = `orgs/${inUrl(org.id)}/keys/renew`;
+	const set = await pass.ask('GET', path, undefined, isOrgKeySet);
+	const { keyId, recoveries } = set;
+	if (
+		keyId <= current ||
+		!set.grants.some(({ memberId }) => memberId === org.memberId)
+	)
+		throw new Stop('behind');
+	check(place, [
+		...asMembers(set.grants, true),
+		...asMembers(set.vouches),
+		...asMembers(recoveries),
+	]);
+	const pair = await createOrgKey();
+	const { publicKey } = pair;
+	const asOrg = { type: 'org', id: org.id } as const;
+	await pass.ask('POST', path, {
+		...{ keyId, publicKey },
+		grants: await Promise.all(
+			set.grants.map(async ({ memberId, keyId: own, publicKey: to }) => ({
+				...{ memberId, keyId: own, from: me.publicKey },
+				wrap: await wrapOrgKey(
+					...([org.id, keyId, memberId, pair, me, to] as const)
+				),
+			}))
+		),
+		teams: await sealTeams(place, set.teams, asOrg, me, publicKey),
+		vaults: await sealVaults(place, set.vaults, old, me, publicKey),
+		vouches: await vouchFor(
+			place,
+			ORG,
+			{ keyId, publicKey },
+			old,
+			set.vouches
+		),
+		recoveries: await Promise.all(
+			recoveries.map(
+				async ({ memberId, keyId: of, publicKey: by, wrap }) => {
+					const found = await openRecovery(
+						...([
+							org.id,
+							current,
+							memberId,
+							of,
+							wrap,
+							old,
+							by,
+						] as const)
+					).catch(() => null);
+					return {
+						...{ memberId, keyId: of },
+						wrap:
+							found &&
+							(await wrapRecovery(
+								...([org.id, keyId, memberId, of] as const),
+								...([found, publicKey] as const)
+							)),
+					};
+				}
+			)
+		),
+	});
+}
+
+async function renewTeam(place: Place, id: string): Promise<void> {
+	const { pass, org, known } = place;
+	const { key: me } = known;
+	const team = org.teams!.find((one) => one.id === id)!;
+	const old = teamPair(place, id)!;
+	const path = `teams/${inUrl(id)}/keys/renew`;
+	const set = await pass.ask('GET', path, undefined, isTeamKeySet);
+	const { keyId } = set;
+	if (keyId <= team.key!.keyId) throw new Stop('behind');
+	check(place, set.grants.map(recipientOf(org)));
+	const pair = await createTeamKey();
+	const { publicKey } = pair;
+	await pass.ask('POST', path, {
+		...{ keyId, publicKey },
+		grants: await Promise.all(
+			set.grants.map(async (to) => {
+				const { granteeType, granteeId } = to;
+				const grantee = {
+					type: granteeType as 'member',
+					id: granteeId,
+				};
+				return {
+					...{ granteeType, granteeId, keyId: to.keyId },
+					from: me.publicKey,
+					wrap: await wrapTeamKey(
+						...([id, keyId, grantee, pair, me] as const),
+						to.publicKey
+					),
+				};
+			})
+		),
+		vaults: await sealVaults(place, set.vaults, old, me, publicKey),
+	});
+}
+
+const recipientOf =
+	({ id }: OrgDto) =>
+	(one: {
+		granteeType: string;
+		granteeId: string;
+		keyId: number;
+		publicKey: string;
+	}): Recipient => {
+		const { granteeType, granteeId, keyId, publicKey } = one;
+		if (granteeType === 'member')
+			return { subject: granteeId, keyId, publicKey };
+		if (granteeType !== 'org' || granteeId !== id) throw new Stop('behind');
+		return { subject: ORG, keyId, publicKey, needsClick: true };
+	};
+
+// The answers of the crypto alone leave no gap for clicks and drawing. No timer: in a
+// tab in the background each would take a second or more.
+const letOthersRun = () =>
+	new Promise<void>((done) => {
+		const { port1, port2 } = new MessageChannel();
+		port1.onmessage = () => {
+			port1.close();
+			done();
+		};
+		port2.postMessage(null);
+	});
+
+// Only the item keys are sealed anew: the server has the contents. What waits here
+// follows in `sealWaiting`.
+async function renewVault(place: Place, id: string): Promise<void> {
+	const { pass, org, known, keys } = place;
+	const { key: me } = known;
+	const { ask, isOpen, onProgress, replica } = pass;
+	// Of the last finished sync: nothing between two pages of one is ever stored
+	const base = replica.vaults.get(id);
+	const old = await openShared(id, pass.vaults.get(id)!, known, keys);
+	if (!base || !old) throw new Stop('closed', { ids: [id] });
+	const path = `vaults/${inUrl(id)}/renew`;
+	const { version, grants } = await ask('GET', path, undefined, isVaultSet);
+	if (version !== old.version + 1) throw new Stop('behind');
+	// A team has no pin. It counts if this device can open its key.
+	const isTeam = ({ granteeType }: { granteeType: string }) =>
+		granteeType === 'team';
+	for (const team of grants.filter(isTeam)) {
+		const pair = teamPair(place, team.granteeId);
+		if (!pair) throw new Stop('right');
+		pairOf(pair, team, team.granteeId);
+	}
+	check(place, grants.filter((one) => !isTeam(one)).map(recipientOf(org)));
+
+	const { key, raw } = await createSharedVault(old.name, id);
+	const from = { vault: id, version: old.version, key: old.key };
+	const to = { vault: id, version, key };
+	const entries = [...entriesOf(replica, id)];
+	const items: { id: string; k: string }[] = [];
+	const closed: string[] = [];
+	onProgress(id, 0, entries.length);
+	for (let start = 0; start < entries.length; start += PORTION) {
+		if (!isOpen()) throw new StorageError('locked');
+		await Promise.all(
+			entries.slice(start, start + PORTION).map(async ([item, { k }]) =>
+				rewrapItemKey(item, k!, from, to).then(
+					(k) => items.push({ id: item, k }),
+					() => closed.push(item)
+				)
+			)
+		);
+		onProgress(
+			id,
+			Math.min(start + PORTION, entries.length),
+			entries.length
+		);
+		await letOthersRun();
+	}
+	if (closed.length > 0)
+		throw new Stop('items', { ids: closed.slice(0, MAX_IDS) });
+	const body = {
+		...{ epoch: base.epoch, seq: base.seq, version, items },
+		name: await sealVaultName(id, version, key, old.name),
+		grants: await Promise.all(
+			grants.map(
+				async ({ granteeType, granteeId, keyId, publicKey }) => ({
+					...{ granteeType, granteeId, keyId, from: me.publicKey },
+					wrap: await wrapVaultKey(id, version, raw, me, publicKey),
+				})
+			)
+		),
+	};
+	await ask('POST', path, body, undefined, VAULT_TIMEOUT);
+}
+
+// Why this device does not even ask
+function hindrance(place: Place, { kind, id }: StaleKey): Stop | undefined {
+	const { pass, org, keys } = place;
+	const isManager = org.role !== 'member';
+	const mayNot =
+		kind === 'org'
+			? !isManager || !org.orgKey?.own
+			: kind === 'team'
+				? !isManager || !teamPair(place, id)
+				: kind === 'vault' && pass.vaults.get(id)?.right !== 'manage';
+	if (mayNot) return new Stop('right');
+	if (kind === 'org' && !keys.org) return new Stop('closed', { ids: [id] });
+	if ((kind !== 'team' && kind !== 'vault') || !org.adminsSeeAll)
+		return undefined;
+	// The org gets nearly all of them: one question before a request for each
+	try {
+		check(place, orgRecipient(org));
+	} catch (error) {
+		if (error instanceof Stop) return error;
+		throw error;
+	}
+	return undefined;
+}
+
+// What it depends on whether another try can end otherwise. At the latest the next day:
+// a sync does not show all of it.
+function stateOf({ pass, org }: Place, { kind, id }: StaleKey): string {
+	const { key, orgKey, pinsRevision, teamsRevision, vouches } = org;
+	const { seq, epoch } =
+		(kind === 'vault' && pass.replica.vaults.get(id)) || {};
+	return JSON.stringify([
+		...[key?.publicKey, orgKey?.publicKey, orgKey?.stale, vouches],
+		...[pinsRevision, teamsRevision, seq, epoch],
+		Math.floor(Date.now() / DAY),
+	]);
+}
+
+// Renews the first kind of key in `stale` (see `staleIn`) which can be, for one
+// organisation; what is renewed leaves the list, and `pass.hasChanged` says that a sync
+// has to follow: the next pass goes on from what the server has then. Call it in the
+// lock of the pass, with everything stored which that has changed.
+export async function renewStale(
+	pass: RenewalPass,
+	org: OrgDto,
+	known: Known,
+	keys: Keys,
+	stale: StaleKey[],
+	warn: (warning: OrgWarning) => void
+): Promise<void> {
+	const place = { pass, org, known, keys };
+	// What was answered since is no question any more
+	const isOpenAsk = ({ member = ORG, reason, key }: OrgWarning) =>
+		reason === 'confirm'
+			? !isConfirmed(known.pins, member)
+			: checkPin(known.pins, member, key!) !== 'same';
+	const rewarn = ({ asks = [] }: StaleKey) =>
+		asks.filter(isOpenAsk).forEach(warn);
+	// Something was sent already, so what is known here is not what the server has
+	if (pass.hasChanged) return stale.forEach(rewarn);
+	let kind: StaleKey['kind'] | undefined;
+	for (const one of [...stale]) {
+		// The kind before was renewed
+		if (pass.hasChanged && one.kind !== kind) return;
+		const isBlocked =
+			(kind === 'own' || kind === 'org') && one.kind !== kind;
+		if (!isBlocked) ({ kind } = one);
+		const wait = (reason: WaitReason, more = {}, seen?: string) => {
+			delete one.ids;
+			delete one.asks;
+			delete one.seen;
+			Object.assign(one, { reason, ...more, ...(seen && { seen }) });
+			rewarn(one);
+		};
+		const stop = isBlocked ? new Stop('order') : hindrance(place, one);
+		if (stop) {
+			wait(stop.reason as WaitReason, stop.more);
+			continue;
+		}
+		const seen = stateOf(place, one);
+		if (one.seen === seen) {
+			rewarn(one);
+			continue;
+		}
+		if (pass.left === 0) {
+			pass.hasChanged = true;
+			return;
+		}
+		pass.left--;
+		const name = `${one.kind}:${one.id}`;
+		const tries = (pass.tries.get(name) ?? 0) + 1;
+		pass.tries.set(name, tries);
+		// Another sync can help, but not forever
+		const again = (reason: WaitReason, more = {}) => {
+			if (tries >= MAX_TRIES) return wait(reason, more, seen);
+			pass.hasChanged = true;
+		};
+		try {
+			if (one.kind === 'own') await renewOwn(place);
+			else if (one.kind === 'org') await renewOrg(place);
+			else if (one.kind === 'team') await renewTeam(place, one.id);
+			else await renewVault(place, one.id);
+			pass.hasChanged = true;
+			stale.splice(stale.indexOf(one), 1);
+		} catch (error) {
+			if (error instanceof Stop) {
+				const { reason, more } = error;
+				if (reason === 'behind') again('refused');
+				else if (reason === 'new') {
+					again('refused');
+					return;
+				}
+				// Perhaps a vouch is on its way
+				else if (reason === 'changed' && tries === 1)
+					pass.hasChanged = true;
+				else wait(reason, more, seen);
+			} else if (error instanceof ApiError && error.code === 'RL') {
+				wait('limit');
+				pass.left = 0;
+				pass.hasChanged = false;
+				return;
+			} else if (!isRefusal(error)) throw error;
+			// A vouch for the old own key has come since
+			else if (error.code === 'R-ORD' && one.kind === 'own')
+				again('order');
+			else if (BEHIND.includes(error.code)) again('refused');
+			else wait(error.code === 'R-ORD' ? 'order' : 'refused', {}, seen);
+		}
+	}
+}
+
+// The vault key of an earlier grant, over the keys of its time. It needs no pin: only
+// what this device has sealed itself is opened with it, and nothing is sealed with it.
+async function openOld(
+	vault: string,
+	{ org, memberId = '', member, group, via, team = '', ...grant }: OldGrant,
+	{ userId }: Known,
+	{ userKey }: Opened
+) {
+	const own = await openMembershipKey(userId, org, member!, userKey);
+	const pair = async () => {
+		const { keyId, publicKey, wrap, from } = group!;
+		return via === 'org'
+			? openOrgKey(
+					...([org, keyId, memberId, wrap] as const),
+					...([own, from, publicKey] as const)
+				)
+			: openTeamKey(
+					...([
+						team,
+						keyId,
+						{ type: 'member', id: memberId },
+					] as const),
+					...([wrap, own, from, publicKey] as const)
+				);
+	};
+	const recipient = via === 'member' ? own : await pair();
+	const { key } = await openVaultKey(vault, grant, recipient);
+	return { vault, version: grant.version, key };
+}
+
+// Changes which wait, sealed with a vault key that was renewed since: entries and names
+// of vaults. Afterwards the next sync sends them. Without the network.
+// shortcut: one write for each, which reads the whole copy: slow with thousands of them
+export async function sealWaiting(
+	{ opened, replica, vaults }: RenewalPass,
+	org: OrgDto,
+	known: Known,
+	keys: Keys
+): Promise<boolean> {
+	const { records, marks, kept } = replica;
+	const store = createReplicaStore();
+	const nameOf = (key: string) => key.slice(VAULT.length);
+	const renamed = [...marks.keys()].filter(
+		(key) =>
+			key.startsWith(VAULT) &&
+			vaults.get(nameOf(key))?.org === org.id &&
+			marks.get(key)!.theirs?.record &&
+			!marks.get(key)!.theirs!.server
+	);
+	const waiting = [...toSeal(replica), ...renamed];
+	const old = new Map<string, ReturnType<typeof openOld>>();
+	let hasSealed = false;
+	for (const key of waiting) {
+		const record = records.get(key);
+		const mark = marks.get(key)!;
+		if (!record) continue;
+		const isName = key.startsWith(VAULT);
+		const id = isName ? nameOf(key) : record.v!;
+		const vault = vaults.get(id);
+		if (vault?.org !== org.id) continue;
+		const now = await openShared(id, vault, known, keys);
+		const kv = isName ? record.nameVersion : record.kv;
+		const grant = kept.get(id)?.grants.find((one) => one.kv === kv);
+		if (!now || !grant) continue;
+		const name = `${id}:${kv}`;
+		if (!old.has(name)) old.set(name, openOld(id, grant, known, opened));
+		const to = { vault: id, version: now.version, key: now.key };
+		const seal = async (): Promise<StoredRecord | null> => {
+			const from = await old.get(name)!;
+			if (!isName) {
+				const item = key.slice(ITEM.length);
+				const k = await rewrapItemKey(item, record.k!, from, to);
+				return { ...record, k, kv: now.version };
+			}
+			const open = ({ name }: StoredRecord) =>
+				openVaultName(id, from.version, from.key, name!);
+			const mine = await open(record);
+			// Renamed elsewhere, too: a question for the user
+			if (
+				mark.theirs &&
+				(!mark.base || (await open(mark.base)) !== now.name)
+			)
+				return null;
+			const next = {
+				...(mark.theirs?.record ?? record),
+				name: await sealVaultName(id, now.version, now.key, mine),
+			};
+			delete next.nameVersion;
+			return next;
+		};
+		// What does not open waits on as it is
+		const next = await seal().catch(() => null);
+		if (!next) continue;
+		const seen = { record, mark };
+		const write = mark.theirs ? writeMerge : writeSealed;
+		hasSealed =
+			(await write(store, key, seen, next, vault.key)) || hasSealed;
+	}
+	return hasSealed;
+}

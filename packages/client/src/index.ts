@@ -5,6 +5,10 @@ export {
 	isKeys,
 	isKnownRequest,
 	isMembers,
+	isMembershipKeySet,
+	isOrgKeySet,
+	isTeamKeySet,
+	isVaultSet,
 	isVouches,
 } from './check.ts';
 export { ApiError, createCall, INVALID, Unreachable } from './http.ts';
@@ -20,7 +24,14 @@ export {
 } from './merge.ts';
 export { moveAcross, writeMove, type Move, type Named } from './moves.ts';
 export { same } from './settle.ts';
-export { isHidden, isStorable, writeSealed } from './shared.ts';
+export {
+	entriesOf,
+	isHidden,
+	isStorable,
+	onServer,
+	toSeal,
+	writeSealed,
+} from './shared.ts';
 export { syncOnce, writeMerge, type SyncResult } from './sync.ts';
 export type { KeysProblem } from './pull.ts';
 export type * from './types.ts';

@@ -5,8 +5,9 @@ import {
 	sendMissingKeys,
 	sortMerges,
 } from '../utils/afterSync';
-import { syncOrgKeys } from '../utils/orgKeys';
+import { orgReportItem, retryRenewal, syncOrgKeys } from '../utils/orgKeys';
 import { VAULT, StorageError } from '../utils/records';
+import type { StaleKey } from '../utils/renew';
 import { report } from '../utils/report';
 import {
 	changedMarks,
@@ -29,6 +30,9 @@ const { status, start: startServer } = useServer();
 // Singletons per page
 const _pending = shallowRef<Pending>({});
 const _conflicts = shallowRef<string[]>([]);
+const _stale = shallowRef<StaleKey[]>([]);
+// By this page, right now
+const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
 let finishing: Promise<void> | undefined;
 let again = false;
@@ -113,7 +117,9 @@ function finish(): Promise<void> {
 			if (hasWork()) await finishSync(opened);
 			// It has to be the same unlock all the time
 			const isOpen = () => userKey.value === opened.userKey;
-			await syncOrgKeys(opened, isOpen);
+			await syncOrgKeys(opened, isOpen, (vault, done, all) => {
+				_renewing.value = { vault, done, all };
+			}).finally(() => (_renewing.value = undefined));
 		} while (again);
 	};
 	return (finishing = run()
@@ -126,6 +132,14 @@ async function uploadVaults(): Promise<void> {
 	if (!userKey.value || !accountId.value) throw new StorageError('locked');
 	const opened = { userKey: userKey.value, accountId: accountId.value };
 	await sendMissingKeys(createReplicaStore(), opened, true);
+}
+
+// Tries to renew the stale keys of an organisation again, whatever they wait for
+async function renewNow(org: string): Promise<void> {
+	if (!userKey.value || !accountId.value) throw new StorageError('locked');
+	const opened = { userKey: userKey.value, accountId: accountId.value };
+	await retryRenewal(opened, org);
+	await syncInUse();
 }
 
 // Writes them into what is known: with thousands of them, a sync changes only a
@@ -161,6 +175,8 @@ async function load() {
 		if (changedRecords(changes).some((key) => key.startsWith(VAULT)))
 			void readVaults().catch(report);
 	});
+	orgReportItem.watch((now) => (_stale.value = now?.stale ?? []));
+	_stale.value = (await orgReportItem.getValue())?.stale ?? [];
 	watch([status, userKey], () => void finish());
 	watch(status, () => void readVaults().catch(report));
 	watch(
@@ -207,6 +223,10 @@ export function useSync() {
 		// Merges what needs no user, as after each sync
 		finish,
 		uploadVaults,
+		// Keys of organisations which are not renewed yet: `hintOf`
+		stale: _stale as Readonly<typeof _stale>,
+		renewing: _renewing as Readonly<typeof _renewing>,
+		renewNow,
 		// Throws what `runSync` throws; `null` as in `syncInUse`
 		syncNow: syncInUse,
 	};

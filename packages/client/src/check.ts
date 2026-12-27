@@ -11,16 +11,24 @@ import type {
 	ChangeResult,
 	ItemDto,
 	KeyRequest,
+	GranteeKey,
 	KeysDto,
 	MemberDto,
+	MembershipKeySet,
+	OldTeam,
+	OldVault,
 	OrgDto,
+	OrgKeySet,
+	Recipient,
 	RefusalCode,
 	SealedKeys,
 	Shared,
 	StoredRecord,
 	SyncAnswer,
 	TeamDto,
+	TeamKeySet,
 	VaultDto,
+	VaultSet,
 	VouchDto,
 } from './types.ts';
 
@@ -251,6 +259,59 @@ export const isVouches = list(
 		wrap: isToUserKey,
 	} satisfies Record<keyof VouchDto, Check>)
 ) as (value: unknown) => value is VouchDto[];
+
+const publicKeys = { keyId: isNumber, publicKey: isPublicKey };
+const sent = { from: isPublicKey, wrap: isToUserKey };
+const isRecipient = has({ ...publicKeys, memberId: isId } satisfies Record<
+	keyof Recipient,
+	Check
+>);
+const isGranteeKey = has({
+	...publicKeys,
+	granteeType: isOneOf('member', 'team', 'org'),
+	granteeId: isName,
+} satisfies Record<keyof GranteeKey, Check>);
+const isOldTeam = has({
+	...{ ...publicKeys, ...sent, teamId: isName },
+} satisfies Record<keyof OldTeam, Check>);
+const isOldVault = has({
+	...{ ...sent, vaultId: isId, keyVersion: isNumber },
+} satisfies Record<keyof OldVault, Check>);
+
+export const isMembershipKeySet = has({
+	keyId: isNumber,
+	org: nullable(has({ ...publicKeys, ...sent })),
+	teams: list(isOldTeam),
+	vaults: list(isOldVault),
+	vouches: list(isRecipient),
+} satisfies Record<keyof MembershipKeySet, Check>) as (
+	value: unknown
+) => value is MembershipKeySet;
+export const isOrgKeySet = has({
+	keyId: isNumber,
+	grants: list(isRecipient),
+	teams: list(isOldTeam),
+	vaults: list(isOldVault),
+	vouches: list(isRecipient),
+	recoveries: list(
+		(value) => isRecipient(value) && has({ wrap: isToUserKey })(value)
+	),
+} satisfies Record<keyof OrgKeySet, Check>) as (
+	value: unknown
+) => value is OrgKeySet;
+export const isTeamKeySet = has({
+	keyId: isNumber,
+	grants: list(isGranteeKey),
+	vaults: list(isOldVault),
+} satisfies Record<keyof TeamKeySet, Check>) as (
+	value: unknown
+) => value is TeamKeySet;
+export const isVaultSet = has({
+	version: isNumber,
+	grants: list(isGranteeKey),
+} satisfies Record<keyof VaultSet, Check>) as (
+	value: unknown
+) => value is VaultSet;
 
 const requestKinds = new Map<unknown, Check>(
 	Object.entries({

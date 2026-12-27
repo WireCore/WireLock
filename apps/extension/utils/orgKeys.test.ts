@@ -3,25 +3,30 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	createMembershipKey,
 	createOrgKey,
-	createSharedVault,
-	createTeamKey,
-	openMembershipKey,
 	openOrgKey,
 	openPins,
 	openRecovery,
-	sealItem,
 	sealPins,
 	vouch,
 	wrapOrgKey,
-	wrapTeamKey,
-	wrapVaultKey,
 	type KeyPair,
 } from '@wirelock/core';
-import type { MemberDto, Right } from '@wirelock/client';
+import type { MemberDto } from '@wirelock/client';
 import { closePages } from '../test/pages';
-import { OrgServer, Person, idOf } from '../test/orgServer';
+import { OrgServer, Person } from '../test/orgServer';
+import {
+	addTeam,
+	confirm,
+	keyOf,
+	pass,
+	report,
+	share,
+	shown,
+	warnings,
+	work,
+} from '../test/orgSteps';
 import { keepNull } from '../test/storage';
-import { openItems, openVaults } from './open';
+import { openVaults } from './open';
 import { acceptOwn, acceptPin, orgReportItem, syncOrgKeys } from './orgKeys';
 import { readRecords } from './records';
 import { removeCopy, serverArea } from './serverArea';
@@ -44,114 +49,6 @@ async function join(name: string, role?: 'owner' | 'admin' | 'member') {
 	const person = await Person.create(name, org);
 	org.join(name, role);
 	return person;
-}
-
-// As an open page does: until a pass changes nothing
-async function work(person: Person): Promise<void> {
-	await person.on(async () => {
-		await runSync();
-		for (let n = 0; n < 12; n++)
-			if (!(await syncOrgKeys(person.opened, () => true))) return;
-		throw new Error('It does not end');
-	});
-}
-
-// One pass, without those which follow
-const pass = (person: Person) =>
-	person.on(async () => {
-		await runSync();
-		await syncOrgKeys(person.opened, () => true);
-	});
-
-const report = (person: Person) => person.on(() => orgReportItem.getValue());
-const warnings = async (person: Person) =>
-	(await report(person))?.warnings ?? [];
-// The user lets everything pass which waits for a click
-async function confirm(person: Person): Promise<void> {
-	for (const warning of await warnings(person))
-		if (warning.reason === 'confirm')
-			await person.on(() =>
-				acceptPin(person.opened, warning, warning.key!)
-			);
-	await work(person);
-}
-const keyOf = (person: Person): Promise<KeyPair> =>
-	openMembershipKey(
-		`user-${person.name}`,
-		org.id,
-		org.members.get(person.name)!.key!,
-		person.opened.userKey
-	);
-
-// What the device shows of the shared vaults
-const shown = (person: Person) =>
-	person.on(async () => {
-		const records = await readRecords(serverArea);
-		const vaults = await openVaults(records, person.opened);
-		const { items } = await openItems(records, vaults, person.opened);
-		return [...vaults]
-			.filter(([id]) => records.vaults.get(id)?.org)
-			.map(([id, { name }]) => [
-				name,
-				...items
-					.filter((i) => i.vaultId === id)
-					.map((i) => (i.type === 'note' ? i.title : i.type)),
-			]);
-	});
-
-// A vault with an entry, sealed by `by` for each of the grantees
-async function share(
-	name: string,
-	by: Person,
-	grants: Record<string, Right>,
-	key?: KeyPair
-): Promise<string> {
-	const me = key ?? (await keyOf(by));
-	const vault = await createSharedVault(name);
-	const { id } = vault;
-	const publicOf = (grantee: string) => {
-		const [kind, to] = grantee.split(':');
-		if (kind === 'org') return org.orgKey!.publicKey;
-		return kind === 'team'
-			? org.teams.get(to)!.key!.publicKey
-			: org.members.get(to)!.key!.publicKey;
-	};
-	const sealed = await Promise.all(
-		Object.entries(grants).map(async ([grantee, right]) => {
-			const to = publicOf(grantee);
-			const wrap = await wrapVaultKey(id, 1, vault.raw, me, to);
-			return [grantee, { right, from: me.publicKey, wrap }] as const;
-		})
-	);
-	org.vaults.set(id, {
-		...{ id, org: org.id, name: vault.name, revision: 1, seq: 1 },
-		...{ epoch: idOf(`epoch-${name}`), version: 1, stale: false },
-		grants: new Map(sealed),
-	});
-	const item = idOf(`item-${name}`);
-	const content = {
-		...{ type: 'note' as const, title: `In ${name}`, content: '' },
-		...{ parentId: null, createdAt: 1 },
-	};
-	org.items.set(item, {
-		...(await sealItem(id, vault.key, item, content)),
-		...{ id: item, t: null, revision: 1, kv: 1, editedAt: 1, seq: 1 },
-	} as never);
-	return id;
-}
-
-async function addTeam(id: string, by: Person, members: Person[]) {
-	const me = await keyOf(by);
-	const team = await createTeamKey();
-	const to = { type: 'member' as const, id: org.memberId(by.name) };
-	const wrap = await wrapTeamKey(id, 1, to, team, me, me.publicKey);
-	org.teams.set(id, {
-		id,
-		members: new Set([by, ...members].map(({ name }) => name)),
-		key: { keyId: 1, publicKey: team.publicKey, stale: false },
-		wraps: new Map([[by.name, { from: me.publicKey, wrap }]]),
-	});
-	return team;
 }
 
 const envelopes = () =>

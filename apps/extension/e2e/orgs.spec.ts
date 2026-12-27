@@ -60,6 +60,160 @@ const row = (page: Page, title: string) =>
 		.locator('li button[data-row]')
 		.filter({ has: page.getByText(title, { exact: true }) });
 
+// All three with a key, and the org too
+async function begin(): Promise<{ org: ServerOrg; pages: Page[] }> {
+	const org = await ServerOrg.create(people[0]);
+	for (const person of people.slice(1)) await org.add(person);
+	const pages: Page[] = [];
+	for (const person of people) pages.push(await open(person));
+	const hasKeys = async () =>
+		(await org.members()).filter(({ key }) => key).length === 3 &&
+		!!(await people[0].org(org.id)).orgKey?.own;
+	await expect.poll(hasKeys, { timeout: 15_000 }).toBe(true);
+	return { org, pages };
+}
+const versionOf = async (person: ServerAccount, id: string) => {
+	const { accountId } = person;
+	const known = { accountId, keys: 0, vaults: {} };
+	const { vaults } = await person.api().sync(known);
+	const { shared } = vaults.find((one) => one.id === id)!;
+	return [shared!.version, shared!.stale];
+};
+const report = (page: Page) =>
+	page.evaluate(async () => {
+		const name = 'srv:orgReport';
+		const { [name]: found } = await chrome.storage.local.get(name);
+		const { warnings, stale } = found as Record<string, unknown[]>;
+		return [...warnings, ...stale];
+	});
+
+test('renews a vault after somebody has left, while another one writes', async () => {
+	const [ann, bob, cem] = people;
+	const { org, pages } = await begin();
+	const [one, two, three] = pages;
+	const id = await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await org.grant(id, cem);
+	for (const page of pages) {
+		await askForSync(page);
+		await expect(row(page, 'Erste')).toBeVisible();
+	}
+
+	// She has seen Bob's key already, as he got that of a team
+	const team = await org.addTeam('Technik');
+	await org.addToTeam(team.id, bob);
+	await askForSync(one);
+	const has = async () => !!(await bob.org(org.id)).teams?.[0]?.own;
+	await expect.poll(has, { timeout: 15_000 }).toBe(true);
+
+	// What Ann was told is not true any more when she sends the new key
+	const release = ann.line.hold(/vaults\/.*\/renew$/);
+	await org.remove(cem);
+	await askForSync(one);
+	const asked = () =>
+		ann.line.paths.filter((path) => path.endsWith('/renew')).length;
+	await expect.poll(asked, { timeout: 15_000 }).toBe(1);
+	await org.write(bob, id, 'Zweite');
+	release();
+	await expect
+		.poll(() => versionOf(ann, id), { timeout: 15_000 })
+		.toEqual([2, false]);
+	// Both times the question and the key
+	expect(asked()).toBe(4);
+
+	await org.write(bob, id, 'Dritte');
+	for (const page of [one, two]) {
+		await askForSync(page);
+		for (const title of ['Erste', 'Zweite', 'Dritte'])
+			await expect(row(page, title)).toBeVisible();
+		await expect.poll(() => report(page)).toEqual([]);
+	}
+	await askForSync(three);
+	await expect(row(three, 'Erste')).toBeHidden();
+});
+
+test('takes the renewed keys of others without a click', async () => {
+	const [ann, bob] = people;
+	const { org, pages } = await begin();
+	const [one, two, three] = pages;
+	const id = await org.share('Gemeinsam', 'Erste', bob, 'write');
+	const team = await org.addTeam('Technik');
+	await org.addToTeam(team.id, bob);
+	await org.share('Vom Team', 'Fürs Team', team);
+	for (const page of [one, two]) {
+		await askForSync(page);
+		await expect(row(page, 'Erste')).toBeVisible();
+	}
+	await askForSync(two);
+	await expect(row(two, 'Fürs Team')).toBeVisible();
+	await org.markKey(bob);
+	await askForSync(two);
+	const keyId = async () => (await bob.org(org.id)).key?.keyId;
+	await expect.poll(keyId, { timeout: 15_000 }).toBe(2);
+	// Ann seals the next vault key to it, so she has taken it
+	await askForSync(one);
+	await expect
+		.poll(() => versionOf(ann, id), { timeout: 15_000 })
+		.toEqual([2, false]);
+	await org.write(bob, id, 'Zweite');
+	for (const page of [one, two]) {
+		await askForSync(page);
+		await expect(row(page, 'Zweite')).toBeVisible();
+		await expect.poll(() => report(page)).toEqual([]);
+	}
+
+	// With the key of the owner go those of the org and the team
+	await org.markKey(ann);
+	await askForSync(one);
+	const keys = async () => {
+		const { key, orgKey, teams } = await ann.org(org.id);
+		return [key!, orgKey!, teams![0].key!].map((one) => [
+			...[one.keyId > 1, one.stale],
+		]);
+	};
+	await expect
+		.poll(keys, { timeout: 20_000 })
+		.toEqual(Array(3).fill([true, false]));
+	await expect
+		.poll(async () => (await versionOf(ann, id))[1], { timeout: 15_000 })
+		.toBe(false);
+	await org.write(ann, id, 'Dritte');
+	for (const page of [one, two, three]) {
+		await askForSync(page);
+		if (page !== three)
+			for (const title of ['Dritte', 'Fürs Team'])
+				await expect(row(page, title)).toBeVisible();
+		await expect.poll(() => report(page), { timeout: 15_000 }).toEqual([]);
+	}
+});
+
+test('says which vault waits for a new key, and why', async () => {
+	const [, bob, cem] = people;
+	const { org, pages } = await begin();
+	const [one] = pages;
+	const id = await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await org.grant(id, cem);
+	await org.write(bob, id, 'Kaputt', true);
+	await org.remove(cem);
+	await askForSync(one);
+	await vault(one, 'Gemeinsam').click();
+	const hint = one
+		.getByRole('region', { name: 'Liste' })
+		.getByRole('status')
+		.or(one.getByRole('alert'))
+		.filter({ hasText: '„Gemeinsam“ braucht einen neuen Schlüssel' });
+	await expect(hint).toContainText('Ein Eintrag lässt sich nicht öffnen.');
+	const again = one.getByRole('button', { name: 'Jetzt erneuern' });
+	const { paths } = people[0].line;
+	paths.length = 0;
+	await again.focus();
+	await one.keyboard.press('Enter');
+	await expect
+		.poll(() => paths.filter((path) => path.endsWith('/renew')).length)
+		.toBe(1);
+	await expect(hint).toBeVisible();
+	await one.screenshot({});
+});
+
 test('shows shared vaults without a click, also of a team', async () => {
 	const [ann, bob, cem] = people;
 	const org = await ServerOrg.create(ann);

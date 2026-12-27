@@ -32,7 +32,7 @@ export interface Shared {
 	exposedAt?: number;
 }
 
-interface Sent {
+export interface Sent {
 	from: string;
 	wrap: string;
 }
@@ -99,6 +99,51 @@ export interface VouchDto {
 	keyId: number;
 	from: string;
 	wrap: string;
+}
+
+// What a renewal takes now. `keyId`, `version` on top: of the new key. The wraps are
+// those of the old one, with the public key of what is in them.
+export interface Recipient {
+	memberId: string;
+	keyId: number;
+	publicKey: string;
+}
+export interface GranteeKey {
+	granteeType: 'member' | 'team' | 'org';
+	granteeId: string;
+	keyId: number;
+	publicKey: string;
+}
+export type OldTeam = Sent & {
+	teamId: string;
+	keyId: number;
+	publicKey: string;
+};
+export type OldVault = Sent & { vaultId: string; keyVersion: number };
+
+export interface MembershipKeySet {
+	keyId: number;
+	org: (Sent & { keyId: number; publicKey: string }) | null;
+	teams: OldTeam[];
+	vaults: OldVault[];
+	vouches: Recipient[];
+}
+export interface OrgKeySet {
+	keyId: number;
+	grants: Recipient[];
+	teams: OldTeam[];
+	vaults: OldVault[];
+	vouches: Recipient[];
+	recoveries: (Recipient & { wrap: string })[];
+}
+export interface TeamKeySet {
+	keyId: number;
+	grants: GranteeKey[];
+	vaults: OldVault[];
+}
+export interface VaultSet {
+	version: number;
+	grants: GranteeKey[];
 }
 
 // Somebody needs a key. `keyId` and `publicKey` are those it is to be sealed to.

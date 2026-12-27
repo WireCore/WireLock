@@ -388,7 +388,8 @@ export function dropGrants(draft: Draft): void {
 
 // By `wl1:` key: what waits, sealed with another key than the vault has now. An
 // unlocked page seals it anew, entries with `writeSealed`.
-export function toSeal(draft: Draft): string[] {
+export function toSeal(now: Replica): string[] {
+	const draft = new Draft(now);
 	const { marks, vaults } = draft;
 	return [...marks].flatMap(([key, { theirs }]) => {
 		const { record } = draft.local(key);
@@ -401,6 +402,34 @@ export function toSeal(draft: Draft): string[] {
 			? [key]
 			: [];
 	});
+}
+
+// A record as the server has it, whatever waits here. After a finished sync only.
+export function onServer(
+	{ records, marks }: Replica,
+	key: string
+): StoredRecord | null {
+	const mark = marks.get(key);
+	if (!mark) return records.get(key) ?? null;
+	const { base, theirs } = mark;
+	return theirs ? (theirs.server ?? theirs).record : base;
+}
+
+// By id, those which a renewal of the key of `vault` takes: all that are no tombstones
+export function entriesOf(
+	now: Replica,
+	vault: string
+): Map<string, StoredRecord> {
+	const keys = new Set([...now.records.keys(), ...now.marks.keys()]);
+	return new Map(
+		[...keys].flatMap((key) => {
+			if (!key.startsWith(ITEM)) return [];
+			const record = onServer(now, key);
+			return record?.v === vault && record.k
+				? [[key.slice(ITEM.length), record] as const]
+				: [];
+		})
+	);
 }
 
 // Whether an entry can be opened again later. A page may still have a key which

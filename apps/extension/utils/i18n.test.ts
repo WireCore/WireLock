@@ -56,6 +56,10 @@ const sources = import.meta.glob<string>(
 // Keys built in the code, e.g. t(`openMenu.${value}`), with every value
 const templates: Record<string, string[]> = {
 	openMenu: ['tab', 'window', 'private'],
+	renewal: [
+		...['confirm', 'changed', 'items', 'closed'],
+		...['right', 'order', 'limit', 'refused'],
+	],
 	settings: ['system', 'light', 'dark'],
 	tagColor: TAG_COLORS.map(({ name }) => name),
 };
