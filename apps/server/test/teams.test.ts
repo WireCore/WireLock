@@ -1232,6 +1232,14 @@ describe('an invitation into a team', () => {
 		const res = await invite(id('t'));
 		const made = res.json<{ code: string; teamId: string }>();
 		expect(made.teamId).toBe(id('t'));
+		// Whoever has the code sees what they are asked to join.
+		const preview = async () =>
+			(await call('GET', `org-invites/${made.code}`)).json<object>();
+		const seen = { orgName: 'Acme', role: 'member', teamName: 't' };
+		expect(await preview()).toEqual(seen);
+		await addOrgKey(olga);
+		await prisma.orgKey.updateMany({ data: { recovery: true } });
+		expect(await preview()).toEqual({ ...seen, recovery: true });
 		expect((await logOf(org, 'invite.create'))[0]!.data).toMatchObject({
 			role: 'member',
 			teamId: id('t'),

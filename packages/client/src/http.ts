@@ -4,13 +4,21 @@ export class ApiError extends Error {
 	readonly status: number;
 	// Seconds
 	readonly retryAfter?: number;
+	// Of the vaults or teams which it is about, with some codes
+	readonly ids: string[];
 
-	constructor(code: string, status: number, retryAfter?: number) {
+	constructor(
+		code: string,
+		status: number,
+		retryAfter?: number,
+		ids: string[] = []
+	) {
 		super(code);
 		this.name = 'ApiError';
 		this.code = code;
 		this.status = status;
 		this.retryAfter = retryAfter;
+		this.ids = ids;
 	}
 }
 
@@ -27,7 +35,7 @@ export class Unreachable extends Error {
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type Call = <T>(
-	method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 	path: string,
 	body: unknown,
 	check: (answer: unknown) => answer is T
@@ -76,7 +84,8 @@ export function createCall(
 			throw new ApiError(
 				codeOf(answer),
 				status,
-				wait >= 0 ? wait : undefined
+				wait >= 0 ? wait : undefined,
+				idsOf(answer)
 			);
 		}
 		if (!check(answer)) throw new ApiError(INVALID, status);
@@ -98,4 +107,13 @@ function codeOf(answer: unknown): string {
 			? Reflect.get(answer, 'code')
 			: undefined;
 	return typeof code === 'string' ? code : INVALID;
+}
+
+function idsOf(answer: unknown): string[] {
+	const { vaultIds, teamIds }: { vaultIds?: unknown; teamIds?: unknown } =
+		typeof answer === 'object' && answer !== null ? answer : {};
+	const ids: unknown = vaultIds ?? teamIds;
+	return Array.isArray(ids)
+		? ids.filter((id): id is string => typeof id === 'string')
+		: [];
 }

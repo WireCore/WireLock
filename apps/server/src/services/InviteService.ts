@@ -133,11 +133,14 @@ export async function findOf(tx: Tx, typed: string, email?: string) {
 			organizationId: { not: null },
 			email,
 		},
-		select: { id: true, role: true, organization: true },
+		select: {
+			...{ id: true, role: true, team: { select: { name: true } } },
+			organization: { include: { orgKey: true } },
+		},
 	});
 	if (!invite?.organization || !invite.role) return null;
-	const { id, role, organization } = invite;
-	return { id, role, organization };
+	const { id, role, team, organization } = invite;
+	return { id, role, team, organization };
 }
 
 export async function use(tx: Tx, id: string): Promise<void> {

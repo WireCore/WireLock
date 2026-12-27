@@ -100,6 +100,18 @@ describe('errors', () => {
 		});
 	});
 
+	it('name the vaults or teams which they are about', async () => {
+		const ids = async (answer: object) =>
+			answering(answer, { status: 409 })
+				.sync(known)
+				.catch((error: ApiError) => error.ids);
+		expect(await ids({ code: 'O-LM', vaultIds: ['a'] })).toEqual(['a']);
+		expect(await ids({ code: 'T-LK', teamIds: ['b'] })).toEqual(['b']);
+		expect(await ids({ code: 'O-LK' })).toEqual([]);
+		expect(await ids({ code: 'O-LM', vaultIds: [1, 'a'] })).toEqual(['a']);
+		expect(await ids({ code: 'O-LM', vaultIds: 'a' })).toEqual([]);
+	});
+
 	it.each([502, 503, 504])('%i is no answer of the server', async (status) =>
 		expect(
 			answering({ code: 'x' }, { status }).sync(known)

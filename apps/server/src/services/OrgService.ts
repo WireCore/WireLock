@@ -381,7 +381,12 @@ export const withdraw = (
 export async function preview(code: string) {
 	const found = await invites.findOf(prisma, code);
 	if (!found) throw new ApiError(403, 'I-IV');
-	return { orgName: found.organization.name, role: found.role };
+	const { role, team, organization } = found;
+	return {
+		...{ orgName: organization.name, role },
+		...(team && { teamName: team.name }),
+		...(organization.orgKey?.recovery && { recovery: true }),
+	};
 }
 
 /// Joins the organisation of the code. What refuses it leaves the code as it was.

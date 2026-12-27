@@ -530,7 +530,7 @@ interface InviteDto {
 | `GET /orgs/<id>/invites`          | managers               | 200 `InviteDto[]`                                           |
 | `POST /orgs/<id>/invites`         | managers               | `{ email, role, teamId? }`; 201 `InviteDto`, `O-MB`, `O-MI` |
 | `DELETE /orgs/<id>/invites/<id>`  | managers               | 204, `NF` also if it was used                               |
-| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role }`, `I-IV`                             |
+| `GET /org-invites/<code>`         | anyone, no session     | 200 `{ orgName, role, teamName?, recovery? }`, `I-IV`       |
 | `POST /org-invites/<code>/accept` | the invited address    | no body; 200 `Joined`, `I-IV`, `O-MB`, `O-FL`               |
 | `GET /orgs/<id>/audit`            | managers               | 200 `AuditEvent[]`, see [the log](#the-log)                 |
 
@@ -561,6 +561,9 @@ An invitation is for one address, works once and for 14 days. `role` is never
   address can sign up with it (`inviteCode`). That neither uses it up nor joins the
   organisation: `accept` does both, and works for an account that was there before
   as well.
+- Whoever has the code sees before joining what it leads into: `teamName` is there if the
+  invitation names a team, and `recovery` is `true` while
+  that policy of the organisation is on.
 - `I-IV` for a code that is wrong, used, withdrawn, expired or, in `accept`, for
   another address. A refused `accept` does not use the code up.
 - With `teamId`, which has to be a team of the organisation (else `NF`), `accept` puts the
