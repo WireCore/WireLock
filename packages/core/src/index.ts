@@ -80,6 +80,7 @@ export {
 	type MembershipRecord,
 	type Pins,
 } from './org.ts';
+export { openTicked, sealTicked, type Ticked } from './exposure.ts';
 export { proofTag } from './proof.ts';
 export {
 	createSharedVault,

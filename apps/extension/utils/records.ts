@@ -95,12 +95,13 @@ export type AnyVault = VaultRecord &
 		| 'lineage'
 		| 'nameVersion'
 		| 'stale'
+		| 'exposedAt'
 	>;
 
 export interface Records {
 	accounts: Map<string, AccountRecord>;
 	vaults: Map<string, AnyVault>;
-	items: Map<string, ItemRecord & Pick<StoredRecord, 'kv'>>;
+	items: Map<string, ItemRecord & Pick<StoredRecord, 'kv' | 'editedAt'>>;
 }
 
 // Of a vault of an organisation, or an entry in one

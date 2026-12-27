@@ -8,14 +8,15 @@ import {
 	type OpenVaults,
 } from '../utils/open';
 import {
+	ITEM,
 	StorageError,
 	isShared,
 	readRecords,
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
-import { rightsOf, type Rights } from '../utils/rights';
-import { syncedVaults } from '../utils/serverArea';
+import { may, rightsOf, type Rights } from '../utils/rights';
+import { readPending, syncedVaults } from '../utils/serverArea';
 import { purgeExpired } from '../utils/trash';
 import {
 	areaOf,
@@ -41,6 +42,15 @@ export const _trash = shallowRef<Trashed[]>([]);
 export const _tags = shallowRef<Tag[]>([]);
 export const _vaults = shallowRef<Vault[]>([]);
 export const _shared = ref(0);
+// The vaults which somebody can read no more since `at`, for who manages them. `entries`:
+// those with the same content since, and whether another one waits here for the server.
+export interface Exposed {
+	id: string;
+	org: string;
+	at: number;
+	entries: Map<string, boolean>;
+}
+export const _exposed = shallowRef<Exposed[]>([]);
 // Where this page has seen each entry since it was unlocked, and its private vaults.
 // Forms, menus and lists remember only ids, and an id proves nothing: a member who
 // works with the server can put something shared under each one.
@@ -63,6 +73,7 @@ watch(
 		_tags.value = [];
 		_vaults.value = [];
 		_shared.value = 0;
+		_exposed.value = [];
 		places.clear();
 		privateIds.clear();
 		clearing = undefined;
@@ -83,14 +94,41 @@ async function rightsIn({ vaults }: Records): Promise<Map<string, Rights>> {
 	);
 }
 
+// Call inside the items lock. By the times of the server: docs/protocol.md
+async function exposedIn(
+	{ vaults, items }: Records,
+	rights: Map<string, Rights>
+): Promise<Exposed[]> {
+	const found = new Map<string, Exposed>();
+	for (const [id, { org = '', exposedAt: at }] of vaults) {
+		const mine = rights.get(id);
+		if (at === undefined || !mine || mine.gone || wasPrivate(id)) continue;
+		if (may(mine, 'manage'))
+			found.set(id, { id, org, at, entries: new Map() });
+	}
+	if (found.size === 0) return [];
+	const marks = new Map(Object.entries(await readPending()));
+	for (const [id, { v, d, editedAt }] of items) {
+		const vault = found.get(v);
+		const mark = marks.get(ITEM + id);
+		// Nobody had a new one
+		if (!vault || mark?.base === null) continue;
+		if (editedAt === undefined || editedAt <= vault.at)
+			vault.entries.set(id, !!mark && mark.base.d !== d);
+	}
+	return [...found.values()];
+}
+
 async function read(call: number) {
 	if (!accountId.value || !userKey.value) throw new StorageError('locked');
 	const opened = { accountId: accountId.value, userKey: userKey.value };
 	// Once per unlock
 	await (clearing ??= purgeExpired().catch(report));
-	const { records, rights } = await withItemsLock(async () => {
+	const { records, rights, exposed } = await withItemsLock(async () => {
 		const records = await readRecords(areaOf(await storedMethod()));
-		return { records, rights: await rightsIn(records) };
+		const rights = await rightsIn(records);
+		const exposed = await exposedIn(records, rights);
+		return { records, rights, exposed };
 	});
 	const vaults = await openVaults(records, opened);
 	const { items, trash, tags } = await openItems(records, vaults, opened);
@@ -113,6 +151,11 @@ async function read(call: number) {
 	_trash.value = trash.filter(isKnown);
 	_tags.value = tags;
 	_shared.value = rights.size;
+	const isTag = new Set(tags.map(({ id }) => id));
+	_exposed.value = exposed.map((vault) => ({
+		...vault,
+		entries: new Map([...vault.entries].filter(([id]) => !isTag.has(id))),
+	}));
 	_vaults.value = [...vaults]
 		.map(([id, { name }]): Vault => ({
 			id,

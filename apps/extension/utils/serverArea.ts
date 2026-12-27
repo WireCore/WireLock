@@ -8,6 +8,7 @@
 //   srv:orgs           the organisations of the account with their pins and teams
 //   srv:orgKeys        by organisation: the pins of this device (`sharedKeys.ts`)
 //   srv:vaultKeys      by organisation: the vault keys it has accepted (`anchors.ts`)
+//   srv:ticked         after an exit: the entries which are done (`useExposed.ts`)
 //   srv:orgReport      what the last pass over the keys has found (`orgKeys.ts`)
 //   srv:kept           by id of a shared vault: old grants, and access that was lost
 //   srv:sealed         account records of before a recovery

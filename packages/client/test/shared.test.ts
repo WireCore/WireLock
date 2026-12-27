@@ -115,6 +115,22 @@ describe('a vault of an organisation', () => {
 		expect(nameIn(ben.vault(V)!.name!).name).toBe('new');
 	});
 
+	it('knows at once when an entry has changed if somebody has lost the vault', async () => {
+		const at = () => ann.records.get(ITEM + X)!.editedAt;
+		await ann.sync();
+		org.vaults.get(V)!.exposedAt = at()!;
+		org.vaults.get(V)!.seq++;
+		await ann.sync();
+		const before = at()!;
+		ann.write(X, 'x2');
+		// Only the server says when
+		expect(at()).toBeUndefined();
+		ann.server.seconds = 5;
+		await ann.sync();
+		expect(at()).toBeGreaterThan(before);
+		expect(ann.marks.size).toBe(0);
+	});
+
 	it('asks for pins and teams only if they are others', async () => {
 		org.change(() => org.teams.set('team', new Set(['ben'])));
 		await ben.sync();

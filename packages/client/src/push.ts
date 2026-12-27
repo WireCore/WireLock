@@ -155,13 +155,16 @@ function settleResult(
 		return;
 	}
 	// In a vault of an organisation, `NF` can also mean that the access is gone
-	const isShared = !!sharedVault(draft, placeOf(draft.local(key)));
+	const vault = sharedVault(draft, placeOf(draft.local(key)));
+	const isShared = !!vault;
 	if (result.ok || (result.code === 'NF' && isRemoval && !isShared)) {
 		progress.pushed++;
 		const revision = result.ok ? result.revision : 0;
 		draft.set(key, confirm(draft.local(key), value, revision));
 		if (result.ok && result.epoch && !draft.now.vaults.has(change.id))
 			draft.patch.vaults.set(change.id, { seq: 0, epoch: result.epoch });
+		// Whether it still counts as unchanged since an exit, only `editedAt` tells
+		if (vault?.exposedAt !== undefined) progress.again = true;
 		return;
 	}
 	const { code, current } = result;
