@@ -70,14 +70,21 @@ export function isForeign(
 	);
 }
 
-// Whether the vault is only another one with the same id. The server frees that of an
-// organisation which is deleted.
+// Whether the device has a private vault under this id, also one that was removed here
+export function hasPrivate(draft: Draft, id: string): boolean {
+	const { record, mark } = draft.local(VAULT + id);
+	return !!(record || mark) && !sharedVault(draft, id);
+}
+
+// Whether the vault is only another one with the same id, private or not. The server
+// frees that of an organisation which is deleted.
 export function isOfOther(
 	draft: Draft,
 	{ id, shared }: Pick<VaultDto, 'id' | 'shared'>
 ): boolean {
+	if (hasPrivate(draft, id)) return false;
 	const old = sharedVault(draft, id) ?? draft.kept.get(id)?.grants[0];
-	return !!old && !!shared && old.org !== shared.org;
+	return !!old && old.org !== shared?.org;
 }
 
 // `change` returns its argument for what stays

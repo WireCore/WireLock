@@ -32,7 +32,9 @@ export interface SyncResult {
 	// Unsent, by `wl1:` key. `S-FL`: the account is full. `EX`: the id belongs
 	// to someone else and has to be replaced. `V-IP`: too large or damaged.
 	// `A-NATR`: the right to the vault is too weak. A change waits for a higher
-	// one, but what was removed for good is back. `S-SL`: in a private vault from
+	// one, but what was removed for good is back. `S-CF`, only of a vault: it was
+	// deleted here and is back, because it has an entry that is not shown as long as a
+	// change with the same id waits. `S-SL`: in a private vault from
 	// before a recovery.
 	refused: Map<string, RefusalCode>;
 	// Ids of vaults which exist on the server with another key: what is sealed
@@ -102,7 +104,7 @@ export async function syncOnce(
 		result.pulled += pulled.pulled;
 		result.lostVaults = pulled.lostVaults;
 		result.toConfirm = pulled.toConfirm;
-		for (const key of pulled.denied) refused.set(key, 'A-NATR');
+		for (const [key, code] of pulled.denied) refused.set(key, code);
 		for (const key of pulled.taken) refused.set(key, 'EX');
 		if (pulled.toConfirm.length > 0) break;
 

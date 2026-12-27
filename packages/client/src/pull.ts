@@ -7,6 +7,7 @@ import { isTrashed, same, settle, type Local } from './settle.ts';
 import {
 	allows,
 	dropGrants,
+	hasPrivate,
 	isForeign,
 	isOfOther,
 	keepGrant,
@@ -223,8 +224,10 @@ export interface Pulled {
 	toConfirm: string[];
 	// Deleted on another device, but with unsent entries here
 	lostVaults: string[];
-	// By `wl1:` key: removals of the user which their right does not allow
-	denied: string[];
+	// By `wl1:` key: removals of the user which were undone. `A-NATR`: their right
+	// does not allow it. `S-CF`: the vault has an entry that the device cannot take
+	// yet, see `isForeign`.
+	denied: Map<string, 'A-NATR' | 'S-CF'>;
 	// By `wl1:` key: new entries whose id somebody else has by now
 	taken: string[];
 }
@@ -236,11 +239,11 @@ export function applyPass(
 	missing: Set<string>
 ): Pulled {
 	const back = new Set<string>();
-	const deniedVaults = new Set<string>();
+	const deniedVaults = new Map<string, 'A-NATR' | 'S-CF'>();
 	for (;;) {
 		const draft = new Draft(now);
 		for (const id of back) bringBack(draft, id);
-		const { inUse, ...result } = applyTo(draft, pass, missing);
+		const { inUse, behind, ...result } = applyTo(draft, pass, missing);
 		const contested = [...now.records].filter(([key, before]) => {
 			if (!key.startsWith(VAULT) || before !== null) return false;
 			const id = key.slice(VAULT.length);
@@ -248,7 +251,8 @@ export function applyPass(
 			const { record, mark } = draft.local(key);
 			const vault = sharedVault(draft, id);
 			if (vault && !record && !allows(vault, 'manage'))
-				deniedVaults.add(id);
+				deniedVaults.set(id, 'A-NATR');
+			else if (behind.has(id)) deniedVaults.set(id, 'S-CF');
 			return (
 				record !== null ||
 				deniedVaults.has(id) ||
@@ -259,10 +263,12 @@ export function applyPass(
 			return {
 				...{ draft, ...result },
 				toConfirm: [...back].filter((id) => !deniedVaults.has(id)),
-				denied: [
-					...[...deniedVaults].map((id) => VAULT + id),
-					...result.denied,
-				],
+				denied: new Map([
+					...[...deniedVaults].map(
+						([id, code]) => [VAULT + id, code] as const
+					),
+					...result.denied.map((key) => [key, 'A-NATR'] as const),
+				]),
 			};
 		// As if the vault had not been deleted: what is in it is merged then
 		for (const [key] of contested) back.add(key.slice(VAULT.length));
@@ -328,12 +334,10 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	for (const vault of vaults.values()) {
 		const { id, key, name, revision, seq, epoch, sealed } = vault;
 		const local = draft.local(VAULT + id);
-		const isShared = !!sharedVault(draft, id) || draft.kept.has(id);
-		// It belongs to a person or to an organisation, for good
-		if (
-			(local.record || local.mark || isShared) &&
-			isShared !== !!vault.shared
-		)
+		// What waits in a private one must not go to an organisation, nor the other
+		// way round
+		const isKnown = sharedVault(draft, id) || draft.kept.has(id);
+		if (vault.shared ? hasPrivate(draft, id) : isKnown)
 			throw new ApiError(INVALID, 200);
 		if (vault.shared) {
 			put(
@@ -388,6 +392,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	const alive = draft.vaults;
 	const denied: string[] = [];
 	const taken: string[] = [];
+	const behind = new Set<string>();
 	const isRemovedHere = (id: string) =>
 		draft.local(VAULT + id).record === null;
 	const itemKeys = new Set(
@@ -409,8 +414,11 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			item = undefined;
 			const { epoch } = draft.vaults.get(other)!;
 			const was = now.vaults.get(other);
-			const state = was?.epoch === epoch ? was : { seq: 0, epoch };
+			// One that came in full may have gone back below the known `seq`
+			const isSame = was?.epoch === epoch && !full.has(other);
+			const state = isSame ? was : { seq: 0, epoch };
 			draft.patch.vaults.set(other, state);
+			behind.add(other);
 		}
 		const place = placeOf(before) ?? item?.v;
 		if (place === undefined || draft.isHidden(place)) continue;
@@ -475,7 +483,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	dropGrants(draft);
 	dropRecords(draft);
 
-	return { pulled, lostVaults, inUse, denied, taken };
+	return { pulled, lostVaults, inUse, denied, taken, behind };
 }
 
 // Which old account records something hangs on: vaults, also those removed here

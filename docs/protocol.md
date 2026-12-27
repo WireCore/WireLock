@@ -1674,24 +1674,27 @@ Without these rules, entries can be lost or come back.
 **Vaults of organisations**
 
 - A vault with `shared` is never sent as a private one, also if it comes in
-  `unknownVaults` because its organisation is gone: that is lost access. One which
-  changes between private and shared is an invalid answer. An answer without `orgs`
-  says nothing about them: what the device knows stays. Only `[]` empties the list.
+  `unknownVaults` because its organisation is gone: that is lost access. If the
+  device has a private vault and the answer gives one of an organisation the same ID, the
+  whole answer is invalid: private entries never go to other people. An answer without `orgs` says
+  nothing about them: what the device knows stays. Only `[]` empties the list.
 - An entry stays in its vault. IDs are free again once their vault is deleted, and anybody
   can use one they know. So if the answer names an entry in another vault than any version
   on the device (the entry, `base`, what was sent, what waits for a merge), and either of
   the two is a vault of an organisation, it is another entry. Leave it out as if it had not
   been named, and never compare or merge the two: what waits on the device would go to other
   people. Keep the `seq` that the device had for the vault it was named in, or 0 after a new
-  `epoch`, so that it comes again. If the one on the device is new and was never confirmed, do
+  `epoch` and if the answer gave the vault in `full`, so that it comes again. Do not
+  send a deletion of that vault which waits: undo it and say so, as the user has not seen all
+  that is in it. If the one on the device is new and was never confirmed, do
   not send it: treat it as after `EX`, with another ID. The same after `V-IP` for a new entry
   whose content is in the right form: the server does not name an entry again which the device
   already knew of. As `current` of an `S-CF`, leave it out as well, and send the change again
   only with the next sync.
-- A vault that comes with another `org` than the one on the device is another vault: the
-  organisation was deleted, and its IDs are free again. The old one is lost access. Do not
-  take the new one before that was told and nothing of the old one waits any more. Never
-  seal or send what waits for it.
+- A vault that comes with another `org` than the one on the device, or as a private one, is
+  another vault: the organisation was deleted, and its IDs are free again. The old one is
+  lost access. Do not take the new one before that was told and nothing of the old one waits
+  any more. Never seal or send what waits for it.
 - After losing the access, drop the vault, its key and every entry without unsent
   changes. Unsent changes stay sealed on the device, with the grant that opens them,
   and are not shown or sent. Tell the user once which vault went and how many

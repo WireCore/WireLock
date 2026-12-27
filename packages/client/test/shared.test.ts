@@ -167,20 +167,72 @@ describe('a vault of an organisation', () => {
 		expect(ben.orgs).toEqual([]);
 	});
 
-	it('does not turn into a private one, nor the other way round', async () => {
-		ben.network = async ({ path, send }) => {
-			const response = await send();
-			if (path !== 'sync') return response;
-			const body = (await response.json()) as {
-				vaults: { shared?: unknown; items: unknown[] }[];
-			};
-			for (const vault of body.vaults) {
-				delete vault.shared;
-				vault.items = [];
+	it.each([false, true])(
+		'is no private one that comes with its id, with a rest: %s',
+		async (waits) => {
+			if (waits) ben.write(X, 'secret');
+			const sealed = ben.records.get(ITEM + X)!;
+			org.isGone = true;
+			const { vaults, items } = ben.server.data;
+			const Z = id('z');
+			const { key, name } = vaultRecord('mine');
+			const state = { revision: 1, seq: 2, epoch: newEpoch() };
+			vaults.set(V, { id: V, key, name, ...state });
+			const own = ben.seal(Z, P, { title: 'z' } as BookmarkContent);
+			const { k, d } = own as Required<StoredRecord>;
+			items.set(Z, {
+				...{ id: Z, v: V, k, d, t: null, revision: 1 },
+				...{ seq: 2, moved: false },
+			});
+			const unsent = waits ? 1 : 0;
+			expect((await ben.sync()).lost).toEqual([{ vault: V, unsent }]);
+			for (let i = 0; i < 2; i++)
+				expect(await ben.sync()).toMatchObject({
+					lost: [],
+					toSeal: [],
+				});
+			expect(ben.sent).toEqual([]);
+			if (waits) {
+				expect(ben.vault(V)).toBeUndefined();
+				expect(ben.list(ITEM)).toEqual([X]);
+				expect(ben.canOpen(X, sealed)).toBe(true);
+				return;
 			}
-			return Response.json(body);
-		};
-		right('ben', 'read');
+			expect(ben.vault(V)).not.toHaveProperty('org');
+			expect(ben.list(ITEM)).toEqual([Z]);
+			expect(ben.kept.size + ben.marks.size).toBe(0);
+		}
+	);
+
+	it.each([false, true])(
+		'never takes the place of a private one, with a rest: %s',
+		async (waits) => {
+			ann.write(id('z'), 'private', P);
+			await ann.sync();
+			if (waits) ann.write(id('z'), 'secret');
+			ann.server.data.vaults.delete(P);
+			org.add(P, { 'member:ann': 'manage' }, newEpoch());
+			ann.requests = [];
+			const before = await ann.read();
+			for (let i = 0; i < 2; i++)
+				await expect(ann.sync()).rejects.toMatchObject({
+					code: 'invalid',
+				});
+			expect(await ann.read()).toEqual(before);
+			expect(ann.sent).toEqual([]);
+		}
+	);
+
+	it('nor with something of an old one under the same id', async () => {
+		ben.write(X, 'secret');
+		org.isGone = true;
+		await ben.sync();
+		// As an import that knows nothing of `kept`
+		ben.save(VAULT + V, vaultRecord('mine'));
+		const next = new FakeOrg('org-2');
+		next.members = org.members;
+		next.add(V, { 'member:ben': 'write' }, newEpoch());
+		ben.server.org = next;
 		const before = await ben.read();
 		await expect(ben.sync()).rejects.toMatchObject({ code: 'invalid' });
 		expect(await ben.read()).toEqual(before);
@@ -353,6 +405,74 @@ describe('an entry that the server names in another vault', () => {
 		expect(titleThere(X)).toBe('waits');
 		expect(ben.marks.size).toBe(0);
 	});
+
+	it('does not hide others from a reader whose server went back', async () => {
+		const add = (item: string) =>
+			org.items.set(item, {
+				...{ ...strange(item, W), revision: 1 },
+				...{ seq: ++org.vaults.get(W)!.seq, moved: false },
+			});
+		org.change(() => org.vaults.get(W)!.grants.set('member:ben', 'read'));
+		const backup = copyOf(org);
+		for (let i = 0; i < 6; i++) add(id(`gone${i}`));
+		await ben.sync();
+		const known = ben.vaults.get(W)!.seq;
+		const L = id('later');
+		ben.write(L, 'mine', V);
+		// With the same epoch: only who may write gives it a new one
+		Object.assign(org, backup);
+		add(L);
+		expect((await ben.sync()).refused.get(ITEM + L)).toBe('EX');
+		for (let i = 0; org.vaults.get(W)!.seq < known + 3; i++)
+			add(id(`new${i}`));
+		giveNewId(ben, L, id('later2'));
+		await ben.sync();
+		await ben.sync();
+		const there = [...org.items.values()].filter(({ v }) => v === W);
+		const here = ben
+			.list(ITEM)
+			.filter((item) => ben.records.get(ITEM + item)!.v === W);
+		expect(here.sort()).toEqual(there.map((item) => item.id).sort());
+	});
+
+	it.each(['private', 'shared'])(
+		'keeps a %s vault from being deleted unseen',
+		async (kind) => {
+			const vault = kind === 'private' ? P : W;
+			ann.write(X, 'waits');
+			right('ann');
+			await ann.sync();
+			ann.write(id('own'), 'own', W);
+			const there = (org.vaults.get(vault) ??
+				ann.server.data.vaults.get(vault))!;
+			there.seq++;
+			const entry = strange(X, vault);
+			ann.network = async ({ path, send }) => {
+				const response = await send();
+				if (path !== 'sync') return response;
+				const body = (await response.json()) as SyncAnswer;
+				body.vaults.find(({ id }) => id === vault)?.items.push(entry);
+				return Response.json(body);
+			};
+			const inside = ann
+				.list(ITEM)
+				.filter((item) => ann.records.get(ITEM + item)!.v === vault);
+			for (const item of inside) ann.remove(item);
+			ann.save(VAULT + vault, null);
+			ann.requests = [];
+			const { refused, toConfirm } = await ann.sync();
+			expect([...refused]).toEqual([[VAULT + vault, 'S-CF']]);
+			expect(toConfirm).toEqual([]);
+			expect(ann.vault(vault)).toBeDefined();
+			if (kind === 'private') expect(ann.title(Z)).toBe('private');
+			const pulls = ann.requests.filter(({ path }) => path === 'sync');
+			expect(pulls).toHaveLength(1);
+			const kinds = ann.sent.map(({ kind }) => kind);
+			expect(kinds).toEqual(kind === 'private' ? ['item'] : []);
+			expect((await ann.sync()).refused.size).toBe(0);
+			expect(ann.vault(vault)).toBeDefined();
+		}
+	);
 
 	describe('as its id is free again after its vault was deleted', () => {
 		it('without a change that waits', async () => {
