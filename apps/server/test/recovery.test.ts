@@ -34,11 +34,12 @@ import { clearRecoveries } from '../src/services/RecoveryService.js';
 import type { SyncAnswer } from '../src/services/SyncService.js';
 import { ageSessions, bearerOf, signIn, signUp } from './helpers/auth.js';
 import { dump, resetDb } from './helpers/db.js';
-import { blocked, queued, whileLocked } from './helpers/locks.js';
+import { beside, blocked, queued, whileLocked } from './helpers/locks.js';
 import {
 	addOrgKey,
 	base64,
 	call,
+	changeProofs,
 	give,
 	join,
 	logOf,
@@ -711,6 +712,22 @@ describe('an approval', () => {
 		// Olga stays signed in
 		expect(await result(getRequests(olga))).toBe(200);
 	});
+
+	it.each(['reset', 'approval'])(
+		'waits for nobody else who is just proving a key: %s',
+		async (what) => {
+			const eve = await newMember('eve', await newOrg('Other'));
+			const { request } = await askForHelp(mia);
+			const { answer, waited } = await beside(
+				(tx) => changeProofs(tx, eve.userId),
+				() =>
+					what === 'reset'
+						? result(call('DELETE', 'keys/me', mia.headers))
+						: approve(adam, request)
+			);
+			expect({ answer, waited }).toEqual({ answer: 204, waited: false });
+		}
+	);
 
 	it('ends all sessions if the one of the new record is gone', async () => {
 		const headers = bearerOf(await signIn('mia@example.com'));

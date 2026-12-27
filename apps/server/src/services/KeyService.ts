@@ -27,8 +27,10 @@ export async function transaction<T>(
 		});
 	return inSlot(() =>
 		run().catch((error: unknown) => {
-			if (canRepeat(error)) return run();
-			throw error;
+			const code = repeatCode(error);
+			if (!code) throw error;
+			tellRepeat(code);
+			return run();
 		})
 	);
 }
@@ -40,17 +42,24 @@ interface DriverMeta {
 /// `ER_CHECKREAD` of MariaDB, "try restarting transaction"
 const ROW_CHANGED = 1020;
 
-/// Prisma has a code of its own for a deadlock, but not for `$queryRaw`.
-function canRepeat(error: unknown): boolean {
-	if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+/// The code with which the database asks for another try. Prisma has one of its own for
+/// a deadlock, but not for `$queryRaw`.
+function repeatCode(error: unknown): string | undefined {
+	if (!(error instanceof Prisma.PrismaClientKnownRequestError))
+		return undefined;
 	const cause = (error.meta as DriverMeta | undefined)?.driverAdapterError
 		?.cause;
-	return (
-		error.code === 'P2034' ||
-		cause?.kind === 'TransactionWriteConflict' ||
-		cause?.code === ROW_CHANGED
-	);
+	if (cause?.code === ROW_CHANGED) return String(ROW_CHANGED);
+	return error.code === 'P2034' || cause?.kind === 'TransactionWriteConflict'
+		? 'P2034'
+		: undefined;
 }
+
+let tellRepeat: (code: string) => void = () => {};
+/// Who hears of a transaction that is run again: the log of the server.
+export const onRepeat = (tell: typeof tellRepeat): void => {
+	tellRepeat = tell;
+};
 
 // Who finds no free connection within 2 s fails (`database.ts`), so the
 // transactions that write wait here instead, without one: at most 5 of the 10
@@ -333,13 +342,26 @@ export function remove(
 		// After the entries, which can take long: others wait for these locks.
 		await removeOrgKeys(tx, userId);
 		// These lock the sessions, as an event of WireCloud does after `User`.
-		const ofUser = { where: { session: { userId } } };
-		await tx.keyChallenge.deleteMany(ofUser);
-		await tx.sessionKeyProof.deleteMany(ofUser);
+		await dropProofs(tx, userId);
 		await tx.userKeys.delete({ where: { userId } });
 		// Not there yet: `create` removes it.
 		await tx.resetAccount.create({ data: { userId, accountId } });
 	});
+}
+
+/// Of all sessions of the person. By their ids: a condition on `session` would read the
+/// rows of everybody, and wait for whoever is just proving a key.
+export async function dropProofs(
+	tx: Prisma.TransactionClient,
+	userId: string
+): Promise<void> {
+	const sessions = await tx.session.findMany({
+		where: { userId },
+		select: { id: true },
+	});
+	const where = { sessionId: { in: sessions.map(({ id }) => id) } };
+	await tx.keyChallenge.deleteMany({ where });
+	await tx.sessionKeyProof.deleteMany({ where });
 }
 
 /// In all organisations of the person. `Member.lastKeyId` stays, so that no old

@@ -140,7 +140,7 @@ export async function orgWraps(tx: Tx, organizationId: string) {
 
 /// The ids of all memberships. For a change of `MembershipKey`: with a condition on
 /// `member` instead, it would go through the keys of everybody on the server, wait for
-/// whoever changes theirs, and fail then.
+/// whoever changes theirs, and fail then. With these ids it usually reads only their rows.
 export const memberIdsOf = async (tx: Tx, organizationId: string) =>
 	(
 		await tx.member.findMany({

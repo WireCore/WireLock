@@ -15,7 +15,13 @@ import {
 } from './access.js';
 import { record as log } from './AuditService.js';
 import { requireProof, sealedKeys, withProof } from './KeyProofService.js';
-import { dropSealed, find, withKeys, type Keys } from './KeyService.js';
+import {
+	dropProofs,
+	dropSealed,
+	find,
+	withKeys,
+	type Keys,
+} from './KeyService.js';
 import { changeOrg, ownKey, type Caller } from './OrgKeyService.js';
 import { requireMember } from './OrgService.js';
 import { requireSet } from './recipients.js';
@@ -342,9 +348,7 @@ async function activate(tx: Tx, userId: string, keyId: number): Promise<void> {
 		where: { userId, userKeyId: old.keyId, key: { not: null } },
 		data: { seq: { increment: 1 } },
 	});
-	const ofUser = { where: { session: { userId } } };
-	await tx.keyChallenge.deleteMany(ofUser);
-	await tx.sessionKeyProof.deleteMany(ofUser);
+	await dropProofs(tx, userId);
 	await tx.session.deleteMany({
 		where: { userId, id: { not: pending.sessionId ?? '' } },
 	});

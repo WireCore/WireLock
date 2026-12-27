@@ -55,3 +55,25 @@ export async function queuedAt<T>(
 	});
 	return Promise.all(answers);
 }
+
+/// Runs `work` while a transaction of somebody else has changed a row. If it waits for
+/// that one, only until it is done.
+export async function beside<T>(
+	change: (tx: Tx) => Promise<unknown>,
+	work: () => Promise<T>
+): Promise<{ answer: T; waited: boolean }> {
+	let answer!: Promise<T>;
+	let waited!: boolean;
+	await prisma.$transaction(
+		async (tx) => {
+			await change(tx);
+			answer = work();
+			waited = await Promise.race([
+				answer.then(() => false),
+				blocked(1).then(() => true),
+			]);
+		},
+		{ isolationLevel: 'ReadCommitted' }
+	);
+	return { answer: await answer, waited };
+}

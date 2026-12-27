@@ -21,6 +21,7 @@ import { registerSyncRoutes } from './routes/sync.route.js';
 import { registerTeamRoutes } from './routes/teams.route.js';
 import { registerVaultRoutes } from './routes/vaults.route.js';
 import { registerWireCloudRoutes } from './routes/wirecloud.route.js';
+import { onRepeat } from './services/KeyService.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 /// `renewalBodyMs`: see `registerVaultRoutes`, for tests.
@@ -47,6 +48,7 @@ export async function buildApp(
 		frameworkErrors: sendError,
 	});
 	app.setErrorHandler(sendError);
+	onRepeat((code) => app.log.warn({ code }, 'transaction repeated'));
 	await app.register(helmet);
 	// shortcut: counted in the memory of this process, so each instance counts
 	// on its own; use a shared store once there are several.

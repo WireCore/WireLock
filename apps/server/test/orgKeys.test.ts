@@ -12,10 +12,10 @@ import vectors from '../../../packages/core/test/vectors/vectors.json' with { ty
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
 import { list } from '../src/services/AuditService.js';
-import { transaction } from '../src/services/KeyService.js';
+import { onRepeat, transaction } from '../src/services/KeyService.js';
 import { ageSessions, bearerOf, signIn } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
-import { blocked, queued } from './helpers/locks.js';
+import { beside, queued } from './helpers/locks.js';
 import {
 	base64,
 	call,
@@ -514,23 +514,14 @@ describe('somebody in another organisation who changes their own key', () => {
 		// The last one: only who has read a row before fails at a changed one
 		const memberId = 'z'.repeat(22);
 		await prisma.member.update({ where: { id }, data: { id: memberId } });
-		let answer!: Promise<T>;
-		let waited!: boolean;
-		await prisma.$transaction(
-			async (tx) => {
-				await tx.membershipKey.update({
+		return beside(
+			(tx) =>
+				tx.membershipKey.update({
 					where: { memberId },
 					data: { pinsRevision: 1 },
-				});
-				answer = work();
-				waited = await Promise.race([
-					answer.then(() => false),
-					blocked(1).then(() => true),
-				]);
-			},
-			{ isolationLevel: 'ReadCommitted' }
+				}),
+			work
 		);
-		return { answer: await answer, waited };
 	}
 	const done = { answer: 204, waited: false };
 
@@ -552,6 +543,8 @@ describe('somebody in another organisation who changes their own key', () => {
 	it('lets a transaction that reads the keys of all begin again', async () => {
 		await addKey(olga);
 		let runs = 0;
+		const codes: string[] = [];
+		onRepeat((code) => codes.push(code));
 		await meanwhile(() =>
 			transaction((tx) => {
 				runs++;
@@ -562,6 +555,7 @@ describe('somebody in another organisation who changes their own key', () => {
 			})
 		);
 		expect(runs).toBe(2);
+		expect(codes).toEqual(['1020']);
 	});
 });
 

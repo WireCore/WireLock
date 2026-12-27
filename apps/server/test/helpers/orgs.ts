@@ -55,6 +55,23 @@ export async function prove(headers: Headers, key = userKey, keyId?: number) {
 	expect(await result(call('POST', path, headers, { id, tag }))).toBe(204);
 }
 
+/// For `beside`: what somebody changes who is just proving a key.
+export async function changeProofs(
+	tx: Pick<typeof prisma, 'keyChallenge' | 'sessionKeyProof'>,
+	userId: string
+): Promise<void> {
+	const where = { session: { userId } };
+	const { sessionId } = await tx.sessionKeyProof.findFirstOrThrow({ where });
+	const of = { where: { sessionId } };
+	await tx.keyChallenge.create({
+		data: {
+			...{ sessionId, keyId: 1, tagHash: new Uint8Array(32) },
+			expiresAt: new Date(),
+		},
+	});
+	await tx.sessionKeyProof.updateMany({ ...of, data: { keyId: 7 } });
+}
+
 /// Somebody in one organisation, with a membership key that nobody can open.
 export interface Member extends User {
 	name: string;

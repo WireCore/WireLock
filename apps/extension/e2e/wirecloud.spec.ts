@@ -227,7 +227,7 @@ const RESET = 'Endgültig zurücksetzen';
 
 // The 12 hours are over: the server does not know the session any more
 async function expire() {
-	await endToken(CLOUD_ORIGIN, (await token())!);
+	await endToken(line.origin, (await token())!);
 	await askForSync();
 	await expect.poll(token).toBeNull();
 }
@@ -568,7 +568,7 @@ test('does not move after the dialog was closed', async () => {
 	await enter();
 	await expect(inDialog('Fortsetzen')).toBeVisible();
 	await page.unroute('**/api/v1/keys/me');
-	await endToken(CLOUD_ORIGIN, (await token())!);
+	await endToken(line.origin, (await token())!);
 	await inDialog('Fortsetzen').click();
 	await expect(dialog()).toContainText('Beim Fortfahren öffnet sich');
 	const here = await copy();
@@ -795,7 +795,7 @@ test.describe('with a vault from the server', () => {
 			},
 		});
 		await asks(false);
-		await endToken(CLOUD_ORIGIN, (await token())!);
+		await endToken(line.origin, (await token())!);
 		await askForSync();
 		await expect(heading('Organisationen')).toBeVisible();
 		await expect(button('Einladungscode eingeben')).toHaveCount(0);
@@ -863,7 +863,7 @@ test.describe('with a vault from the server', () => {
 	test('needs no click while WireCloud knows the browser', async () => {
 		await asks(false);
 		const before = await token();
-		await endToken(CLOUD_ORIGIN, before!);
+		await endToken(line.origin, before!);
 		await askForSync();
 		await expect
 			.poll(async () => ![before, null].includes(await token()))
