@@ -338,7 +338,12 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 	await expect(list.locator('[draggable="true"]')).toHaveCount(1);
 	await vault(two, 'Gemeinsam').click();
 	await expect(list.getByText('Du kannst hier nur lesen')).toBeVisible();
-	await expect(button(list, 'Tresor-Aktionen')).toHaveCount(0);
+	// Only who has access can be looked at
+	await button(list, 'Tresor-Aktionen').click();
+	await expect(button(dialogOf(two), 'Freigaben ansehen')).toBeVisible();
+	for (const name of ['Umbenennen', 'Tresor löschen'])
+		await expect(button(dialogOf(two), name)).toHaveCount(0);
+	await two.keyboard.press('Escape');
 	await expect(row(two, 'Erste')).toHaveAttribute('data-row', /.+/);
 	const draggable = list.locator('[draggable="true"]');
 	await expect(draggable).toHaveCount(0);
