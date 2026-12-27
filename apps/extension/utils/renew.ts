@@ -457,7 +457,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 }
 
 const recipientOf =
-	({ id }: OrgDto) =>
+	({ id }: OrgDto, needsClick = false) =>
 	(one: {
 		granteeType: string;
 		granteeId: string;
@@ -466,7 +466,7 @@ const recipientOf =
 	}): Recipient => {
 		const { granteeType, granteeId, keyId, publicKey } = one;
 		if (granteeType === 'member')
-			return { subject: granteeId, keyId, publicKey };
+			return { subject: granteeId, keyId, publicKey, needsClick };
 		if (granteeType !== 'org' || granteeId !== id) throw new Stop('behind');
 		return { subject: ORG, keyId, publicKey, needsClick: true };
 	};
@@ -504,7 +504,11 @@ async function renewVault(place: Place, id: string): Promise<void> {
 		if (!pair) throw new Stop('right');
 		pairOf(pair, team, team.granteeId);
 	}
-	check(place, grants.filter((one) => !isTeam(one)).map(recipientOf(org)));
+	// A server can call any vault stale and invent a member with a grant
+	check(
+		place,
+		grants.filter((one) => !isTeam(one)).map(recipientOf(org, true))
+	);
 
 	const { key, raw } = await createSharedVault(old.name, id);
 	const from = { vault: id, version: old.version, key: old.key };

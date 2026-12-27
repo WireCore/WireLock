@@ -18,10 +18,12 @@ import {
 	createTeamKey,
 	createVault,
 	openMembershipKey,
+	openPins,
 	openVaultKey,
 	proofTag,
 	randomId,
 	sealItem,
+	sealPins,
 	wrapTeamKey,
 	wrapVaultKey,
 	type ItemContent,
@@ -372,6 +374,22 @@ export class ServerOrg {
 		const { epoch } = created as { epoch: string };
 		await writeNote(this.owner, note, { ...vault, epoch, version: 1 });
 		return id;
+	}
+
+	// The owner has compared the key of `person`, on another device
+	async confirm(person: ServerAccount): Promise<void> {
+		const { me } = await this.state();
+		const { userId } = await this.memberOf(this.owner);
+		const { id, key } = await this.memberOf(person);
+		const { keyId, publicKey } = key!;
+		const org = await this.owner.org(this.id);
+		const about = [userId, this.id] as const;
+		const pins = await openPins(...about, org.pins!, me);
+		const pin = { keyId, publicKey, confirmed: true as const };
+		await this.owner.ask('PUT', `orgs/${this.id}/membership-key/pins`, {
+			revision: org.pinsRevision,
+			pins: await sealPins(...about, { ...pins, [id]: pin }, me),
+		});
 	}
 
 	// With the grant of their own

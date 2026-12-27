@@ -71,7 +71,7 @@ export interface OrgWarning {
 	member?: string;
 	// `changed`: another key than the pinned one. `sender`: something is there from
 	// somebody whose key is not pinned. `confirm`: something waits until the user has
-	// compared this key: the org key for this admin, or without `member` what gets
+	// compared this key: a key for this member, or without `member` what gets
 	// sealed to the organisation. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
 	reason: 'changed' | 'confirm' | 'sender' | NotKnown;

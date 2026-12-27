@@ -200,17 +200,22 @@ far as the device knows them. With 3 of them for each of 500 members the sealed 
 
 `confirmed` says that the person has compared the key, or one that it came from; missing: not
 yet, any other value than `true` is rejected. A key that was only seen is enough to share with
-a member and to read. **It is not enough for two things**, as a server can invent an owner or
-admin, or show a new member an org key of its own:
+a member and to read. **It is not enough for three things**, as a server can invent an owner,
+an admin or a member with a grant, or show a new member an org key of its own:
 
 - A member gets the org key only if the pin of that member is confirmed, also if it is an old
   one.
 - Something is sealed to the org key, a recovery wrap or the key of a vault or a team, only if
   the pin of `org` is confirmed. Who makes an org key has it confirmed at once.
+- A vault gets a new key only if the pin of every other member with a grant of their own is
+  confirmed. Until then the vault keeps the old one. Somebody else who may manage it and has
+  confirmed them all can renew it.
 
 The mark speaks for the key, not for the role. A server can call a confirmed person an admin
-who is none, and that person gets the org key, also after having left. It takes the server and
-that person together to do so.
+who is none, and that person gets the org key, also after having left. This goes for everybody
+who is confirmed, so also for a plain member who was confirmed because of a vault. In the same
+way a server can name a confirmed person among those with a grant on another vault. It takes the
+server and that person together to do so.
 
 A vouched successor keeps the mark, and so does a merge if either side has it and one key is
 the other or came from it. A disputed pin has none. Accepting another key sets it. An older
@@ -218,10 +223,10 @@ list from the server can only be without it.
 
 **The keys of teams are passed on without that.** A server can put an invented member into a
 team. A device that has the key of the team sees that member for the first time, gives them the
-key, and with it the server opens every vault shared with this team. **The same goes for the
-new key of a vault.** A server can call any vault stale and name an invented member among those
-who have a grant. Whoever renews it pins that member and seals the new key to them. Members who
-are pinned already must have the pinned key, in both cases.
+key, and with it the server opens every vault shared with this team. Others can
+follow: the server calls another vault stale and names the team among those with a grant. Whoever
+renews that vault and can open the key of the team seals the new key to it. Members who are
+pinned already must have the pinned key.
 
 A new org key comes without a vouch to the person who has renewed it. Their devices take it as
 the successor of the pinned one if its `keyId` is higher and it is sealed to them by their own

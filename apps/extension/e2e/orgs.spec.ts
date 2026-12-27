@@ -104,6 +104,7 @@ test('renews a vault after somebody has left, while another one writes', async (
 	await askForSync(one);
 	const has = async () => !!(await bob.org(org.id)).teams?.[0]?.own;
 	await expect.poll(has, { timeout: 15_000 }).toBe(true);
+	await org.confirm(bob);
 
 	// What Ann was told is not true any more when she sends the new key
 	const release = ann.line.hold(/vaults\/.*\/renew$/);
@@ -131,7 +132,7 @@ test('renews a vault after somebody has left, while another one writes', async (
 	await expect(row(three, 'Erste')).toBeHidden();
 });
 
-test('takes the renewed keys of others without a click', async () => {
+test('takes the renewed keys of others without another click', async () => {
 	const [ann, bob] = people;
 	const { org, pages } = await begin();
 	const [one, two, three] = pages;
@@ -145,6 +146,7 @@ test('takes the renewed keys of others without a click', async () => {
 	}
 	await askForSync(two);
 	await expect(row(two, 'Fürs Team')).toBeVisible();
+	await org.confirm(bob);
 	await org.markKey(bob);
 	await askForSync(two);
 	const keyId = async () => (await bob.org(org.id)).key?.keyId;
@@ -201,8 +203,14 @@ test('says which vault waits for a new key, and why', async () => {
 		.getByRole('status')
 		.or(one.getByRole('alert'))
 		.filter({ hasText: '„Gemeinsam“ braucht einen neuen Schlüssel' });
-	await expect(hint).toContainText('Ein Eintrag lässt sich nicht öffnen.');
+	// Nobody has compared Bob's key
 	const again = one.getByRole('button', { name: 'Jetzt erneuern' });
+	await expect(hint).toContainText('Zuerst muss jemand bestätigen');
+	await expect(again).toBeHidden();
+	expect(await versionOf(people[0], id)).toEqual([1, true]);
+	await org.confirm(bob);
+	await askForSync(one);
+	await expect(hint).toContainText('Ein Eintrag lässt sich nicht öffnen.');
 	const { paths } = people[0].line;
 	paths.length = 0;
 	await again.focus();

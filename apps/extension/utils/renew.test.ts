@@ -14,6 +14,7 @@ import { closePages } from '../test/pages';
 import { OrgServer, Person, idOf } from '../test/orgServer';
 import {
 	addTeam,
+	compare,
 	confirm,
 	keyOf,
 	pass,
@@ -199,6 +200,7 @@ describe('a stale key', () => {
 			'member:bob': 'write',
 			'member:dan': 'read',
 		});
+		await compare(ann, 'bob');
 		for (const person of [ann, bob, cem, dan]) await work(person);
 		org.leave('dan');
 		expect(vaultOf(other).stale).toBe(true);
@@ -253,6 +255,7 @@ describe('a stale key', () => {
 
 	it('is taken from the other manager who was faster', async () => {
 		const { ann, cem, id } = await begin();
+		await compare(cem, 'ann');
 		markStale(id);
 		await ann.on(runSync);
 		// He has not needed the org key yet, and seals to it now
@@ -631,14 +634,73 @@ describe('a renewal', () => {
 		expect(mine.recovery?.orgKeyId).toBe(2);
 	});
 
-	it('seals to a member only once the pin is stored', async () => {
-		const { ann, id } = await begin();
+	it('of a vault waits until every member with a grant is confirmed', async () => {
+		const { ann, cem, id } = await begin();
 		const dan = await join('dan');
 		await work(dan);
 		const { grants } = vaultOf(id);
 		grants.set('member:dan', { ...grants.get('org')!, right: 'read' });
 		markStale(id);
+		// The second time his pin is not new any more
+		for (let n = 0; n < 2; n++) {
+			await work(ann);
+			expect(renewals()).toEqual([]);
+			expect(await warnings(ann)).toEqual([
+				expect.objectContaining({
+					...{ member: idOf('m-dan'), reason: 'confirm' },
+				}),
+			]);
+		}
+		await confirm(ann);
+		expect(renewals()).toEqual([`ann vaults/${id}`]);
+		await work(dan);
+		expect(await shown(dan)).toEqual([['Shared', 'In Shared']]);
+
+		// Whoever has compared them already is only asked for the org key
+		await compare(cem, 'ann');
+		await compare(cem, 'dan');
+		markStale(id);
+		await work(cem);
+		expect(
+			(await warnings(cem)).map(({ member, reason }) => [member, reason])
+		).toEqual([[undefined, 'confirm']]);
+		await confirm(cem);
+		expect(vaultOf(id).version).toBe(3);
+		expect(await warnings(cem)).toEqual([]);
+	});
+
+	it('of a vault needs no new click after a member has renewed their key', async () => {
+		const { ann } = await begin();
+		const dan = await join('dan');
+		await work(dan);
+		await compare(ann, 'dan');
+		const id = await share('With Dan', ann, {
+			'member:ann': 'manage',
+			'member:dan': 'read',
+		});
 		await work(ann);
+		await work(dan);
+		org.members.get('dan')!.key!.stale = true;
+		await work(dan);
+		expect(org.members.get('dan')!.key!.keyId).toBe(2);
+		markStale(id);
+		await work(ann);
+		expect(vaultOf(id)).toMatchObject({ version: 2, stale: false });
+		expect(await warnings(ann)).toEqual([]);
+		await work(dan);
+		expect(await shown(dan)).toEqual([['With Dan', 'In With Dan']]);
+	});
+
+	it('of a team seals to a new member without a click, once the pin is stored', async () => {
+		const { ann } = await begin();
+		const dan = await join('dan');
+		await work(dan);
+		const team = org.teams.get('team')!;
+		team.members.add('dan');
+		team.key!.stale = true;
+		await work(ann);
+		expect(team.key).toMatchObject({ keyId: 2, stale: false });
+		expect(await warnings(ann)).toEqual([]);
 		const { paths } = ann.server;
 		const last = (end: string) =>
 			paths().findLastIndex((path) => path.endsWith(end));
@@ -779,6 +841,7 @@ describe('a hostile answer to a renewal gets nothing', () => {
 				const { ann } = crew;
 				const dan = await join('dan');
 				await work(dan);
+				await compare(ann, 'dan');
 				crew.id = await share('With Dan', ann, {
 					'member:ann': 'manage',
 					'member:dan': 'read',
@@ -821,6 +884,39 @@ describe('a hostile answer to a renewal gets nothing', () => {
 		expect(found).toEqual({
 			...{ reason: 'confirm', asks: [[idOf('m-eve'), 'confirm']] },
 		});
+	});
+
+	it('with a member nobody knows who has a grant on a vault', async () => {
+		const { ann, id } = crew;
+		const other = await share('Other', ann, { 'member:ann': 'manage' });
+		await work(ann);
+		org.writes.length = 0;
+		markStale(id);
+		markStale(other);
+		org.lie = (path, answer) =>
+			path.endsWith(`${id}/renew`)
+				? invent('grants')(answer as Answer)
+				: answer;
+		// The clock goes on: each sync has another time
+		const { now } = Date;
+		let later = 0;
+		vi.spyOn(Date, 'now').mockImplementation(() => now() + later);
+		await pass(ann);
+		expect(renewals()).not.toContain(`ann vaults/${id}`);
+		// However old the pin from first sight is
+		for (let day = 0; day < 3; day++) {
+			await work(ann);
+			expect(renewals()).toEqual([`ann vaults/${other}`]);
+			expect(await stale(ann)).toEqual([
+				expect.objectContaining({ id, reason: 'confirm' }),
+			]);
+			expect(await warnings(ann)).toEqual([
+				expect.objectContaining({
+					...{ member: idOf('m-eve'), reason: 'confirm' },
+				}),
+			]);
+			later += 24 * 60 * 60_000;
+		}
 	});
 
 	it('with a wrap from nobody known', async () => {

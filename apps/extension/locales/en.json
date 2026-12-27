@@ -957,7 +957,7 @@
 		"runningText": "Everyone can go on working. Leave this tab open until it is done. If it stops, WireLock continues the next time you open it.",
 		"open": "“{name}” needs a new key",
 		"retry": "Renew now",
-		"confirm": "Somebody first has to confirm that the keys of the admins or of the organisation are genuine.",
+		"confirm": "Somebody first has to confirm that the keys of everyone who gets the new one are genuine.",
 		"changed": "A person or the organisation has another key than before. Until that is cleared up, they get no new one.",
 		"items": "One entry cannot be opened. Delete it for good, then this goes on. | {n} entries cannot be opened. Delete them for good, then this goes on.",
 		"closed": "A key which is needed for this cannot be opened on this device.",

@@ -50,8 +50,8 @@ export const isPinned = (
 	publicKey !== DISPUTED &&
 	subjects.some((subject) => pinOf(pins, subject)?.publicKey === publicKey);
 
-// Whether the person has compared the key: before it gets the org key, or something is
-// sealed to it as that of the organisation
+// Whether the person has compared the key: before it gets the org key or the new key of a
+// vault, or something is sealed to it as that of the organisation
 export const isConfirmed = (pins: Pins, subject: string): boolean =>
 	!!pinOf(pins, subject)?.confirmed;
 

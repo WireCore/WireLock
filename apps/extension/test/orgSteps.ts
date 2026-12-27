@@ -3,7 +3,9 @@ import {
 	createSharedVault,
 	createTeamKey,
 	openMembershipKey,
+	openPins,
 	sealItem,
+	sealPins,
 	wrapTeamKey,
 	wrapVaultKey,
 	type KeyPair,
@@ -51,6 +53,20 @@ export const keyOf = ({ name, org, opened }: Person): Promise<KeyPair> =>
 		...([`user-${name}`, org.id] as const),
 		...([org.members.get(name)!.key!, opened.userKey] as const)
 	);
+
+// Has compared the key of `name` before, on another device
+export async function compare(person: Person, name: string): Promise<void> {
+	const { org } = person;
+	const me = org.members.get(person.name)!;
+	const key = await keyOf(person);
+	const about = [`user-${person.name}`, org.id] as const;
+	const pins = me.pins ? await openPins(...about, me.pins, key) : {};
+	const { keyId, publicKey } = org.members.get(name)!.key!;
+	const pin = { keyId, publicKey, confirmed: true as const };
+	const next = { ...pins, [org.memberId(name)]: pin };
+	me.pins = await sealPins(...about, next, key);
+	me.pinsRevision++;
+}
 
 // What the device shows of the shared vaults
 export const shown = (person: Person) =>
