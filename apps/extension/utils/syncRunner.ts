@@ -96,7 +96,7 @@ const pauseOf = ({ retryAt = 0 }: SyncStatus): number => {
 	return left > 0 && left <= MAX_PAUSE_MS ? left : 0;
 };
 
-const isOffline = (error: unknown) =>
+export const isOffline = (error: unknown) =>
 	error instanceof Unreachable ||
 	(error instanceof ApiError &&
 		(error.code === INVALID || error.status >= 500));

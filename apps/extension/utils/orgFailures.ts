@@ -49,6 +49,7 @@ const FAILURES = new Map<string, Failure>([
 	['closed', { text: 'orgError.closed' }],
 	['right', { text: 'orgError.notAllowed' }],
 	['onlyWay', { text: 'orgError.onlyWay' }],
+	['maybeGone', { text: 'orgError.maybeGone' }],
 	['notGiven', { text: 'orgError.notGiven' }],
 	['noVault', { text: 'orgError.gone' }],
 	['K-NF', { text: 'orgError.noKeys' }],

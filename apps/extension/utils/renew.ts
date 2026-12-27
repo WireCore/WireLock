@@ -204,7 +204,8 @@ export function hintOf(
 			(one.reason === 'unproven' || one.reason === 'withdrawn') &&
 			one.ids?.includes(vault)
 	);
-	if (team && (!own || own.reason === 'order'))
+	// With `right` somebody else renews the vault, but this person waits for the team
+	if (team && (!own || own.reason === 'order' || own.reason === 'right'))
 		return { ...team, reason: team.reason! };
 	if (!own) return undefined;
 	const isUrgent = ({ reason, fails = 0 }: StaleKey) =>

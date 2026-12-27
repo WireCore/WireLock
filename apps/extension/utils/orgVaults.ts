@@ -34,6 +34,7 @@ import {
 	type Known,
 	type PublicKey,
 } from './sharedKeys';
+import { isOffline } from './syncRunner';
 
 export interface Grantee {
 	type: 'member' | 'team';
@@ -248,7 +249,11 @@ async function giveAnew(
 			isOpen(grant)
 	);
 	if (!isLeft) throw new StorageError('onlyWay');
-	await requests.removeGrant(ask, vault, to);
+	await requests.removeGrant(ask, vault, to).catch((error: unknown) => {
+		if (!isOffline(error)) throw error;
+		report(error);
+		throw new StorageError('maybeGone');
+	});
 	await send().catch((error: unknown) => {
 		report(error);
 		throw new StorageError('notGiven');
@@ -256,7 +261,8 @@ async function giveAnew(
 }
 
 // `shown`: the key which the user has seen, and no other one gets the vault. Whoever has
-// access already gets it anew. `StorageError('notGiven')`: they have none now.
+// access already gets it anew. `StorageError`: `notGiven` if they have none now,
+// `maybeGone` if that is not known.
 export async function share(
 	opened: Opened,
 	ask: Ask,
@@ -302,6 +308,20 @@ export async function share(
 		await giveAnew(ask, open, id, to, send);
 	});
 	await remember(opened, open, id, (list) =>
+		list.filter((one) => one !== name)
+	);
+}
+
+// The user lets a team have the vault again which the server names. For whoever cannot
+// share it again: only the withdrawal is forgotten here, and nothing is sent.
+export async function allowTeam(
+	opened: Opened,
+	org: string,
+	vault: string,
+	team: string
+): Promise<void> {
+	const name = granteeName({ type: 'team', id: team });
+	await remember(opened, await openOrg(opened, org), vault, (list) =>
 		list.filter((one) => one !== name)
 	);
 }

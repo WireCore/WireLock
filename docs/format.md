@@ -296,7 +296,9 @@ What a proof does not tell:
 
 - **Whoever has the vault key can make one**, also somebody who may only read. Together with the
   server they can bring in anybody, as they could pass on the key itself.
-- Who is in a team is not proven: see above.
+- Who is in a team is not proven: see above. So a server which has kept the old wrap for a team can
+  still open a vault that was taken from the team to an invented member of it, as it was then, until
+  the vault has its next key.
 - A server can keep on naming somebody who was removed. Their old grant has a proof that opens, so
   they would get each new key, **for good**: a renewal does not end that. What tells is a device
   that remembers the withdrawal.
@@ -313,7 +315,8 @@ The same holds for the next key of a team, if the server names a vault for it th
 taken from that team: whoever has that key opens the vault. As long as the key of the team is
 stale, the server takes no new grant for it (`R-ORD`). If the person then shares the vault with
 the team again, the grant that the server names stays, with the right they choose, and only the
-withdrawal is forgotten.
+withdrawal is forgotten. Whoever does not manage the vault any more can do neither. They can only
+let this device forget the withdrawal, with a click for this vault and this team.
 
 ### Lineage of a vault key
 

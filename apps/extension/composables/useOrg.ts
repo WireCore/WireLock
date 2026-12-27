@@ -473,6 +473,12 @@ async function takeAway(vault: string, from: sharing.Grantee) {
 	return following(sharing.takeAway(unlocked(), ask, vault, from));
 }
 
+// See `WithdrawnTeams.vue`. The next pass goes on with the key of the team.
+async function allowTeam(org: string, vault: string, team: string) {
+	await sharing.allowTeam(unlocked(), org, vault, team);
+	void refreshKeys().catch(report);
+}
+
 // The teams whose key this device can open: only with them it can share something
 const openTeams = async (org: string): Promise<string[]> => {
 	const { keys } = await sharing.openOrg(unlocked(), org);
@@ -547,6 +553,7 @@ export function useOrg() {
 		sharedWith,
 		changeRight,
 		takeAway,
+		allowTeam,
 		rename: (id: string, name: string) =>
 			following(requests.renameOrg(ask, id, name)),
 		removeOrg: (id: string) => following(requests.deleteOrg(ask, id)),

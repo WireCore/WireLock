@@ -555,6 +555,63 @@ test('gives a team no new key while the server names a vault taken from it', asy
 	);
 });
 
+test('lets a team have a vault again which the user cannot manage any more', async () => {
+	const { org, pages } = await begin(2);
+	const [one] = pages;
+	const team = await org.addTeam('Technik');
+	await askForSync(one);
+	const id = await org.share('Gemeinsam', 'Erste', team, 'read');
+	await synced(one, () =>
+		expect(inMenu(one, /^Gemeinsam/)).toBeVisible({ timeout: 1_000 })
+	);
+	await openTab(one, 'Tresore');
+	await act(one, 'Gemeinsam', 'Freigaben');
+	const dialog = dialogOf(one);
+	await one.route('**/grants/teams/*', (route) => route.abort());
+	await button(dialog, 'Technik den Zugriff entziehen').click();
+	await button(dialog, 'Entziehen').click();
+	await expect(dialog.getByRole('alert')).toBeVisible();
+	await one.unroute('**/grants/teams/*');
+	await expect(async () => {
+		await one.keyboard.press('Escape');
+		await expect(dialog).toBeHidden({ timeout: 500 });
+	}).toPass({ timeout: 10_000 });
+
+	// Ann only reads it over the team now
+	await sql(
+		`DELETE FROM VaultGrant WHERE vaultId = '${id}' AND granteeType <> 'team'`
+	);
+	await sql(
+		`UPDATE Vault SET revision = revision + 1, seq = seq + 1 WHERE id = '${id}'`
+	);
+	await sql(`UPDATE TeamKey SET stale = 1 WHERE teamId = '${team.id}'`);
+	const hint = one.getByText('für den Tresor „Gemeinsam“ wieder');
+	await synced(one, () => expect(hint).toBeVisible({ timeout: 1_000 }));
+	// Also at the vault, instead of the way to the sharing
+	await inMenu(one, /^Gemeinsam/).click();
+	await expect(hint).toBeVisible();
+	await expect(button(one, 'Freigaben ansehen')).toHaveCount(0);
+	await inMenu(one, 'Organisation').click();
+	const allow = button(one, 'Das Team darf den Tresor haben');
+	await allow.click();
+	await expect(dialog).toContainText('oder der Server ist nicht ehrlich');
+	await expect(dialog).toContainText('auch was später dazukommt');
+	await one.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(allow).toBeFocused();
+	await one.keyboard.press('Enter');
+	await button(dialog, 'Das Team darf den Tresor haben').click();
+	await expect(dialog).toBeHidden();
+	await expect(hint).toBeHidden({ timeout: 20_000 });
+	await expect(one.getByRole('heading', { level: 1 })).toBeFocused();
+	await expect
+		.poll(async () => {
+			const { teams } = await people[0].org(org.id);
+			return teams!.find((other) => other.id === team.id)!.key;
+		})
+		.toMatchObject({ keyId: 2, stale: false });
+});
+
 test('finds somebody among 500 to share with', async () => {
 	const { org, others, pages } = await begin(2);
 	const [bob] = others;

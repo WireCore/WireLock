@@ -64,7 +64,9 @@ type StorageErrorCode =
 	// The person manages the vault only by the access which would be given anew
 	| 'onlyWay'
 	// It was taken away to be given anew, and that has failed
-	| 'notGiven';
+	| 'notGiven'
+	// The same, and nobody knows whether it was taken away
+	| 'maybeGone';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;

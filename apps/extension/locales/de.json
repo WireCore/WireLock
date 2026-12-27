@@ -1007,7 +1007,16 @@
 		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
 		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt.",
 		"withdrawn": "Der Server nennt wieder jemanden, dem du den Zugriff auf diesen Tresor entzogen hast. Einen neuen Schlüssel gibt es erst, wenn das geklärt ist: Entziehe den Zugriff noch einmal oder teile den Tresor neu.",
-		"withdrawnTeam": "Der Server nennt für „{vault}“ wieder das Team „{team}“, dem du den Zugriff entzogen hast. Bis das geklärt ist, bekommt das Team von diesem Gerät keinen neuen Schlüssel: Entziehe ihm den Zugriff noch einmal oder teile den Tresor neu mit ihm."
+		"withdrawnTeam": "Der Server nennt für „{vault}“ wieder das Team „{team}“, dem du den Zugriff entzogen hast. Bis das geklärt ist, bekommt das Team von diesem Gerät keinen neuen Schlüssel: Entziehe ihm den Zugriff noch einmal oder teile den Tresor neu mit ihm.",
+		"named": "„{name}“",
+		"byId": "mit der Kennung {id}…",
+		"teamOpen": "Das Team „{name}“ wartet auf einen neuen Schlüssel",
+		"withdrawnMayNot": "Der Server nennt für den Tresor {vault} wieder das Team „{team}“, dem du den Zugriff entzogen hast. Bis das geklärt ist, bekommt das Team von diesem Gerät keinen neuen Schlüssel. Noch einmal entziehen kannst du den Zugriff hier nicht, das kann nur, wer den Tresor verwaltet.",
+		"allow": "Das Team darf den Tresor haben",
+		"allowTitle": "Darf das Team „{team}“ den Tresor {vault} haben?",
+		"allowWhy": "Entweder hat jemand anderes den Tresor neu mit dem Team geteilt, oder der Server ist nicht ehrlich. WireLock kann nicht erkennen, was davon stimmt. Frage vorher bei jemandem nach, der den Tresor verwaltet.",
+		"allowText": "Danach merkt sich dieses Gerät nicht mehr, dass du dem Team den Zugriff entzogen hast. Die Personen im Team können den Tresor dann lesen, auch was später dazukommt.",
+		"allowed": "Das Team darf den Tresor haben, der neue Schlüssel folgt von selbst"
 	},
 	"place": {
 		"reachTitle": "Andere Personen bekommen Zugriff",
@@ -1310,7 +1319,8 @@
 		"onlyWay": "Es wurde nichts geändert: Du verwaltest diesen Tresor selbst nur über diese Freigabe und könntest sie danach nicht neu geben. Das kann jemand mit einer eigenen Freigabe zum Verwalten. Sehen Admins alle Tresore, kann es auch ein Admin.",
 		"notGiven": "Der bisherige Zugriff wurde entfernt, aber das neue Teilen hat nicht geklappt. Klicke gleich noch einmal auf „Teilen“, sonst bleibt der Zugriff weg.",
 		"closedTeams": "Betroffen: ein Team, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Teams, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}",
-		"staleTeam": "Dieses Team bekommt gerade einen neuen Schlüssel, bis dahin nimmt der Server keine neue Freigabe an. Versuche es später noch einmal. Hängt es an dieser Freigabe, entziehe dem Team erst den Zugriff und teile danach neu."
+		"staleTeam": "Dieses Team bekommt gerade einen neuen Schlüssel, bis dahin nimmt der Server keine neue Freigabe an. Versuche es später noch einmal. Hängt es an dieser Freigabe, entziehe dem Team erst den Zugriff und teile danach neu.",
+		"maybeGone": "Der Server hat nicht richtig geantwortet. Vielleicht ist der bisherige Zugriff schon weg. Klicke noch einmal auf „Teilen“, damit er sicher wieder da ist."
 	},
 	"right": {
 		"read": "Lesen",

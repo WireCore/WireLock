@@ -30,6 +30,7 @@
 	import MembersTab from './org/MembersTab.vue';
 	import SettingsTab from './org/SettingsTab.vue';
 	import VaultsTab from './org/VaultsTab.vue';
+	import WithdrawnTeams from './org/WithdrawnTeams.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useServer } from '@@/composables/useServer';
 	import { waitsForOrgKey } from '@@/utils/orgs';
@@ -164,6 +165,12 @@
 					</Button>
 				</template>
 			</Alert>
+			<WithdrawnTeams
+				v-if="!org.resting"
+				:key="org.id"
+				:org="org.id"
+				@left="focusHeading"
+			/>
 			<Alert v-if="isWaiting" status="info" :title="t('org.waiting')">
 				{{
 					t(

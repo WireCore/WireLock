@@ -1007,7 +1007,16 @@
 		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
 		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows.",
 		"withdrawn": "The server names somebody again from whom you have taken this vault away. There is no new key until that is settled: take the access away once more, or share the vault with them again.",
-		"withdrawnTeam": "For “{vault}” the server names the team “{team}” again, from which you have taken the access away. Until that is settled, the team gets no new key from this device: take the access away once more, or share the vault with the team again."
+		"withdrawnTeam": "For “{vault}” the server names the team “{team}” again, from which you have taken the access away. Until that is settled, the team gets no new key from this device: take the access away once more, or share the vault with the team again.",
+		"named": "“{name}”",
+		"byId": "with the id {id}…",
+		"teamOpen": "The team “{name}” waits for a new key",
+		"withdrawnMayNot": "For the vault {vault} the server names the team “{team}” again, from which you have taken the access away. Until that is settled, the team gets no new key from this device. You cannot take the access away once more here, only somebody who manages the vault can.",
+		"allow": "The team may have the vault",
+		"allowTitle": "May the team “{team}” have the vault {vault}?",
+		"allowWhy": "Either somebody else has shared the vault with the team again, or the server is not honest. WireLock cannot tell which of them is true. Ask somebody who manages the vault first.",
+		"allowText": "Afterwards this device no longer remembers that you have taken the access away from the team. The people in the team can then read the vault, also what is added later.",
+		"allowed": "The team may have the vault, and the new key follows by itself"
 	},
 	"place": {
 		"reachTitle": "Other people get access",
@@ -1310,7 +1319,8 @@
 		"onlyWay": "Nothing was changed: you manage this vault only by this access yourself, and could not give it again afterwards. Somebody with access of their own to manage it can. If admins see all vaults, an admin can, too.",
 		"notGiven": "The access from before was removed, but sharing again has not worked. Click “Share” once more now, or the access stays gone.",
 		"closedTeams": "Affected: a team whose name this device does not know. Its id begins with: {ids} | Affected: {n} teams whose names this device does not know. Their ids begin with: {ids}",
-		"staleTeam": "This team is getting a new key, and until then the server takes nothing new for it. Try again later. If it waits because of this access, take the access away from the team first, and share again afterwards."
+		"staleTeam": "This team is getting a new key, and until then the server takes nothing new for it. Try again later. If it waits because of this access, take the access away from the team first, and share again afterwards.",
+		"maybeGone": "The server has not answered properly. Perhaps the access from before is gone already. Click “Share” once more to be sure that it is there again."
 	},
 	"right": {
 		"read": "Read",

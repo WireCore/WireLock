@@ -2,6 +2,8 @@
 	import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Progress } from '@wirecore/wirelayer-vue';
+	import WithdrawnTeams from './org/WithdrawnTeams.vue';
+	import { useItems } from '@@/composables/useItems';
 	import { useSync } from '@@/composables/useSync';
 	import { hintOf } from '@@/utils/renew';
 	import { report } from '@@/utils/report';
@@ -38,6 +40,14 @@
 		() =>
 			['confirm', 'changed'].includes(hint.value?.reason ?? '') &&
 			warnings.value.some(({ org }) => org === hint.value!.org)
+	);
+
+	const { mayIn } = useItems();
+	const isForeign = computed(
+		() =>
+			hint.value?.kind === 'team' &&
+			hint.value.reason === 'withdrawn' &&
+			!mayIn(props.vault.id, 'manage')
 	);
 
 	// Settled where the vault is shared
@@ -115,6 +125,9 @@
 		/>
 		<p class="mt-2">{{ t('renewal.runningText') }}</p>
 	</Alert>
+	<div v-else-if="hint && isForeign" class="mx-6 mb-3">
+		<WithdrawnTeams :org="hint.org" :vault="vault.id" />
+	</div>
 	<Alert
 		v-else-if="hint"
 		status="warn"
