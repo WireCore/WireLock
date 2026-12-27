@@ -20,6 +20,7 @@ import type {
 	StoredItem,
 } from '../../../packages/client/test/fakeOrg.ts';
 import type { Opened } from '../composables/useAuth';
+import { withAnchorsLock, withItemsLock } from '../utils/vault';
 import { TestServer, signIn } from './server';
 
 type Role = OrgDto['role'];
@@ -910,8 +911,14 @@ export class Person {
 		try {
 			return await task();
 		} finally {
-			this.stored = await local.get(null);
-			await local.clear();
+			// As `removeCopy`: a page which has just closed may still end a write, which
+			// would else land in the storage of the next person
+			await withItemsLock(() =>
+				withAnchorsLock(async () => {
+					this.stored = await local.get(null);
+					await local.clear();
+				})
+			);
 		}
 	}
 }
