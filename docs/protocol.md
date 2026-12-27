@@ -755,9 +755,14 @@ type KeyRequest =
 not the org key: when the org key is made, when a manager makes a membership key and when a
 member becomes a manager. Whoever holds the org key fulfils them. `vault_org` asks for a
 grant for the org for every vault without one: when the org key is made or renewed, when the
-policy is switched on, and when a vault is made while the org key is stale. Whoever has
+policy is switched on, and when a vault is made without a grant for the org. Whoever has
 `manage` for that vault fulfils them, with or without the org key; for others with access it is
 `A-NATR`, without access `NF`.
+
+A client seals nothing to an org key which its user has not compared. So a vault made by such a
+person comes without a grant for the org, also with `adminsSeeAll`, and the request waits until
+somebody who manages the vault has compared the key. Until then owners and admins do not see the
+vault, and nothing tells them of it but `vault.create` in the log.
 
 `team_key` asks for the key of a team for everyone in it who has a membership key but no wrap
 of the current team key: when they come into the team, when they make a membership key and when

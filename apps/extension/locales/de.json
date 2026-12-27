@@ -1309,7 +1309,8 @@
 		"closedOnes": "Betroffen: ein Tresor, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Tresore, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}",
 		"onlyWay": "Es wurde nichts geändert: Du verwaltest diesen Tresor selbst nur über diese Freigabe und könntest sie danach nicht neu geben. Das kann jemand mit einer eigenen Freigabe zum Verwalten. Sehen Admins alle Tresore, kann es auch ein Admin.",
 		"notGiven": "Der bisherige Zugriff wurde entfernt, aber das neue Teilen hat nicht geklappt. Klicke gleich noch einmal auf „Teilen“, sonst bleibt der Zugriff weg.",
-		"closedTeams": "Betroffen: ein Team, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Teams, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}"
+		"closedTeams": "Betroffen: ein Team, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Teams, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}",
+		"staleTeam": "Dieses Team bekommt gerade einen neuen Schlüssel, bis dahin nimmt der Server keine neue Freigabe an. Versuche es später noch einmal. Hängt es an dieser Freigabe, entziehe dem Team erst den Zugriff und teile danach neu."
 	},
 	"right": {
 		"read": "Lesen",

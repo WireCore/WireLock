@@ -1309,7 +1309,8 @@
 		"closedOnes": "Affected: a vault whose name this device does not know. Its id begins with: {ids} | Affected: {n} vaults whose names this device does not know. Their ids begin with: {ids}",
 		"onlyWay": "Nothing was changed: you manage this vault only by this access yourself, and could not give it again afterwards. Somebody with access of their own to manage it can. If admins see all vaults, an admin can, too.",
 		"notGiven": "The access from before was removed, but sharing again has not worked. Click “Share” once more now, or the access stays gone.",
-		"closedTeams": "Affected: a team whose name this device does not know. Its id begins with: {ids} | Affected: {n} teams whose names this device does not know. Their ids begin with: {ids}"
+		"closedTeams": "Affected: a team whose name this device does not know. Its id begins with: {ids} | Affected: {n} teams whose names this device does not know. Their ids begin with: {ids}",
+		"staleTeam": "This team is getting a new key, and until then the server takes nothing new for it. Try again later. If it waits because of this access, take the access away from the team first, and share again afterwards."
 	},
 	"right": {
 		"read": "Read",

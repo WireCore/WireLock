@@ -48,6 +48,8 @@ interface Member {
 }
 interface Team {
 	id: string;
+	// Missing: as the id
+	name?: string;
 	members: Set<string>;
 	key: PublicPart | null;
 	// By person, and `org`
@@ -111,11 +113,17 @@ class Refusal extends Error {
 }
 
 // The server takes nothing else, and nothing less
+const isFields = (sent: object, names: string[]): boolean =>
+	JSON.stringify(Object.keys(sent).sort()) ===
+	JSON.stringify([...names].sort());
 function requireFields(sent: object, names: string[]): void {
-	const isSame =
-		JSON.stringify(Object.keys(sent).sort()) ===
-		JSON.stringify([...names].sort());
-	if (!isSame) throw new Refusal('V-IP', 400);
+	if (!isFields(sent, names)) throw new Refusal('V-IP', 400);
+}
+const GRANT = ['granteeType', 'granteeId', 'keyId', 'from', 'wrap'];
+interface NewTeam {
+	id: string;
+	name: string;
+	key: { publicKey: string; grants: Body['grants'] };
 }
 
 // Exactly those of `current`, by the fields `names`, and with the fields `more`
@@ -232,7 +240,7 @@ export class OrgServer {
 		const holdsOrg = !!this.orgKey?.wraps.has(person);
 		const requests = this.requestsOf(person).length;
 		const teams = [...this.teams.values()].map((team) => ({
-			...{ id: team.id, name: team.id, key: team.key },
+			...{ id: team.id, name: team.name ?? team.id, key: team.key },
 			members: [...team.members].map(this.memberId),
 			own: team.wraps.get(person) ?? null,
 			org: (holdsOrg && team.wraps.get('org')) || null,
@@ -400,7 +408,38 @@ export class OrgServer {
 			this.touch();
 			return say(204);
 		}
+		if (kind === 'teams' && !this.teams.has(id)) return no('NF', 404);
+		const isTeamRoute = /^(PATCH|DELETE) teams $|^\w+ teams members\//;
+		if (isTeamRoute.test(route)) {
+			const team = this.teams.get(id)!;
+			const who = rest[1] && this.personOf(rest[1]);
+			const isOwn = method === 'DELETE' && who === person;
+			if (!this.isManager(person) && !isOwn) return no('A-NATR', 403);
+			if (rest.length > 0) {
+				if (!who || (method === 'DELETE' && !team.members.has(who)))
+					return no('NF', 404);
+				if (method === 'POST') team.members.add(who);
+				else if (!this.leaveTeam(team, who)) return no('T-LK');
+			} else if (method === 'DELETE') {
+				const vaultIds = [...this.vaults.values()]
+					.filter(({ grants }) => grants.has(`team:${id}`))
+					.map((vault) => vault.id);
+				if (vaultIds.length > 0)
+					return say(409, { code: 'T-VG', vaultIds });
+				this.teams.delete(id);
+			} else team.name = (body as { name: string }).name;
+			this.touch();
+			return say(204);
+		}
 		if (!this.proven.has(token)) return no('K-PR', 403);
+		// Whoever has no access hears nothing of a vault
+		const reachable = this.vaults.get(id);
+		if (
+			kind === 'vaults' &&
+			rest[0] === 'grants' &&
+			(!reachable || !this.way(person, reachable))
+		)
+			return no('NF', 404);
 		if (route === 'GET vaults grants')
 			return say(
 				200,
@@ -424,6 +463,12 @@ export class OrgServer {
 				rest[1] === 'teams'
 					? `team:${rest[2]}`
 					: `member:${this.personOf(rest[1])}`;
+			const isGivenUp =
+				method === 'DELETE' && name === `member:${person}`;
+			const { right } = this.way(person, this.vaults.get(id)!)!;
+			if (method === 'PATCH' && !isFields(sent, ['right']))
+				return no('V-IP', 400);
+			if (right !== 'manage' && !isGivenUp) return no('A-NATR', 403);
 			const grant = grants.get(name);
 			if (!grant) return no('NF', 404);
 			const reached = this.reachedBy(name);
@@ -483,34 +528,47 @@ export class OrgServer {
 			}
 		if (route === 'PUT teams keys') {
 			const found = this.teams.get(id)!;
+			if (!isFields(sent, ['keyId', 'publicKey', 'grants']))
+				return no('V-IP', 400);
+			if (!this.isManager(person)) return no('A-NATR', 403);
 			if (found.key && found.wraps.size > 0) return no('T-KE');
 			const { keyId, publicKey, grants } = sent;
 			if (keyId !== (found.key?.keyId ?? 0) + 1) return no('T-VER');
-			if (grants.length === 0) return no('T-LK');
+			const refusal = this.refusalOf(person, found.members, grants);
+			if (refusal) return no(refusal, refusal === 'V-IP' ? 400 : 409);
 			found.key = { keyId, publicKey, stale: false };
-			found.wraps = new Map(
-				grants.map(({ granteeType, granteeId, from, wrap }) => [
-					granteeType === 'org' ? 'org' : this.personOf(granteeId)!,
-					{ from, wrap },
-				])
-			);
+			found.wraps = this.wrapsOf(grants);
 			for (const vault of this.vaults.values())
 				vault.grants.delete(`team:${id}`);
 			this.touch();
 			return say(204);
 		}
+		if (route === 'POST orgs teams') {
+			const { id: teamId, name, key } = sent as unknown as NewTeam;
+			if (
+				!isFields(sent, ['id', 'name', 'key']) ||
+				!isFields(key, ['publicKey', 'grants'])
+			)
+				return no('V-IP', 400);
+			if (!this.isManager(person)) return no('A-NATR', 403);
+			if (this.teams.has(teamId)) return no('EX');
+			const { publicKey, grants } = key;
+			// Whoever makes it is in it exactly if they send a wrap for themselves
+			const isIn = grants.some((one) => one.granteeType === 'member');
+			const members = new Set(isIn ? [person] : []);
+			const refusal = this.refusalOf(person, members, grants);
+			if (refusal) return no(refusal, refusal === 'V-IP' ? 400 : 409);
+			this.teams.set(teamId, {
+				...{ id: teamId, name, members, wraps: this.wrapsOf(grants) },
+				key: { keyId: 1, publicKey, stale: false },
+			});
+			return say(204);
+		}
 		if (route === 'POST orgs vaults') {
 			const [own, forOrg] = sent.grants as unknown as Grant[];
 			if (this.vaults.has(sent.id)) return no('EX');
-			// As strict as the server is
 			const isExact = (one: object, more: string[]) =>
-				Object.keys(one).sort().join() ===
-				[
-					...['from', 'granteeId', 'granteeType', 'keyId'],
-					...['keyVersion', 'wrap', ...more],
-				]
-					.sort()
-					.join();
+				isFields(one, [...GRANT, 'keyVersion', ...more]);
 			if (
 				own.from !== member.key.publicKey ||
 				!isExact(own, ['proof', 'right']) ||
@@ -547,20 +605,21 @@ export class OrgServer {
 		}
 		if (route === 'POST vaults grants') {
 			const vault = this.vaults.get(id)!;
+			if (!isFields(sent, [...GRANT, 'keyVersion', 'proof', 'right']))
+				return no('V-IP', 400);
 			if (this.way(person, vault)?.right !== 'manage')
 				return no('A-NATR', 403);
-			const { granteeType, granteeId, keyId, keyVersion, right, proof } =
-				sent;
+			if (vault.version !== sent.keyVersion) return no('V-VER');
+			const { granteeType, granteeId, keyId, right, proof } = sent;
 			const isMember = granteeType === 'member';
 			const who = isMember ? this.personOf(granteeId) : granteeId;
 			const to = isMember ? this.members.get(who!) : this.teams.get(who!);
 			if (!to) return no('NF', 404);
 			if (to.key?.keyId !== keyId)
 				return no(isMember ? 'M-VER' : 'T-VER');
-			if (vault.version !== keyVersion) return no('V-VER');
+			if (!isMember && to.key.stale) return no('R-ORD');
 			const name = `${granteeType}:${who}`;
 			if (vault.grants.has(name)) return no('G-EX');
-			if (!proof) return no('V-IP', 400);
 			vault.grants.set(name, { from, wrap, right, proof });
 			this.touch();
 			return say(204);
@@ -576,8 +635,11 @@ export class OrgServer {
 		}
 		if (route === 'PUT vaults grants/mine') {
 			const vault = this.vaults.get(id)!;
-			const grant = vault.grants.get(`member:${person}`)!;
-			if (!sent.proof) return no('V-IP', 400);
+			const grant = vault.grants.get(`member:${person}`);
+			if (!isFields(sent, ['keyVersion', 'from', 'wrap', 'proof']))
+				return no('V-IP', 400);
+			if (vault.version !== sent.keyVersion) return no('V-VER');
+			if (!grant) return no('NF', 404);
 			Object.assign(grant, { from, wrap, proof: sent.proof });
 			this.touch();
 			return say(204);
@@ -607,6 +669,53 @@ export class OrgServer {
 			return say(204);
 		}
 		throw new Error(`No route: ${route}`);
+	}
+
+	// What the server says to the wraps of a new team key
+	private refusalOf(
+		person: string,
+		members: Set<string>,
+		grants: Body['grants']
+	): string | undefined {
+		const { id, key } = this.members.get(person)!;
+		const { orgKey } = this;
+		const types = grants.map(({ granteeType }) => granteeType);
+		if (
+			new Set(types).size < types.length ||
+			grants.some(
+				(one) => !isFields(one, GRANT) || one.from !== key!.publicKey
+			)
+		)
+			return 'V-IP';
+		for (const { granteeType: type, granteeId, keyId } of grants) {
+			const isOwn = type === 'member';
+			if (granteeId !== (isOwn ? id : this.id)) return 'V-IP';
+			if (isOwn && !members.has(person)) return 'V-IP';
+			if (isOwn && keyId !== key!.keyId) return 'M-VER';
+			const isWanted = this.adminsSeeAll && orgKey && !orgKey.stale;
+			if (!isOwn && (!isWanted || keyId !== orgKey.keyId)) return 'O-VER';
+		}
+		return grants.length === 0 ? 'T-LK' : undefined;
+	}
+
+	private wrapsOf = (grants: Body['grants']): Map<string, Sent> =>
+		new Map(
+			grants.map(({ granteeType, granteeId, from, wrap }) => [
+				granteeType === 'org' ? 'org' : this.personOf(granteeId)!,
+				{ from, wrap },
+			])
+		);
+
+	// False: the others would lose its key by it
+	private leaveTeam(team: Team, person: string): boolean {
+		const { members, wraps, key } = team;
+		const isLast = wraps.has(person) && wraps.size === 1;
+		if (isLast && members.size > 1) return false;
+		const reached = this.vaultsOf(person);
+		members.delete(person);
+		if (wraps.delete(person)) key!.stale = true;
+		this.mark(reached.filter((vault) => !this.way(person, vault)));
+		return true;
 	}
 
 	private mark(vaults: Iterable<Vault>, isStale = true): void {

@@ -281,12 +281,28 @@ export async function share(
 		proof: await proveGrant(id, keyVersion, key, { ...to, publicKey }),
 	};
 	const send = () => requests.addGrant(ask, id, grant);
+	const name = granteeName(to);
 	await send().catch(async (error: unknown) => {
+		// A stale key gets nothing, and that of a team can wait for exactly this click: see
+		// `renewTeam`. The server names the old grant, which stays.
+		if (
+			error instanceof ApiError &&
+			error.code === 'R-ORD' &&
+			known.anchors.now.get(id)?.withdrawn?.includes(name)
+		) {
+			const named = (await requests.listGrants(ask, id)).find(
+				(one) => one.granteeType === to.type && one.granteeId === to.id
+			);
+			if (!named) throw error;
+			if (named.right !== right)
+				await requests.changeGrant(ask, id, to, right);
+			return;
+		}
 		if (!(error instanceof ApiError && error.code === 'G-EX')) throw error;
 		await giveAnew(ask, open, id, to, send);
 	});
 	await remember(opened, open, id, (list) =>
-		list.filter((one) => one !== granteeName(to))
+		list.filter((one) => one !== name)
 	);
 }
 

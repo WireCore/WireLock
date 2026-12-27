@@ -593,9 +593,12 @@ describe('withdrawing', () => {
 				});
 				await onPage(ann, async () => {
 					const own = await view();
-					if (way === 'share')
-						await own.share(id, to, 'read', teamKeyNow());
-					else await own.takeAway(id, to);
+					if (way === 'share') {
+						await own.share(id, to, 'write', teamKeyNow());
+						expect(vaultOf().grants.get('team:T')).toEqual({
+							...{ ...kept, right: 'write' },
+						});
+					} else await own.takeAway(id, to);
 				});
 				await work(ann);
 				expect(org.teams.get('T')!.key!.keyId).toBe(2);

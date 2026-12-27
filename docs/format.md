@@ -305,8 +305,15 @@ What a proof does not tell:
 [anchor](#lineage-of-a-vault-key) of the vault, and before the request goes out. If the server
 names one of them for a new key of that vault, the device does not renew it and says why. This ends
 when the person shares the vault with them again, or takes it away once more and the server
-follows. It is only known to the device that did it: another one, also of the same person, renews
-as the server says. Somebody who is taken out of the organisation or out of a team is not in it.
+follows. A withdrawal is only known to the device that did it: another one, also of the same
+person, renews as the server says. Somebody who is taken out of the organisation or out of a team
+is not in it.
+
+The same holds for the next key of a team, if the server names a vault for it that this device has
+taken from that team: whoever has that key opens the vault. As long as the key of the team is
+stale, the server takes no new grant for it (`R-ORD`). If the person then shares the vault with
+the team again, the grant that the server names stays, with the right they choose, and only the
+withdrawal is forgotten.
 
 ### Lineage of a vault key
 
@@ -346,7 +353,9 @@ part in the decision below, and a key that is refused never changes it.
 
 Also beside it is, as `withdrawn`, from whom this device has taken the vault away: a list of
 `member:<id>` and `team:<id>`. It is optional too, stays with every new key, and only a renewal
-asks for it: see [proofs of grants](#proofs-of-grants).
+of the vault key or of a team key asks for it: see [proofs of grants](#proofs-of-grants). Without
+an anchor there is no place for it: if the vault does not open on this device, the withdrawal is
+not remembered, and the person is told so.
 
 A device uses a vault key, to read or to seal, only if
 

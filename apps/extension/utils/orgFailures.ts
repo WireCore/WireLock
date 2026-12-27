@@ -15,6 +15,8 @@ const IN_FORM = new Map<string, Failure>([
 	// It has only a name
 	['create V-IP', { text: 'orgError.badName' }],
 	['join O-MB', { text: 'orgError.youAreIn' }],
+	// Only a team can have one which is stale
+	['share R-ORD', { text: 'orgError.staleTeam' }],
 	['share changed', { text: 'orgError.notShared' }],
 ]);
 const FAILURES = new Map<string, Failure>([
