@@ -13,12 +13,14 @@ import {
 	asking,
 	changedOf,
 	noteMembers,
+	noteOrgKey,
 	noteShared,
 	readKnown,
 	readVaults,
 	type OrgWarning,
 } from '../utils/orgKeys';
 import * as requests from '../utils/orgs';
+import * as settings from '../utils/orgSettings';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { StorageError } from '../utils/records';
@@ -451,6 +453,23 @@ async function withdrawnOf(vault: string): Promise<string[]> {
 		: [];
 }
 
+// Without the first rule there is nothing for the other one: both go together
+const setSeeAll = (id: string, adminsSeeAll: boolean): Promise<unknown> => {
+	const org = _orgs.value.find((one) => one.id === id);
+	return following(
+		requests.setPolicy(ask, id, {
+			adminsSeeAll,
+			...(!adminsSeeAll && org?.recovery && { recovery: false }),
+		})
+	);
+};
+
+async function replaceOrgKey(id: string): Promise<void> {
+	const opened = unlocked();
+	const key = await following(settings.replaceOrgKey(opened, ask, id));
+	void noteOrgKey(opened, id, key).then(follow).catch(report);
+}
+
 async function create(name: string): Promise<void> {
 	const { id } = await requests.createOrg(ask, name);
 	await follow();
@@ -494,6 +513,15 @@ export function useOrg() {
 			following(sharing.changeRight(unlocked(), ask, vault, to, right)),
 		takeAway: (vault: string, from: sharing.Grantee) =>
 			following(sharing.takeAway(unlocked(), ask, vault, from)),
+		rename: (id: string, name: string) =>
+			following(requests.renameOrg(ask, id, name)),
+		removeOrg: (id: string) => following(requests.deleteOrg(ask, id)),
+		setSeeAll,
+		replaceOrgKey,
+		replaceTeamKey: (id: string, team: string) =>
+			following(settings.replaceTeamKey(unlocked(), ask, id, team)),
+		audit: (id: string, of?: Parameters<typeof requests.readAudit>[2]) =>
+			requests.readAudit(ask, id, of),
 		create,
 		join,
 		typedCode: _code,

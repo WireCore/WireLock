@@ -43,6 +43,27 @@ export interface Grant {
 	right: Right;
 }
 
+export interface LogEvent {
+	id: number;
+	at: string;
+	actorId: string | null;
+	action: string;
+	data: object;
+}
+const isLog = (value: unknown): value is LogEvent[] =>
+	Array.isArray(value) &&
+	value.every((one: Partial<LogEvent> | null) => {
+		const { id, at, actorId, action, data } = one ?? {};
+		return (
+			Number.isSafeInteger(id) &&
+			typeof at === 'string' &&
+			(actorId === null || typeof actorId === 'string') &&
+			typeof action === 'string' &&
+			typeof data === 'object' &&
+			data !== null
+		);
+	});
+
 // Whether the fields named are texts, and those of `more` too if they are there
 const has =
 	<T>(names: string[], more: string[] = []) =>
@@ -76,6 +97,32 @@ const codePath = (code: string) => `org-invites/${inUrl(code.trim())}`;
 
 export const createOrg = (ask: Ask, name: string) =>
 	ask('POST', 'orgs', { name }, isJoined);
+
+export const renameOrg = (ask: Ask, org: string, name: string) =>
+	ask('PATCH', `orgs/${inUrl(org)}`, { name });
+
+export const deleteOrg = (ask: Ask, org: string) =>
+	ask('DELETE', `orgs/${inUrl(org)}`);
+
+export const setPolicy = (
+	ask: Ask,
+	org: string,
+	policy: { adminsSeeAll: boolean; recovery?: false }
+) => ask('PATCH', `orgs/${inUrl(org)}/policy`, policy);
+
+// The newest events, or those before the one with the id `before`. `actor`: a `userId`
+export const readAudit = (
+	ask: Ask,
+	org: string,
+	{ before, actor }: { before?: number; actor?: string } = {}
+) => {
+	const query = new URLSearchParams({
+		...(before !== undefined && { before: String(before) }),
+		...(actor && { actor }),
+	}).toString();
+	const path = `orgs/${inUrl(org)}/audit${query && `?${query}`}`;
+	return ask('GET', path, undefined, isLog);
+};
 
 export const listMembers = (ask: Ask, org: string): Promise<MemberDto[]> =>
 	ask('GET', `orgs/${inUrl(org)}/members`, undefined, isMembers);

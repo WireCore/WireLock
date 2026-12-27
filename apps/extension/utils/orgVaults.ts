@@ -62,6 +62,19 @@ export const teamKey = (
 	id: string
 ): KeyPair | undefined => teams.get(id) ?? forOrg.get(id);
 
+// The key of the organisation, if something may be sealed to it right now
+export const orgToSeal = (
+	{ adminsSeeAll, orgKey }: OrgDto,
+	pins: Known['pins']
+): PublicKey | undefined =>
+	adminsSeeAll &&
+	orgKey &&
+	!orgKey.stale &&
+	checkPin(pins, ORG, orgKey) === 'same' &&
+	isConfirmed(pins, ORG)
+		? orgKey
+		: undefined;
+
 // Makes one vault, however often it is called after a failure. Its key and name are
 // remembered before anything is sent: a server which answers with another key is
 // noticed. Of a vault which never came about that stays, and shows nowhere.
@@ -96,16 +109,10 @@ export function startVault(
 					}),
 				},
 			];
-			const { orgKey } = org;
 			// Else the server asks for it, and a pass passes it on once the user has
 			// compared the key
-			if (
-				org.adminsSeeAll &&
-				orgKey &&
-				!orgKey.stale &&
-				checkPin(pins, ORG, orgKey) === 'same' &&
-				isConfirmed(pins, ORG)
-			)
+			const orgKey = orgToSeal(org, pins);
+			if (orgKey)
 				grants.push({
 					...{ granteeType: 'org', granteeId: id },
 					...{ keyId: orgKey.keyId, from: publicKey },

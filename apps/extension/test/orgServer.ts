@@ -134,6 +134,7 @@ function requireSet(
 
 export class OrgServer {
 	readonly id = 'org-1';
+	name = 'Org';
 	readonly isGone = false;
 	readonly maxItems = Infinity;
 	readonly items = new Map<string, StoredItem>();
@@ -226,7 +227,7 @@ export class OrgServer {
 		const member = this.members.get(person);
 		if (!member) return undefined;
 		const { id: memberId, role, resting } = member;
-		const basis = { id: this.id, name: 'Org', role, memberId, resting };
+		const basis = { id: this.id, name: this.name, role, memberId, resting };
 		if (resting) return basis;
 		const holdsOrg = !!this.orgKey?.wraps.has(person);
 		const requests = this.requestsOf(person).length;
@@ -371,6 +372,16 @@ export class OrgServer {
 			this.leave(this.personOf(rest[1])!);
 			return say(204);
 		}
+		if (route === 'PATCH orgs ') {
+			({ name: this.name } = body as { name: string });
+			this.touch();
+			return say(204);
+		}
+		if (route === 'DELETE orgs ') {
+			if (this.vaults.size > 0) return no('O-VE');
+			this.members.clear();
+			return say(204);
+		}
 		if (route === 'GET orgs audit') return say(200, this.log);
 		if (route === 'PATCH orgs policy') {
 			const { adminsSeeAll } = body as { adminsSeeAll: boolean };
@@ -470,6 +481,24 @@ export class OrgServer {
 				if (!(error instanceof Refusal)) throw error;
 				return no(error.code, error.status);
 			}
+		if (route === 'PUT teams keys') {
+			const found = this.teams.get(id)!;
+			if (found.key && found.wraps.size > 0) return no('T-KE');
+			const { keyId, publicKey, grants } = sent;
+			if (keyId !== (found.key?.keyId ?? 0) + 1) return no('T-VER');
+			if (grants.length === 0) return no('T-LK');
+			found.key = { keyId, publicKey, stale: false };
+			found.wraps = new Map(
+				grants.map(({ granteeType, granteeId, from, wrap }) => [
+					granteeType === 'org' ? 'org' : this.personOf(granteeId)!,
+					{ from, wrap },
+				])
+			);
+			for (const vault of this.vaults.values())
+				vault.grants.delete(`team:${id}`);
+			this.touch();
+			return say(204);
+		}
 		if (route === 'POST orgs vaults') {
 			const [own, forOrg] = sent.grants as unknown as Grant[];
 			if (this.vaults.has(sent.id)) return no('EX');

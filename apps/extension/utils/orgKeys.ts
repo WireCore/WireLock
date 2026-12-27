@@ -783,6 +783,20 @@ export const noteShared = (
 			await saveKnown(opened, org, known);
 	});
 
+// The user has made this key of the organisation here: there is nothing to compare
+export const noteOrgKey = (
+	opened: Opened,
+	id: string,
+	key: PublicKey
+): Promise<void> =>
+	withOrgsLock(async () => {
+		const org = (await readOrgs()).orgs.find((other) => other.id === id);
+		const known = await readKnown(opened, id);
+		if (!org || !known || typeof known === 'string') return;
+		movePin(known, ORG, key, 'accepted', org, await readVaults());
+		await saveKnown(opened, org, known);
+	});
+
 // The user goes on with the own membership key which a warning `own` or `pins`
 // names, or with a new one if it names none. With a new one the pins of this device
 // stay. With the named one those of the server count, and of the ones here only what
