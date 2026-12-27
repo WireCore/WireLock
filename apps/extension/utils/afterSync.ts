@@ -30,8 +30,9 @@ import type { Opened } from '../composables/useAuth';
 import { ACCOUNT, ITEM, VAULT, isShared } from './records';
 import { report } from './report';
 import { createKeys, loginItem, ownerOf } from './server';
-import { conflictKey, createReplicaStore } from './serverArea';
+import { conflictKey, createReplicaStore, readPending } from './serverArea';
 import { statusItem, syncInUse, type SyncStatus } from './syncRunner';
+import { withItemsLock } from './vault';
 
 interface Seen {
 	record: StoredRecord;
@@ -249,11 +250,17 @@ export async function closeMerge(
 }
 
 // Goes with the `theirs` of the mark
-async function setSign(key: string): Promise<void> {
-	const name = conflictKey(key);
-	if (!(name in (await browser.storage.local.get(name))))
-		await browser.storage.local.set({ [name]: { key, at: Date.now() } });
-}
+const setSign = (key: string): Promise<void> =>
+	withItemsLock(async () => {
+		const name = conflictKey(key);
+		// A sync may have solved it since
+		if (!Object.values(await readPending([key])).some((m) => m.theirs))
+			return;
+		if (!(name in (await browser.storage.local.get(name))))
+			await browser.storage.local.set({
+				[name]: { key, at: Date.now() },
+			});
+	});
 
 // Merges what fits together. The rest waits for the user, with a sign that a
 // page has looked at it: which fields differ would show without a key.

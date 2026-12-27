@@ -194,6 +194,10 @@ test('says which vault waits for a new key, and why', async () => {
 	await org.grant(id, cem);
 	await org.write(bob, id, 'Kaputt', true);
 	await org.dropProof(id, bob);
+	const team = await org.addTeam('Technik');
+	const other = await org.share('Vom Team', 'Zweite', team);
+	await org.grant(other, cem);
+	await org.dropProof(other, team);
 	await org.remove(cem);
 	await askForSync(one);
 	await vault(one, 'Gemeinsam').click();
@@ -215,10 +219,28 @@ test('says which vault waits for a new key, and why', async () => {
 	await again.focus();
 	await one.keyboard.press('Enter');
 	await expect
-		.poll(() => paths.filter((path) => path.endsWith('/renew')).length)
+		.poll(() => paths.filter((path) => path.endsWith(`${id}/renew`)).length)
 		.toBe(1);
 	await expect(hint).toBeVisible();
-	await one.screenshot({});
+	// The button was gone for a moment, but the focus does not go to nowhere
+	const hasFocus = () =>
+		one.evaluate(() => document.activeElement !== document.body);
+	await expect.poll(hasFocus).toBe(true);
+	await again.focus();
+	await one.evaluate(async () => {
+		const name = 'srv:orgReport';
+		const { [name]: found } = await chrome.storage.local.get(name);
+		await chrome.storage.local.set({
+			[name]: { ...(found as object), stale: [] },
+		});
+	});
+	await expect(hint).toBeHidden();
+	await expect(one.locator('h1')).toBeFocused();
+	await askForSync(one);
+	await vault(one, 'Vom Team').click();
+	await expect(
+		one.getByText('Zugriff auf den Tresor hat: Technik.')
+	).toBeVisible();
 });
 
 test('shows shared vaults without a click, also of a team', async () => {

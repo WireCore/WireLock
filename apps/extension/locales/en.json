@@ -959,12 +959,14 @@
 		"retry": "Renew now",
 		"confirm": "Somebody first has to confirm that the keys of everyone who gets the new one are genuine.",
 		"changed": "A person or the organisation has another key than before. Until that is cleared up, they get no new one.",
-		"items": "One entry cannot be opened. Delete it for good, then this goes on. | {n} entries cannot be opened. Delete them for good, then this goes on.",
+		"items": "One entry cannot be opened. It is called “Unreadable entry” in the list or in the trash. Delete it for good, then this goes on. | {n} entries cannot be opened. They are called “Unreadable entry” in the list or in the trash. Delete them for good, then this goes on.",
 		"closed": "A key which is needed for this cannot be opened on this device.",
 		"right": "Only somebody who may manage the vault and has the keys for it can do this. It happens by itself as soon as they open WireLock.",
 		"unproven": "It cannot be verified that a team really has access to a vault. Somebody who may manage the vault has to remove the team and share it again.",
+		"unprovenTeams": "It cannot be verified that this team really has access to the vault: {names}. Somebody who may manage the vault has to remove the team and share it again. | It cannot be verified that these teams really have access to the vault: {names}. Somebody who may manage the vault has to remove the teams and share it with them again.",
 		"order": "Something else in the organisation needs a new key first.",
 		"limit": "The server has had too many requests just now. WireLock tries again later.",
-		"refused": "The server has not accepted the new key."
+		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
+		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows."
 	}
 }

@@ -205,6 +205,36 @@ describe('a shared vault', () => {
 		).toEqual(first);
 	});
 
+	it('gets a new key while merges go on, and "renew" waits for it', async () => {
+		await open();
+		const { useSync } = await import('./useSync');
+		const { finish, renewNow, renewing, stale } = useSync();
+		const vault = org.vaults.get(id)!;
+		let go = () => {};
+		const held = new Promise<void>((done) => (go = done));
+		const { fetch } = ann.server;
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			if (init.method === 'POST' && url.endsWith(`${id}/renew`))
+				await held;
+			return fetch(url, init);
+		});
+		vault.stale = true;
+		vault.seq++;
+		vault.revision++;
+		let isDone = false;
+		const done = renewNow(org.id).then(() => (isDone = true));
+		await vi.waitFor(() =>
+			expect(renewing.value).toMatchObject({ vault: id, all: 3 })
+		);
+		await finish();
+		expect(renewing.value).toBeDefined();
+		expect([isDone, vault.version]).toEqual([false, 1]);
+		go();
+		await done;
+		expect(vault).toMatchObject({ version: 2, stale: false });
+		expect([renewing.value, stale.value]).toEqual([undefined, []]);
+	});
+
 	it('is neither deleted nor the last own one', async () => {
 		const page = await open();
 		const { store } = page;

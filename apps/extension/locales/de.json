@@ -959,12 +959,14 @@
 		"retry": "Jetzt erneuern",
 		"confirm": "Zuerst muss jemand bestätigen, dass die Schlüssel aller echt sind, die den neuen bekommen.",
 		"changed": "Eine Person oder die Organisation hat einen anderen Schlüssel als bisher. Solange das nicht geklärt ist, bekommt sie keinen neuen.",
-		"items": "Ein Eintrag lässt sich nicht öffnen. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Lösche sie endgültig, dann geht es weiter.",
+		"items": "Ein Eintrag lässt sich nicht öffnen. Er heißt in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Sie heißen in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche sie endgültig, dann geht es weiter.",
 		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
 		"right": "Das kann nur jemand, der den Tresor verwalten darf und die Schlüssel dafür hat. Es geht von selbst, sobald diese Person WireLock öffnet.",
 		"unproven": "Es lässt sich nicht prüfen, ob ein Team wirklich Zugriff auf einen Tresor hat. Wer den Tresor verwalten darf, muss das Team entfernen und den Tresor neu mit ihm teilen.",
+		"unprovenTeams": "Es lässt sich nicht prüfen, ob dieses Team wirklich Zugriff auf den Tresor hat: {names}. Wer den Tresor verwalten darf, muss das Team entfernen und den Tresor neu mit ihm teilen. | Es lässt sich nicht prüfen, ob diese Teams wirklich Zugriff auf den Tresor haben: {names}. Wer den Tresor verwalten darf, muss die Teams entfernen und den Tresor neu mit ihnen teilen.",
 		"order": "Vorher braucht etwas anderes in der Organisation einen neuen Schlüssel.",
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
-		"refused": "Der Server hat den neuen Schlüssel nicht angenommen."
+		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
+		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt."
 	}
 }

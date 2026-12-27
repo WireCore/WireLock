@@ -83,7 +83,12 @@
 			/>
 		</div>
 
-		<RenewalHint v-if="vault" :key="vault.id" :vault="vault" />
+		<RenewalHint
+			v-if="vault"
+			:key="vault.id"
+			:vault="vault"
+			@left="emit('focusHeading')"
+		/>
 
 		<ActiveTags
 			v-model="tagKeys"

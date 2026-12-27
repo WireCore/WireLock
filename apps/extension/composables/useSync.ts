@@ -21,7 +21,7 @@ import {
 } from '../utils/serverArea';
 import { askForSync, syncInUse, updateStatus } from '../utils/syncRunner';
 import { storedMethod } from '../utils/vault';
-import { useAuth } from './useAuth';
+import { useAuth, type Opened } from './useAuth';
 import { useServer } from './useServer';
 
 const { userKey, accountId } = useAuth();
@@ -34,8 +34,6 @@ const _stale = shallowRef<StaleKey[]>([]);
 // By this page, right now
 const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
-let finishing: Promise<void> | undefined;
-let again = false;
 
 const _count = computed(() => Object.keys(_pending.value).length);
 // Those which a merge still needs come later: the same question would come back
@@ -98,34 +96,40 @@ const hasWork = () =>
 		.length > 0 ||
 	status.value.keys === 'missing';
 
-// What needs the keys, once this page has them
-function finish(): Promise<void> {
-	if (finishing) {
-		again = true;
-		return finishing;
-	}
+// One at a time. Called meanwhile, it runs once more, and both calls wait for that.
+function inTurn(task: (opened: Opened) => Promise<unknown>) {
+	let running: Promise<void> | undefined;
+	let again = false;
 	const run = async () => {
 		do {
 			again = false;
 			if (!userKey.value) return;
 			if ((await storedMethod()) !== 'server') return;
 			if (!userKey.value || !accountId.value) return;
-			const opened = {
-				userKey: userKey.value,
-				accountId: accountId.value,
-			};
-			if (hasWork()) await finishSync(opened);
-			// It has to be the same unlock all the time
-			const isOpen = () => userKey.value === opened.userKey;
-			await syncOrgKeys(opened, isOpen, (vault, done, all) => {
-				_renewing.value = { vault, done, all };
-			}).finally(() => (_renewing.value = undefined));
+			await task({ userKey: userKey.value, accountId: accountId.value });
 		} while (again);
 	};
-	return (finishing = run()
-		.catch(report)
-		.finally(() => (finishing = undefined)));
+	return (): Promise<void> => {
+		if (running) again = true;
+		return (running ??= run()
+			.catch(report)
+			.finally(() => (running = undefined)));
+	};
 }
+
+// What needs the keys, once this page has them
+const finish = inTurn(async (opened) => {
+	if (hasWork()) await finishSync(opened);
+});
+// Apart from it: a renewal can take minutes, and no merge has to wait for that
+const passKeys = inTurn((opened) => {
+	// It has to be the same unlock all the time
+	const isOpen = () => userKey.value === opened.userKey;
+	return syncOrgKeys(opened, isOpen, (vault, done, all) => {
+		_renewing.value = { vault, done, all };
+	}).finally(() => (_renewing.value = undefined));
+});
+const goOn = () => finish().then(passKeys);
 
 // The server has no keys, and the user wants this account to get the vaults
 async function uploadVaults(): Promise<void> {
@@ -134,12 +138,14 @@ async function uploadVaults(): Promise<void> {
 	await sendMissingKeys(createReplicaStore(), opened, true);
 }
 
-// Tries to renew the stale keys of an organisation again, whatever they wait for
+// Tries to renew the stale keys of an organisation again, whatever they wait for. Ends
+// once that is done.
 async function renewNow(org: string): Promise<void> {
 	if (!userKey.value || !accountId.value) throw new StorageError('locked');
 	const opened = { userKey: userKey.value, accountId: accountId.value };
 	await retryRenewal(opened, org);
 	await syncInUse();
+	await goOn();
 }
 
 // Writes them into what is known: with thousands of them, a sync changes only a
@@ -160,7 +166,7 @@ async function load() {
 		if (marks.length > 0) {
 			early?.push(...marks);
 			follow(marks);
-			void finish();
+			void goOn();
 		}
 		if (
 			marks.length > 0 ||
@@ -177,7 +183,7 @@ async function load() {
 	});
 	orgReportItem.watch((now) => (_stale.value = now?.stale ?? []));
 	_stale.value = (await orgReportItem.getValue())?.stale ?? [];
-	watch([status, userKey], () => void finish());
+	watch([status, userKey], () => void goOn());
 	watch(status, () => void readVaults().catch(report));
 	watch(
 		[_pending, status, userKey],
@@ -188,7 +194,7 @@ async function load() {
 	follow(early);
 	early = undefined;
 	await Promise.all([readConflicts(), readVaults()]);
-	void finish();
+	void goOn();
 }
 
 // Once per page. Also asks the background for a sync, as a page opens.

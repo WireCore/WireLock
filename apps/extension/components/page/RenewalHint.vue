@@ -1,18 +1,21 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Progress } from '@wirecore/wirelayer-vue';
 	import { useSync } from '@@/composables/useSync';
 	import { hintOf } from '@@/utils/renew';
 	import { report } from '@@/utils/report';
 	import { failureOf } from '@@/utils/serverErrors';
+	import { readOrgs } from '@@/utils/sharedKeys';
 	import type { Vault } from '@@/types/items';
 
 	// A vault whose key gets a successor: it goes by itself, so this only shows how far
 	// it is, and what keeps it from going on
 	const props = defineProps<{ vault: Vault }>();
+	// The button is gone, and the focus with it
+	const emit = defineEmits<{ left: [] }>();
 
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const { stale, renewing, renewNow } = useSync();
 
 	const running = computed(() =>
@@ -27,6 +30,34 @@
 				hint.value.reason
 			)
 	);
+
+	// Those to which it cannot be verified that the vault is shared
+	const teams = shallowRef<string[]>([]);
+	watch(
+		hint,
+		async (now) => {
+			const { orgs } = await readOrgs();
+			const org = orgs.find(({ id }) => id === now?.org);
+			if (now !== hint.value) return;
+			teams.value = (org?.teams ?? [])
+				.filter(({ id }) => now?.ids?.includes(id))
+				.map(({ name }) => name);
+		},
+		{ immediate: true }
+	);
+	const text = computed(() => {
+		const { reason, ids = [] } = hint.value!;
+		if (reason !== 'unproven' || teams.value.length === 0)
+			return t(`renewal.${reason}`, { n: ids.length }, ids.length);
+		const names = new Intl.ListFormat(locale.value).format(teams.value);
+		return t('renewal.unprovenTeams', { names }, teams.value.length);
+	});
+
+	watch([running, hint], async () => {
+		const hadFocus = !!document.activeElement?.closest('[data-renewal]');
+		await nextTick();
+		if (hadFocus && document.activeElement === document.body) emit('left');
+	});
 
 	const busy = ref(false);
 	const failed = ref('');
@@ -67,18 +98,11 @@
 		:title="t('renewal.open', { name: vault.name })"
 		class="mx-6 mb-3"
 	>
-		<p>
-			{{
-				t(
-					`renewal.${hint.reason}`,
-					{ n: hint.ids?.length ?? 0 },
-					hint.ids?.length ?? 0
-				)
-			}}
-		</p>
+		<p>{{ text }}</p>
 		<p v-if="failed" role="alert" class="mt-1">{{ failed }}</p>
 		<Button
 			v-if="canRetry"
+			data-renewal
 			size="sm"
 			variant="soft"
 			class="mt-2"

@@ -433,9 +433,13 @@ export class ServerOrg {
 		});
 	}
 
-	// As if only the server said that this person has a grant
-	async dropProof(id: string, person: ServerAccount): Promise<void> {
-		const { id: granteeId } = await this.memberOf(person);
+	// As if only the server said that this person, or team, has a grant
+	async dropProof(
+		id: string,
+		to: ServerAccount | { id: string }
+	): Promise<void> {
+		const isPerson = to instanceof ServerAccount;
+		const { id: granteeId } = isPerson ? await this.memberOf(to) : to;
 		await sql(
 			`UPDATE VaultGrant SET proof = NULL WHERE vaultId = '${id}' AND granteeId = '${granteeId}'`
 		);
