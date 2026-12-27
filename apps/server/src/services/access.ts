@@ -138,6 +138,17 @@ export async function orgWraps(tx: Tx, organizationId: string) {
 	return grants.filter(({ keyId, team }) => team.key?.keyId === keyId);
 }
 
+/// The ids of all memberships. For a change of `MembershipKey`: with a condition on
+/// `member` instead, it would go through the keys of everybody on the server, wait for
+/// whoever changes theirs, and fail then.
+export const memberIdsOf = async (tx: Tx, organizationId: string) =>
+	(
+		await tx.member.findMany({
+			where: { organizationId },
+			select: { id: true },
+		})
+	).map(({ id }) => id);
+
 /// The memberships that give access now: neither resting nor, with WireCloud, in a
 /// suspended company.
 export async function activeMembers(

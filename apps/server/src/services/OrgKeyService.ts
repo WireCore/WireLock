@@ -14,6 +14,7 @@ import {
 	heldKey,
 	keepManager,
 	holders,
+	memberIdsOf,
 	requireRight,
 	touch,
 	vaultsOfTeams,
@@ -309,7 +310,7 @@ async function dropOldKey(
 async function dropRecoveries(tx: Tx, organizationId: string): Promise<void> {
 	await tx.recoveryRequest.deleteMany({ where: { organizationId } });
 	await tx.membershipKey.updateMany({
-		where: { member: { organizationId } },
+		where: { memberId: { in: await memberIdsOf(tx, organizationId) } },
 		data: { recoveryWrap: null, recoveryOrgKeyId: null },
 	});
 }

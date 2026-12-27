@@ -12,10 +12,20 @@ import vectors from '../../../packages/core/test/vectors/vectors.json' with { ty
 import prisma from '../src/database.js';
 import { env } from '../src/lib/env.js';
 import { list } from '../src/services/AuditService.js';
+import { transaction } from '../src/services/KeyService.js';
 import { ageSessions, bearerOf, signIn } from './helpers/auth.js';
 import { resetDb } from './helpers/db.js';
-import { queued } from './helpers/locks.js';
-import { base64, call, prove, result, userKey, wrap } from './helpers/orgs.js';
+import { blocked, queued } from './helpers/locks.js';
+import {
+	base64,
+	call,
+	newMember,
+	newOrg,
+	prove,
+	result,
+	userKey,
+	wrap,
+} from './helpers/orgs.js';
 import { newUser, type User } from './helpers/sync.js';
 
 const original = { ...env, AUTH_MODE: undefined };
@@ -494,6 +504,64 @@ describe('org key', () => {
 		expect(await put(paul, { from: base64(32) })).toBe('409 M-NF');
 		await addKey(paul);
 		expect(await put(paul)).toBe('404 NF');
+	});
+});
+
+describe('somebody in another organisation who changes their own key', () => {
+	/// Runs `work` beside it. If that waits for them, only until they are done.
+	async function meanwhile<T>(work: () => Promise<T>) {
+		const { id } = await newMember('eve', await newOrg('Other'));
+		// The last one: only who has read a row before fails at a changed one
+		const memberId = 'z'.repeat(22);
+		await prisma.member.update({ where: { id }, data: { id: memberId } });
+		let answer!: Promise<T>;
+		let waited!: boolean;
+		await prisma.$transaction(
+			async (tx) => {
+				await tx.membershipKey.update({
+					where: { memberId },
+					data: { pinsRevision: 1 },
+				});
+				answer = work();
+				waited = await Promise.race([
+					answer.then(() => false),
+					blocked(1).then(() => true),
+				]);
+			},
+			{ isolationLevel: 'ReadCommitted' }
+		);
+		return { answer: await answer, waited };
+	}
+	const done = { answer: 204, waited: false };
+
+	it('does not keep a manager from making the org key', async () => {
+		await addKey(olga);
+		const make = () => send(olga, 'PUT', 'keys', orgKeyOf(olga));
+		expect(await meanwhile(make)).toEqual(done);
+	});
+
+	it('does not keep a manager from losing it', async () => {
+		const { adam } = await withOrgKey();
+		await prisma.membershipKey.updateMany({ data: { escrowed: true } });
+		const demote = () =>
+			send(olga, 'PATCH', `members/${adam.id}`, { role: 'member' });
+		expect(await meanwhile(demote)).toEqual(done);
+		expect((await state()).holders).toEqual(['olga']);
+	});
+
+	it('lets a transaction that reads the keys of all begin again', async () => {
+		await addKey(olga);
+		let runs = 0;
+		await meanwhile(() =>
+			transaction((tx) => {
+				runs++;
+				return tx.membershipKey.updateMany({
+					where: { member: { organizationId: orgId } },
+					data: { stale: true },
+				});
+			})
+		);
+		expect(runs).toBe(2);
 	});
 });
 

@@ -12,7 +12,8 @@ import type { z } from 'zod';
 const PROOF_MS = 2 * 60_000;
 
 /// One transaction, run once more if the database ended it to resolve a
-/// deadlock: nothing of it was kept then.
+/// deadlock, or because a row changed while a statement read: nothing of it was
+/// kept then.
 export async function transaction<T>(
 	work: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
@@ -26,22 +27,30 @@ export async function transaction<T>(
 		});
 	return inSlot(() =>
 		run().catch((error: unknown) => {
-			if (isDeadlock(error)) return run();
+			if (canRepeat(error)) return run();
 			throw error;
 		})
 	);
 }
 
 interface DriverMeta {
-	driverAdapterError?: { cause?: { kind?: string } };
+	driverAdapterError?: { cause?: { kind?: string; code?: number } };
 }
 
-/// Prisma has a code of its own for it, but not for `$queryRaw`.
-const isDeadlock = (error: unknown) =>
-	error instanceof Prisma.PrismaClientKnownRequestError &&
-	(error.code === 'P2034' ||
-		(error.meta as DriverMeta | undefined)?.driverAdapterError?.cause
-			?.kind === 'TransactionWriteConflict');
+/// `ER_CHECKREAD` of MariaDB, "try restarting transaction"
+const ROW_CHANGED = 1020;
+
+/// Prisma has a code of its own for a deadlock, but not for `$queryRaw`.
+function canRepeat(error: unknown): boolean {
+	if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+	const cause = (error.meta as DriverMeta | undefined)?.driverAdapterError
+		?.cause;
+	return (
+		error.code === 'P2034' ||
+		cause?.kind === 'TransactionWriteConflict' ||
+		cause?.code === ROW_CHANGED
+	);
+}
 
 // Who finds no free connection within 2 s fails (`database.ts`), so the
 // transactions that write wait here instead, without one: at most 5 of the 10

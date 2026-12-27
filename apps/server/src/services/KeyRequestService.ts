@@ -6,6 +6,7 @@ import {
 	heldKey,
 	heldWraps,
 	holders,
+	memberIdsOf,
 	orgWraps,
 	teamWraps,
 	touch,
@@ -290,11 +291,9 @@ export async function dropOrgKey(
 		.map(({ teamId }) => teamId)
 		.filter((id) => !kept.has(id));
 	await markTeams(tx, teamIds);
+	const ids = await memberIdsOf(tx, organizationId);
 	await tx.membershipKey.updateMany({
-		where: {
-			escrowed: true,
-			member: { organizationId, id: { not: memberId } },
-		},
+		where: { escrowed: true, memberId: { in: ids, not: memberId } },
 		data: { stale: true },
 	});
 	const data = grants.map(({ keyId }) => ({ memberId, keyId }));
