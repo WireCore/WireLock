@@ -192,6 +192,7 @@
 				class="w-full"
 				:error="failed"
 				:dirty="true"
+				tag
 			/>
 		</div>
 		<div

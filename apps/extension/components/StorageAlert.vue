@@ -30,6 +30,8 @@
 		vault?: string;
 		entry?: boolean;
 		entryId?: string;
+		// It is a tag, which has no other place
+		tag?: boolean;
 		// What the user has typed, to copy it if it cannot be saved there any more
 		typed?: string;
 	}>();
@@ -48,7 +50,8 @@
 		if (code.value === 'right') return 'storage.right';
 		if (code.value === 'noAccess') return 'storage.noAccess';
 		if (code.value === 'closed') return 'storage.closed';
-		if (code.value === 'movedShared') return 'storage.movedShared';
+		if (code.value === 'movedShared')
+			return props.tag ? 'storage.turned' : 'storage.movedShared';
 		if (code.value === 'onTheWay') return 'storage.onTheWay';
 		if (code.value === 'unmerged') return 'storage.unmerged';
 		if (code.value === 'changed') return 'storage.changed';

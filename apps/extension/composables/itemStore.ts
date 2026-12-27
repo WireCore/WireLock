@@ -98,9 +98,13 @@ async function read(call: number) {
 	for (const id of vaults.keys()) if (!rights.has(id)) privateIds.add(id);
 	// An entry does not change its vault across the border of an organisation: it is
 	// another one, and shows only once nothing here remembers the old one
+	const unshown = new Set<string>();
 	const isKnown = ({ id, vaultId }: Item) => {
 		const place = places.get(id) ?? vaultId;
-		if (place !== vaultId && rights.has(vaultId)) return false;
+		if (place !== vaultId && rights.has(vaultId)) {
+			unshown.add(id);
+			return false;
+		}
 		places.set(id, vaultId);
 		return true;
 	};
@@ -116,7 +120,7 @@ async function read(call: number) {
 			// Until the page is opened again
 			...(isTurned(rights, id) && { right: 'read' }),
 			size:
-				entriesOf(records, id).length -
+				entriesOf(records, id).filter((i) => !unshown.has(i)).length -
 				tags.filter((tag) => tag.vaultId === id).length,
 		}))
 		// The first one is where new entries go: an own one

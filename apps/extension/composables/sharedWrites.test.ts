@@ -316,6 +316,9 @@ describe('while a form is open', () => {
 			// the one of the user
 			expect(find(page, F)).toBeUndefined();
 			expect(find(page, N)).toBeDefined();
+			// Nor does the number of its vault
+			const vault = store.vaults.value.find((v) => v.id === id);
+			expect(vault?.size).toBe(1);
 		});
 	});
 

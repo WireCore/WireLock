@@ -78,7 +78,11 @@ export function useDragMove(
 			notify({
 				title: t(titles.get(code) ?? 'entry.moveFailed'),
 				description:
-					code === 'full' ? t('storage.fullText') : undefined,
+					code === 'full'
+						? t('storage.fullText')
+						: code === 'movedShared'
+							? t('storage.turned')
+							: undefined,
 				type: 'error',
 			});
 		}

@@ -322,6 +322,7 @@
 		"noAccess": "Du hast keinen Zugriff mehr auf diesen Tresor. Es wurde nichts gespeichert.",
 		"closed": "Dieser Tresor lässt sich gerade nicht öffnen, weil sein Schlüssel hier nicht angenommen ist. Der Eintrag dort bleibt, wie er ist. Es wurde nichts gespeichert.",
 		"movedShared": "Dieser Eintrag käme jetzt in einen geteilten Tresor, den du nicht gewählt hast. Damit dein Text nicht ungefragt zu anderen kommt, wurde nichts gespeichert. Wähle, wo er hin soll.",
+		"turned": "Dieser Tresor war bisher nur deiner und wird jetzt mit anderen geteilt. Damit nichts ungefragt zu anderen kommt, wurde nichts gespeichert.",
 		"copyTyped": "Meinen Text kopieren",
 		"onTheWay": "Dieser Eintrag wird gerade in einen anderen Tresor verschoben. Versuch es nach dem nächsten Abgleich noch einmal.",
 		"unmerged": "Dieser Eintrag wurde auch auf einem anderen Gerät geändert. Löse zuerst den Konflikt.",
