@@ -35,9 +35,10 @@ export interface Grantee {
 
 // The public keys a person has seen, by member id, and `org`. `was`: the public keys
 // it came from, by a vouch or because the person accepted it; the newest first.
+// `confirmed`: the person has compared the key, or one that it came from.
 export type Pins = Record<
 	string,
-	{ keyId: number; publicKey: string; was?: string[] }
+	{ keyId: number; publicKey: string; was?: string[]; confirmed?: true }
 >;
 export const MAX_WAS = 3;
 
@@ -364,15 +365,20 @@ function checkPins(value: unknown): Pins {
 		checkRecord(pin, { keyId: isVersion, publicKey: isString });
 		publicKeyBytes(pin.publicKey);
 		if (!id) throw new CoreError('format');
-		const { keyId, publicKey, was } = pin;
+		const { keyId, publicKey, was, confirmed } = pin;
 		if (was !== undefined) {
 			if (!Array.isArray(was) || was.length > MAX_WAS)
 				throw new CoreError('format');
 			was.forEach(publicKeyBytes);
 		}
+		if (confirmed !== undefined && confirmed !== true)
+			throw new CoreError('format');
 		return [
 			id,
-			{ keyId, publicKey, ...(was && { was: [...was] }) },
+			{
+				...{ keyId, publicKey, ...(was && { was: [...was] }) },
+				...(confirmed && { confirmed }),
+			},
 		] as const;
 	});
 	// Without a prototype, so that `constructor` is nobody's id

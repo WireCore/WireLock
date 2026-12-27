@@ -768,7 +768,9 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
    those behind them. Fewer than 50 are the last page. New requests can come in anywhere:
    begin at the start again with the next sync.
 2. Compare `publicKey` with the pin of `memberId`, or of the org. If it is another one, wrap
-   nothing and warn.
+   nothing and warn. For `org_key`, `vault_org` and `team_org` the pin has to be
+   [confirmed](format.md#organisations-and-teams) by the person as well: until then the request
+   stays, and the others go on. `team_key` needs no confirmation.
 3. `org_key`: wrap the org key `orgKeyId` for `memberId` to `publicKey`, and send
    `{ keyId, from, wrap }`. `vault_org`: wrap the vault key `keyVersion` to `publicKey`, and
    send `{ keyId, keyVersion, from, wrap }`. `team_key` and `team_org`: wrap the team key
@@ -1297,7 +1299,7 @@ interface RecoveryRequest {
 
 1. **Before.** While the policy is on, `recoverable` in [sync](#post-apiv1sync) is `false` until
    the member has stored the own membership key, sealed to the current org key: compare that key
-   with the pin of the org first. The server gives it only to holders of the org key: that of one
+   with the pin of the org first, which the person has to have confirmed. The server gives it only to holders of the org key: that of one
    member while they have an open request, and those of all members while the org key is stale, to
    renew it. Any holder can make it stale by renewing the own membership key. What a holder can
    do beyond that, with a copy of the database or with the login of a member, is in

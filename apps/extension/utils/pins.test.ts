@@ -214,3 +214,44 @@ describe('mergePins', () => {
 		);
 	});
 });
+
+describe('the mark of a click', () => {
+	const marked = (own: Pins[string]) => ({
+		...own,
+		confirmed: true as const,
+	});
+	const merged = (own: Pins[string], other: Pins[string]) =>
+		mergePins({ ann: own }, {}, { ann: other }).pins.ann;
+
+	it('goes on to a successor, but not into a dispute', () => {
+		expect(movedPin(marked(pin('a')), pin('b', 2))).toEqual(
+			marked(from('b', 2, 'a'))
+		);
+		expect(movedPin(pin('a'), pin('b', 2))).toEqual(from('b', 2, 'a'));
+		expect(movedPin(marked(pin('a')), pin('A', 2))).toEqual(
+			disputed('a', 2)
+		);
+	});
+
+	it('counts on every device which has the key, or a later one', () => {
+		const [a, b] = [pin('a'), from('b', 2, 'a')];
+		for (const [one, two, result] of [
+			[a, a, a],
+			[a, b, b],
+			[b, a, b],
+		])
+			for (const [own, other] of [
+				[marked(one), two],
+				[one, marked(two)],
+			])
+				expect(merged(own, other)).toEqual(marked(result));
+	});
+
+	it('is lost in a contradiction, on both sides', () => {
+		expect(merged(marked(pin('a')), marked(pin('x')))).toEqual(
+			disputed('a')
+		);
+		expect(merged(marked(pin('a')), disputed('a'))).toEqual(disputed('a'));
+		expect(merged(disputed('a'), pin('a'))).toEqual(pin('a'));
+	});
+});

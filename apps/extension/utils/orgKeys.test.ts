@@ -25,6 +25,7 @@ import { openItems, openVaults } from './open';
 import { acceptOwn, acceptPin, orgReportItem, syncOrgKeys } from './orgKeys';
 import { readRecords } from './records';
 import { removeCopy, serverArea } from './serverArea';
+import { readOrgs, saveState } from './sharedKeys';
 import { runSync } from './syncRunner';
 
 let org: OrgServer;
@@ -65,6 +66,15 @@ const pass = (person: Person) =>
 const report = (person: Person) => person.on(() => orgReportItem.getValue());
 const warnings = async (person: Person) =>
 	(await report(person))?.warnings ?? [];
+// The user lets everything pass which waits for a click
+async function confirm(person: Person): Promise<void> {
+	for (const warning of await warnings(person))
+		if (warning.reason === 'confirm')
+			await person.on(() =>
+				acceptPin(person.opened, warning, warning.key!)
+			);
+	await work(person);
+}
 const keyOf = (person: Person): Promise<KeyPair> =>
 	openMembershipKey(
 		`user-${person.name}`,
@@ -175,6 +185,7 @@ describe('the keys of an organisation', () => {
 		await work(cem);
 		expect((await report(cem))?.waiting).toEqual([org.id]);
 		await work(ann);
+		await confirm(ann);
 		await work(cem);
 		expect((await report(cem))?.waiting).toEqual([]);
 		expect((await shown(cem)).flat()).toContain('In Shared');
@@ -197,6 +208,7 @@ describe('the keys of an organisation', () => {
 		expect(await shown(cem)).toEqual([]);
 		await work(bob);
 		// Also to the org
+		await confirm(bob);
 		expect([...org.teams.get('team')!.wraps.keys()].sort()).toEqual([
 			...['bob', 'cem', 'org'],
 		]);
@@ -360,6 +372,7 @@ describe('the keys of an organisation', () => {
 		expect(org.members.get('bob')!.recovery).toBeUndefined();
 		org.recovery = true;
 		await work(bob);
+		await confirm(bob);
 		const { recovery } = org.members.get('bob')!;
 		const me = await keyOf(ann);
 		const { wraps, publicKey } = org.orgKey!;
@@ -616,6 +629,163 @@ async function renew(name: string, by: KeyPair, to: Person, keyId = 2) {
 	return key;
 }
 
+describe('a confirmation', () => {
+	const ask = (
+		key: { keyId: number; publicKey: string },
+		member?: string
+	) => ({
+		...{ org: org.id, reason: 'confirm', ...(member && { member }) },
+		key: { keyId: key.keyId, publicKey: key.publicKey },
+	});
+
+	it('comes before an admin gets the org key, also an invented one', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		org.join('eve', 'admin');
+		const { publicKey } = await createOrgKey();
+		const eve = org.members.get('eve')!;
+		eve.key = { ...{ keyId: 1, publicKey }, wrap: 'x', stale: false };
+		const cem = await join('cem');
+		await work(cem);
+		await addTeam('team', ann, [cem]);
+		// Not only once, and the others go on
+		for (let n = 0; n < 2; n++) {
+			await work(ann);
+			expect(await warnings(ann)).toEqual([ask(eve.key, eve.id)]);
+			expect(org.orgKey!.wraps.has('eve')).toBe(false);
+		}
+		expect(org.teams.get('team')!.wraps.has('cem')).toBe(true);
+		const [warning] = await warnings(ann);
+		await expect(
+			ann.on(() =>
+				acceptPin(ann.opened, warning, { ...warning.key!, keyId: 2 })
+			)
+		).rejects.toMatchObject({ code: 'changed' });
+		await confirm(ann);
+		expect(org.orgKey!.wraps.has('eve')).toBe(true);
+		expect(await warnings(ann)).toEqual([]);
+	});
+
+	it('comes also for a member who was pinned long ago', async () => {
+		const ann = await join('ann', 'owner');
+		const bob = await join('bob');
+		await work(bob);
+		await work(ann);
+		await addTeam('team', ann, [bob]);
+		await work(ann);
+		expect(await warnings(ann)).toEqual([]);
+		const member = org.members.get('bob')!;
+		member.role = 'admin';
+		await work(ann);
+		expect(await warnings(ann)).toEqual([ask(member.key!, member.id)]);
+		expect(org.orgKey!.wraps.has('bob')).toBe(false);
+	});
+
+	it('does not make old what the same key has sealed', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		const cem = await join('cem', 'admin');
+		await work(cem);
+		await work(ann);
+		await share('Of Cem', cem, { 'member:ann': 'read' });
+		await ann.on(async () => {
+			await runSync();
+			const [warning] = (await orgReportItem.getValue())!.warnings;
+			await acceptPin(ann.opened, warning, warning.key!);
+			const { states } = await readOrgs();
+			expect(states.get(org.id)!.former).toEqual([]);
+		});
+	});
+
+	it.each(['recovery', 'vault', 'team'])(
+		'comes before something is sealed to the org: %s',
+		async (what) => {
+			const ann = await join('ann', 'owner');
+			await work(ann);
+			const real = org.orgKey!.publicKey;
+			const { publicKey } = await createOrgKey();
+			org.orgKey!.publicKey = publicKey;
+			const bob = await join('bob');
+			await work(bob);
+			expect(await warnings(bob)).toEqual([]);
+			const isSent = () => {
+				if (what === 'recovery')
+					return !!org.members.get('bob')!.recovery;
+				if (what === 'team')
+					return org.teams.get('team')!.wraps.has('org');
+				return org.vaults.values().next().value!.grants.has('org');
+			};
+			if (what === 'recovery') org.recovery = true;
+			if (what === 'team') await addTeam('team', bob, [ann]);
+			if (what === 'vault')
+				await share('Of Bob', bob, { 'member:bob': 'manage' });
+			await work(bob);
+			expect(await warnings(bob)).toEqual([ask({ keyId: 1, publicKey })]);
+			expect(isSent()).toBe(false);
+			// Teams pass on their keys by themselves
+			if (what === 'team')
+				expect(org.teams.get('team')!.wraps.has('ann')).toBe(true);
+			// The user has seen that it is another one
+			org.orgKey!.publicKey = real;
+			await work(bob);
+			expect(await warnings(bob)).toMatchObject([{ reason: 'changed' }]);
+			org.orgKey!.publicKey = publicKey;
+			await work(bob);
+			await confirm(bob);
+			expect(await warnings(bob)).toEqual([]);
+			expect(isSent()).toBe(true);
+		}
+	);
+
+	it('is not needed for reading and writing, nor by who made the org key', async () => {
+		const ann = await join('ann', 'owner');
+		org.recovery = true;
+		await work(ann);
+		expect(org.members.get('ann')!.recovery).toBeDefined();
+		org.recovery = false;
+		const bob = await join('bob');
+		await work(bob);
+		await addTeam('team', ann, [bob]);
+		await share('One', ann, {
+			'member:ann': 'manage',
+			'member:bob': 'read',
+		});
+		await share('Two', ann, { 'team:team': 'write' });
+		for (const person of [ann, bob]) await work(person);
+		expect(org.teams.get('team')!.wraps.has('org')).toBe(true);
+		expect(await shown(bob)).toHaveLength(2);
+		for (const person of [ann, bob])
+			expect(await warnings(person)).toEqual([]);
+	});
+
+	it('counts on the other devices, whatever list the server sends', async () => {
+		await work(await join('ann', 'owner'));
+		const bob = await join('bob');
+		await work(bob);
+		const member = org.members.get('bob')!;
+		const older = member.pins!;
+		org.recovery = true;
+		await work(bob);
+		await confirm(bob);
+		const other = bob.otherDevice();
+		delete member.recovery;
+		await work(other);
+		expect(member.recovery).toBeDefined();
+		// Who knows it keeps it; a new device has to ask again
+		member.pins = older;
+		member.pinsRevision++;
+		for (const device of [bob, other, bob.otherDevice()]) {
+			delete member.recovery;
+			await work(device);
+			const isKnown = device === bob || device === other;
+			expect(!!member.recovery).toBe(isKnown);
+			expect(await warnings(device)).toEqual(
+				isKnown ? [] : [ask(org.orgKey!)]
+			);
+		}
+	});
+});
+
 describe('a vouch', () => {
 	it('from the pinned sender moves the pin, twice in a row', async () => {
 		const ann = await join('ann', 'owner');
@@ -727,8 +897,8 @@ describe('a vouch', () => {
 			const ann = await join('ann', 'owner');
 			const bob = await join('bob');
 			const cem = await join('cem', 'admin');
-			for (const person of [ann, bob, cem, ann, cem, bob])
-				await work(person);
+			for (const person of [ann, bob, cem, ann]) await work(person);
+			for (const person of [ann, cem, bob]) await confirm(person);
 			await share('Of Ann', ann, { 'member:bob': 'read' });
 			await work(bob);
 			org.writes.length = 0;
@@ -767,9 +937,11 @@ describe('a vouch', () => {
 		it('counts from the old one, whoever has renewed it', async () => {
 			const { bob, cem } = await begin();
 			await renewOrg(cem, [bob], await orgKeyOf(cem));
-			org.recovery = true;
 			await work(bob);
 			expect(await warnings(bob)).toEqual([]);
+			org.recovery = true;
+			await work(bob);
+			await confirm(bob);
 			const member = org.members.get('bob')!;
 			expect(member.vouches).toEqual([]);
 			expect(member.recovery).toMatchObject({ orgKeyId: 2 });
@@ -788,8 +960,22 @@ describe('a vouch', () => {
 			}
 			org.recovery = true;
 			await work(other);
+			await confirm(other);
 			const { recovery } = org.members.get('bob')!;
 			expect(recovery).toMatchObject({ orgKeyId: 3 });
+		});
+
+		it('from the old one goes on with the confirmation', async () => {
+			const { ann, bob } = await begin();
+			org.recovery = true;
+			await work(bob);
+			await confirm(bob);
+			await renewOrg(ann, [bob], await orgKeyOf(ann));
+			await work(bob);
+			expect(await warnings(bob)).toEqual([]);
+			expect(org.members.get('bob')!.recovery).toMatchObject({
+				orgKeyId: 2,
+			});
 		});
 
 		it('is missing for a replaced one, which takes a click', async () => {
@@ -829,6 +1015,10 @@ describe('a vouch', () => {
 });
 
 describe('the pins', () => {
+	// Without those about the key of the org
+	const aboutMembers = async (person: Person) =>
+		(await warnings(person)).filter(({ member }) => member);
+
 	it('are the same on a second device', async () => {
 		const ann = await join('ann', 'owner');
 		const cem = await join('cem');
@@ -843,7 +1033,9 @@ describe('the pins', () => {
 		org.members.get('cem')!.key = { ...key!, publicKey };
 		const other = ann.otherDevice();
 		await work(other);
-		expect(await warnings(other)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(other)).toMatchObject([
+			{ reason: 'changed' },
+		]);
 		expect(envelopes()).toHaveLength(count);
 	});
 
@@ -870,11 +1062,13 @@ describe('the pins', () => {
 		});
 		expect(envelopes()).toHaveLength(count);
 		await work(other);
-		expect(await warnings(other)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(other)).toMatchObject([
+			{ reason: 'changed' },
+		]);
 		// Neither of the two keys on the first one either
 		org.members.get('cem')!.key = key;
 		await work(ann);
-		expect(await warnings(ann)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(ann)).toMatchObject([{ reason: 'changed' }]);
 		expect(envelopes()).toHaveLength(count);
 	});
 
@@ -898,14 +1092,18 @@ describe('the pins', () => {
 		org.teams.get('team')!.wraps.delete('cem');
 		await other.on(() => syncOrgKeys(other.opened, () => true));
 		await work(other);
-		expect(await warnings(other)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(other)).toMatchObject([
+			{ reason: 'changed' },
+		]);
 		member.pins = older;
 		member.pinsRevision++;
 		// Which this device has seen once
 		cemKey.key = { ...cemKey.key, publicKey: seen };
 		const count = envelopes().length;
 		await work(other);
-		expect(await warnings(other)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(other)).toMatchObject([
+			{ reason: 'changed' },
+		]);
 		expect(envelopes()).toHaveLength(count);
 	});
 
@@ -936,7 +1134,7 @@ describe('the pins', () => {
 		wraps.delete('cem');
 		const count = envelopes().length;
 		await work(bob);
-		expect(await warnings(bob)).toMatchObject([{ reason: 'changed' }]);
+		expect(await aboutMembers(bob)).toMatchObject([{ reason: 'changed' }]);
 		expect(envelopes()).toHaveLength(count);
 	});
 
@@ -962,10 +1160,10 @@ describe('the pins', () => {
 					keys.set(key.publicKey, key);
 					await work(first);
 				}
-				expect(await warnings(first)).toEqual([]);
+				expect(await aboutMembers(first)).toEqual([]);
 				await addTeam('team', bob, [ann]);
 				await work(second);
-				const found = await warnings(second);
+				const found = await aboutMembers(second);
 				const { wraps } = org.teams.get('team')!;
 				if (times < 4) {
 					expect(found).toEqual([]);
@@ -981,7 +1179,7 @@ describe('the pins', () => {
 				for (const device of [second, first]) {
 					wraps.delete('ann');
 					await work(device);
-					expect(await warnings(device)).toEqual([]);
+					expect(await aboutMembers(device)).toEqual([]);
 					expect(wraps.has('ann')).toBe(true);
 				}
 				return;
@@ -1009,14 +1207,14 @@ describe('the pins', () => {
 			member.key = { ...member.key, publicKey, keyId: 1 + more };
 			await addTeam('team', bob, [ann]);
 			await work(bob);
-			const [warning] = await warnings(bob);
+			const [warning] = await aboutMembers(bob);
 			expect(warning).toMatchObject({ key: { publicKey } });
 			await bob.on(() => acceptPin(bob.opened, warning, warning.key!));
 			for (const device of [bob, other, bob, other]) {
 				const { wraps } = org.teams.get('team')!;
 				wraps.delete('ann');
 				await work(device);
-				expect(await warnings(device)).toEqual([]);
+				expect(await aboutMembers(device)).toEqual([]);
 				expect(wraps.has('ann')).toBe(true);
 			}
 		}
@@ -1038,7 +1236,7 @@ describe('the pins', () => {
 			wraps.delete('ann');
 		};
 		const accept = async (device: Person) => {
-			const [warning] = await warnings(device);
+			const [warning] = await aboutMembers(device);
 			await device.on(() =>
 				acceptPin(device.opened, warning, warning.key!)
 			);
@@ -1055,7 +1253,7 @@ describe('the pins', () => {
 		await work(other);
 		await work(bob);
 		for (const device of [bob, other])
-			expect(await warnings(device)).toMatchObject([
+			expect(await aboutMembers(device)).toMatchObject([
 				{ reason: 'changed' },
 			]);
 		expect(envelopes()).toHaveLength(count);
@@ -1066,7 +1264,7 @@ describe('the pins', () => {
 		for (const device of [bob, other, bob]) {
 			wraps.delete('ann');
 			await work(device);
-			expect(await warnings(device)).toEqual([]);
+			expect(await aboutMembers(device)).toEqual([]);
 			expect(wraps.has('ann')).toBe(true);
 		}
 	});
@@ -1095,7 +1293,7 @@ describe('the pins', () => {
 		// At once, and after the pass
 		expect(await shown(other)).toEqual([['Before', 'In Before']]);
 		await work(other);
-		expect(await warnings(other)).toEqual([]);
+		expect(await aboutMembers(other)).toEqual([]);
 		expect(await shown(other)).toEqual([['Before', 'In Before']]);
 	});
 
@@ -1109,7 +1307,7 @@ describe('the pins', () => {
 		await renew('ann', await keyOf(ann), bob);
 		await work(bob);
 		await work(other);
-		expect(await warnings(other)).toEqual([]);
+		expect(await aboutMembers(other)).toEqual([]);
 		org.members.get('ann')!.key = restored;
 		await join('cem');
 		// Something new to look at the members for
@@ -1118,13 +1316,13 @@ describe('the pins', () => {
 		const accept = async (device: Person) => {
 			wraps.delete('ann');
 			await work(device);
-			const [warning] = await warnings(device);
+			const [warning] = await aboutMembers(device);
 			expect(warning).toMatchObject({ key: { keyId: 1 } });
 			await device.on(() =>
 				acceptPin(device.opened, warning, warning.key!)
 			);
 			await work(device);
-			expect(await warnings(device)).toEqual([]);
+			expect(await aboutMembers(device)).toEqual([]);
 		};
 		// Somebody new, so that `device` stores its list on the server
 		const store = async (device: Person, name: string) => {
@@ -1140,7 +1338,7 @@ describe('the pins', () => {
 		const look = async (device: Person) => {
 			wraps.delete('ann');
 			await work(device);
-			expect(await warnings(device)).toEqual([]);
+			expect(await aboutMembers(device)).toEqual([]);
 			expect(wraps.has('ann')).toBe(true);
 		};
 		await accept(bob);
@@ -1176,7 +1374,7 @@ describe('the pins', () => {
 			await createOrgKey()
 		);
 		await work(ann);
-		expect(await warnings(ann)).toEqual(
+		expect(await aboutMembers(ann)).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ reason: 'changed' }),
 			])
@@ -1378,8 +1576,31 @@ describe('the own membership key', () => {
 		// The list knows the real one: no dispute
 		org.orgKey!.publicKey = real;
 		await work(other);
-		expect(await warnings(other)).toEqual([]);
+		expect(await warnings(other)).toMatchObject([{ reason: 'confirm' }]);
+		isSafe('bob');
+		await confirm(other);
 		expect(member.recovery).toBeDefined();
+	});
+
+	it('opens nothing after a click which a false start has let in', async () => {
+		const { other, member, pins } = await beginFalsely(1);
+		member.pins = pins;
+		member.pinsRevision = 3;
+		const id = await share(
+			...(['Planted', other, { 'member:bob': 'read' }] as const),
+			await createOrgKey()
+		);
+		const { wrap } = org.vaults.get(id)!.grants.get('member:bob')!;
+		await other.on(async () => {
+			const { states } = await readOrgs();
+			const state = { ...states.get(org.id)!, former: [wrap] };
+			await saveState(other.opened, org.id, state);
+		});
+		await work(other);
+		const [warning] = await warnings(other);
+		await other.on(() => acceptOwn(other.opened, warning, warning.key));
+		await work(other);
+		expect(await shown(other)).toEqual([]);
 	});
 
 	it('and its pins outlive a list without the organisation', async () => {
@@ -1421,8 +1642,12 @@ describe('the own membership key', () => {
 		expect(org.writes).toEqual([]);
 		await other.on(() => acceptOwn(other.opened, warning, warning.key));
 		await work(other);
-		expect(await warnings(other)).toEqual([]);
-		expect(envelopes()).not.toEqual([]);
+		// The key of the org takes a click of its own
+		expect(await warnings(other)).toMatchObject([{ reason: 'confirm' }]);
+		expect(member.recovery).toBeUndefined();
+		expect(envelopes().map(({ path }) => path)).toEqual([
+			expect.stringContaining('team_key'),
+		]);
 	});
 
 	it('made right before the page was closed needs no click', async () => {

@@ -50,6 +50,11 @@ export const isPinned = (
 	publicKey !== DISPUTED &&
 	subjects.some((subject) => pinOf(pins, subject)?.publicKey === publicKey);
 
+// Whether the person has compared the key: before it gets the org key, or something is
+// sealed to it as that of the organisation
+export const isConfirmed = (pins: Pins, subject: string): boolean =>
+	!!pinOf(pins, subject)?.confirmed;
+
 // Whether a vouch can move the pin: only the pinned key speaks for its successor, also
 // for the organisation. A server can invent an owner or admin.
 export function canVouch(
@@ -81,9 +86,16 @@ const pinFrom = ({ keyId, publicKey }: Pin, was: string[]): Pin => {
 	};
 };
 
+// A dispute never has the mark
+const markedPin = (pin: Pin, isMarked = false): Pin =>
+	isMarked && !isDisputed(pin) ? { ...pin, confirmed: true } : pin;
+
 // `next` instead of `pin`, by a vouch or a click. `sides`: of the dispute it ends
 export const movedPin = (pin: Pin, next: Pin, sides: string[] = []): Pin =>
-	pinFrom(next, [trustedKey(pin), ...sides, ...(pin.was ?? [])]);
+	markedPin(
+		pinFrom(next, [trustedKey(pin), ...sides, ...(pin.was ?? [])]),
+		pin.confirmed || next.confirmed
+	);
 
 // What becomes of `own` when another device of the person has `other`. The server can
 // give an older list, so no number decides, only which key came from which.
@@ -136,14 +148,14 @@ export function mergePins(
 		const change = changes.get(subject);
 		const chosen = other ? choose(own, other, change === 'accepted') : own;
 		const isNew = !chosen && !isDisputed(own);
-		const pin =
-			chosen ??
-			(isNew
+		const pin = chosen
+			? markedPin(chosen, own.confirmed || other?.confirmed)
+			: isNew
 				? movedPin(own, {
 						keyId: Math.max(own.keyId, other!.keyId),
 						publicKey: DISPUTED,
 					})
-				: own);
+				: own;
 		pins.set(subject, pin);
 		if (isNew) left.set(subject, 'moved');
 		else if (change && JSON.stringify(pin) !== JSON.stringify(other))

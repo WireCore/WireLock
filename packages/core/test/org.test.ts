@@ -702,6 +702,7 @@ describe('pins', () => {
 			[MEMBER]: {
 				...{ keyId: 1, publicKey: admin.publicKey },
 				was: [org.publicKey, other.publicKey],
+				confirmed: true as const,
 			},
 		};
 		const sealed = await sealPins(USER, ORG, pins, me);
@@ -720,6 +721,7 @@ describe('pins', () => {
 		const pin = {
 			...{ keyId: 0xffffffff, publicKey },
 			was: Array.from({ length: 3 }, () => publicKey),
+			confirmed: true as const,
 		};
 		const pins = Object.fromEntries(
 			Array.from({ length: 501 }, (_, n) => [`${n}`.padEnd(22, 'A'), pin])
@@ -772,6 +774,8 @@ describe('pins', () => {
 			{ a: { keyId: 1, publicKey: `${publicKey}=` } },
 			{ a: { keyId: 1, publicKey, was: publicKey } },
 			{ a: { keyId: 1, publicKey, was: ['AAAA'] } },
+			{ a: { keyId: 1, publicKey, confirmed: false } },
+			{ a: { keyId: 1, publicKey, confirmed: 'true' } },
 			{ a: { keyId: 1, publicKey, was: [5] } },
 			{ a: { keyId: 1, publicKey, was: Array(4).fill(publicKey) } },
 		]) {

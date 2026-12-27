@@ -31,6 +31,7 @@ import {
 	ORG,
 	canVouch,
 	checkPin,
+	isConfirmed,
 	isSettled,
 	movedPin,
 	trustedKey,
@@ -67,11 +68,13 @@ export interface OrgWarning {
 	// Whose key it is about; missing: that of the organisation, or nobody knows
 	member?: string;
 	// `changed`: another key than the pinned one. `sender`: something is there from
-	// somebody whose key is not pinned. The others are about the own membership key,
-	// and nothing goes on until they are solved: see `NotKnown`.
-	reason: 'changed' | 'sender' | NotKnown;
-	// What the server names now. With `changed` for `acceptPin`, with `own` and
-	// `pins` for `acceptOwn`; missing: it has none.
+	// somebody whose key is not pinned. `confirm`: something waits until the user has
+	// compared this key: the org key for this admin, or without `member` what gets
+	// sealed to the organisation. The others are about the own membership key, and
+	// nothing goes on until they are solved: see `NotKnown`.
+	reason: 'changed' | 'confirm' | 'sender' | NotKnown;
+	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
+	// `own` and `pins` for `acceptOwn`; missing: it has none.
 	key?: PublicKey;
 }
 
@@ -175,8 +178,12 @@ function movePin(
 	const { pins, unsent } = known;
 	const old = new Map(Object.entries(pins)).get(subject);
 	const sides = new Map(Object.entries(known.sides));
-	const next = { keyId, publicKey };
-	if (old) keepOpen(known, subject, trustedKey(old), org, vaults);
+	const next = {
+		...{ keyId, publicKey },
+		...(how === 'accepted' && { confirmed: true as const }),
+	};
+	if (old && old.publicKey !== publicKey)
+		keepOpen(known, subject, trustedKey(old), org, vaults);
 	Reflect.set(
 		...([pins, subject] as const),
 		old ? movedPin(old, next, sides.get(subject)) : next
@@ -368,6 +375,19 @@ async function fulfil(
 				...([request, pass, org, known, keys, member] as const)
 			).catch(() => null);
 			if (!body) continue;
+			// Only now, so that nobody is asked about what this device cannot give.
+			// Teams pass on their keys without a click.
+			if (
+				(id === undefined || request.kind === 'org_key') &&
+				!isConfirmed(known.pins, id ?? ORG)
+			) {
+				const { keyId, publicKey } = target;
+				warn({
+					...{ ...(id && { member: id }), reason: 'confirm' },
+					key: { keyId, publicKey },
+				});
+				continue;
+			}
 			if (pass.left === 0) return;
 			await give(pass, `key-requests/${inUrl(request.id)}/fulfill`, body);
 		}
@@ -483,7 +503,10 @@ async function runOrg(
 		);
 		const body = { publicKey, from: me.publicKey, wrap };
 		const code = await refusalOf(ask('PUT', `${path}/keys`, body));
-		if (!code) look(known, ORG, { keyId: 1, publicKey });
+		if (!code) {
+			const key = { keyId: 1, publicKey };
+			movePin(known, ORG, key, 'accepted', org, pass.vaults);
+		}
 		// As with the membership key
 		if (!code || ['O-KE', 'O-VER'].includes(code)) pass.hasChanged = true;
 	}
@@ -509,13 +532,18 @@ async function runOrg(
 		!orgKey.stale &&
 		checkPin(pins, ORG, orgKey) === 'same'
 	) {
-		const { keyId } = org.key;
-		const wrap = await wrapRecovery(
-			...([org.id, orgKey.keyId, org.memberId, keyId, me] as const),
-			orgKey.publicKey
-		).catch(() => null);
-		const body = { keyId, orgKeyId: orgKey.keyId, wrap };
-		if (wrap) await give(pass, `${path}/membership-key/recovery`, body);
+		const { keyId, publicKey } = orgKey;
+		if (!isConfirmed(pins, ORG))
+			warn({ reason: 'confirm', key: { keyId, publicKey } });
+		else {
+			const own = org.key.keyId;
+			const wrap = await wrapRecovery(
+				...([org.id, keyId, org.memberId, own, me] as const),
+				publicKey
+			).catch(() => null);
+			const body = { keyId: own, orgKeyId: keyId, wrap };
+			if (wrap) await give(pass, `${path}/membership-key/recovery`, body);
+		}
 	}
 	if (org.requests) await fulfil(pass, org, known, keys, members, warn);
 }
@@ -689,9 +717,9 @@ const answer = (
 		});
 	});
 
-// The user has compared the key which `warning` names, and lets it pass. The next
-// pass tells it to their other devices and goes on with what had to wait:
-// `syncOrgKeys`.
+// The user has compared the key which a warning `changed` or `confirm` names, and lets it
+// pass. The next pass tells it to their other devices and goes on with what had
+// to wait: `syncOrgKeys`.
 export const acceptPin = (
 	opened: Opened,
 	{ org: id, member }: Pick<OrgWarning, 'org' | 'member'>,
@@ -699,7 +727,9 @@ export const acceptPin = (
 ): Promise<void> =>
 	answer(
 		...([opened, id] as const),
-		(w) => w.reason === 'changed' && w.member === member,
+		(w) =>
+			(w.reason === 'changed' || w.reason === 'confirm') &&
+			w.member === member,
 		key,
 		async (org, before) => {
 			const vaults = await readVaults();

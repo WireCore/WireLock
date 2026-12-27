@@ -178,7 +178,10 @@ The pins are the public keys a person has seen of the other members and of the
 organisation. The plaintext is JSON, by member ID and `org`:
 
 ```ts
-Record<string, { keyId: number; publicKey: string; was?: string[] }>;
+Record<
+	string,
+	{ keyId: number; publicKey: string; was?: string[]; confirmed?: true }
+>;
 ```
 
 IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
@@ -193,7 +196,26 @@ come from it, and no vouch moves it. Only the person can replace it.
 missing: none. A vouch that moves a pin puts the key before in front, and so does the person
 when they accept another key. When they decide a dispute, these are the keys of both sides, as
 far as the device knows them. With 3 of them for each of 500 members the sealed list has about
-167,000 characters.
+178,000 characters.
+
+`confirmed` says that the person has compared the key, or one that it came from; missing: not
+yet, any other value than `true` is rejected. A key that was only seen is enough to share with
+a member and to read. **It is not enough for two things**, as a server can invent an owner or
+admin, or show a new member an org key of its own:
+
+- A member gets the org key only if the pin of that member is confirmed, also if it is an old
+  one.
+- Something is sealed to the org key, a recovery wrap or the key of a vault or a team, only if
+  the pin of `org` is confirmed. Who makes an org key has it confirmed at once.
+
+A vouched successor keeps the mark, and so does a merge if either side has it and one key is
+the other or came from it. A disputed pin has none. Accepting another key sets it. An older
+list from the server can only be without it.
+
+**The keys of teams are passed on without that.** A server can put an invented member into a
+team. A device that has the key of the team sees that member for the first time, gives them the
+key, and with it the server opens every vault shared with this team. No other vault is reached
+that way.
 
 Another device of the person takes over a pin by that alone. A `keyId` never decides about
 it, as a server can give an older list, or make up a key with any number. For one subject:
