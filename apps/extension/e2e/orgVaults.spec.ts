@@ -162,6 +162,13 @@ test('shares a new vault, lets somebody write, and takes it away again', async (
 		.locator('[data-print="Dein Schlüssel"] code')
 		.innerText();
 	await expect(printIn(one)).toHaveText(own);
+	// Bob has not compared the key of the organisation
+	await openTab(two, 'Tresore');
+	await button(two, 'Tresor anlegen').click();
+	await expect(dialogOf(two)).toContainText(
+		'Admins sehen ihn erst, wenn du den Schlüssel der Organisation verglichen hast'
+	);
+	await two.keyboard.press('Escape');
 	await expect(dialog).toContainText('kennt WireLock nur vom Server');
 	await field(dialog, 'Zugriff').selectOption('write');
 	await button(dialog, 'Teilen').focus();
@@ -461,6 +468,7 @@ test('makes another key of the organisation by a click if the server has none', 
 	await button(dialog, 'Ersetzen').click();
 	await expect(one.getByText('Schlüssel ersetzt')).toBeVisible();
 	await expect(one.getByText('hat vielleicht niemand mehr')).toHaveCount(0);
+	await expect(one.getByRole('heading', { level: 1 })).toBeFocused();
 	expect((await ann.org(org.id)).orgKey!.publicKey).not.toBe(old);
 });
 
@@ -504,6 +512,47 @@ test('settles a team which nobody has proven to have the vault', async () => {
 		.poll(async () => (await versionOf(people[0], id))[1])
 		.toBe(false);
 	expect(bob).toBeDefined();
+});
+
+test('gives a team no new key while the server names a vault taken from it', async () => {
+	const { org, pages } = await begin(2);
+	const [one] = pages;
+	const team = await org.addTeam('Technik');
+	await askForSync(one);
+	await make(one, 'Gemeinsam');
+	await act(one, 'Gemeinsam', 'Freigaben');
+	const dialog = dialogOf(one);
+	await choose(one, 'Technik');
+	await button(dialog, 'Teilen').click();
+	await expect(grantOf(one, 'Technik')).toBeVisible();
+	// The withdrawal is remembered here, and never arrives there
+	await one.route('**/grants/teams/*', (route) => route.abort());
+	await button(dialog, 'Technik den Zugriff entziehen').click();
+	await expect(dialog).toContainText('Verliert dadurch jemand den Zugriff');
+	await button(dialog, 'Entziehen').click();
+	await expect(dialog.getByRole('alert')).toBeVisible();
+	await one.unroute('**/grants/teams/*');
+	await expect(async () => {
+		await one.keyboard.press('Escape');
+		await expect(dialog).toBeHidden({ timeout: 500 });
+	}).toPass({ timeout: 10_000 });
+
+	await sql(`UPDATE TeamKey SET stale = 1 WHERE teamId = '${team.id}'`);
+	await inMenu(one, /^Gemeinsam/).click();
+	await synced(one, () =>
+		expect(one.getByText('wieder das Team „Technik“')).toBeVisible({
+			timeout: 1_000,
+		})
+	);
+	await button(one, 'Freigaben ansehen').click();
+	await expect(grantOf(one, 'Technik')).toContainText('hier den Zugriff');
+	await button(grantOf(one, 'Technik'), 'Neu teilen').click();
+	await button(dialog, 'Teilen').click();
+	await expect(one.getByText('Tresor geteilt')).toBeVisible();
+	await one.keyboard.press('Escape');
+	await synced(one, () =>
+		expect(button(one, 'Freigaben ansehen')).toHaveCount(0)
+	);
 });
 
 test('finds somebody among 500 to share with', async () => {
