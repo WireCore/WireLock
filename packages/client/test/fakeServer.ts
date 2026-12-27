@@ -141,7 +141,7 @@ export class FakeServer {
 			deletedVaults: [],
 			unknownVaults: missing.filter((id) => !lost.includes(id)),
 			...(lost.length > 0 && { lostVaults: lost }),
-			...(org && { orgs: [org] }),
+			orgs: org ? [org] : [],
 			more: false,
 		};
 		let count = 0;

@@ -1665,7 +1665,9 @@ describe('writeMerge', () => {
 		const { phone, other, seen } = await conflict();
 		const content = { title: 'both' } as BookmarkContent;
 		const merged = seal(id('x'), A, phone.vault(A)!, content);
-		expect(await writeMerge(phone, key, seen, merged)).toBe(true);
+		expect(
+			await writeMerge(phone, key, seen, merged, phone.vault(A)!.key)
+		).toBe(true);
 		const { theirs } = seen.mark;
 		expect(phone.mark('x')).toEqual({ revision: 2, base: theirs!.record });
 		await phone.sync();
@@ -1677,7 +1679,7 @@ describe('writeMerge', () => {
 	it('leaves nothing to send if the result is on the server', async () => {
 		const { phone, seen } = await conflict();
 		const theirs = seen.mark.theirs!;
-		await writeMerge(phone, key, seen, theirs.record!);
+		await writeMerge(phone, key, seen, theirs.record!, phone.vault(A)!.key);
 		expect(phone.marks.size).toBe(0);
 		expect(phone.item('x')).toEqual(theirs.record);
 		expect(phone.revisions.get(key)).toBe(theirs.revision);
@@ -1690,7 +1692,8 @@ describe('writeMerge', () => {
 				phone,
 				key,
 				{ record: phone.item('x')!, mark: phone.mark('x')! },
-				record
+				record,
+				phone.vault(A)!.key
 			);
 		async function lost(older: string | null, syncs = true) {
 			const [phone, other] = await phones(2);
@@ -1870,14 +1873,18 @@ describe('writeMerge', () => {
 		const { phone, other, seen } = await conflict();
 		const merged = seen.mark.theirs!.record!;
 		phone.edit('x', 'newer');
-		expect(await writeMerge(phone, key, seen, merged)).toBe(false);
+		expect(
+			await writeMerge(phone, key, seen, merged, phone.vault(A)!.key)
+		).toBe(false);
 		expect(phone.title('x')).toBe('newer');
 
 		const next = { record: phone.item('x')!, mark: phone.mark('x')! };
 		other.edit('x', 'theirs too');
 		await other.sync();
 		await phone.sync();
-		expect(await writeMerge(phone, key, next, merged)).toBe(false);
+		expect(
+			await writeMerge(phone, key, next, merged, phone.vault(A)!.key)
+		).toBe(false);
 		expect(phone.mark('x')!.theirs!.record).toEqual(other.item('x'));
 	});
 
@@ -1888,9 +1895,16 @@ describe('writeMerge', () => {
 			title: 'mine',
 		} as BookmarkContent);
 		const added = new Map([[ITEM + id('y'), copy]]);
-		expect(await writeMerge(phone, key, seen, theirs.record!, added)).toBe(
-			true
-		);
+		expect(
+			await writeMerge(
+				phone,
+				key,
+				seen,
+				theirs.record!,
+				phone.vault(A)!.key,
+				added
+			)
+		).toBe(true);
 		expect(phone.mark('x')).toBeUndefined();
 		expect(phone.mark('y')).toEqual({ revision: 0, base: null });
 		await phone.sync();
@@ -1903,9 +1917,16 @@ describe('writeMerge', () => {
 		phone.edit('x', 'mine too');
 		await phone.sync();
 		const next = { record: phone.item('x')!, mark: phone.mark('x')! };
-		expect(await writeMerge(phone, key, next, next.record, added)).toBe(
-			false
-		);
+		expect(
+			await writeMerge(
+				phone,
+				key,
+				next,
+				next.record,
+				phone.vault(A)!.key,
+				added
+			)
+		).toBe(false);
 		expect(phone.mark('x')).toEqual(next.mark);
 	});
 });

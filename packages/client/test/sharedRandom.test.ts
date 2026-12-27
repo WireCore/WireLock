@@ -36,6 +36,8 @@ it('loses nothing in shared vaults, whoever may do what', async () => {
 		'conflict',
 		'names',
 		'renewed',
+		'renewedKey',
+		'unmoved',
 		'sealedAnew',
 		'oldKey',
 		'lostAccess',

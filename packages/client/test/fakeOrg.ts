@@ -1,7 +1,15 @@
 // An organisation in memory, by the rules of docs/protocol.md: who reaches which
 // vault, and what a renewal does. `FakeServer` answers for each person.
 import type { ItemDto, OrgDto, Right, Shared } from '../src/types.ts';
-import { id, insideOf, nameIn, rewrap, sealName, vaultKey } from './device.ts';
+import {
+	id,
+	insideOf,
+	nameIn,
+	rewrap,
+	sealedTo,
+	sealName,
+	vaultKey,
+} from './device.ts';
 
 export interface SharedVault {
 	id: string;
@@ -31,10 +39,32 @@ const RIGHTS: Right[] = ['read', 'write', 'manage'];
 export const allows = (right: Right, needed: Right) =>
 	RIGHTS.indexOf(right) >= RIGHTS.indexOf(needed);
 
+// Keys of members, teams and the org have a name with their number, as `ann#1`
 const publicKey = (name: string) =>
 	btoa(name.padEnd(32, '.')).replaceAll('=', '');
-const privateKey = (name: string) =>
-	`wl1.x25519a-hkdf-a256gcm.${'A'.repeat(43)}.${'0'.repeat(16)}.${btoa(name.padEnd(64, '.')).replaceAll('=', '')}`;
+const nameOf = (key: string) => atob(key).replace(/\.+$/, '');
+const privateKey = (name: string, to: string) =>
+	`wl1.x25519a-hkdf-a256gcm.${'A'.repeat(43)}.${'0'.repeat(16)}.${btoa(`${name}<${to}`.padEnd(64, '.')).replaceAll('=', '')}`;
+const isPrivateKey = (wrap: string, name: string, to: string) =>
+	nameOf(wrap.split('.').at(-1)!) === `${name}<${to}`;
+
+// Whether the key of a vault opens on the way over the membership and, for a team
+// or the org, its key
+export function opens(
+	wrap: string,
+	via: Shared['via'],
+	member: OrgDto['key'],
+	group?: { publicKey: string; wrap: string }
+): boolean {
+	if (!member) return false;
+	const own = nameOf(member.publicKey);
+	if (!isPrivateKey(member.wrap, own, 'user')) return false;
+	if (via === 'member') return sealedTo(wrap) === own;
+	const name = group && nameOf(group.publicKey);
+	return (
+		!!name && sealedTo(wrap) === name && isPrivateKey(group.wrap, name, own)
+	);
+}
 
 export class FakeOrg {
 	readonly id: string;
@@ -47,6 +77,7 @@ export class FakeOrg {
 	maxItems = Infinity;
 	private wraps = new Map<string, string>();
 	private keys = 0;
+	private keyIds = new Map<string, number>();
 
 	constructor(id = 'org-1') {
 		this.id = id;
@@ -68,6 +99,17 @@ export class FakeOrg {
 		});
 	}
 
+	// `name`: a person, a team or `org`
+	private keyId = (name: string) => this.keyIds.get(name) ?? 1;
+	private keyOf = (name: string) => `${name}#${this.keyId(name)}`;
+	private keyFor = (person: string, { via, team }: Way) =>
+		this.keyOf(via === 'member' ? person : via === 'org' ? 'org' : team!);
+
+	// Another key: whoever reaches a vault over it gets the vault again
+	renewKey(name: string): void {
+		this.change(() => this.keyIds.set(name, this.keyId(name) + 1));
+	}
+
 	// The highest right counts
 	way(person: string, vault: SharedVault): Way | undefined {
 		const member = this.members.get(person);
@@ -78,7 +120,7 @@ export class FakeOrg {
 			if (kind === 'member' && name === person)
 				ways.push({ right, via: 'member' });
 			if (kind === 'team' && this.teams.get(name!)?.has(person))
-				ways.push({ right, via: 'team', team: name });
+				ways.push({ right, via: 'team', team: id(name!) });
 			if (kind === 'org' && member.role !== 'member')
 				ways.push({ right: 'manage', via: 'org' });
 		}
@@ -90,8 +132,9 @@ export class FakeOrg {
 	wrap(person: string, vault: SharedVault): { key: string; shared: Shared } {
 		const way = this.way(person, vault)!;
 		const { raw, version, stale, exposedAt, org } = vault;
-		const name = [person, raw, way.via, way.team].join('/');
-		if (!this.wraps.has(name)) this.wraps.set(name, vaultKey(raw));
+		const to = this.keyFor(person, way);
+		const name = [person, raw, way.via, to].join('/');
+		if (!this.wraps.has(name)) this.wraps.set(name, vaultKey(raw, to));
 		return {
 			key: this.wraps.get(name)!,
 			shared: {
@@ -101,17 +144,18 @@ export class FakeOrg {
 		};
 	}
 
+	private wayAndKey(person: string, vault: SharedVault) {
+		const way = this.way(person, vault);
+		return way && JSON.stringify([way, this.keyFor(person, way)]);
+	}
+
 	// Members, roles, teams and grants change in here: vaults whose way is another
 	// one for somebody come again, and who loses one leaves it stale
 	change(work: () => void): void {
 		const ways = () =>
 			[...this.vaults.values()].flatMap((vault) =>
 				[...this.members.keys()].map(
-					(person) =>
-						[
-							vault,
-							JSON.stringify(this.way(person, vault)),
-						] as const
+					(person) => [vault, this.wayAndKey(person, vault)] as const
 				)
 			);
 		const members = [...this.members.keys()];
@@ -119,7 +163,7 @@ export class FakeOrg {
 		work();
 		for (const [i, [vault, way]] of before.entries()) {
 			const person = members[i % members.length]!;
-			const now = JSON.stringify(this.way(person, vault));
+			const now = this.wayAndKey(person, vault);
 			if (way === now) continue;
 			vault.revision++;
 			vault.seq++;
@@ -152,24 +196,39 @@ export class FakeOrg {
 		const memberId = id(`member-${person}`);
 		const basis = { id: this.id, name: 'Org', role, memberId, resting };
 		if (resting) return basis;
-		const sent = { from: publicKey('sender'), wrap: privateKey('wrap') };
-		const key = { keyId: 1, publicKey: publicKey(person), stale: false };
+		const own = this.keyOf(person);
+		const keyOf = (name: string) => ({
+			keyId: this.keyId(name),
+			publicKey: publicKey(this.keyOf(name)),
+			stale: false,
+		});
+		const sent = (name: string) => ({
+			from: publicKey('sender'),
+			wrap: privateKey(this.keyOf(name), own),
+		});
 		return {
 			...basis,
-			key: { ...key, wrap: privateKey(person) },
-			nextKeyId: 2,
+			key: { ...keyOf(person), wrap: privateKey(own, 'user') },
+			nextKeyId: this.keyId(person) + 1,
 			pinsRevision: 0,
-			orgKey: { ...key, own: role === 'member' ? null : sent },
+			orgKey: {
+				...keyOf('org'),
+				own: role === 'member' ? null : sent('org'),
+			},
 			adminsSeeAll: true,
 			requests: 0,
 			...(this.teams.size > 0 && {
 				teamsRevision: JSON.stringify(
-					[...this.teams].map(([team, of]) => [team, ...of])
+					[...this.teams].map(([team, of]) => [
+						...[own, this.keyOf(id(team)), this.keyOf('org')],
+						...of,
+					])
 				),
 				teams: [...this.teams].map(([team, of]) => ({
-					...{ id: id(team), name: team, key, org: sent },
+					...{ id: id(team), name: team, key: keyOf(id(team)) },
+					org: sent(id(team)),
 					members: [...of].map((name) => id(`member-${name}`)),
-					own: of.has(person) ? sent : null,
+					own: of.has(person) ? sent(id(team)) : null,
 				})),
 			}),
 		};

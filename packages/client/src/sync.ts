@@ -9,9 +9,15 @@ import {
 	type Pulled,
 } from './pull.ts';
 import { push, type Apply, type Progress } from './push.ts';
-import { merged as settled, same } from './settle.ts';
-import { dropGrants, isStorable, lostOf, toSeal } from './shared.ts';
-import type { Mark, RefusalCode, ReplicaStore, StoredRecord } from './types.ts';
+import { merged as settled, same, sameContent } from './settle.ts';
+import { dropGrants, isSealedFor, lostOf, toSeal } from './shared.ts';
+import type {
+	Mark,
+	RefusalCode,
+	ReplicaStore,
+	StoredRecord,
+	Unmoved,
+} from './types.ts';
 
 export interface SyncResult {
 	// Records which look different on the device now
@@ -43,6 +49,8 @@ export interface SyncResult {
 	// Changes sealed with a key of their vault that was renewed, by `wl1:` key:
 	// `writeSealed`
 	toSeal: string[];
+	// Moves whose copy has arrived while the entry stays, each told once
+	unmoved: Unmoved[];
 }
 
 // Enough for: moves out of a vault, its deletion, the pull after it, and some
@@ -65,6 +73,7 @@ export async function syncOnce(
 		toConfirm: [],
 		lost: [],
 		toSeal: [],
+		unmoved: [],
 	};
 	const { refused } = result;
 	let missing = new Set<string>();
@@ -114,7 +123,7 @@ export async function syncOnce(
 		if (!progress.again) break;
 	}
 	const now = await store.read();
-	const { records, marks, kept } = now;
+	const { records, marks, kept, unmoved } = now;
 	const draft = new Draft(now);
 	result.toSeal = toSeal(draft);
 	for (const [key, { theirs }] of marks) {
@@ -126,7 +135,8 @@ export async function syncOnce(
 	}
 	result.lost = lostOf(kept);
 	// Only now: a sync that fails before leaves it to the next one
-	if (result.lost.length > 0)
+	result.unmoved = unmoved;
+	if (result.lost.length > 0 || unmoved.length > 0)
 		await store.apply((now) => {
 			const draft = new Draft(now);
 			for (const { vault } of result.lost) {
@@ -137,6 +147,8 @@ export async function syncOnce(
 				draft.patch.kept.set(vault, rest);
 			}
 			dropGrants(draft);
+			if (unmoved.length > 0)
+				draft.patch.unmoved = now.unmoved.slice(unmoved.length);
 			return draft.patch;
 		});
 	return result;
@@ -144,14 +156,22 @@ export async function syncOnce(
 
 // Writes what an unlocked page made of a record in `toMerge`, if the record and
 // its mark are still the ones it has read; otherwise it has to start again.
+// `opened`: the `key` of the vault as the page has sealed with it, see `isStorable`.
 // `added`: new records in the same write, if nothing has taken their keys.
 export async function writeMerge(
 	store: ReplicaStore,
 	key: string,
 	seen: { record: StoredRecord; mark: Mark },
 	merged: StoredRecord,
+	opened: string | undefined,
 	added: Map<string, StoredRecord> = new Map()
 ): Promise<boolean> {
+	// One of the two sides as it is: the page has not sealed that
+	const isSide = (record: StoredRecord) =>
+		[seen.record, seen.mark.theirs?.record].some(
+			(side) =>
+				!!side && side.kv === record.kv && sameContent(side, record)
+		);
 	let done = false;
 	await store.apply((now) => {
 		const draft = new Draft(now);
@@ -159,10 +179,10 @@ export async function writeMerge(
 		done =
 			same(record, seen.record) &&
 			JSON.stringify(mark) === JSON.stringify(seen.mark) &&
-			(key.startsWith(VAULT) ||
-				[merged, ...added.values()].every((entry) =>
-					isStorable(now, entry)
-				)) &&
+			[[key, merged] as const, ...added].every(
+				([to, entry]) =>
+					isSide(entry) || isSealedFor(now, to, entry, opened)
+			) &&
 			[...added.keys()].every(
 				(other) =>
 					!draft.local(other).record && !draft.local(other).mark

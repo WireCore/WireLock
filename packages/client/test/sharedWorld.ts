@@ -76,6 +76,10 @@ export async function runSharedWorld(
 	};
 	// What somebody has removed: that goes without a copy
 	const purged = new Set<string>();
+	const copyIds = new Map<string, string>();
+	// In a mark when the server went back to a backup the last time
+	const waited = new Set<string>();
+	let backup: Pick<FakeOrg, 'vaults' | 'items'> | undefined;
 	const late: { person: Person; url: string; init: RequestInit }[] = [];
 
 	const org = new FakeOrg();
@@ -105,6 +109,8 @@ export async function runSharedWorld(
 			// When it was told last
 			told: new Map<string, number>(),
 			refusals: new Set<string>(),
+			// By the id of the entry, with the copy
+			moves: new Map<string, string>(),
 			result: undefined as SyncResult | undefined,
 		};
 	});
@@ -131,6 +137,8 @@ export async function runSharedWorld(
 			};
 			if (calm) return answer();
 			await meanwhile();
+			// After the device has looked at its right
+			if (isChange && chance(0.05)) lowerRight(it.name);
 			const luck = rng();
 			if (it.offline || luck < 0.08) throw new TypeError('offline');
 			if (luck < 0.11)
@@ -202,12 +210,20 @@ export async function runSharedWorld(
 		const luck = rng();
 		const vault = org.vaults.get(pick(SHARED))!;
 		const person = pick(['ann', 'ben', 'cat']);
+		if (luck < 0.1) {
+			const name = pick(['ann', 'ben', 'cat', id('team'), 'org']);
+			count('renewedKey');
+			log(`renew the key of ${name}`);
+			return org.renewKey(name);
+		}
 		if (luck < 0.3) {
 			if (vault.name === null) return;
 			count('renewed');
 			log(`renew ${vault.id}`);
 			return org.renew(vault.id);
 		}
+		// Before the server goes back: only then can the vault return
+		if (withRestore && luck < 0.33) return deleteElsewhere();
 		generation++;
 		org.change(() => {
 			if (luck < 0.65) {
@@ -230,10 +246,20 @@ export async function runSharedWorld(
 		});
 	}
 
+	function lowerRight(person: string) {
+		const vault = org.vaults.get(pick(SHARED))!;
+		log(`${person} may only read ${vault.id}`);
+		generation++;
+		org.change(() => vault.grants.set(`member:${person}`, 'read'));
+	}
+
 	const rightIn = ({ person }: It, vault: string) => {
 		const record = person.vault(vault);
 		return record?.org === undefined ? 'manage' : record.right!;
 	};
+	// Nothing new goes into a deleted one
+	const isOpenFor = (it: It, vault: string) =>
+		it.person.vaults.has(vault) && rightIn(it, vault) !== 'read';
 	const visible = ({ person }: It) =>
 		person
 			.list(ITEM)
@@ -255,8 +281,7 @@ export async function runSharedWorld(
 			const key = { key: keyIn(old.key!), version: old.version! };
 			const record = sealShared(item, v, key, content, t);
 			const now = { ...person, records: person.records };
-			if (isStorable(now, record) && person.canOpen(item, record))
-				return record;
+			if (isStorable(now, record, old.key)) return record;
 			count('oldKey');
 		}
 		return person.seal(item, v, content, t);
@@ -264,8 +289,36 @@ export async function runSharedWorld(
 
 	function save(it: It, item: string, record: StoredRecord | null) {
 		it.touched.add(item);
-		if (!record) purged.add(item);
+		if (!record) {
+			purged.add(item);
+			// Whoever deletes the entry or the copy has called the move off
+			it.moves.delete(item);
+			for (const [entry, copy] of it.moves)
+				if (copy === item) it.moves.delete(entry);
+		}
 		it.person.save(ITEM + item, record);
+	}
+
+	// Somebody without anything unsent, so nothing keeps the vault
+	function deleteElsewhere() {
+		const vault = org.vaults.get(SHARED[2]!)!;
+		if (vault.name === null) return;
+		count('deleteVault');
+		log(`delete ${vault.id} elsewhere`);
+		if (!backup) makeBackup();
+		for (const item of org.items.values()) {
+			if (item.v !== vault.id) continue;
+			if (item.d !== null)
+				contentIn(item).seen.forEach((value) => deleted.add(value));
+			org.items.delete(item.id);
+		}
+		Object.assign(vault, { name: null, seq: vault.seq + 1 });
+		vault.revision++;
+	}
+
+	function makeBackup() {
+		const { vaults, items } = org;
+		backup = structuredClone({ vaults, items });
 	}
 
 	// One thing a user does
@@ -277,9 +330,7 @@ export async function runSharedWorld(
 			return rightIn(it, v!) !== 'read';
 		});
 		if (luck < 0.25 || items.length === 0) {
-			const vaults = person
-				.list(VAULT)
-				.filter((v) => rightIn(it, v) !== 'read');
+			const vaults = person.list(VAULT).filter((v) => isOpenFor(it, v));
 			if (vaults.length === 0) return;
 			const v = pick(vaults);
 			const item = id(token('item'));
@@ -319,7 +370,7 @@ export async function runSharedWorld(
 		} else if (luck < 0.9) {
 			const others = person
 				.list(VAULT)
-				.filter((o) => o !== v && rightIn(it, o) !== 'read');
+				.filter((o) => o !== v && isOpenFor(it, o));
 			if (others.length > 0) await move(it, item, pick(others));
 		} else if (luck < 0.95) {
 			const vault = person.vault(v)!;
@@ -334,8 +385,13 @@ export async function runSharedWorld(
 			const sealed = sealName(`${name}|${next}`, keyIn(vault.key!));
 			person.save(VAULT + v, { ...rest, name: sealed });
 			note(it, `rename ${v} ${next}`);
-		} else if (v === SHARED[2] && mayManage && luck < 0.96) {
+		} else if (
+			v === SHARED[2] &&
+			mayManage &&
+			luck < (withRestore ? 0.98 : 0.96)
+		) {
 			count('deleteVault');
+			if (withRestore && !backup) makeBackup();
 			note(it, `delete ${v}`);
 			for (const other of person.list(ITEM)) {
 				const inside = person.records.get(ITEM + other)!;
@@ -350,16 +406,25 @@ export async function runSharedWorld(
 		}
 	}
 
-	async function move(it: It, item: string, v: string) {
+	async function move(it: It, item: string, v: string, again = '') {
 		const { person } = it;
 		const record = person.records.get(ITEM + item)!;
-		const copy = id(token('copy'));
+		// As `movedId`: the same one for the same target
+		const way = `${item} ${v}${again}`;
+		if (!copyIds.has(way)) copyIds.set(way, id(token('copy')));
+		const copy = copyIds.get(way)!;
 		const target = {
 			key: ITEM + copy,
 			record: person.seal(copy, v, contentIn(record), record.t),
 		};
 		const entry = { key: ITEM + item, record };
-		if (!(await writeMove(person, [{ entry, target }]))) return;
+		const opened = person.vault(v)!.key!;
+		const problem = await writeMove(person, [{ entry, target, opened }]);
+		if (problem) {
+			count(`not moved: ${problem.reason}`);
+			return problem.reason;
+		}
+		it.moves.set(item, copy);
 		it.touched.add(copy).add(item);
 		copies.set(item, [...(copies.get(item) ?? []), copy]);
 		count('moved');
@@ -377,6 +442,9 @@ export async function runSharedWorld(
 	async function sync(it: It): Promise<SyncResult | undefined> {
 		const { person, untold } = it;
 		const before = sharedOn(it);
+		const wasDeleted = before.filter(
+			(vault) => person.vault(vault) && !person.vaults.has(vault)
+		);
 		it.syncing = true;
 		let result: SyncResult | undefined;
 		try {
@@ -392,10 +460,13 @@ export async function runSharedWorld(
 		} finally {
 			it.syncing = false;
 		}
+		checkMoves(it, result);
 		const now = sharedOn(it);
 		for (const vault of before)
-			if (!now.includes(vault) && person.kept.has(vault))
-				untold.add(vault);
+			if (!now.includes(vault) && person.kept.has(vault)) {
+				// Of a deleted one, a move out of it still needs the grant
+				if (!isDeleted(vault)) untold.add(vault);
+			}
 			// One without anything unsent leaves nothing but the report
 			else if (
 				!now.includes(vault) &&
@@ -404,6 +475,8 @@ export async function runSharedWorld(
 			)
 				problems.add(`device ${it.number} lost ${vault} silently`);
 		for (const vault of now) untold.delete(vault);
+		for (const vault of wasDeleted)
+			if (person.vaults.has(vault)) count('cameBack');
 		if (result) {
 			note(it, `synced ${JSON.stringify(result)}`);
 			const told = new Map(
@@ -436,10 +509,37 @@ export async function runSharedWorld(
 					problems.add(`device ${it.number}: ${key} is missing`);
 			}
 			it.result = result;
-			for (const vault of result.lostVaults) await rescue(it, vault);
+			// They can wait for a while
+			for (const vault of result.lostVaults)
+				if (calm || chance(withRestore ? 0.1 : 0.5))
+					await rescue(it, vault);
 		}
 		checkDevice(it);
 		return result;
+	}
+
+	// Whoever has moved something hears if it is there twice
+	function checkMoves({ person, moves, number }: It, result?: SyncResult) {
+		const told = new Set(result?.unmoved.map(({ key }) => key));
+		if (told.size > 0) count('unmoved');
+		for (const [item, copy] of moves) {
+			if (told.has(ITEM + item)) {
+				moves.delete(item);
+				continue;
+			}
+			const isOnItsWay = person.marks.get(ITEM + copy)?.moved;
+			if (isOnItsWay) continue;
+			const record = person.records.get(ITEM + item);
+			if (record ? !result : person.marks.has(ITEM + item)) continue;
+			// Gone: whoever brings it back later has changed it
+			moves.delete(item);
+			const isThere =
+				!!record &&
+				!!person.records.get(ITEM + copy) &&
+				arrived.has(copy);
+			if (isThere && !wasRestored)
+				problems.add(`device ${number}: ${item} stays silently`);
+		}
 	}
 
 	// The changes in a vault without access
@@ -465,7 +565,7 @@ export async function runSharedWorld(
 			if (!key.startsWith(ITEM)) continue;
 			const item = key.slice(ITEM.length);
 			for (const record of versions(person, key)) {
-				if (record.kv === undefined || isDeleted(record.v!)) continue;
+				if (record.kv === undefined) continue;
 				if (!person.canOpen(item, record))
 					problems.add(
 						`device ${number}: ${item} does not open, kv ${record.kv}`
@@ -493,8 +593,12 @@ export async function runSharedWorld(
 	async function rescue(it: It, vault: string) {
 		count('rescue');
 		for (const item of it.person.list(ITEM))
-			if (it.person.records.get(ITEM + item)!.v === vault)
-				await move(it, item, it.own);
+			if (it.person.records.get(ITEM + item)!.v === vault) {
+				const reason = await move(it, item, it.own);
+				// Changed after an earlier move: that needs a copy of its own
+				if (reason === 'exists')
+					await move(it, item, it.own, token(' '));
+			}
 	}
 
 	// What an unlocked page does after a sync
@@ -523,17 +627,20 @@ export async function runSharedWorld(
 				const name = sealName(seenNames.join('|'), to.key);
 				const next = { ...rest, name };
 				count('names');
-				if (mark.theirs) await writeMerge(person, key, seen, next);
-				else await writeSealed(person, key, seen, next);
+				if (mark.theirs)
+					await writeMerge(person, key, seen, next, vault.key);
+				else await writeSealed(person, key, seen, next, vault.key);
 				continue;
 			}
 			const item = key.slice(ITEM.length);
 			const { v, d, t } = record as Required<StoredRecord>;
 			if (!mark.theirs) {
-				if (record.kv === vault.version) continue;
+				// Not in a deleted vault: `toSeal`
+				if (record.kv === vault.version || !person.vaults.has(v))
+					continue;
 				count('sealedAnew');
 				const next = rewrap(item, { v, d, t }, to);
-				await writeSealed(person, key, seen, next);
+				await writeSealed(person, key, seen, next, vault.key);
 				continue;
 			}
 			const theirs = mark.theirs.record;
@@ -553,21 +660,49 @@ export async function runSharedWorld(
 			const all = [...contentIn(record).seen, ...contentIn(theirs).seen];
 			const content = { ...merged.content, seen: [...new Set(all)] };
 			if (!calm && chance(0.1)) await act(it);
-			const next = person.vault(v)
-				? person.seal(item, v, content as Content, merged.t)
-				: undefined;
-			if (next && (await writeMerge(person, key, seen, next)))
+			const opened = person.grantFor(v);
+			const next =
+				opened && person.seal(item, v, content as Content, merged.t);
+			if (next && (await writeMerge(person, key, seen, next, opened.key)))
 				count('merged');
 		}
+		checkMoves(it);
 	}
 
-	let backup: Pick<FakeOrg, 'vaults' | 'items'> | undefined;
+	function restore() {
+		if (!backup) return;
+		count('serverRestore');
+		log('restore');
+		wasRestored = true;
+		generation++;
+		// What waited at an earlier one can have arrived and be gone with this one
+		waited.clear();
+		for (const { person } of devices)
+			for (const [key, { base }] of person.marks) {
+				const record = person.records.get(key);
+				if (!key.startsWith(ITEM) || !record) continue;
+				// What it was made from has been on the server
+				const old = base ? contentIn(base).seen : [];
+				for (const value of contentIn(record).seen)
+					if (!old.includes(value)) waited.add(value);
+			}
+		const { vaults, items } = structuredClone(backup);
+		Object.assign(org, { vaults, items });
+		for (const vault of vaults.values()) vault.epoch = newEpoch();
+		// Then its number can stand for another key than before
+		if (chance(0.5)) org.renew(SHARED[2]!);
+	}
+
+	// Changes in the vault which was deleted
+	const isLeft = ({ person }: It) =>
+		!!person.vault(SHARED[2]!) && !person.vaults.has(SHARED[2]!);
 	const setTime = () => {
 		seconds++;
 		for (const { person } of devices) person.server.seconds = seconds;
 	};
 	for (let step = 0; step < steps; step++) {
 		setTime();
+		if (withRestore && devices.some(isLeft) && chance(0.4)) restore();
 		const it = pick(devices);
 		const luck = rng();
 		if (luck < 0.42) await act(it);
@@ -592,17 +727,9 @@ export async function runSharedWorld(
 			devices[0]!.person.server.purge(item.id);
 		} else if (luck < 0.98) org.maxItems = chance(0.5) ? 0 : Infinity;
 		else if (withRestore && luck < 0.99) {
-			const { vaults, items } = org;
-			backup = structuredClone({ vaults, items });
-		} else if (withRestore && backup) {
-			count('serverRestore');
-			log('restore');
-			wasRestored = true;
-			generation++;
-			const { vaults, items } = structuredClone(backup);
-			Object.assign(org, { vaults, items });
-			for (const vault of vaults.values()) vault.epoch = newEpoch();
-		}
+			// Only one from before its deletion brings a vault back
+			if (!isDeleted(SHARED[2]!)) makeBackup();
+		} else if (withRestore) restore();
 	}
 
 	async function settle() {
@@ -657,7 +784,9 @@ export async function runSharedWorld(
 				const there = org.vaults.get(vault);
 				const hasAccess =
 					!there || (there.name !== null && !!org.way(name, there));
-				if (hasAccess !== !!person.vault(vault))
+				// Something in it can wait for its copy in a vault without access
+				const isAsked = !isWhole && result!.lostVaults.includes(vault);
+				if (hasAccess !== !!person.vault(vault) && !isAsked)
 					problems.add(`device ${number}: access to ${vault}`);
 				if (!hasAccess) continue;
 				const waits = (key: string) => person.marks.has(ITEM + key);
@@ -674,8 +803,13 @@ export async function runSharedWorld(
 			}
 			for (const key of person.marks.keys()) {
 				const all = versions(person, key);
-				const { v } = all[0]!;
-				const isTold = result!.refused.has(key) || isHidden(person, v!);
+				const v = key.startsWith(VAULT)
+					? key.slice(VAULT.length)
+					: all[0]!.v;
+				const isTold =
+					result!.refused.has(key) ||
+					isHidden(person, v!) ||
+					(!isWhole && result!.lostVaults.includes(v!));
 				if (!isTold) problems.add(`device ${number}: ${key} waits`);
 				if (isWhole && !isDeleted(v!))
 					problems.add(`device ${number}: ${key} still waits`);
@@ -686,13 +820,16 @@ export async function runSharedWorld(
 			}
 			for (const [vault, { vault: renamed }] of person.kept) {
 				if (renamed) see(nameIn(renamed.record.name!).name.split('|'));
-				if (isWhole && !isDeleted(vault))
+				// A copy in the deleted vault can wait with its move
+				const isMoving = [...person.marks.values()].some(
+					({ moved }) => moved?.record.v === vault
+				);
+				if (isWhole && !isDeleted(vault) && !isMoving)
 					problems.add(`device ${number} still keeps ${vault}`);
 			}
 		}
 		// A backup can lack what only readers have besides
-		if (wasRestored) return;
-		for (const value of written)
+		for (const value of wasRestored ? waited : written)
 			if (!alive.has(value) && !deleted.has(value))
 				problems.add(`${value} is lost`);
 	}

@@ -5,7 +5,7 @@ import { accountOf, itemRecord } from './pull.ts';
 import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
 import { ApiError } from './http.ts';
 import { confirm, same, settle } from './settle.ts';
-import { allows, sharedVault } from './shared.ts';
+import { allows, checkPlace, sharedVault } from './shared.ts';
 import type {
 	Change,
 	ChangeResult,
@@ -162,8 +162,9 @@ function settleResult(
 			draft.patch.vaults.set(change.id, { seq: 0, epoch: result.epoch });
 		return;
 	}
-	withdraw(draft, sending);
 	const { code, current } = result;
+	if (current) checkPlace(draft, draft.local(key), current);
+	withdraw(draft, sending);
 	if (['S-CF', 'S-EP', 'S-KV', 'NF'].includes(code)) {
 		progress.waiting.add(key);
 		progress.again = true;
@@ -185,10 +186,11 @@ function settleResult(
 function undoRemoval(draft: Draft, key: string): void {
 	const { record, mark } = draft.local(key);
 	if (mark?.base && !('sent' in mark))
-		draft.set(key, {
-			record: record ?? mark.base,
-			revision: mark.revision,
-		});
+		draft.set(
+			key,
+			{ record: record ?? mark.base, revision: mark.revision },
+			'A-NATR'
+		);
 }
 
 // Marked records which can be sent now. What is again as the server has it

@@ -2,7 +2,13 @@ import type { BookmarkContent } from '@wirelock/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ITEM, VAULT } from '../src/draft.ts';
 import * as client from '../src/index.ts';
-import type { StoredRecord, SyncRequest } from '../src/types.ts';
+import { INVALID } from '../src/index.ts';
+import type {
+	ChangesRequest,
+	StoredRecord,
+	SyncAnswer,
+	SyncRequest,
+} from '../src/types.ts';
 import {
 	accountRecord,
 	contentOf,
@@ -11,6 +17,7 @@ import {
 	nameIn,
 	rewrap,
 	sealName,
+	sealShared,
 	vaultRecord,
 } from './device.ts';
 import { FakeOrg } from './fakeOrg.ts';
@@ -38,6 +45,8 @@ const right = (person: string, right?: 'read' | 'write' | 'manage') =>
 	});
 const rest = (person: string, resting: boolean) =>
 	org.change(() => (org.members.get(person)!.resting = resting));
+const copyOf = ({ vaults, items }: FakeOrg) =>
+	structuredClone({ vaults, items });
 const mark = (who: Person, item: string) => who.marks.get(ITEM + item);
 
 // An unlocked page: the item key for the current vault key
@@ -50,7 +59,8 @@ const sealAnew = (who: Person, item: string) => {
 	const { v, d, t } = seen.record as Required<StoredRecord>;
 	const vault = who.vault(v)!;
 	const to = { key: keyIn(vault.key!), version: vault.version! };
-	return client.writeSealed(who, key, seen, rewrap(item, { v, d, t }, to));
+	const next = rewrap(item, { v, d, t }, to);
+	return client.writeSealed(who, key, seen, next, vault.key);
 };
 
 beforeEach(async () => {
@@ -152,6 +162,12 @@ describe('a vault of an organisation', () => {
 		expect(ben.orgs).toHaveLength(1);
 	});
 
+	it('goes from the list with the last organisation', async () => {
+		org.members.delete('ben');
+		await ben.sync();
+		expect(ben.orgs).toEqual([]);
+	});
+
 	it('does not turn into a private one, nor the other way round', async () => {
 		ben.network = async ({ path, send }) => {
 			const response = await send();
@@ -169,6 +185,97 @@ describe('a vault of an organisation', () => {
 		const before = await ben.read();
 		await expect(ben.sync()).rejects.toMatchObject({ code: 'invalid' });
 		expect(await ben.read()).toEqual(before);
+	});
+});
+
+// Only a new id takes an entry there, so what waits here can never be merged into
+// a vault of others
+describe('an entry that the server names in another vault', () => {
+	const W = id('second');
+	const Z = id('z');
+	beforeEach(async () => {
+		const all = { 'member:ann': 'manage', 'member:ben': 'write' } as const;
+		org.add(W, all, newEpoch());
+		ann.write(Z, 'private', P);
+		await ann.sync();
+	});
+	const strange = (item: string, v: string) => {
+		const { raw: key, version } = org.vaults.get(v) ?? {
+			raw: '',
+			version: 0,
+		};
+		const content = { title: 'theirs' } as BookmarkContent;
+		const record = version
+			? sealShared(item, v, { key, version }, content)
+			: ann.seal(item, v, content);
+		const { k, d, kv } = record;
+		const of = kv === undefined ? {} : { kv, editedAt: 1 };
+		return { id: item, v, k: k!, d: d!, t: null, revision: 9_999, ...of };
+	};
+
+	it.each([
+		['a private one, in one of an organisation', Z, V, false],
+		['the same with a change that waits', Z, V, true],
+		['one of an organisation, in a private one', X, P, true],
+		['one of an organisation, in another one', X, W, false],
+	])(
+		'is refused with the whole answer: %s',
+		async (_, item, v, isChanged) => {
+			if (isChanged) ann.write(item, 'secret');
+			const before = JSON.stringify(Object.entries(await ann.read()));
+			const marks = [...ann.marks];
+			const records = [...ann.records];
+			ben.write(Y, 'by ben');
+			await ben.sync();
+			const there = (org.vaults.get(v) ?? ann.server.data.vaults.get(v))!;
+			there.seq++;
+			ann.network = async ({ path, send }) => {
+				const response = await send();
+				if (path !== 'sync') return response;
+				const body = (await response.json()) as SyncAnswer;
+				body.vaults.find(({ id }) => id === v)!.items = [
+					strange(item, v),
+				];
+				return Response.json(body);
+			};
+			await expect(ann.sync()).rejects.toMatchObject({ code: INVALID });
+			expect([...ann.marks]).toEqual(marks);
+			expect([...ann.records]).toEqual(records);
+			expect(JSON.stringify(Object.entries(await ann.read()))).toBe(
+				before
+			);
+		}
+	);
+
+	it('is refused as `current` of a conflict, too', async () => {
+		ann.write(Z, 'secret');
+		ann.write(Y, 'fine');
+		ann.network = async ({ path, send }) => {
+			if (path !== 'changes') return send();
+			const results = [Z, Y].map((item) => ({
+				...{ id: item, ok: false, code: 'S-CF' },
+				current: item === Z ? strange(Z, V) : undefined,
+			}));
+			return Response.json({ results });
+		};
+		await expect(ann.sync()).rejects.toMatchObject({ code: INVALID });
+		for (const item of [Z, Y])
+			expect(mark(ann, item)).not.toHaveProperty('theirs');
+		expect(ann.title(Z)).toBe('secret');
+	});
+
+	it('also where the access is gone and changes wait', async () => {
+		ben.write(X, 'waits');
+		right('ben');
+		await ben.sync();
+		const there = ben.server.data.vaults.get(P)!;
+		there.seq++;
+		ben.network = async ({ send }) => {
+			const body = (await (await send()).json()) as SyncAnswer;
+			body.vaults.find(({ id }) => id === P)!.items = [strange(X, P)];
+			return Response.json(body);
+		};
+		await expect(ben.sync()).rejects.toMatchObject({ code: INVALID });
 	});
 });
 
@@ -541,7 +648,8 @@ describe('a renewed vault', () => {
 		const rest = { ...record };
 		delete rest.nameVersion;
 		const name = sealName('new', keyIn(record.key!));
-		await client.writeMerge(ann, VAULT + V, seen, { ...rest, name });
+		const next = { ...rest, name };
+		await client.writeMerge(ann, VAULT + V, seen, next, record.key);
 		await ann.sync();
 		expect(nameIn(org.vaults.get(V)!.name!)).toMatchObject({ name: 'new' });
 		expect(ann.marks.size).toBe(0);
@@ -568,7 +676,7 @@ describe('a renewed vault', () => {
 	});
 
 	it('of a restored server neither, if the backup had an older key', async () => {
-		const { vaults, items } = structuredClone(org);
+		const { vaults, items } = copyOf(org);
 		ann.write(Y, 'waits with the first key');
 		org.renew(V);
 		await ann.sync();
@@ -589,14 +697,128 @@ describe('a renewed vault', () => {
 		expect(org.damaged()).toEqual([]);
 	});
 
+	// A backup of before the deletion, perhaps with another key of version 2
+	it.each([
+		['a new entry', id('new'), true],
+		['an edited entry', X, true],
+		['a new entry and the same key', id('new'), false],
+	])('comes back after its deletion, with %s', async (_, item, isOther) => {
+		let backup = copyOf(org);
+		org.renew(V);
+		if (!isOther) backup = copyOf(org);
+		await ann.sync();
+		await ben.sync();
+		ben.write(item, 'unsent', V);
+		ann.remove(X);
+		ann.remove(Y);
+		ann.save(VAULT + V, null);
+		await ann.sync();
+		await ann.sync();
+		expect((await ben.sync()).lostVaults).toEqual([V]);
+		Object.assign(org, { vaults: backup.vaults, items: backup.items });
+		org.vaults.get(V)!.epoch = newEpoch();
+		if (isOther) org.renew(V);
+		const { toSeal, toMerge } = await ben.sync();
+		const key = ITEM + item;
+		expect(toSeal).toEqual(isOther && item !== X ? [key] : []);
+		expect(ben.canOpen(item, ben.records.get(key)!)).toBe(true);
+		expect(org.damaged()).toEqual([]);
+		if (toMerge.length > 0) {
+			const seen = {
+				record: ben.records.get(key)!,
+				mark: mark(ben, item)!,
+			};
+			const { key: opened } = ben.vault(V)!;
+			const next = ben.seal(item, V, {
+				title: 'unsent',
+			} as BookmarkContent);
+			await client.writeMerge(ben, key, seen, next, opened);
+		} else if (toSeal.length > 0) await sealAnew(ben, item);
+		await ben.sync();
+		expect(titleThere(item)).toBe('unsent');
+		expect(org.damaged()).toEqual([]);
+		expect(ben.marks.size).toBe(0);
+		expect(ben.kept.size).toBe(0);
+	});
+
+	it('comes back after a loss without anything unsent', async () => {
+		right('ben');
+		await ben.sync();
+		org.vaults.get(V)!.epoch = newEpoch();
+		right('ben', 'write');
+		expect(await ben.sync()).toMatchObject({ toSeal: [], lost: [] });
+		expect(ben.title(X)).toBe('x');
+		expect(ben.kept.size).toBe(0);
+	});
+
 	it('refuses what is sealed with a key the device has no more', async () => {
 		const old = ben.records.get(ITEM + X)!;
+		const { key: before } = ben.vault(V)!;
 		org.renew(V);
 		await ben.sync();
 		const now = await ben.read();
-		expect(client.isStorable(now, old)).toBe(false);
-		expect(client.isStorable(now, ben.records.get(ITEM + X)!)).toBe(true);
-		expect(client.isStorable(now, { v: P, k: 'k', d: 'd' })).toBe(true);
+		const { key } = ben.vault(V)!;
+		const current = ben.records.get(ITEM + X)!;
+		expect(client.isStorable(now, old, before)).toBe(false);
+		expect(client.isStorable(now, current, key)).toBe(true);
+		expect(client.isStorable(now, current, before)).toBe(false);
+		const { key: own } = ben.vault(P)!;
+		expect(client.isStorable(now, { v: P, k: 'k', d: 'd' }, own)).toBe(
+			true
+		);
+	});
+
+	it('refuses the key a page has opened if the number stands for another', async () => {
+		const { vaults, items } = copyOf(org);
+		org.renew(V);
+		await ben.sync();
+		const opened = ben.vault(V)!;
+		Object.assign(org, { vaults, items });
+		org.vaults.get(V)!.epoch = newEpoch();
+		org.renew(V);
+		await ben.sync();
+		const key = { key: keyIn(opened.key!), version: 2 };
+		const content = { title: 'mine' } as BookmarkContent;
+		const record = sealShared(X, V, key, content);
+		ben.write(X, 'mine');
+		ann.write(X, 'theirs');
+		await ann.sync();
+		await ann.sync();
+		await sealAnew(ann, X);
+		await ann.sync();
+		await ben.sync();
+		const seen = {
+			record: ben.records.get(ITEM + X)!,
+			mark: mark(ben, X)!,
+		};
+		expect(seen.mark.theirs).toBeDefined();
+		const store = [ben, ITEM + X, seen, record, opened.key!] as const;
+		expect(await client.writeMerge(...store)).toBe(false);
+		expect(await client.writeSealed(...store)).toBe(false);
+		const added = new Map([[ITEM + id('both'), record]]);
+		expect(
+			await client.writeMerge(
+				...([ben, ITEM + X, seen] as const),
+				ben.records.get(ITEM + X)!,
+				opened.key,
+				added
+			)
+		).toBe(false);
+		// Y was not changed by anybody
+		ben.write(id('own'), 'own', P);
+		const own = ben.records.get(ITEM + id('own'))!;
+		const move = {
+			entry: { key: ITEM + id('own'), record: own },
+			target: {
+				key: ITEM + id('copy'),
+				record: sealShared(id('copy'), V, key, content),
+			},
+			opened: opened.key!,
+		};
+		expect(await client.writeMove(ben, [move])).toEqual({
+			key: ITEM + id('own'),
+			reason: 'key',
+		});
 	});
 });
 
@@ -609,12 +831,13 @@ describe('moving across', () => {
 			{
 				entry: { key: ITEM + item, record },
 				target: { key: ITEM + to, record: who.seal(to, v, content) },
+				opened: who.vault(v)!.key!,
 			},
 		]);
 	};
 
 	it('creates the copy first, and deletes once that is confirmed', async () => {
-		expect(await move(ann, X, P)).toBe(true);
+		expect(await move(ann, X, P)).toBeUndefined();
 		expect(ann.list(ITEM)).toContain(X);
 		await ann.sync();
 		expect(ann.sent.map(({ kind, id }) => [kind, id])).toEqual([
@@ -639,7 +862,9 @@ describe('moving across', () => {
 			await expect(ann.sync()).rejects.toThrow();
 			expect(titleThere(X)).toBe('x');
 			expect(ann.title(X)).toBe('x');
-			expect(await move(ann, X, P, id('second'))).toBe(false);
+			expect(await move(ann, X, P, id('second'))).toMatchObject({
+				reason: 'moving',
+			});
 			ann.network = ({ send }) => send();
 			await ann.sync();
 			expect(titleThere(X)).toBeNull();
@@ -678,6 +903,27 @@ describe('moving across', () => {
 		expect(ben.title(own)).toBeUndefined();
 	});
 
+	it('ends if both vaults come back at once', async () => {
+		const W = id('other');
+		org.add(W, { 'member:ann': 'manage' }, newEpoch());
+		await ann.sync();
+		await move(ann, X, W);
+		ann.network = async ({ path, send }) => {
+			const response = await send();
+			if (path === 'changes') throw new TypeError('offline');
+			return response;
+		};
+		await expect(ann.sync()).rejects.toThrow();
+		ann.network = ({ send }) => send();
+		rest('ann', true);
+		await ann.sync();
+		expect(ann.list(ITEM)).toEqual([N]);
+		rest('ann', false);
+		await ann.sync();
+		expect(ann.list(ITEM).sort()).toEqual([N, Y].sort());
+		expect(titleThere(X)).toBeNull();
+	});
+
 	it('stays if somebody has changed it meanwhile', async () => {
 		await move(ann, X, P);
 		ann.write(X, 'later');
@@ -702,8 +948,102 @@ describe('moving across', () => {
 	});
 
 	it('needs the right to delete, or it would only make copies', async () => {
-		expect(await move(ben, X, P)).toBe(false);
+		expect(await move(ben, X, P)).toEqual({
+			...{ key: ITEM + X, reason: 'A-NATR' },
+		});
 	});
+
+	it('names the reason if nothing was stored', async () => {
+		const record = ann.records.get(ITEM + X)!;
+		const target = {
+			key: ITEM + N,
+			record: ann.seal(N, P, contentOf(record.d!) as BookmarkContent),
+		};
+		const opened = ann.vault(P)!.key!;
+		const entry = { key: ITEM + X, record };
+		ann.write(X, 'later');
+		expect(
+			await client.writeMove(ann, [{ entry, target, opened }])
+		).toMatchObject({ reason: 'changed' });
+		ben.write(X, 'by ben');
+		await ben.sync();
+		await ann.sync();
+		expect(mark(ann, X)!.theirs).toBeDefined();
+		expect(await move(ann, X, P)).toMatchObject({ reason: 'conflict' });
+	});
+
+	it('tells once if the copy has arrived and the entry stays', async () => {
+		await move(ann, X, P);
+		ann.write(X, 'later');
+		const unmoved = [{ key: ITEM + X, reason: 'changed' }];
+		expect((await ann.sync()).unmoved).toEqual(unmoved);
+		expect((await ann.sync()).unmoved).toEqual([]);
+		// The copy is there already
+		expect(await move(ann, X, P)).toMatchObject({ reason: 'exists' });
+	});
+
+	it('tells of it in the next sync if this one fails afterwards', async () => {
+		await move(ann, X, P);
+		ann.write(X, 'later');
+		let isSent = false;
+		ann.network = async ({ path, send }) => {
+			if (isSent) throw new TypeError('offline');
+			// The copy arrives, the change of X needs another round
+			if (path === 'changes') {
+				org.renew(V);
+				isSent = true;
+			}
+			return send();
+		};
+		await expect(ann.sync()).rejects.toThrow();
+		ann.network = ({ send }) => send();
+		const { unmoved } = await ann.sync();
+		expect(unmoved).toEqual([{ key: ITEM + X, reason: 'changed' }]);
+		expect((await ann.sync()).unmoved).toEqual([]);
+	});
+
+	it('tells of it if the access goes in between', async () => {
+		await move(ann, X, P);
+		ann.network = async ({ path, send }) => {
+			if (path === 'changes') throw new TypeError('offline');
+			return send();
+		};
+		right('ann');
+		await expect(ann.sync()).rejects.toThrow();
+		ann.network = ({ send }) => send();
+		const { unmoved } = await ann.sync();
+		expect(unmoved).toEqual([{ key: ITEM + X, reason: 'lost' }]);
+		await ann.sync();
+		expect(ann.kept.size).toBe(0);
+	});
+
+	it.each(['changed', 'A-NATR'])(
+		'tells of it if the server keeps the entry: %s',
+		async (reason) => {
+			await move(ann, X, P);
+			ann.network = async ({ path, body, send }) => {
+				const isRemoval =
+					path === 'changes' &&
+					(body as ChangesRequest).changes.some(
+						({ kind }) => kind === 'deleteItem'
+					);
+				if (isRemoval && reason === 'changed') {
+					ben.write(X, 'by ben');
+					await ben.sync();
+				}
+				if (isRemoval && reason === 'A-NATR')
+					org.change(() => {
+						org.members.get('ann')!.role = 'member';
+						org.vaults.get(V)!.grants.set('member:ann', 'write');
+					});
+				return send();
+			};
+			const { unmoved } = await ann.sync();
+			expect(unmoved).toEqual([{ key: ITEM + X, reason }]);
+			expect(ann.records.get(ITEM + X)).toBeTruthy();
+			expect((await ann.sync()).unmoved).toEqual([]);
+		}
+	);
 
 	it('rescues what was not sent from a deleted vault', async () => {
 		ben.write(X, 'mine');
@@ -714,12 +1054,82 @@ describe('moving across', () => {
 		await ann.sync();
 		expect(org.vaults.get(V)!.name).toBeNull();
 		expect(await ben.sync()).toMatchObject({ lostVaults: [V], lost: [] });
-		expect(await move(ben, X, P)).toBe(true);
+		expect(await move(ben, X, P)).toBeUndefined();
 		await ben.sync();
 		await ben.sync();
 		expect(ben.list(ITEM)).toEqual([N]);
 		expect(ben.vault(V)).toBeUndefined();
 		expect(ben.marks.size).toBe(0);
+	});
+
+	it('still opens in a deleted vault once a key on its way is renewed', async () => {
+		ben.write(X, 'mine');
+		ann.remove(X);
+		ann.remove(Y);
+		ann.save(VAULT + V, null);
+		await ann.sync();
+		await ann.sync();
+		expect((await ben.sync()).lostVaults).toEqual([V]);
+		const opens = () => ben.canOpen(X, ben.records.get(ITEM + X)!);
+		expect(opens()).toBe(true);
+		// Nobody seals the key of a deleted vault anew
+		org.renewKey('ben');
+		await ben.sync();
+		expect(ben.title(X)).toBe('mine');
+		expect(opens()).toBe(true);
+		org.members.delete('ben');
+		await ben.sync();
+		expect(opens()).toBe(true);
+		ben.remove(X);
+		await ben.sync();
+		expect(ben.kept.size).toBe(0);
+	});
+
+	describe('a deleted vault takes nothing sealed for its last key', () => {
+		const deleteVault = async () => {
+			ann.remove(X);
+			ann.remove(Y);
+			ann.save(VAULT + V, null);
+			await ann.sync();
+			await ann.sync();
+			expect(org.vaults.get(V)!.name).toBeNull();
+		};
+
+		it('not by a move', async () => {
+			const own = id('own');
+			ben.write(own, 'own', P);
+			await ben.sync();
+			ben.write(X, 'mine');
+			await deleteVault();
+			await ben.sync();
+			await move(ben, X, P);
+			await ben.sync();
+			expect(ben.vault(V)).toBeDefined();
+			// As a sync leaves it which had something to tell
+			ben.kept.delete(V);
+			expect(await move(ben, own, V, id('back'))).toMatchObject({
+				reason: 'key',
+			});
+			expect(ben.list(ITEM).sort()).toEqual([N, own].sort());
+		});
+
+		it('not by sealing anew what waits with an older one', async () => {
+			ben.write(X, 'mine');
+			org.renew(V);
+			ben.network = async ({ path, send }) => {
+				if (path === 'changes') throw new TypeError('offline');
+				return send();
+			};
+			await ben.sync();
+			ben.network = ({ send }) => send();
+			expect(ben.records.get(ITEM + X)!.kv).toBe(1);
+			await ann.sync();
+			await deleteVault();
+			const { lostVaults, toSeal } = await ben.sync();
+			expect([lostVaults, toSeal]).toEqual([[V], []]);
+			expect(await sealAnew(ben, X)).toBe(false);
+			expect(ben.canOpen(X, ben.records.get(ITEM + X)!)).toBe(true);
+		});
 	});
 
 	it('stays if the copy is deleted before it was sent', async () => {
@@ -748,6 +1158,31 @@ describe('after a recovery', () => {
 		await ben.sync();
 		expect(ben.sent).toMatchObject([{ kind: 'vault', keyId: 2 }]);
 		expect(ben.sealed).toEqual([sealed]);
+	});
+
+	// Without `userKeyId`, a membership key is sealed to the active user key
+	it('keeps an old record as long as a waiting change needs it', async () => {
+		ann.write(Y, 'later');
+		await ann.sync();
+		org.renew(V);
+		await ann.sync();
+		ann.write(X, 'waits');
+		org.renew(V);
+		const record = { ...accountRecord, keyId: 2 };
+		const keys = ann.server.data.keys!;
+		// The server has nothing that is sealed to the first key
+		ann.server.data.keys = { ...keys, record, revision: 2 };
+		await ann.sync();
+		const [grant] = ann.kept.get(V)!.grants;
+		expect(grant!.member!.userKeyId).toBe(1);
+		expect(ann.sealed.map(({ keyId }) => keyId)).toEqual([1]);
+		await ann.sync();
+		expect(ann.sealed.map(({ keyId }) => keyId)).toEqual([1]);
+		await sealAnew(ann, X);
+		await ann.sync();
+		await ann.sync();
+		expect(ann.kept.size).toBe(0);
+		expect(ann.sealed).toEqual([]);
 	});
 
 	it('leaves a sealed vault alone, and drops the old record with it', async () => {

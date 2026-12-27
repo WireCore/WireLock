@@ -325,6 +325,7 @@ export async function fetchAll(
 		orgs: [],
 		kept: new Map(),
 		sealed: [],
+		unmoved: [],
 	};
 	const write = <T>(
 		map: Map<string, T>,
@@ -345,6 +346,7 @@ export async function fetchAll(
 			write(now.kept, patch.kept);
 			now.orgs = patch.orgs ?? now.orgs;
 			now.sealed = patch.sealed ?? now.sealed;
+			now.unmoved = patch.unmoved ?? now.unmoved;
 		},
 	};
 	await syncOnce(

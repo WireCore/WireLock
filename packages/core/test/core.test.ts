@@ -7,6 +7,7 @@ import {
 	exportUserKey,
 	importUserKey,
 	isBackupItem,
+	movedId,
 	normalizeRecoveryKey,
 	openAccount,
 	openBackup,
@@ -95,6 +96,21 @@ describe('account', () => {
 		expect([1, 2, 3].map((n) => copyId(id, n))).toEqual(copies);
 		const all = [id, ...copies, ...copies.map((copy) => copyId(copy, 1))];
 		expect(new Set(all).size).toBe(7);
+		expect(all.every(isId)).toBe(true);
+	});
+
+	it('gives a move the same id again, and another one in each vault', async () => {
+		const [entry, other, a, b] = [1, 2, 3, 4].map((n) =>
+			toBase64Url(new Uint8Array(16).fill(n))
+		) as [string, string, string, string];
+		const all = await Promise.all([
+			movedId(entry, a),
+			movedId(entry, b),
+			movedId(other, a),
+			movedId(a, entry),
+		]);
+		expect(await movedId(entry, a)).toBe(all[0]);
+		expect(new Set([...all, entry, copyId(entry, 1)]).size).toBe(6);
 		expect(all.every(isId)).toBe(true);
 	});
 

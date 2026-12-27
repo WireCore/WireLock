@@ -154,7 +154,7 @@ it('opens a shared vault and its entry for the second person, with real keys', a
 
 	// Only from what the sync has for her
 	const answer = await new Device(mia).page();
-	const { key: record } = answer.orgs![0]!;
+	const { key: record } = answer.orgs[0]!;
 	const key = await openMembershipKey(mia.userId, org, record!, userKey);
 	const vault = answer.vaults.find((v) => v.id === vaultId)!;
 	const { from, version } = vault.shared!;
@@ -986,7 +986,7 @@ describe('requests for the org', () => {
 		const bad = `orgs/${org}/key-requests?after=x`;
 		expect(await result(call('GET', bad, olga.headers))).toBe('400 V-IP');
 		const { orgs } = await new Device(olga).page();
-		expect(orgs![0]!.requests).toBe(62);
+		expect(orgs[0]!.requests).toBe(62);
 	});
 });
 

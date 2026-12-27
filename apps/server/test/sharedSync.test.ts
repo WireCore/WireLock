@@ -458,6 +458,15 @@ describe('sync', () => {
 		expect(device.live().sort()).toEqual([id('x'), id('y')]);
 	});
 
+	it('says so if the last organisation is gone', async () => {
+		const device = new Device(mia);
+		expect((await device.page()).orgs).toMatchObject([{ id: org }]);
+		await removeMember(olga, mia);
+		const answer = await device.page();
+		expect(answer.orgs).toEqual([]);
+		expect(isSyncAnswer(answer)).toBe(true);
+	});
+
 	it('has nothing while the membership rests or the company is suspended', async () => {
 		await give(olga, 'v', mia, 'write');
 		await addOrgKey(olga);
@@ -469,13 +478,13 @@ describe('sync', () => {
 		const only = async (ends: () => Promise<unknown>) => {
 			const answer = await device.page();
 			expect(answer.lostVaults).toEqual([id('v')]);
-			expect(answer.orgs!.map((o) => [o.id, o.resting])).toEqual(
+			expect(answer.orgs.map((o) => [o.id, o.resting])).toEqual(
 				expect.arrayContaining([
 					[org, true],
 					[there.org, false],
 				])
 			);
-			expect(answer.orgs!.find((o) => o.id === org)).toEqual({
+			expect(answer.orgs.find((o) => o.id === org)).toEqual({
 				id: org,
 				name: 'Acme',
 				role: 'member',
@@ -539,7 +548,7 @@ describe('sync', () => {
 				{ keys: 0, vaults: {}, ...(pins && { pins }) },
 				who.headers
 			);
-			return res.json<SyncAnswer>().orgs![0]!;
+			return res.json<SyncAnswer>().orgs[0]!;
 		};
 		const own = { keyId: 1, publicKey: adam.key, wrap: '', stale: false };
 		const basis = {
@@ -595,8 +604,9 @@ describe('sync', () => {
 	it('of a person without an organisation has nothing of all this', async () => {
 		await removeMember(olga, mia);
 		const answer = await new Device(mia).page();
+		const always = ['orgs', 'keys', 'more', 'vaults'];
 		expect(Object.keys(answer).sort()).toEqual(
-			['deletedVaults', 'keys', 'more', 'unknownVaults', 'vaults'].sort()
+			[...always, 'deletedVaults', 'unknownVaults'].sort()
 		);
 		expect(answer.vaults[0]).not.toHaveProperty('shared');
 	});

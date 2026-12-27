@@ -107,8 +107,8 @@ export interface SyncAnswer {
 	unknownVaults: string[];
 	/// Missing: none
 	lostVaults?: string[];
-	/// Missing: none
-	orgs?: OrgDto[];
+	/// Always there: without it, a client keeps what it knows
+	orgs: OrgDto[];
 	/// Missing: neither a new record nor a request waits
 	recovery?: Awaited<ReturnType<typeof recoveryOf>>;
 	more: boolean;
@@ -203,7 +203,7 @@ async function read(
 		deletedVaults: [],
 		unknownVaults: missing.filter((id) => !lostIds.has(id)),
 		...(lostIds.size && { lostVaults: [...lostIds] }),
-		...(orgs.length && { orgs }),
+		orgs,
 		...(recovery && { recovery }),
 		more: false,
 	};

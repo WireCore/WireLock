@@ -343,7 +343,7 @@ export function useStorageMove() {
 			);
 			return {
 				...{ records, marks, vaults, revisions: new Map() },
-				...{ orgs: [], kept: new Map(), sealed: [] },
+				...{ orgs: [], kept: new Map(), sealed: [], unmoved: [] },
 			};
 		}
 		async function settle(

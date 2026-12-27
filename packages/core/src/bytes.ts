@@ -58,6 +58,15 @@ export function copyId(id: string, n: number): string {
 	return toBase64Url(bytes);
 }
 
+// The id of an entry after its move into another vault. The same one for the same move,
+// so that repeating it makes no second copy, but another one in each vault: an entry
+// never changes its vault across the border of an organisation.
+export async function movedId(id: string, vault: string): Promise<string> {
+	const bytes = concat(fromBase64Url(id), fromBase64Url(vault));
+	const hash = await crypto.subtle.digest('SHA-256', bytes);
+	return toBase64Url(new Uint8Array(hash, 0, 16));
+}
+
 // Whether it has the form of `randomId`: 128 bits, the last four are none
 export const isId = (value: unknown): boolean =>
 	typeof value === 'string' && /^[A-Za-z0-9_-]{21}[AQgw]$/.test(value);

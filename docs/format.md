@@ -378,7 +378,9 @@ restoring the same file again finds it there instead of adding it once more:
 one entry is a copy of the other. Only restoring as copies on purpose ("keep
 both") gives random ones. With a server in use, `copyId` also gives the ID of a new
 entry or vault whose own one belongs to someone else there, and of the second entry if
-both versions are kept after a conflict.
+both versions are kept after a conflict. A move into or out of a vault of an organisation
+gives the entry `movedId`: the first 16 bytes of SHA-256 over its ID and that of the target
+vault. The server sees which entry became which.
 
 ## Known limits of the browser cloud
 

@@ -8,6 +8,7 @@
 //   srv:orgs           the organisations of the account with their pins and teams
 //   srv:kept           by id of a shared vault: old grants, and access that was lost
 //   srv:sealed         account records of before a recovery
+//   srv:unmoved        moves that left the entry where it was, until a sync tells
 //   srv:stamp          another value after each write of what is above
 //   srv:before:<id>    the account record before the last change from outside
 //   srv:conflict:<id>  only the user can merge this entry or vault
@@ -25,6 +26,7 @@ import {
 	type ReplicaStore,
 	type SealedKeys,
 	type StoredRecord,
+	type Unmoved,
 	type VaultState,
 } from '@wirelock/client';
 import { randomId, type AccountRecord } from '@wirelock/core';
@@ -39,6 +41,7 @@ const VAULTS = 'srv:vaults';
 const ORGS = 'srv:orgs';
 const KEPT = 'srv:kept';
 const SEALED = 'srv:sealed';
+const UNMOVED = 'srv:unmoved';
 const STAMP = 'srv:stamp';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
@@ -175,6 +178,8 @@ function parse(stored: Record<string, unknown>) {
 		),
 		// eslint-disable-next-line security/detect-object-injection -- a constant key
 		sealed: (stored[SEALED] ?? []) as SealedKeys[],
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		unmoved: (stored[UNMOVED] ?? []) as Unmoved[],
 	};
 	// Left behind by a removal or a merge which was interrupted
 	const leftover: string[] = [];
@@ -243,6 +248,7 @@ export function createReplicaStore(): ReplicaStore & {
 	) {
 		const { records, revisions, marks, vaults, kept } = patch;
 		const { orgs = now.orgs, sealed = now.sealed } = patch;
+		const { unmoved = now.unmoved } = patch;
 		const set = new Map<string, unknown>(Object.entries(extra));
 		const gone = [...leftover];
 		for (const [key, value] of records ?? []) {
@@ -286,6 +292,7 @@ export function createReplicaStore(): ReplicaStore & {
 		if (kept?.size) set.set(KEPT, Object.fromEntries(nextKept));
 		if (patch.orgs) set.set(ORGS, orgs);
 		if (patch.sealed) set.set(SEALED, sealed);
+		if (patch.unmoved) set.set(UNMOVED, unmoved);
 		if (set.size > 0) {
 			const next = randomId();
 			await local().set({ ...Object.fromEntries(set), [STAMP]: next });
@@ -296,7 +303,7 @@ export function createReplicaStore(): ReplicaStore & {
 				now: {
 					...now,
 					...{ marks: nextMarks, vaults: nextVaults },
-					...{ orgs, kept: nextKept, sealed },
+					...{ orgs, kept: nextKept, sealed, unmoved },
 				},
 				leftover: [],
 			};

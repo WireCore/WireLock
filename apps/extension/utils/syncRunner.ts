@@ -166,6 +166,7 @@ const STOPPED: SyncResult = {
 	toConfirm: [],
 	lost: [],
 	toSeal: [],
+	unmoved: [],
 };
 
 // Call inside the sync lock

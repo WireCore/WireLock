@@ -1,5 +1,5 @@
 import { same, type Local } from './settle.ts';
-import type { Named } from './shared.ts';
+import type { Named } from './moves.ts';
 import type {
 	Kept,
 	Mark,
@@ -8,6 +8,7 @@ import type {
 	ReplicaPatch,
 	SealedKeys,
 	StoredRecord,
+	Unmoved,
 	VaultState,
 } from './types.ts';
 
@@ -50,6 +51,7 @@ export class Draft {
 		kept: new Map<string, Kept | undefined>(),
 		orgs: undefined as OrgDto[] | undefined,
 		sealed: undefined as SealedKeys[] | undefined,
+		unmoved: undefined as Unmoved[] | undefined,
 	} satisfies ReplicaPatch;
 	readonly now: Replica;
 
@@ -96,7 +98,8 @@ export class Draft {
 		};
 	}
 
-	set(key: string, next: Local): void {
+	// `undone`: why a removal is, if the right on the device does not tell
+	set(key: string, next: Local, undone?: 'A-NATR'): void {
 		const { records, marks, revisions } = this.patch;
 		const before = this.local(key);
 		const moved = before.mark?.moved;
@@ -107,6 +110,7 @@ export class Draft {
 			delete mark.moved;
 			next = { ...next, mark };
 		}
+		if (before.mark?.copied) next = this.keepCopied(key, next, undone);
 		if (next.mark !== before.mark) marks.set(key, next.mark);
 		if (next.record === null && !next.mark) {
 			records.set(key, undefined);
@@ -121,21 +125,50 @@ export class Draft {
 		if (moved && next.record && !next.mark?.moved) this.finishMove(moved);
 	}
 
+	private tell(key: string, reason: Unmoved['reason']): void {
+		const { patch, now } = this;
+		patch.unmoved = [...(patch.unmoved ?? now.unmoved), { key, reason }];
+	}
+
+	private canDelete(vault: string): boolean {
+		const { org, right } = this.local(VAULT + vault).record ?? {};
+		return org === undefined || right === 'manage';
+	}
+
+	// The removal by a move stays one until the server has it, or is undone
+	private keepCopied(key: string, next: Local, undone?: 'A-NATR'): Local {
+		const { record, mark } = next;
+		if (!record)
+			return mark ? { ...next, mark: { ...mark, copied: true } } : next;
+		this.tell(
+			key,
+			undone ?? (this.canDelete(record.v!) ? 'changed' : 'A-NATR')
+		);
+		if (!mark?.copied) return next;
+		const rest = { ...mark };
+		delete rest.copied;
+		return { ...next, mark: rest };
+	}
+
 	// The server has the copy. The entry goes only as it was copied.
 	private finishMove({ key, record }: Named): void {
 		const { record: now, mark, revision } = this.local(key);
-		if (!now || mark?.theirs || this.isHidden(now.v!)) return;
+		if (this.isHidden(record.v!)) return this.tell(key, 'lost');
+		if (!now) return;
+		if (mark?.theirs) return this.tell(key, 'conflict');
 		// The key of its vault can be another one by now
-		if (!same({ ...now, k: record.k }, record)) return;
+		if (!same({ ...now, k: record.k }, record))
+			return this.tell(key, 'changed');
 		// Deleted with its vault already, and only here because it was not sent
 		const isGone = !this.vaults.has(now.v!);
-		const { org, right } = this.local(VAULT + now.v).record ?? {};
-		if (org !== undefined && right !== 'manage' && !isGone) return;
+		if (!isGone && !this.canDelete(now.v!)) return this.tell(key, 'A-NATR');
 		const isNew = mark?.base === null && mark.sent === undefined;
 		this.set(key, {
 			record: null,
 			mark:
-				isNew || isGone ? undefined : (mark ?? { revision, base: now }),
+				isNew || isGone
+					? undefined
+					: { ...(mark ?? { revision, base: now }), copied: true },
 			revision,
 		});
 	}

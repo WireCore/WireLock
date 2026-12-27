@@ -650,7 +650,7 @@ export async function runWorld(
 				const name = token('name');
 				const vault = key.slice(VAULT.length);
 				const next = vaultRecord(name, theirs.key);
-				if (!(await writeMerge(device, key, seen, next)))
+				if (!(await writeMerge(device, key, seen, next, next.key)))
 					problems.push('merge of a vault refused');
 				nameWrites
 					.get(vault)!
@@ -743,7 +743,8 @@ export async function runWorld(
 				delete next.t;
 				if (t != null) next.t = t;
 			} else next = seal(item, v, device.vault(v)!, content, t);
-			if (await writeMerge(device, key, seen, next)) {
+			const { key: opened } = device.vault(v)!;
+			if (await writeMerge(device, key, seen, next, opened)) {
 				count('merged');
 				touch(item, state.number);
 				history.writes.push(...pending);

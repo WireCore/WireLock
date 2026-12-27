@@ -36,6 +36,7 @@ const NOTHING = {
 	vaults: [],
 	deletedVaults: [],
 	unknownVaults: [],
+	orgs: [],
 	more: false,
 };
 

@@ -19,7 +19,13 @@ export {
 	type BackupFile,
 	type BackupItem,
 } from './backup.ts';
-export { copyId, fromBase64Url, randomId, toBase64Url } from './bytes.ts';
+export {
+	copyId,
+	fromBase64Url,
+	movedId,
+	randomId,
+	toBase64Url,
+} from './bytes.ts';
 export { isDate, MAX_TIME } from './check.ts';
 export { isEnvelope, type UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';

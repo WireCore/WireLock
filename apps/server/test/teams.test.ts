@@ -225,7 +225,7 @@ it('opens a vault shared with a team for its second member, with real keys', asy
 
 	// Only from what the sync has for her
 	const answer = await new Device(mia).page();
-	const { key: record, teams } = answer.orgs![0]!;
+	const { key: record, teams } = answer.orgs[0]!;
 	const membership = await openMembershipKey(
 		mia.userId,
 		org,
@@ -267,7 +267,7 @@ it('opens a vault shared with a team for its second member, with real keys', asy
 	const body = { keyId: 1, from: mia.key, wrap: adopted };
 	const path = `teams/${teamId}/keys/mine`;
 	expect(await result(call('PUT', path, mia.headers, body))).toBe(204);
-	const again = (await new Device(mia).page()).orgs![0]!.teams![0]!;
+	const again = (await new Device(mia).page()).orgs[0]!.teams![0]!;
 	expect(again.own).toEqual({ from: mia.key, wrap: adopted });
 });
 
@@ -705,7 +705,7 @@ describe('requests', () => {
 		expect(await teamKeys(adam)).toEqual([request]);
 		const sync = await new Device(adam).page();
 		// With that of `olga` for the org key
-		expect(sync.orgs![0]!.requests).toBe(2);
+		expect(sync.orgs[0]!.requests).toBe(2);
 
 		expect(await fulfill(adam, request!, { from: mia.key })).toBe(
 			'400 V-IP'
@@ -1237,7 +1237,7 @@ describe('an invitation into a team', () => {
 			teamId: id('t'),
 		});
 		const memberId = await accept(made.code);
-		const { teams } = (await new Device(olga).page()).orgs![0]!;
+		const { teams } = (await new Device(olga).page()).orgs[0]!;
 		expect(teams![0]!.members.sort()).toEqual([olga.id, memberId].sort());
 		expect((await logOf(org, 'team.add')).at(-1)!.data).toEqual({
 			teamId: id('t'),
@@ -1258,7 +1258,7 @@ describe('sync', () => {
 	const orgOf = async (who: Member, teams?: object) => {
 		const body = { keys: 0, vaults: {}, ...(teams && { teams }) };
 		const res = await post('sync', body, who.headers);
-		return res.json<SyncAnswer>().orgs![0]!;
+		return res.json<SyncAnswer>().orgs[0]!;
 	};
 
 	it('has all teams, and only the own wraps', async () => {

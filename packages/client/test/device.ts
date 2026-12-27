@@ -31,8 +31,9 @@ const decode = (envelope: string): unknown =>
 const iv = () => String(nonce++).padStart(16, '0');
 const envelope = (value: unknown) => `wl1.a256gcm.${iv()}.${encode(value)}`;
 
-export const vaultKey = (name: string) =>
-	`wl1.x25519a-hkdf-a256gcm.${'A'.repeat(43)}.${iv()}.${encode({ name })}`;
+// `to`: the key it is sealed to, of a vault of an organisation
+export const vaultKey = (name: string, to?: string) =>
+	`wl1.x25519a-hkdf-a256gcm.${'A'.repeat(43)}.${iv()}.${encode({ name, to })}`;
 export const vaultRecord = (name: string, key = vaultKey(name)) => ({
 	account: ACCOUNT_ID,
 	key,
@@ -56,6 +57,7 @@ export const seal = (
 
 // The key in the wrap of a vault of an organisation: everybody has another wrap
 export const keyIn = (wrap: string) => (decode(wrap) as { name: string }).name;
+export const sealedTo = (wrap: string) => (decode(wrap) as { to: string }).to;
 export const sealShared = (
 	itemId: string,
 	v: string,
@@ -113,6 +115,7 @@ export class Device {
 	orgs: Replica['orgs'] = [];
 	kept: Replica['kept'] = new Map();
 	sealed: Replica['sealed'] = [];
+	unmoved: Replica['unmoved'] = [];
 	// Called before each write of the sync; throws to end the browser there
 	beforeApply: () => void = () => undefined;
 
@@ -125,6 +128,7 @@ export class Device {
 			orgs: structuredClone(this.orgs),
 			kept: structuredClone(this.kept),
 			sealed: this.sealed,
+			unmoved: this.unmoved,
 		};
 	}
 
@@ -146,6 +150,7 @@ export class Device {
 		write(this.kept, patch.kept);
 		if (patch.orgs) this.orgs = structuredClone(patch.orgs);
 		if (patch.sealed) this.sealed = patch.sealed;
+		if (patch.unmoved) this.unmoved = patch.unmoved;
 	}
 
 	// What a page does: `null` removes

@@ -1,8 +1,11 @@
 // Vaults of organisations: other people take part in them, access and rights can
 // go and come back, and their key is renewed. Nothing here opens anything.
-import { Draft, ITEM, VAULT } from './draft.ts';
+import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
+import { ApiError, INVALID } from './http.ts';
 import { same, type Local } from './settle.ts';
+import type { AccountRecord } from '@wirelock/core';
 import type {
+	ItemDto,
 	Kept,
 	Mark,
 	OldGrant,
@@ -51,6 +54,22 @@ const versionsOf = ({ record, mark }: Local): StoredRecord[] =>
 	].filter((version) => !!version);
 export const placeOf = (local: Local): string | undefined =>
 	versionsOf(local)[0]?.v;
+
+// A move across the border of an organisation always makes a new entry. An answer that
+// says otherwise could bring what waits here to other people, so it is no answer.
+export function checkPlace(
+	draft: Draft,
+	local: Local,
+	{ v, kv }: ItemDto
+): void {
+	const isShared = (id: string) =>
+		!!sharedVault(draft, id) || draft.kept.has(id);
+	const isForeign = versionsOf(local).some(
+		({ v: old }) =>
+			old !== v && (kv !== undefined || isShared(v) || isShared(old!))
+	);
+	if (isForeign) throw new ApiError(INVALID, 200);
+}
 
 // `change` returns its argument for what stays
 function changeVersions(
@@ -106,10 +125,12 @@ const itemKeys = (draft: Draft): string[] =>
 
 // With all it takes to open it: what it hangs on can be renewed too
 function oldGrant(
-	{ org, key, from, via, team, version }: StoredRecord,
-	orgs: OrgDto[]
+	{ account, org, key, from, via, team, version }: StoredRecord,
+	{ orgs, records }: Replica
 ): OldGrant {
 	const now = orgs.find(({ id }) => id === org);
+	const { keyId = 1 } = (records.get(ACCOUNT + account) ??
+		{}) as Partial<AccountRecord>;
 	const group =
 		via === 'team' ? now?.teams?.find(({ id }) => id === team) : undefined;
 	const pair = via === 'org' ? now?.orgKey : group?.key;
@@ -118,7 +139,10 @@ function oldGrant(
 		...{ kv: version!, version: version!, org: org! },
 		...{ key: key!, from: from!, via: via! },
 		...(team !== undefined && { team }),
-		...(now && { memberId: now.memberId, member: now.key }),
+		...(now && {
+			memberId: now.memberId,
+			member: now.key && { userKeyId: keyId, ...now.key },
+		}),
 		...(pair &&
 			own && {
 				group: {
@@ -128,6 +152,14 @@ function oldGrant(
 				},
 			}),
 	};
+}
+
+// One that is there already was taken with the keys of its time
+function withGrant(draft: Draft, id: string, vault: StoredRecord): OldGrant[] {
+	const { grants } = draft.kept.get(id) ?? { grants: [] as OldGrant[] };
+	return grants.some(({ kv }) => kv === vault.version)
+		? grants
+		: [...grants, oldGrant(vault, draft.now)];
 }
 
 const versionOfName = ({ nameVersion, version }: StoredRecord) =>
@@ -146,11 +178,11 @@ export function pullVault(
 	const local = kept?.vault
 		? { ...kept.vault, revision: kept.vault.mark.revision }
 		: draft.local(VAULT + id);
-	const isRewound = wasThere ? isFull : !!kept && kept.epoch !== epoch;
 	let grants = kept?.grants ?? [];
 	const old = kept?.vault ? undefined : sharedVault(draft, id);
-	if (old && !grants.some(({ kv }) => kv === old.version))
-		grants = [...grants, oldGrant(old, draft.now.orgs)];
+	// A deleted vault, too, comes back only with a backup
+	const isRewound = wasThere ? isFull : kept?.epoch !== epoch;
+	if (old) grants = withGrant(draft, id, old);
 
 	// Of another history: its versions can be other keys with the same number. With
 	// the very same wrap both have been one up to there.
@@ -233,11 +265,23 @@ function settleName(
 	};
 }
 
+const epochOf = ({ now, kept }: Draft, id: string): string =>
+	now.vaults.get(id)?.epoch ?? kept.get(id)?.epoch ?? '';
+
+// Somebody has deleted the vault, but something in it was not sent. Nobody seals its
+// key anew, so the grant stays with the keys it hangs on now.
+export function keepGrant(draft: Draft, id: string): void {
+	const vault = sharedVault(draft, id);
+	if (!vault) return;
+	const epoch = epochOf(draft, id);
+	const grants = withGrant(draft, id, vault);
+	draft.patch.kept.set(id, { epoch, grants });
+}
+
 // The access is gone: the vault goes with everything the server has, too. What
 // was not sent stays, sealed as it is, with the old grants. An open question
 // stays open.
 export function loseVault(draft: Draft, id: string): void {
-	const { now } = draft;
 	const key = VAULT + id;
 	const { record, mark } = draft.local(key);
 	const vault = sharedVault(draft, id);
@@ -260,13 +304,9 @@ export function loseVault(draft: Draft, id: string): void {
 		else unsent++;
 	}
 	const renamed = record && mark && { record, mark };
-	const before = draft.kept.get(id)?.grants ?? [];
 	draft.patch.kept.set(id, {
-		epoch: now.vaults.get(id)?.epoch ?? '',
-		grants: [
-			...before.filter(({ kv }) => kv !== vault.version),
-			oldGrant(vault, now.orgs),
-		],
+		epoch: epochOf(draft, id),
+		grants: withGrant(draft, id, vault),
 		...(renamed && { vault: renamed }),
 		lost: unsent + (renamed ? 1 : 0),
 	});
@@ -304,6 +344,9 @@ export function dropGrants(draft: Draft): void {
 		if (key.startsWith(VAULT) && record?.org !== undefined)
 			use(key.slice(VAULT.length), versionOfName(record));
 		if (!key.startsWith(ITEM)) continue;
+		// So that it can be told if the vault is out of reach then
+		if (mark.moved?.record.kv !== undefined)
+			use(mark.moved.record.v!, mark.moved.record.kv);
 		for (const { v, kv } of versionsOf({ record, mark, revision: 0 }))
 			if (kv !== undefined) use(v!, kv);
 	}
@@ -329,38 +372,65 @@ export function dropGrants(draft: Draft): void {
 // By `wl1:` key: what waits, sealed with another key than the vault has now. An
 // unlocked page seals it anew, entries with `writeSealed`.
 export function toSeal(draft: Draft): string[] {
-	return [...draft.marks].flatMap(([key, { theirs }]) => {
+	const { marks, vaults } = draft;
+	return [...marks].flatMap(([key, { theirs }]) => {
 		const { record } = draft.local(key);
 		if (!record || theirs) return [];
 		if (key.startsWith(VAULT))
 			return record.nameVersion === undefined ? [] : [key];
 		const vault = sharedVault(draft, record.v);
-		return vault && record.kv !== vault.version ? [key] : [];
+		// A deleted one opens with its old grants only
+		return vault && record.kv !== vault.version && vaults.has(record.v!)
+			? [key]
+			: [];
 	});
 }
 
 // Whether an entry can be opened again later. A page may still have a key which
 // was replaced, or the vault open though the access is gone: it must not store
-// anything then. Call it under the lock of the write.
-export function isStorable(now: Replica, record: StoredRecord): boolean {
+// anything then. `opened`: the `key` of the vault record that the page has sealed
+// with. The version is not enough: after a restored backup it can stand for another
+// key. Call it under the lock of the write.
+export function isStorable(
+	now: Replica,
+	record: StoredRecord,
+	opened: string | undefined
+): boolean {
 	const draft = new Draft(now);
 	const vault = sharedVault(draft, record.v);
 	if (!vault) return record.kv === undefined;
 	const { grants } = draft.kept.get(record.v!) ?? {
 		grants: [] as OldGrant[],
 	};
-	return (
-		record.kv === vault.version || grants.some(({ kv }) => kv === record.kv)
-	);
+	// The wrap of a deleted vault may open no more: then only what was kept counts
+	const isThere = draft.vaults.has(record.v!);
+	return [
+		...(isThere ? [{ kv: vault.version, key: vault.key }] : []),
+		...grants,
+	].some(({ kv, key }) => kv === record.kv && key === opened);
+}
+
+// The same for the name of a vault, whose record is stored under `key`
+export function isSealedFor(
+	now: Replica,
+	key: string,
+	record: StoredRecord,
+	opened: string | undefined
+): boolean {
+	if (!key.startsWith(VAULT)) return isStorable(now, record, opened);
+	const vault = sharedVault(new Draft(now), key.slice(VAULT.length));
+	return !vault || vault.key === opened;
 }
 
 // Stores what a page made of a record in `toSeal`, if it is still the one it has
-// read; the change goes on waiting, and the next sync sends it
+// read; the change goes on waiting, and the next sync sends it. `opened`: as in
+// `isStorable`.
 export async function writeSealed(
 	store: ReplicaStore,
 	key: string,
 	seen: { record: StoredRecord; mark: Mark },
-	record: StoredRecord
+	record: StoredRecord,
+	opened: string | undefined
 ): Promise<boolean> {
 	let done = false;
 	await store.apply((now) => {
@@ -369,69 +439,9 @@ export async function writeSealed(
 		done =
 			same(local.record, seen.record) &&
 			JSON.stringify(local.mark) === JSON.stringify(seen.mark) &&
-			(key.startsWith(VAULT) || isStorable(now, record));
+			isSealedFor(now, key, record, opened);
 		if (done) draft.set(key, { ...local, record });
 		return done ? draft.patch : {};
-	});
-	return done;
-}
-
-export interface Named {
-	key: string;
-	record: StoredRecord;
-}
-export interface Move {
-	entry: Named;
-	// The copy, with a new id. From `copyId(id, 1)` it is always the same one, so
-	// that moving again cannot make another copy.
-	target: Named;
-}
-
-// A move into, out of or between vaults of organisations. `create` is stored now;
-// `remove` goes as soon as the server has the copy, if it is still the same then.
-export function moveAcross(
-	entry: Named,
-	target: Named
-): { create: Named & { mark: Mark }; remove: Named } {
-	const mark = { revision: 0, base: null, moved: entry };
-	return { create: { ...target, mark }, remove: entry };
-}
-
-// All of them or none. False: something has changed, an id is taken, an entry is on
-// its way already, or its right does not allow the deletion.
-export async function writeMove(
-	store: ReplicaStore,
-	moves: Move[]
-): Promise<boolean> {
-	let done = false;
-	await store.apply((now) => {
-		const draft = new Draft(now);
-		const moving = new Set(
-			[...now.marks.values()].map(({ moved }) => moved?.key)
-		);
-		done = moves.every(({ entry, target }) => {
-			const { record, mark } = draft.local(entry.key);
-			const there = draft.local(target.key);
-			const vault = sharedVault(draft, record?.v);
-			return (
-				same(record, entry.record) &&
-				!mark?.theirs &&
-				!moving.has(entry.key) &&
-				(!vault ||
-					allows(vault, 'manage') ||
-					// Rescued from a vault that was deleted
-					!now.vaults.has(record!.v!)) &&
-				!there.record &&
-				!there.mark &&
-				isStorable(now, target.record)
-			);
-		});
-		if (!done) return {};
-		for (const { entry, target } of moves) {
-			const { key, ...copy } = moveAcross(entry, target).create;
-			draft.set(key, { ...copy, revision: 0 });
-		}
-		return draft.patch;
 	});
 	return done;
 }

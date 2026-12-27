@@ -175,7 +175,7 @@ describe('the plan', () => {
 		revisions: new Map([[X, 7]]),
 		marks: new Map(mark ? [[X, mark as never]] : []),
 		vaults: new Map(),
-		...{ orgs: [], kept: new Map(), sealed: [] },
+		...{ orgs: [], kept: new Map(), sealed: [], unmoved: [] },
 	});
 	// Taken before in this version
 	const after = (record: object) =>

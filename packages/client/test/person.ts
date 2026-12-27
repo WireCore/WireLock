@@ -2,7 +2,13 @@
 import type { BookmarkContent } from '@wirelock/core';
 import { ACCOUNT, ITEM, VAULT } from '../src/draft.ts';
 import { createApi, syncOnce, type SyncResult } from '../src/index.ts';
-import type { Change, ChangesRequest, StoredRecord } from '../src/types.ts';
+import type {
+	Change,
+	ChangesRequest,
+	OldGrant,
+	Shared,
+	StoredRecord,
+} from '../src/types.ts';
 import {
 	ACCOUNT_ID,
 	accountRecord,
@@ -14,7 +20,7 @@ import {
 	sealName,
 	sealShared,
 } from './device.ts';
-import type { FakeOrg } from './fakeOrg.ts';
+import { opens, type FakeOrg } from './fakeOrg.ts';
 import { FakeServer } from './fakeServer.ts';
 
 export interface Request {
@@ -59,6 +65,15 @@ export class Person extends Device {
 			.flatMap(({ body }) => (body as ChangesRequest).changes);
 	}
 
+	// The grant to seal with: of a deleted vault one that was kept
+	grantFor(v: string): { key: string; version: number } | undefined {
+		const vault = this.vault(v);
+		const old = this.kept.get(v)?.grants.at(-1);
+		if (vault && !this.vaults.has(v) && old)
+			return { key: old.key, version: old.kv };
+		return vault && { key: vault.key!, version: vault.version! };
+	}
+
 	seal(
 		item: string,
 		v: string,
@@ -67,8 +82,8 @@ export class Person extends Device {
 	): StoredRecord {
 		const vault = this.vault(v)!;
 		if (vault.org === undefined) return seal(item, v, vault, content, t);
-		const key = { key: keyIn(vault.key!), version: vault.version! };
-		return sealShared(item, v, key, content, t);
+		const { key, version } = this.grantFor(v)!;
+		return sealShared(item, v, { key: keyIn(key), version }, content, t);
 	}
 
 	write(item: string, title: string, v?: string): void {
@@ -106,12 +121,28 @@ export class Person extends Device {
 
 	// The key of an entry's vault as this device has it for that version
 	keyFor({ v, kv }: StoredRecord): string | undefined {
+		const isOpen = (
+			{ key, via, member }: Pick<OldGrant, 'key' | 'via' | 'member'>,
+			group: OldGrant['group']
+		) => (opens(key, via, member, group) ? keyIn(key) : undefined);
 		const { theirs, base } = this.marks.get(VAULT + v) ?? {};
 		// Also of a vault that was removed here
 		const vault = this.vault(v!) ?? theirs?.record ?? base;
-		if (vault?.version === kv && vault?.key) return keyIn(vault.key);
+		if (vault?.org !== undefined && vault.version === kv) {
+			const { key, via, team } = vault as StoredRecord & Shared;
+			const org = this.orgs.find(({ id }) => id === vault.org);
+			const by =
+				via === 'team'
+					? org?.teams?.find(({ id }) => id === team)
+					: { key: org?.orgKey, own: org?.orgKey?.own };
+			const group =
+				by?.key && by.own ? { ...by.key, ...by.own } : undefined;
+			const now = isOpen({ key: key!, via, member: org?.key }, group);
+			// That of a deleted vault is not sealed anew
+			if (now) return now;
+		}
 		const old = this.kept.get(v!)?.grants.find((g) => g.kv === kv);
-		return old && keyIn(old.key);
+		return old && isOpen(old, old.group);
 	}
 
 	canOpen = (item: string, record: StoredRecord): boolean => {

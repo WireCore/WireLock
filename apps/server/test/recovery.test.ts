@@ -209,7 +209,7 @@ async function syncOf(who: User, keys = 0): Promise<SyncAnswer> {
 	return res.json<SyncAnswer>();
 }
 const orgIn = async (who: Member) =>
-	(await syncOf(who)).orgs!.find((o) => o.id === who.org)!;
+	(await syncOf(who)).orgs.find((o) => o.id === who.org)!;
 
 const codes = async (who: User, ...changes: object[]) =>
 	(await send(who, ...changes)).map((r) => (r.ok ? 'ok' : r.code));
@@ -654,7 +654,7 @@ describe('an approval', () => {
 		});
 		expect(answer.keys!.revision).toBeGreaterThan(revision);
 		expect(answer).not.toHaveProperty('recovery');
-		const [mine] = answer.orgs!;
+		const [mine] = answer.orgs;
 		expect(mine!.key).toEqual({
 			keyId: 1,
 			publicKey: mia.key,

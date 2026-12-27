@@ -160,7 +160,7 @@ export function serverSource(): ConflictSource {
 				opened
 			);
 			if (!result) return false;
-			const { record, added } = result;
+			const { record, added, vaultKey } = result;
 			if ([record, ...added.values()].some(isTooLarge))
 				throw new StorageError('tooLarge');
 			const isDone = await writeMerge(
@@ -168,6 +168,7 @@ export function serverSource(): ConflictSource {
 				merge.key,
 				merge.seen,
 				record,
+				vaultKey,
 				added
 			).catch((error: unknown) => {
 				throw /quota/i.test(String(error))

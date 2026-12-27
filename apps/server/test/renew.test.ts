@@ -260,7 +260,7 @@ async function readVouches(...who: Member[]) {
 			expect(await dropVouch(member, found)).toBe(204);
 }
 const orgOf = async (who: Member): Promise<OrgDto> =>
-	(await new Device(who).page()).orgs![0]!;
+	(await new Device(who).page()).orgs[0]!;
 
 /// What is stale, by name.
 async function stale() {
@@ -2212,7 +2212,7 @@ describe('with real keys', () => {
 		async open(): Promise<Map<string, Opened>> {
 			const device = new Device(this.who);
 			const answers = await device.sync();
-			const [own] = answers[0]!.orgs!;
+			const [own] = answers[0]!.orgs;
 			this.membership = await openMembershipKey(
 				this.who.userId,
 				org,

@@ -6,7 +6,9 @@ import { ApiError, INVALID } from './http.ts';
 import { isTrashed, same, settle, type Local } from './settle.ts';
 import {
 	allows,
+	checkPlace,
 	dropGrants,
+	keepGrant,
 	loseVault,
 	mergeOrgs,
 	obey,
@@ -386,10 +388,13 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			...[...items.keys()].map((id) => ITEM + id),
 		].filter((key) => key.startsWith(ITEM))
 	);
-	for (const key of itemKeys) {
+	// Copies last: once one has arrived, its source must be there to be deleted
+	const isCopy = (key: string) => Number(!!now.marks.get(key)?.moved);
+	for (const key of [...itemKeys].sort((a, b) => isCopy(a) - isCopy(b))) {
 		const before = draft.local(key);
 		const id = key.slice(ITEM.length);
 		const item = items.get(id);
+		if (item) checkPlace(draft, before, item);
 		const place = placeOf(before) ?? item?.v;
 		if (place === undefined || draft.isHidden(place)) continue;
 		const vault = sharedVault(draft, place);
@@ -438,30 +443,67 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			// Its key is still needed
 			if (record === null && keyOf(local))
 				draft.set(VAULT + id, { record: keyOf(local), revision: 0 });
+			keepGrant(draft, id);
 			continue;
 		}
 		put(VAULT + id, local, { record: null, revision: 0 });
 	}
 
 	dropGrants(draft);
-	// Also of a vault which was removed here, until the server knows
-	const sealedIn = ({ records, marks }: Pick<Replica, 'records' | 'marks'>) =>
-		[...records].flatMap(
-			([key, record]) => (record ?? marks.get(key)?.base)?.sealed ?? []
-		);
-	const stillSealed = new Set(sealedIn(draft));
-	const isDone = new Set(
-		sealedIn(now).filter((keyId) => !stillSealed.has(keyId))
-	);
-	for (const { key } of draft.patch.orgs ?? now.orgs)
-		if (key?.userKeyId !== undefined) isDone.delete(key.userKeyId);
-	// The server does not tell that nothing is sealed to it any more
-	if (isDone.size > 0 && !draft.patch.sealed)
-		draft.patch.sealed = now.sealed.filter(
-			({ keyId }) => !isDone.has(keyId)
-		);
+	dropRecords(draft);
 
 	return { pulled, lostVaults, inUse, denied };
+}
+
+// Which old account records something hangs on: vaults, also those removed here
+// until the server knows, the current membership keys, and old grants
+function oldKeysIn({
+	records,
+	marks,
+	orgs,
+	kept,
+}: Pick<Replica, 'records' | 'marks' | 'orgs' | 'kept'>) {
+	const keyIds = [
+		...[...records].map(
+			([key, record]) => (record ?? marks.get(key)?.base)?.sealed
+		),
+		...orgs.map(({ key }) => key?.userKeyId),
+		...[...kept.values()].flatMap(({ grants }) =>
+			grants.map(({ member }) => member?.userKeyId)
+		),
+	];
+	return new Set(keyIds.filter((keyId) => keyId !== undefined));
+}
+
+function dropRecords(draft: Draft): void {
+	const { now, patch, records, marks, kept } = draft;
+	const orgs = patch.orgs ?? now.orgs;
+	const before = oldKeysIn(now);
+	const after = oldKeysIn({ records, marks, kept, orgs });
+	const recordIn = (all: Replica['records']) =>
+		[...all].find(([key]) => key.startsWith(ACCOUNT))?.[1] as
+			AccountRecord | undefined;
+	// The server does not tell that nothing is sealed to one any more
+	const named =
+		patch.sealed ??
+		now.sealed.filter(
+			({ keyId }) => !before.has(keyId) || after.has(keyId)
+		);
+	// Nor does it name one that only an old grant here still needs
+	const mine = recordIn(now.records);
+	const known = [
+		...now.sealed,
+		...(mine ? [{ keyId: mine.keyId, record: mine }] : []),
+	];
+	const active = recordIn(records)?.keyId;
+	const missing = known.filter(
+		({ keyId }) =>
+			keyId !== active &&
+			after.has(keyId) &&
+			!named.some((old) => old.keyId === keyId)
+	);
+	if (patch.sealed || missing.length > 0 || named.length < now.sealed.length)
+		patch.sealed = [...named, ...missing];
 }
 
 // What a pass says about the vaults the device knew

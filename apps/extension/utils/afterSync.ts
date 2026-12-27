@@ -172,14 +172,19 @@ export function canKeepBoth(now: Replica, merge: OpenMerge): boolean {
 	);
 }
 
-// What to write for a decision, and for `both` what comes in addition. Null: the
-// vault is gone.
+// What to write for a decision, and for `both` what comes in addition. `vaultKey`:
+// of the vault it is sealed for, as `writeMerge` needs it. Null: the vault is gone.
 export async function resolve(
 	now: Replica,
 	{ key, seen, ...merge }: OpenMerge,
 	choice: Decision,
 	opened: Opened
-): Promise<{ record: StoredRecord; added: Map<string, StoredRecord> } | null> {
+): Promise<{
+	record: StoredRecord;
+	added: Map<string, StoredRecord>;
+	vaultKey: string | undefined;
+} | null> {
+	const vaultKeyIn = (v?: string) => now.records.get(VAULT + v)?.key;
 	const added = new Map<string, StoredRecord>();
 	const theirs = seen.mark.theirs!.record!;
 	const seal = async ({ v, t, content }: Entry, id: string) => {
@@ -208,7 +213,7 @@ export async function resolve(
 		const copy = await seal(entry, next);
 		if (!copy) return null;
 		added.set(ITEM + next, copy);
-		return { record: theirs, added };
+		return { record: theirs, added, vaultKey: vaultKeyIn(entry.v) };
 	}
 	if (typeof choice === 'string') {
 		const { t, ...rest } = choice === 'mine' ? seen.record : theirs;
@@ -221,10 +226,11 @@ export async function resolve(
 		return {
 			record: { ...rest, ...(Number.isFinite(time) && { t: time }) },
 			added,
+			vaultKey: vaultKeyIn(rest.v),
 		};
 	}
 	const record = await seal(choice, id);
-	return record && { record, added };
+	return record && { record, added, vaultKey: vaultKeyIn(choice.v) };
 }
 
 // Writes what `resolve` returns. False: it has changed meanwhile, or the vault is
@@ -237,8 +243,8 @@ export async function closeMerge(
 ): Promise<boolean> {
 	const result = await resolve(await store.read(), merge, choice, opened);
 	if (!result) return false;
-	const { record, added } = result;
-	return writeMerge(store, merge.key, merge.seen, record, added);
+	const { record, added, vaultKey } = result;
+	return writeMerge(store, merge.key, merge.seen, record, vaultKey, added);
 }
 
 // Goes with the `theirs` of the mark

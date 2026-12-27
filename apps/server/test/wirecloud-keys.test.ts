@@ -295,7 +295,7 @@ describe('a sign-in that does not name the company', () => {
 			who.headers = await signIn(who.name, [at('c2')]);
 			expect(await rests(who)).toBe(true);
 			const { orgs } = await syncOf(who);
-			expect(orgs!.find((o) => o.id === org)).toEqual({
+			expect(orgs.find((o) => o.id === org)).toEqual({
 				id: org,
 				name: 'Company c1',
 				role,
@@ -324,7 +324,7 @@ describe('a sign-in that does not name the company', () => {
 		expect(await rests(mia)).toBe(false);
 		expect(await names(mia)).toEqual([id('v')]);
 		adam.headers = await signIn('adam', [at('c1', 'admin', 't1')]);
-		const [own] = (await syncOf(adam)).orgs!.filter((o) => o.id === org);
+		const [own] = (await syncOf(adam)).orgs.filter((o) => o.id === org);
 		expect(own).toMatchObject({ resting: false, key: { stale: false } });
 		expect(own!.orgKey!.own).not.toBeNull();
 		expect(await names(adam)).toEqual([id('v')]);
@@ -1309,7 +1309,7 @@ describe('teams', () => {
 		expect(again).not.toBe(t1);
 		expect(await prisma.team.findMany()).toMatchObject([{ id: again }]);
 		await signIn('mia', [at('c1', 'member', 't1')]);
-		const { teams } = (await syncOf(max)).orgs![0]!;
+		const { teams } = (await syncOf(max)).orgs[0]!;
 		expect(teams).toMatchObject([
 			{ id: again, key: null, members: [mia.id, max.id].sort() },
 		]);

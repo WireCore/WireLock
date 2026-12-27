@@ -242,15 +242,18 @@ describe('the store of the sync', () => {
 		};
 		const kept = { epoch: 'e', grants: [], lost: 1 };
 		const old = { keyId: 1, record: {} as AccountRecord };
+		const unmoved = [{ key: 'wl1:item:x', reason: 'changed' as const }];
 		const store = createReplicaStore();
-		expect(await store.read()).toMatchObject({ orgs: [], sealed: [] });
+		expect(await store.read()).toMatchObject({
+			...{ orgs: [], sealed: [], unmoved: [] },
+		});
 		await store.apply(() => ({
 			orgs: [org],
 			kept: new Map([
 				['v', kept],
 				['w', kept],
 			]),
-			sealed: [old],
+			...{ sealed: [old], unmoved },
 		}));
 		// What a patch does not name stays, for this store and for a new one
 		await store.apply(() => ({ kept: new Map([['w', undefined]]) }));
@@ -258,7 +261,7 @@ describe('the store of the sync', () => {
 			expect(await one.read()).toMatchObject({
 				orgs: [org],
 				kept: new Map([['v', kept]]),
-				sealed: [old],
+				...{ sealed: [old], unmoved },
 			});
 		await removeCopy();
 		expect(await all()).toEqual({});

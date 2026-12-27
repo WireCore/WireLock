@@ -232,6 +232,20 @@ export interface Mark {
 	// A new entry which is a copy of `record`, stored under `key`: that one goes
 	// once the server has this one (`moveAcross`)
 	moved?: { key: string; record: StoredRecord };
+	// A removal by such a move
+	copied?: true;
+}
+
+// A move which was not made, or which has left the entry beside its copy.
+// `moving`: on its way already. `exists`: the copy is there. `changed`: it is not
+// what was copied any more. `conflict`: it has to be merged first. `lost`: its vault
+// is out of reach. `A-NATR`: the right does not allow the deletion. `key`: the target
+// vault has another key by now.
+export interface Unmoved {
+	key: string;
+	reason:
+		| ('moving' | 'exists' | 'changed')
+		| ('conflict' | 'lost' | 'A-NATR' | 'key');
 }
 
 // An earlier way to the key of a vault of an organisation, complete from the
@@ -247,6 +261,7 @@ export interface OldGrant {
 	from: string;
 	via: Shared['via'];
 	team?: string;
+	// With the `userKeyId` in any case: the active user key can change
 	member?: OrgDto['key'];
 	// Of the team or the org, with the wrap for the person
 	group?: { keyId: number; publicKey: string } & Sent;
@@ -276,6 +291,8 @@ export interface Replica {
 	// By the id of the vault
 	kept: Map<string, Kept>;
 	sealed: SealedKeys[];
+	// Nobody was told yet
+	unmoved: Unmoved[];
 }
 
 // What to write, all of it or nothing; `undefined` removes
@@ -287,6 +304,7 @@ export interface ReplicaPatch {
 	orgs?: OrgDto[];
 	kept?: Map<string, Kept | undefined>;
 	sealed?: SealedKeys[];
+	unmoved?: Unmoved[];
 }
 
 export interface ReplicaStore {
