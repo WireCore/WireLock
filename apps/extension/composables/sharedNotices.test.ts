@@ -24,7 +24,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-const [A, B] = ['a', 'b'].map(idOf);
+const A = idOf('a');
 const N = idOf('item-Team');
 const add = async ({ store }: Page, item: string) =>
 	store.save({ ...bookmark(item), vaultId: id });
@@ -42,7 +42,9 @@ const knownLosses = async () =>
 it('tells how much waits in a vault without access, until it is given up', async () => {
 	await onPage(ben, async (page) => {
 		await add(page, A);
-		await add(page, B);
+		// One which the server has, too
+		const [there] = page.store.items.value.filter((i) => i.id === N);
+		await page.store.save({ ...there, title: 'Changed' } as ReadableItem);
 		setRight(org, id, 'ben');
 		await runSync();
 		await page.store.load();
@@ -64,7 +66,7 @@ it('tells how much waits in a vault without access, until it is given up', async
 		expect(await readPending()).toEqual({});
 		expect(await knownLosses()).toBeUndefined();
 		const all = await browser.storage.local.get(null);
-		for (const item of [A, B])
+		for (const item of [A, N])
 			expect(JSON.stringify(all)).not.toContain(item);
 	});
 });
