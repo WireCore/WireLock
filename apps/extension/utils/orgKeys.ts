@@ -673,10 +673,12 @@ export async function syncOrgKeys(
 	onProgress: OnProgress = () => {}
 ): Promise<boolean> {
 	const hasChanged = await withOrgsLock(async () => {
+		// First: with a sync in between, this pass belongs to the one before, and the
+		// next pass is not left out
+		const { syncedAt: at, owner, keys } = await statusItem.getValue();
 		const { orgs } = await readOrgs();
 		const last = await orgReportItem.getValue();
 		if (orgs.length === 0 && !last) return false;
-		const { syncedAt: at, owner, keys } = await statusItem.getValue();
 		if (!at || !owner || last?.at === at || !isOpen()) return false;
 		// The keys on the server are not those of the copy
 		if (keys === 'missing' || keys === 'other') return false;

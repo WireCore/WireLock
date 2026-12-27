@@ -146,6 +146,38 @@ describe('the keys of an organisation', () => {
 		expect(org.writes.filter(isKey)).toHaveLength(1);
 	});
 
+	it('are not forgotten if a sync ends while a pass begins', async () => {
+		const ann = await join('ann', 'owner');
+		const cem = await join('cem');
+		for (const person of [ann, cem]) await work(person);
+		// `syncedAt` has to be another one
+		const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+		await tick();
+		await ann.on(async () => {
+			await runSync();
+			await addTeam('team', ann, [cem]);
+			await tick();
+			// Right after the first of what the pass reads
+			const local = browser.storage.local as {
+				get(keys?: unknown): Promise<Record<string, unknown>>;
+			};
+			vi.spyOn(local, 'get').mockImplementationOnce(async (keys) => {
+				const before = await local.get(keys);
+				await runSync();
+				return before;
+			});
+			const next = () => syncOrgKeys(ann.opened, () => true);
+			await next();
+			// The status has changed: an open page passes once more
+			for (let n = 0; n < 3; n++) await next();
+			const { wraps } = org.teams.get('team')!;
+			expect([...wraps.keys()]).toContain('cem');
+			const calls = ann.server.calls.length;
+			expect(await next()).toBe(false);
+			expect(ann.server.calls.length).toBe(calls);
+		});
+	});
+
 	it('do not come back when the copy goes meanwhile', async () => {
 		const ann = await join('ann', 'owner');
 		await work(ann);
