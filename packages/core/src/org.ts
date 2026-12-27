@@ -16,7 +16,7 @@ import {
 	isString,
 	isVersion,
 } from './check.ts';
-import { openWith, sealTo, type UserKey } from './envelope.ts';
+import { open, openWith, seal, sealTo, type UserKey } from './envelope.ts';
 import { CoreError } from './errors.ts';
 
 // Of a membership, an organisation or a team: X25519 like the user key
@@ -30,6 +30,12 @@ export interface MembershipRecord {
 
 export interface Grantee {
 	type: 'member' | 'org';
+	id: string;
+}
+
+// Whom a vault is shared with; the org needs no proof
+export interface VaultGrantee {
+	type: 'member' | 'team';
 	id: string;
 }
 
@@ -60,6 +66,19 @@ const teamKeyAad = (teamId: string, keyId: number, grantee: Grantee) => {
 		'wirelock/team-key/v1',
 		asId(teamId),
 		asVersion(keyId),
+		grantee.type,
+		grantee.id
+	);
+};
+const proofAad = (vaultId: string, version: number, grantee: VaultGrantee) => {
+	checkRecord(grantee, {
+		type: (type) => type === 'member' || type === 'team',
+		id: isString,
+	});
+	return aad(
+		'wirelock/grant-proof/v1',
+		asId(vaultId),
+		asVersion(version),
 		grantee.type,
 		grantee.id
 	);
@@ -245,6 +264,39 @@ export async function openTeamKey(
 		teamKeyAad(teamId, keyId, grantee),
 		publicKey
 	);
+}
+
+// Only who has the key of the vault can say whom it is shared with: a server names them
+// in a renewal and could invent some. `publicKey`: the one the vault key is sealed to
+export async function proveGrant(
+	vaultId: string,
+	version: number,
+	key: CryptoKey,
+	grantee:
+		| { type: 'member'; id: string; publicKey: string }
+		| { type: 'team'; id: string }
+): Promise<string> {
+	const data = proofAad(vaultId, version, grantee);
+	const named =
+		grantee.type === 'member'
+			? publicKeyBytes(grantee.publicKey)
+			: new Uint8Array();
+	return seal(key, named, data);
+}
+
+// The public key which the proof names, '' for a team. Throws if it is not one for this
+// grantee under this key.
+export async function openProof(
+	vaultId: string,
+	version: number,
+	key: CryptoKey,
+	grantee: VaultGrantee,
+	proof: string
+): Promise<string> {
+	const named = await open(key, proof, proofAad(vaultId, version, grantee));
+	if (named.length !== (grantee.type === 'member' ? 32 : 0))
+		throw new CoreError('format');
+	return toBase64Url(named);
 }
 
 // For the holders of the org key, from the membership key itself

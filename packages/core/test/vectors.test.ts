@@ -9,6 +9,7 @@ import {
 	openOrgKey,
 	openPending,
 	openPins,
+	openProof,
 	openRecovery,
 	openReleased,
 	openTeamKey,
@@ -244,5 +245,13 @@ describe('vectors', () => {
 		expect(await openItem(item.id, item.record, key, version)).toEqual(
 			item.content
 		);
+		const { memberId, teamId } = org;
+		const { member, team } = shared.proofs;
+		const toMember = { type: 'member', id: memberId } as const;
+		expect(await openProof(id, version, key, toMember, member)).toBe(
+			org.membership.publicKey
+		);
+		const toTeam = { type: 'team', id: teamId } as const;
+		expect(await openProof(id, version, key, toTeam, team)).toBe('');
 	});
 });

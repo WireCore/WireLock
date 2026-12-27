@@ -22,6 +22,7 @@ import {
 	createMembershipKey,
 	createOrgKey,
 	openVouch,
+	proveGrant,
 	wrapOrgKey,
 	wrapRecovery,
 	wrapTeamKey,
@@ -228,8 +229,12 @@ async function adopt(pass: Pass, org: OrgDto, known: Known, keys: Keys) {
 		const wrap = await wrapVaultKey(
 			...([id, keyVersion, raw, me, me.publicKey] as const)
 		);
+		const own = { type: 'member', id: org.memberId } as const;
+		const proof = await proveGrant(id, keyVersion, open.key, {
+			...{ ...own, publicKey: me.publicKey },
+		});
 		const path = `vaults/${inUrl(id)}/grants/mine`;
-		await give(pass, path, { keyVersion, from, wrap });
+		await give(pass, path, { keyVersion, from, wrap, proof });
 	}
 }
 

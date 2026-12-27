@@ -23,6 +23,13 @@ export const base64 = (length: number) =>
 export const wrap = (length = 64) =>
 	`wl1.x25519a-hkdf-a256gcm.${base64(32)}.${base64(12)}.${base64(length)}`;
 
+/// The form of a proof, for a member or a team
+export const proof = (type: 'member' | 'team' = 'member') =>
+	proofWith(type === 'member' ? 48 : 16);
+/// With so many bytes of ciphertext
+export const proofWith = (length: number) =>
+	`wl1.a256gcm.${base64(12)}.${base64(length)}`;
+
 export const call = (
 	method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 	path: string,
@@ -115,6 +122,7 @@ export const memberGrant = (by: Member, to: Member, right: Right) => ({
 	keyVersion: 1,
 	from: by.key,
 	wrap: wrap(48),
+	proof: proof(),
 });
 export const orgGrant = (by: Member) => ({
 	granteeType: 'org',
@@ -286,6 +294,7 @@ export const shareTeam = (
 			keyVersion: 1,
 			from: by.key,
 			wrap: wrap(48),
+			proof: proof('team'),
 			...over,
 		})
 	);

@@ -113,13 +113,20 @@ export interface GranteeKey {
 	granteeId: string;
 	keyId: number;
 	publicKey: string;
+	// Of a grant for a vault, except for that of the org: under the old vault key
+	proof?: string;
 }
 export type OldTeam = Sent & {
 	teamId: string;
 	keyId: number;
 	publicKey: string;
 };
-export type OldVault = Sent & { vaultId: string; keyVersion: number };
+// `proof`: only with those of a team, of its grant
+export type OldVault = Sent & {
+	vaultId: string;
+	keyVersion: number;
+	proof?: string;
+};
 
 export interface MembershipKeySet {
 	keyId: number;

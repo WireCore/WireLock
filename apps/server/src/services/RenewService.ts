@@ -60,14 +60,19 @@ type ForMember = Sent & { memberId: string; keyId: number };
 /// `keyId`: of the key of the team, which stays
 type OfTeam = Sent & { teamId: string; keyId: number };
 /// `keyVersion`: of the key of the vault, which stays
-type OfVault = Sent & { vaultId: string; keyVersion: number };
+/// `proof`: only with the own grants of a member
+type OfVault = Sent & { vaultId: string; keyVersion: number; proof?: string };
 /// The recovery wrap of a member. `wrap` null: the old one did not open.
 interface Recovery {
 	memberId: string;
 	keyId: number;
 	wrap: string | null;
 }
-type ForGrantee = SentTo & { granteeType: 'member' | 'team' | 'org' };
+type ForGrantee = SentTo & {
+	granteeType: 'member' | 'team' | 'org';
+	/// Not for the org
+	proof?: string;
+};
 
 /// With the `keyId` after the current one
 interface NewKey {
@@ -113,20 +118,19 @@ interface Grantee {
 	granteeId: string;
 }
 
-/// The wraps in all living vaults of one grantee
-const grantsOf = (tx: Tx, grantee: Grantee) =>
-	tx.vaultGrant.findMany({
+/// The wraps in all living vaults of one grantee, for a team with the proofs
+async function grantsOf(tx: Tx, grantee: Grantee) {
+	const grants = await tx.vaultGrant.findMany({
 		where: { ...grantee, vault: { name: { not: null } } },
-		select: {
-			vaultId: true,
-			keyVersion: true,
-			right: true,
-			from: true,
-			wrap: true,
-		},
 	});
+	return grants.map(({ vaultId, keyVersion, right, from, wrap, proof }) => ({
+		...{ vaultId, keyVersion, right, from, wrap },
+		proof: grantee.granteeType === 'team' && proof ? proof : undefined,
+	}));
+}
 
-/// Replaces these wraps of one grantee, who keeps the right to each vault.
+/// Replaces these wraps of one grantee, who keeps the right to each vault, and a team also
+/// the proof: it is not about the key of the team.
 async function rewrapGrants(
 	tx: Tx,
 	grantee: Grantee,
@@ -134,14 +138,15 @@ async function rewrapGrants(
 	sent: OfVault[]
 ): Promise<void> {
 	requireSet<Omit<OfVault, keyof Sent>>(sent, current, vaultKeyOf);
-	const rights = new Map(current.map((g) => [g.vaultId, g.right]));
-	const vaultId = { in: [...rights.keys()] };
+	const old = new Map(current.map((g) => [g.vaultId, g]));
+	const vaultId = { in: [...old.keys()] };
 	await tx.vaultGrant.deleteMany({ where: { ...grantee, vaultId } });
 	await tx.vaultGrant.createMany({
 		data: sent.map((one) => ({
+			proof: old.get(one.vaultId)!.proof,
 			...one,
 			...grantee,
-			right: rights.get(one.vaultId)!,
+			right: old.get(one.vaultId)!.right,
 		})),
 	});
 }
@@ -336,14 +341,16 @@ async function vaultSet(tx: Tx, member: MemberWithKeys, vaultId: string) {
 	const teams = await tx.teamKey.findMany({
 		where: { teamId: { in: ids }, team: { organizationId } },
 	});
-	const found = vault.grants.flatMap(({ granteeType, granteeId, right }) => {
+	const found = vault.grants.flatMap((grant) => {
+		const { granteeType, granteeId, right } = grant;
 		const key =
 			granteeType === 'member'
 				? members.find(({ memberId }) => memberId === granteeId)
 				: granteeType === 'team'
 					? teams.find(({ teamId }) => teamId === granteeId)
 					: organization.orgKey;
-		return key ? [{ granteeType, granteeId, right, key }] : [];
+		const proof = grant.proof ?? undefined;
+		return key ? [{ granteeType, granteeId, right, proof, key }] : [];
 	});
 	// Not by those of other people: one of them may be offline.
 	const others = found.filter((one) => one.granteeType !== 'member');
@@ -676,13 +683,14 @@ export const renewVault = (
 			},
 		});
 		await tx.vaultGrant.createMany({
-			data: grants.map(({ granteeType, granteeId, from, wrap }) => ({
+			data: grants.map(({ granteeType, granteeId, ...sent }) => ({
 				vaultId,
 				granteeType,
 				granteeId,
 				right: rights.get(granteeOf(granteeType, granteeId))!,
-				from,
-				wrap,
+				from: sent.from,
+				wrap: sent.wrap,
+				proof: sent.proof,
 				keyVersion: version,
 			})),
 		});

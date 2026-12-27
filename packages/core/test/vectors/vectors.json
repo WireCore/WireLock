@@ -300,6 +300,10 @@
 		"name": "Privat – 秘密",
 		"sealedName": "wl1.a256gcm.E36cZiQDYH4fhL_8.9TjIUQ3fKukRNpXVCgXfQ4vm-2jzt4hasYDJqXKsgE93",
 		"raw": "e0hW6AWkn7MAkZyIiW8NDsDrMSg8fQDE3t6U-wAX5z4",
+		"proofs": {
+			"member": "wl1.a256gcm.dMZXT1M2gcVpAnNZ.9j_Qml4KFezrcOxKv__k58rFykTMEC4yBeyILZhW1UK83UPEt7U0fpgAZ8JDCvzn",
+			"team": "wl1.a256gcm.NVwo2ZTpJ69javef.6aiTIGGDk-Hh40zFCHShVw"
+		},
 		"key": "wl1.x25519a-hkdf-a256gcm.6B5hIqu-lynaV_RQJNnjmmVee7Pf22ih4QXd5wKzIjA.KJpPkMqL7O-yiB5n.EGhS4cukeZPKShWQpAIGs1OrpQ3_r62xEmjXGKshQZS3ECXWAus8gOoIMt19cUzC",
 		"item": {
 			"id": "_-f80smpmyLvlCjmMd5xMw",

@@ -65,6 +65,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | `wirelock/recovery-pending/v1`    | accountId, keyId, salt of the recovery wrap (text)                        | recovery key not yet acknowledged, to the user key   |
 | `wirelock/vault-key/v1`           | vaultId, vaultKeyVersion                                                  | vault key, to the user key or a grantee              |
 | `wirelock/vault-name/v1`          | vaultId, vaultKeyVersion                                                  | vault name under the vault key                       |
+| `wirelock/grant-proof/v1`         | vaultId, vaultKeyVersion, granteeType (`member` or `team`), granteeId     | proof of a grant, under the vault key                |
 | `wirelock/item-key/v1`            | vaultId, vaultKeyVersion, itemId                                          | item key under the vault key                         |
 | `wirelock/item/v1`                | itemId, itemKeyVersion, schemaVersion                                     | content under the item key                           |
 | `wirelock/backup/v1`              | version, `createdAt` as decimal text                                      | content of a backup under its Argon2id key           |
@@ -207,9 +208,10 @@ an admin or a member with a grant, or show a new member an org key of its own:
   one.
 - Something is sealed to the org key, a recovery wrap or the key of a vault or a team, only if
   the pin of `org` is confirmed. Who makes an org key has it confirmed at once.
-- A vault gets a new key only if the pin of every other member with a grant of their own is
-  confirmed. Until then the vault keeps the old one. Somebody else who may manage it and has
-  confirmed them all can renew it.
+- A new vault key is sealed to a member only if the pin of that member is confirmed, unless a
+  [proof](#proofs-of-grants) names the pinned key, or one that it came from. Until then the
+  vault keeps the old key. Somebody else who may manage it and has confirmed them all can renew
+  it.
 
 The mark speaks for the key, not for the role. A server can call a confirmed person an admin
 who is none, and that person gets the org key, also after having left. This goes for everybody
@@ -223,10 +225,9 @@ list from the server can only be without it.
 
 **The keys of teams are passed on without that.** A server can put an invented member into a
 team. A device that has the key of the team sees that member for the first time, gives them the
-key, and with it the server opens every vault shared with this team. Others can
-follow: the server calls another vault stale and names the team among those with a grant. Whoever
-renews that vault and can open the key of the team seals the new key to it. Members who are
-pinned already must have the pinned key.
+key, and with it the server opens every vault shared with this team. What is in any other vault
+is not reached that way: see [proofs of grants](#proofs-of-grants). Members who are pinned
+already must have the pinned key.
 
 A new org key comes without a vouch to the person who has renewed it. Their devices take it as
 the successor of the pinned one if its `keyId` is higher and it is sealed to them by their own
@@ -266,6 +267,39 @@ real**: whoever is missing in it counts as seen for the first time.
 device that can open that key itself, by its own wrap or by the one for the
 organisation with the org key, and whose public key is the one the server names. Both wraps
 come from a pinned member.
+
+### Proofs of grants
+
+Whoever renews the key of a vault or a team has to seal it to all who have access, and only the
+server names them. It could name others. But it does not have the vault key, so that tells: each
+grant for a member or a team carries a **proof**, a symmetric envelope under the vault key,
+bound to the vault, the version of its key, and the type and ID of the grantee. For a member it
+holds the public key (32 bytes) that the vault key was sealed to, for a team nothing. The org
+needs none, as nothing is sealed to it before its pin is confirmed.
+
+Whoever makes a grant makes the proof with it. Before a renewal sends anything, it opens the
+proofs with the old vault key:
+
+- **A new vault key** goes to a member whose key is the pinned one, if the proof names that key
+  or one of its `was`, or if the pin is confirmed. It goes to a team if this device can open the
+  key of the team, and the proof opens.
+- **A new team key** gets only the keys of vaults with a proof for this team that opens. A server
+  could name other vaults there as well.
+
+The new version of a vault key needs new proofs, which the renewal makes for all. With another
+team key they stay as they are. A member who gets a new membership key makes new ones for the own
+grants.
+
+What a proof does not tell:
+
+- **Whoever has the vault key can make one**, also somebody who may only read. Together with the
+  server they can bring in anybody, as they could pass on the key itself.
+- A server can keep back that somebody was removed, until the vault has a new key.
+- Who is in a team is not proven: see above.
+- It is only as good as the vault key it is opened with. Any pinned member can have sent that, also
+  one whom the server has invented: it can give a device another key for a vault, with another name.
+  None of the entries from before open with it, but the server can read what this device saves there
+  from then on.
 
 A shared vault has a random key like a private one, which is not bound to a
 person. Its name and item keys are sealed as in a private vault, with the

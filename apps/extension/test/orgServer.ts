@@ -52,7 +52,8 @@ interface Team {
 	// By person, and `org`
 	wraps: Map<string, Sent>;
 }
-type Grant = Sent & { right: Right };
+// `proof`: with those of members and teams
+type Grant = Sent & { right: Right; proof?: string };
 interface Vault {
 	id: string;
 	org: string;
@@ -82,11 +83,12 @@ type Body = Record<string, never> & {
 	epoch: string;
 	seq: number;
 	name: string;
+	proof: string;
 	pinsRevision: number;
 	org?: Sent & { keyId: number };
 	grants: (Sent & GranteeKey & { memberId: string })[];
 	teams: (Sent & { teamId: string; keyId: number })[];
-	vaults: (Sent & { vaultId: string; keyVersion: number })[];
+	vaults: (Sent & { vaultId: string; keyVersion: number; proof?: string })[];
 	vouches: { memberId: string; keyId: number; wrap: string }[];
 	recoveries?: { memberId: string; keyId: number; wrap: string | null }[];
 	items: { id: string; k: string }[];
@@ -405,7 +407,8 @@ export class OrgServer {
 		if (route === 'PUT vaults grants/mine') {
 			const vault = this.vaults.get(id)!;
 			const grant = vault.grants.get(`member:${person}`)!;
-			Object.assign(grant, { from, wrap });
+			if (!sent.proof) return no('V-IP', 400);
+			Object.assign(grant, { from, wrap, proof: sent.proof });
 			this.touch();
 			return say(204);
 		}
@@ -516,7 +519,15 @@ export class OrgServer {
 			[...this.vaults.values()].flatMap(
 				({ id: vaultId, version: keyVersion, grants }) => {
 					const sent = grants.get(grantee);
-					return sent ? [{ vaultId, keyVersion, ...sent }] : [];
+					if (!sent) return [];
+					const { proof, ...rest } = sent;
+					const isTeam = grantee.startsWith('team:');
+					return [
+						{
+							...{ vaultId, keyVersion, ...rest },
+							...(isTeam && proof && { proof }),
+						},
+					];
 				}
 			);
 		const nameless = (list: typeof all) =>
@@ -530,9 +541,9 @@ export class OrgServer {
 		const rewrap = (sent: Body, grantee: string, vaults: string) => {
 			for (const { teamId, from, wrap } of sent.teams ?? [])
 				this.teams.get(teamId)!.wraps.set(grantee, { from, wrap });
-			for (const { vaultId, from, wrap } of sent.vaults)
+			for (const { vaultId, from, wrap, proof } of sent.vaults)
 				Object.assign(this.vaults.get(vaultId)!.grants.get(vaults)!, {
-					...{ from, wrap },
+					...{ from, wrap, ...(proof && { proof }) },
 				});
 		};
 		const tell = (sent: Body, subject: string, from: string) => {
@@ -586,7 +597,8 @@ export class OrgServer {
 				const lists = [sent.org ? [sent.org] : []];
 				requireFrom(publicKey, ...lists, sent.teams, sent.vaults);
 				requireSet(sent.teams, set.teams, byTeam, sealed);
-				requireSet(sent.vaults, set.vaults, byVault, sealed);
+				const proven = [...sealed, 'proof'];
+				requireSet(sent.vaults, set.vaults, byVault, proven);
 				requireSet(sent.vouches, set.vouches, byMember, ['wrap']);
 				const reached = this.vaultsOf(person);
 				member.key = { keyId, publicKey, wrap, stale: false };
@@ -737,7 +749,8 @@ export class OrgServer {
 		const way = vault && this.way(person, vault);
 		if (!way) throw new Refusal('NF', 404);
 		if (way.right !== 'manage') throw new Refusal('A-NATR', 403);
-		const grants = [...vault.grants].flatMap(([grantee, { right }]) => {
+		const grants = [...vault.grants].flatMap(([grantee, grant]) => {
+			const { right, proof } = grant;
 			const [type, to] = grantee.split(':');
 			const team = type === 'team' ? this.teams.get(to)!.key : null;
 			const found =
@@ -755,7 +768,9 @@ export class OrgServer {
 								]
 							: [];
 			if (team?.stale) throw new Refusal('R-ORD');
-			return found.map((one) => ({ ...one, right }));
+			return found.map((one) => ({
+				...{ ...one, right, ...(proof && { proof }) },
+			}));
 		});
 		if (me.stale || (vault.grants.has('org') && orgKey!.stale))
 			throw new Refusal('R-ORD');
@@ -768,7 +783,14 @@ export class OrgServer {
 			if (sent.seq !== vault.seq) throw new Refusal('S-CF');
 			requireNext(sent.version, set.version);
 			requireFrom(me.publicKey, sent.grants);
-			requireSet(sent.grants, grants, byGrantee, sealed);
+			for (const one of sent.grants)
+				if (!one.proof !== (one.granteeType === 'org'))
+					throw new Refusal('V-IP', 400);
+			const bare = sent.grants.map((one) => {
+				const { proof, ...rest } = one;
+				return proof ? rest : one;
+			});
+			requireSet(bare, grants, byGrantee, sealed);
 			const living = [...this.items.values()].filter(
 				({ v, k }) => v === id && k !== null
 			);
@@ -780,6 +802,7 @@ export class OrgServer {
 						: `${one.granteeType}:${nameOf(one)}`,
 					{
 						...{ from: one.from, wrap: one.wrap },
+						...(one.proof && { proof: one.proof }),
 						right: grants.find(
 							({ granteeType: type, granteeId: to }) =>
 								type === one.granteeType && to === one.granteeId

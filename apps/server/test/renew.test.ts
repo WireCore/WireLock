@@ -46,6 +46,8 @@ import {
 	orgGrant,
 	postTeam,
 	postVault,
+	proof,
+	proofWith,
 	memberGrant,
 	removeFromTeam,
 	removeMember,
@@ -152,7 +154,10 @@ async function membershipBody(
 			org: { keyId: (await orgKeyOf()).keyId, ...sent },
 		}),
 		teams: await forTeams(publicKey, holds.teams ?? []),
-		vaults: await forVaults(publicKey, holds.vaults ?? []),
+		vaults: (await forVaults(publicKey, holds.vaults ?? [])).map((one) => ({
+			...one,
+			proof: proof(),
+		})),
 		vouches: await vouchesFor(others),
 	};
 }
@@ -186,16 +191,24 @@ const postOrg = (by: Member, body: object) =>
 
 async function granteeOf(by: Member, to: Member | string, length: number) {
 	const sent = { from: by.key, wrap: wrap(length) };
+	const proven = (type: 'member' | 'team') =>
+		length === 48 && { proof: proof(type) };
 	if (to === 'org') {
 		const { keyId } = await orgKeyOf();
 		return { granteeType: 'org', granteeId: org, keyId, ...sent };
 	}
 	if (typeof to === 'string') {
 		const { keyId } = await teamKeyOf(to);
-		return { granteeType: 'team', granteeId: id(to), keyId, ...sent };
+		return {
+			...{ granteeType: 'team', granteeId: id(to), keyId, ...sent },
+			...proven('team'),
+		};
 	}
 	const { keyId } = await membershipKeyOf(to);
-	return { granteeType: 'member', granteeId: to.id, keyId, ...sent };
+	return {
+		...{ granteeType: 'member', granteeId: to.id, keyId, ...sent },
+		...proven('member'),
+	};
 }
 const grantsFor = (by: Member, to: (Member | string)[], length: number) =>
 	Promise.all(to.map((one) => granteeOf(by, one, length)));
@@ -1734,6 +1747,64 @@ describe('a stale key gets nothing new', () => {
 	});
 });
 
+describe('the proof of a grant', () => {
+	beforeEach(async () => {
+		await addOrgKey(olga, adam);
+		await newTeam(olga, 't', [mia], true);
+		await newVault(olga, 'v', true);
+		await shareTeam(olga, 'v', 't', 'read');
+	});
+	// Every way to change the one at `index` which has to be refused
+	async function refuses<T extends object>(
+		list: T[],
+		index: number,
+		proofs: (string | undefined)[],
+		post: (list: T[]) => Promise<unknown>
+	) {
+		const before = await dump();
+		for (const proof of proofs) {
+			const sent = list.with(index, { ...list[index]!, proof });
+			expect([index, proof, await post(sent)]).toEqual([
+				...[index, proof, '400 V-IP'],
+			]);
+		}
+		expect(await dump()).toBe(before);
+	}
+	const bad = [undefined, '', 'x', proofWith(17), wrap(48)];
+
+	it('comes with a new vault key for members and teams, not for the org', async () => {
+		const body = await vaultBody(olga, 'v', [olga, 't', 'org']);
+		const post = (grants: object[]) =>
+			postRenewal(olga, 'v', { ...body, grants });
+		await refuses(body.grants, 0, [...bad, proof('team')], post);
+		await refuses(body.grants, 1, [...bad, proof('member')], post);
+		await refuses(body.grants, 2, [proof('member'), proof('team')], post);
+		expect(await post(body.grants)).toBe(204);
+	});
+
+	it('comes with a new membership key, not with one of a team or the org', async () => {
+		await newVault(mia, 'w', true);
+		const own = await membershipBody(mia, { teams: ['t'], vaults: ['w'] }, [
+			olga,
+			adam,
+		]);
+		await refuses(own.vaults, 0, [...bad, proof('team')], (vaults) =>
+			postMembership(mia, { ...own, vaults })
+		);
+		const ofTeam = await teamBody(olga, 't', [olga, mia, 'org'], ['v']);
+		await refuses(ofTeam.vaults, 0, [proof('team')], (vaults) =>
+			postTeamKey(olga, 't', { ...ofTeam, vaults })
+		);
+		const managers = [olga, adam];
+		const ofOrg = await orgBody(olga, managers, [adam, mia], {
+			...{ teams: ['t'], vaults: ['v', 'w'] },
+		});
+		await refuses(ofOrg.vaults, 0, [proof('member')], (vaults) =>
+			postOrg(olga, { ...ofOrg, vaults })
+		);
+	});
+});
+
 describe('what a renewal needs', () => {
 	const get = async <T>(who: Member, path: string) => {
 		const res = await call('GET', path, who.headers);
@@ -1763,7 +1834,11 @@ describe('what a renewal needs', () => {
 		keyId: number;
 		publicKey: string;
 	};
-	type OfVault = Wrapped & { vaultId: string; keyVersion: number };
+	type OfVault = Wrapped & {
+		vaultId: string;
+		keyVersion: number;
+		proof?: string;
+	};
 	const recipient = async (who: Member) => ({
 		memberId: who.id,
 		keyId: (await membershipKeyOf(who)).keyId,
@@ -1797,6 +1872,10 @@ describe('what a renewal needs', () => {
 			keyId,
 			from,
 			wrap: wrap(length),
+			...(length === 48 &&
+				granteeType !== 'org' && {
+					proof: proof(granteeType as 'member'),
+				}),
 		}));
 
 	beforeEach(async () => {
@@ -1833,6 +1912,12 @@ describe('what a renewal needs', () => {
 			});
 		return { vaultId, keyVersion, right, from, wrap };
 	};
+	const proofOf = async (vault: string, granteeId: string) => {
+		const where = { vaultId: id(vault), granteeId };
+		const found = await prisma.vaultGrant.findFirstOrThrow({ where });
+		expect(found.proof).toEqual(expect.any(String));
+		return { proof: found.proof! };
+	};
 
 	it('of a membership key: the own wraps, and all others for the vouches', async () => {
 		const path = `orgs/${org}/membership-key/renew`;
@@ -1865,7 +1950,10 @@ describe('what a renewal needs', () => {
 			pins: wrap(),
 			org: { keyId: set.org!.keyId, from: next, wrap: wrap() },
 			teams: teamsOf(next, set.teams),
-			vaults: vaultsOf(next, set.vaults),
+			vaults: vaultsOf(next, set.vaults).map((one) => ({
+				...one,
+				proof: proof(),
+			})),
 			vouches: vouchesOf(set.vouches),
 		};
 		expect(await postMembership(adam, body)).toBe(204);
@@ -1965,7 +2053,12 @@ describe('what a renewal needs', () => {
 					publicKey: ofOrg.publicKey,
 				},
 			]),
-			vaults: [await vaultRow('all', id('byorg'))],
+			vaults: [
+				{
+					...(await vaultRow('all', id('byorg'))),
+					...(await proofOf('all', id('byorg'))),
+				},
+			],
 		});
 		const body = {
 			keyId: set.keyId,
@@ -1973,7 +2066,10 @@ describe('what a renewal needs', () => {
 			grants: grantsOf(adam.key, set.grants, 64),
 			vaults: vaultsOf(adam.key, set.vaults),
 		};
+		const before = await proofOf('all', id('byorg'));
 		expect(await postTeamKey(adam, 'byorg', body)).toBe(204);
+		// It does not name the key of the team
+		expect(await proofOf('all', id('byorg'))).toEqual(before);
 		// `olga` cannot open this one
 		const other = `teams/${id('own')}/keys/renew`;
 		expect(await result(call('GET', other, olga.headers))).toBe(
@@ -2007,6 +2103,7 @@ describe('what a renewal needs', () => {
 					right: 'manage',
 					keyId: 1,
 					publicKey: olga.key,
+					...(await proofOf('all', olga.id)),
 				},
 				{
 					granteeType: 'member',
@@ -2014,6 +2111,7 @@ describe('what a renewal needs', () => {
 					right: 'write',
 					keyId: 1,
 					publicKey: adam.key,
+					...(await proofOf('all', adam.id)),
 				},
 				{
 					granteeType: 'team',
@@ -2021,6 +2119,7 @@ describe('what a renewal needs', () => {
 					right: 'write',
 					keyId: 1,
 					publicKey: ofTeam.publicKey,
+					...(await proofOf('all', id('byorg'))),
 				},
 				{
 					granteeType: 'org',
@@ -2041,6 +2140,10 @@ describe('what a renewal needs', () => {
 			items: [{ id: id('x'), k: sealed('new') }],
 		};
 		expect(await postRenewal(olga, 'all', body)).toBe(204);
+		const next = await get<{ grants: Grantee[] }>(olga, path);
+		const proofs = (grants: object[]) =>
+			grants.map((one) => Reflect.get(one, 'proof') as unknown).sort();
+		expect(proofs(next.grants)).toEqual(proofs(body.grants));
 		await prisma.teamKey.updateMany({ data: { stale: true } });
 		expect(await result(call('GET', path, olga.headers))).toBe('409 R-ORD');
 		const max = await newMember('max', org);
@@ -2490,6 +2593,7 @@ describe('with real keys', () => {
 			granteeId: to.id,
 			keyId,
 			...(await sealFor.vault(by, vault, version, to.key)),
+			...(to.type !== 'org' && { proof: proof(to.type) }),
 		});
 		const people = await createSharedVault('People');
 		const sales = await createSharedVault('Sales');
@@ -2751,6 +2855,7 @@ describe('with real keys', () => {
 					keyId: 1,
 					keyVersion: 1,
 					...(await sealFor.vault(me, made, 1, mia.key)),
+					proof: proof(),
 				},
 			],
 		});
@@ -2777,6 +2882,7 @@ describe('with real keys', () => {
 						key,
 						key.publicKey
 					),
+					proof: proof(),
 				},
 			],
 			vouches: await Promise.all(

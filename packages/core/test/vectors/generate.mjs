@@ -318,6 +318,26 @@ const shared = {
 		aad('wirelock/vault-name/v1', id('shared vault'), sharedVersion)
 	),
 	raw: b64u(sharedVaultKey),
+	proofs: Object.fromEntries(
+		[
+			['member', memberId, membership.raw],
+			['team', teamId, Buffer.alloc(0)],
+		].map(([type, granteeId, plaintext]) => [
+			type,
+			seal(
+				`grant proof ${type}`,
+				sharedVaultKey,
+				plaintext,
+				aad(
+					'wirelock/grant-proof/v1',
+					id('shared vault'),
+					sharedVersion,
+					type,
+					granteeId
+				)
+			),
+		])
+	),
 	key: sealTo(
 		'shared vault key',
 		admin,

@@ -39,6 +39,8 @@ const MAX_VAULTS = 200;
 /// A wrap of the vault key `keyVersion`, made for the key `keyId` of the grantee.
 interface SentGrant extends SentTo {
 	keyVersion: number;
+	/// Not for the org
+	proof?: string;
 }
 type RightGrant = SentGrant & { right: Right };
 /// Who has a grant that a request can change
@@ -97,8 +99,17 @@ async function planVaults(tx: Tx, organizationId: string): Promise<number> {
 const rowOf = (
 	vaultId: string,
 	granteeType: 'member' | 'team' | 'org',
-	{ granteeId, right, keyVersion, from, wrap }: RightGrant
-) => ({ vaultId, granteeType, granteeId, right, keyVersion, from, wrap });
+	{ granteeId, right, keyVersion, from, wrap, proof }: RightGrant
+) => ({
+	vaultId,
+	granteeType,
+	granteeId,
+	right,
+	keyVersion,
+	from,
+	wrap,
+	proof,
+});
 
 /// Runs `work` after the proof, while the organisation of the vault is locked, with
 /// the membership and the access of the caller. 404 `NF` without access.
@@ -316,14 +327,22 @@ export const clearExposure = (
 export const adopt = (
 	caller: Caller,
 	vaultId: string,
-	{ keyVersion, from, wrap }: Sent & { keyVersion: number }
+	{
+		keyVersion,
+		from,
+		wrap,
+		proof,
+	}: Sent & {
+		keyVersion: number;
+		proof: string;
+	}
 ): Promise<void> =>
 	change(caller, vaultId, async (tx, vault, member) => {
 		await requireSender(tx, member, { from, wrap });
 		if (vault.keyVersion !== keyVersion) throw new ApiError(409, 'V-VER');
 		const { count } = await tx.vaultGrant.updateMany({
 			where: { vaultId, granteeType: 'member', granteeId: member.id },
-			data: { keyVersion, from, wrap },
+			data: { keyVersion, from, wrap, proof },
 		});
 		if (!count) throw new ApiError(404, 'NF');
 		await touch(tx, [vaultId]);

@@ -21,6 +21,7 @@ import {
 	openPins,
 	openVaultKey,
 	proofTag,
+	proveGrant,
 	randomId,
 	sealItem,
 	sealPins,
@@ -350,9 +351,19 @@ export class ServerOrg {
 			...{ keyId: 1, keyVersion: 1, from },
 			wrap: await wrapVaultKey(id, 1, vault.raw, me, publicKey),
 		});
+		const shared = async (
+			type: 'member' | 'team',
+			granteeId: string,
+			publicKey: string
+		) => ({
+			...{ granteeType: type, granteeId, ...(await grant(publicKey)) },
+			proof: await proveGrant(id, 1, vault.key, {
+				...{ type, id: granteeId, publicKey },
+			}),
+		});
 		const own = {
-			...{ granteeType: 'member', granteeId: this.memberId },
-			...{ right: 'manage', ...(await grant(from)) },
+			...(await shared('member', this.memberId, from)),
+			right: 'manage',
 		};
 		const org = {
 			...{ granteeType: 'org', granteeId: this.id },
@@ -365,12 +376,11 @@ export class ServerOrg {
 		const isPerson = to instanceof ServerAccount;
 		const member = isPerson ? await this.memberOf(to) : undefined;
 		const team = isPerson ? undefined : to;
-		await this.owner.ask('POST', `vaults/${id}/grants`, {
-			granteeType: isPerson ? 'member' : 'team',
-			granteeId: member?.id ?? team!.id,
-			right,
-			...(await grant(member?.key?.publicKey ?? team!.publicKey)),
-		});
+		const given = member
+			? await shared('member', member.id, member.key!.publicKey)
+			: await shared('team', team!.id, team!.publicKey);
+		const path = `vaults/${id}/grants`;
+		await this.owner.ask('POST', path, { ...given, right });
 		const { epoch } = created as { epoch: string };
 		await writeNote(this.owner, note, { ...vault, epoch, version: 1 });
 		return id;
@@ -409,14 +419,26 @@ export class ServerOrg {
 
 	async grant(id: string, person: ServerAccount): Promise<void> {
 		await this.prove();
-		const { me, version, raw } = await this.openAs(this.owner, id);
+		const opened = await this.openAs(this.owner, id);
+		const { me, version, raw } = opened;
 		const { id: granteeId, key } = await this.memberOf(person);
 		const { keyId, publicKey } = key!;
 		await this.owner.ask('POST', `vaults/${id}/grants`, {
 			...{ granteeType: 'member', granteeId, right: 'read' },
 			...{ keyId, keyVersion: version, from: me.publicKey },
 			wrap: await wrapVaultKey(id, version, raw, me, publicKey),
+			proof: await proveGrant(id, version, opened.key, {
+				...{ type: 'member', id: granteeId, publicKey },
+			}),
 		});
+	}
+
+	// As if only the server said that this person has a grant
+	async dropProof(id: string, person: ServerAccount): Promise<void> {
+		const { id: granteeId } = await this.memberOf(person);
+		await sql(
+			`UPDATE VaultGrant SET proof = NULL WHERE vaultId = '${id}' AND granteeId = '${granteeId}'`
+		);
 	}
 
 	// As another device of somebody. `isDamaged`: with an item key which does not open

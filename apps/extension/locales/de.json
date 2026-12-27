@@ -962,6 +962,7 @@
 		"items": "Ein Eintrag lässt sich nicht öffnen. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Lösche sie endgültig, dann geht es weiter.",
 		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
 		"right": "Das kann nur jemand, der den Tresor verwalten darf und die Schlüssel dafür hat. Es geht von selbst, sobald diese Person WireLock öffnet.",
+		"unproven": "Es lässt sich nicht prüfen, ob ein Team wirklich Zugriff auf einen Tresor hat. Wer den Tresor verwalten darf, muss das Team entfernen und den Tresor neu mit ihm teilen.",
 		"order": "Vorher braucht etwas anderes in der Organisation einen neuen Schlüssel.",
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
 		"refused": "Der Server hat den neuen Schlüssel nicht angenommen."

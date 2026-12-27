@@ -237,6 +237,8 @@ model VaultGrant {
   right       String @db.VarChar(16)
   from        String @db.VarChar(64)
   wrap        String @db.Text
+  /// That the grantee is meant, sealed with the vault key; null for `org`
+  proof       String? @db.VarChar(128)
   /// The `Vault.keyVersion` it holds
   keyVersion  Int
 

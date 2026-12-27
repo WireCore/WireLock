@@ -46,6 +46,7 @@ import {
 	newOrg,
 	newTeam,
 	newVault,
+	proof,
 	prove,
 	removeFromTeam,
 	removeMember,
@@ -1891,6 +1892,7 @@ describe('with real keys', () => {
 			keyVersion: 1,
 			from: key.publicKey,
 			wrap: await wrapVaultKey(shared.id, 1, shared.raw, key, recipient),
+			...(type === 'member' && { proof: proof() }),
 		});
 		const own = await grantFor('member', member.id, key.publicKey);
 		const body = {

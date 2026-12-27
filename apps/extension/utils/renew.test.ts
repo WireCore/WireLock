@@ -14,9 +14,9 @@ import { closePages } from '../test/pages';
 import { OrgServer, Person, idOf } from '../test/orgServer';
 import {
 	addTeam,
-	compare,
 	confirm,
 	keyOf,
+	proofFor,
 	pass,
 	report,
 	share,
@@ -30,6 +30,7 @@ import { retryRenewal, syncOrgKeys } from './orgKeys';
 import { ITEM, VAULT, readRecords } from './records';
 import { hintOf, type StaleKey } from './renew';
 import { createReplicaStore, serverArea } from './serverArea';
+import { openKnown, readOrgs } from './sharedKeys';
 import { runSync } from './syncRunner';
 
 let org: OrgServer;
@@ -115,6 +116,18 @@ const noteOf = (title: string) => ({
 	...{ type: 'note' as const, title, content: '' },
 	...{ parentId: null, createdAt: 1 },
 });
+const pinOf = (person: Person, name: string) =>
+	person.on(async () => {
+		const { orgs, states } = await readOrgs();
+		const known = await openKnown(
+			orgs[0],
+			states.get(org.id)!,
+			person.opened,
+			new Map()
+		);
+		if (typeof known === 'string') throw new Error(known);
+		return known.pins[org.memberId(name)];
+	});
 const openVault = (person: Person, id: string) =>
 	person.on(async () => {
 		const records = await readRecords(serverArea);
@@ -200,7 +213,6 @@ describe('a stale key', () => {
 			'member:bob': 'write',
 			'member:dan': 'read',
 		});
-		await compare(ann, 'bob');
 		for (const person of [ann, bob, cem, dan]) await work(person);
 		org.leave('dan');
 		expect(vaultOf(other).stale).toBe(true);
@@ -255,7 +267,6 @@ describe('a stale key', () => {
 
 	it('is taken from the other manager who was faster', async () => {
 		const { ann, cem, id } = await begin();
-		await compare(cem, 'ann');
 		markStale(id);
 		await ann.on(runSync);
 		// He has not needed the org key yet, and seals to it now
@@ -634,7 +645,7 @@ describe('a renewal', () => {
 		expect(mine.recovery?.orgKeyId).toBe(2);
 	});
 
-	it('of a vault waits until every member with a grant is confirmed', async () => {
+	it('of a vault waits until a member without a proof is confirmed', async () => {
 		const { ann, cem, id } = await begin();
 		const dan = await join('dan');
 		await work(dan);
@@ -656,9 +667,7 @@ describe('a renewal', () => {
 		await work(dan);
 		expect(await shown(dan)).toEqual([['Shared', 'In Shared']]);
 
-		// Whoever has compared them already is only asked for the org key
-		await compare(cem, 'ann');
-		await compare(cem, 'dan');
+		// Now there are proofs, so the next manager is only asked for the org key
 		markStale(id);
 		await work(cem);
 		expect(
@@ -669,23 +678,55 @@ describe('a renewal', () => {
 		expect(await warnings(cem)).toEqual([]);
 	});
 
-	it('of a vault needs no new click after a member has renewed their key', async () => {
+	it('of a vault needs no click for whom another manager has let in', async () => {
+		const { ann, cem } = await begin();
+		const dan = await join('dan');
+		await work(dan);
+		const id = await share('With Dan', cem, {
+			'member:cem': 'manage',
+			'member:ann': 'manage',
+			'member:dan': 'read',
+		});
+		markStale(id);
+		await work(ann);
+		expect(vaultOf(id)).toMatchObject({ version: 2, stale: false });
+		expect(await warnings(ann)).toEqual([]);
+		const { confirmed } = await pinOf(ann, 'dan');
+		expect(confirmed).toBeUndefined();
+		// Also by the proofs which Ann has made. Only the org key is new to Cem.
+		markStale(id);
+		await work(cem);
+		expect(
+			(await warnings(cem)).map(({ member, reason }) => [member, reason])
+		).toEqual([[undefined, 'confirm']]);
+		await confirm(cem);
+		expect(vaultOf(id)).toMatchObject({ version: 3, stale: false });
+		await work(dan);
+		expect(await shown(dan)).toEqual([['With Dan', 'In With Dan']]);
+	});
+
+	it('of a vault needs no click after a member has renewed their key', async () => {
 		const { ann } = await begin();
 		const dan = await join('dan');
 		await work(dan);
-		await compare(ann, 'dan');
 		const id = await share('With Dan', ann, {
 			'member:ann': 'manage',
 			'member:dan': 'read',
 		});
+		markStale(id);
 		await work(ann);
 		await work(dan);
+		const grant = () => vaultOf(id).grants.get('member:dan')!;
+		const { proof } = grant();
 		org.members.get('dan')!.key!.stale = true;
 		await work(dan);
 		expect(org.members.get('dan')!.key!.keyId).toBe(2);
+		expect(grant().proof).not.toBe(proof);
+		// One which names the key before is enough
+		grant().proof = proof;
 		markStale(id);
 		await work(ann);
-		expect(vaultOf(id)).toMatchObject({ version: 2, stale: false });
+		expect(vaultOf(id)).toMatchObject({ version: 3, stale: false });
 		expect(await warnings(ann)).toEqual([]);
 		await work(dan);
 		expect(await shown(dan)).toEqual([['With Dan', 'In With Dan']]);
@@ -841,7 +882,6 @@ describe('a hostile answer to a renewal gets nothing', () => {
 				const { ann } = crew;
 				const dan = await join('dan');
 				await work(dan);
-				await compare(ann, 'dan');
 				crew.id = await share('With Dan', ann, {
 					'member:ann': 'manage',
 					'member:dan': 'read',
@@ -919,6 +959,94 @@ describe('a hostile answer to a renewal gets nothing', () => {
 		}
 	});
 
+	it('with a member who has a proof, but is shown with another key', async () => {
+		const { ann, cem } = crew;
+		const dan = await join('dan');
+		await work(dan);
+		const id = await share('With Dan', cem, {
+			'member:ann': 'manage',
+			'member:dan': 'read',
+		});
+		org.writes.length = 0;
+		markStale(id);
+		const name = idOf('m-dan');
+		const { publicKey } = stranger;
+		// Ann sees him for the first time
+		org.lie = (path, answer) =>
+			path.endsWith('/members')
+				? (answer as { id: string; key: object }[]).map((one) =>
+						one.id === name
+							? { ...one, key: { ...one.key, publicKey } }
+							: one
+					)
+				: path.endsWith('/renew')
+					? change('grants', name)(answer as Answer)
+					: answer;
+		await work(ann);
+		await work(ann);
+		expect(renewals()).toEqual([]);
+		expect((await stale(ann))[0].reason).toBe('confirm');
+		expect(await warnings(ann)).toEqual([
+			expect.objectContaining({ member: name, reason: 'confirm' }),
+		]);
+	});
+
+	it('with a team that nobody has shared the vault with', async () => {
+		const { ann, id } = crew;
+		// The server knows the key of the team by an invented member
+		const eve = await join('eve');
+		await work(eve);
+		org.teams.get('team')!.members.add('eve');
+		await work(ann);
+		await work(eve);
+		expect(org.teams.get('team')!.wraps.has('eve')).toBe(true);
+		const other = await share('Other', ann, { 'member:ann': 'manage' });
+		const honest = await share('Honest', ann, { 'member:ann': 'manage' });
+		await work(ann);
+		const own = vaultOf(other).grants.get('member:ann')!;
+		const open = { ...(await openVault(ann, id)), id };
+		for (const proof of [
+			undefined,
+			own.proof,
+			await proofFor(org, 'team:team', open),
+			await proofFor(org, 'team:team', { ...open, id: other }),
+		]) {
+			const grant = { ...own, right: 'read' as const, proof };
+			vaultOf(other).grants.set('team:team', grant);
+			markStale(other);
+			markStale(honest);
+			org.writes.length = 0;
+			await work(ann);
+			expect(renewals()).toEqual([`ann vaults/${honest}`]);
+			expect(await stale(ann)).toEqual([
+				expect.objectContaining({
+					...{ id: other, reason: 'unproven', ids: ['team'] },
+				}),
+			]);
+			expect(await quiet(ann)).toEqual(['POST sync']);
+			// Nor does a new key of the team get that of the vault
+			org.teams.get('team')!.key!.stale = true;
+			org.writes.length = 0;
+			await work(ann);
+			expect(renewals()).toEqual([]);
+			const [found] = await stale(ann);
+			expect(found).toMatchObject({
+				...{ kind: 'team', reason: 'unproven', ids: [other] },
+			});
+			expect(await quiet(ann)).toEqual(['POST sync']);
+			org.teams.get('team')!.key!.stale = false;
+			await work(ann);
+		}
+		await work(eve);
+		expect((await shown(eve)).flat()).not.toContain('In Other');
+		// Taken away again
+		org.teams.get('team')!.key!.stale = true;
+		await work(ann);
+		vaultOf(other).grants.delete('team:team');
+		markStale(other);
+		await settle([ann]);
+	});
+
 	it('with a wrap from nobody known', async () => {
 		const { ann } = crew;
 		const { publicKey } = org.members.get('ann')!.key!;
@@ -973,6 +1101,11 @@ describe('the hint about a vault', () => {
 				reason ?? 'order'
 			);
 		}
+	});
+
+	it('names a team without a proof at once', () => {
+		const vault = one({ reason: 'unproven', ids: ['t'] });
+		expect(hintOf([vault], 'v', 1)).toEqual(vault);
 	});
 
 	it('names what the vault waits for', () => {

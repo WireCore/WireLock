@@ -58,7 +58,7 @@ const templates: Record<string, string[]> = {
 	openMenu: ['tab', 'window', 'private'],
 	renewal: [
 		...['confirm', 'changed', 'items', 'closed'],
-		...['right', 'order', 'limit', 'refused'],
+		...['right', 'unproven', 'order', 'limit', 'refused'],
 	],
 	settings: ['system', 'light', 'dark'],
 	tagColor: TAG_COLORS.map(({ name }) => name),

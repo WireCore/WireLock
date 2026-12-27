@@ -5,9 +5,11 @@ import { ApiError } from '../lib/errors.js';
 import {
 	id,
 	itemKey,
+	memberProof,
 	publicKey,
 	sealedName,
 	teamId,
+	teamProof,
 	vaultKey,
 } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
@@ -32,10 +34,12 @@ const memberGrant = z.strictObject({
 	right,
 	keyId: version,
 	...sent,
+	proof: memberProof,
 });
 const teamGrant = memberGrant.extend({
 	granteeType: z.literal('team'),
 	granteeId: teamId,
+	proof: teamProof,
 });
 const newGrant = z.discriminatedUnion('granteeType', [memberGrant, teamGrant]);
 /// The right is always `manage`.
@@ -55,24 +59,36 @@ const newVault = z.strictObject({
 		orgGrant.extend(first).optional(),
 	]),
 });
+/// Of a renewed vault key, whose version is that of the request
+const grantee = z.strictObject({
+	granteeType: z.literal('org'),
+	granteeId: z.string(),
+	keyId: version,
+	from: publicKey,
+	wrap: vaultKey,
+});
 const renewed = z.strictObject({
 	epoch: id,
 	seq: z.int().nonnegative(),
 	version,
 	name: sealedName,
 	grants: z.array(
-		z.strictObject({
-			granteeType: z.enum(['member', 'team', 'org']),
-			granteeId: z.string(),
-			keyId: version,
-			from: publicKey,
-			wrap: vaultKey,
-		})
+		z.discriminatedUnion('granteeType', [
+			grantee,
+			grantee.extend({
+				granteeType: z.literal('member'),
+				proof: memberProof,
+			}),
+			grantee.extend({
+				granteeType: z.literal('team'),
+				proof: teamProof,
+			}),
+		])
 	),
 	items: z.array(z.strictObject({ id, k: itemKey })),
 });
 const newRight = z.strictObject({ right });
-const own = z.strictObject(sent);
+const own = z.strictObject({ ...sent, proof: memberProof });
 /// In ms, as the caller has seen it
 const exposure = z.strictObject({ exposedAt: z.int().nonnegative() });
 

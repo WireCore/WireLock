@@ -57,6 +57,13 @@ export const publicKey = bytes(32);
 export const vaultKey = toUserKey.refine(
 	(text) => byteLength(text.split('.').at(-1)!) === 32 + TAG
 );
+/// Of a grant, under the vault key: a public key for a member, nothing for a team.
+const holds = (length: number) =>
+	symmetric.refine(
+		(text) => byteLength(text.split('.').at(-1)!) === length + TAG
+	);
+export const memberProof = holds(32);
+export const teamProof = holds(0);
 export const sealedName = symmetric;
 export const itemKey = symmetric;
 /// The private key of a membership or an organisation, sealed to a public key.

@@ -270,12 +270,14 @@ const isGranteeKey = has({
 	...publicKeys,
 	granteeType: isOneOf('member', 'team', 'org'),
 	granteeId: isName,
+	proof: optional(isSymmetric),
 } satisfies Record<keyof GranteeKey, Check>);
 const isOldTeam = has({
 	...{ ...publicKeys, ...sent, teamId: isName },
 } satisfies Record<keyof OldTeam, Check>);
 const isOldVault = has({
 	...{ ...sent, vaultId: isId, keyVersion: isNumber },
+	proof: optional(isSymmetric),
 } satisfies Record<keyof OldVault, Check>);
 
 export const isMembershipKeySet = has({

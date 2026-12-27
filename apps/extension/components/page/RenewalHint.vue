@@ -23,7 +23,9 @@
 	const canRetry = computed(
 		() =>
 			!!hint.value &&
-			!['right', 'confirm', 'changed'].includes(hint.value.reason)
+			!['right', 'confirm', 'changed', 'unproven'].includes(
+				hint.value.reason
+			)
 	);
 
 	const busy = ref(false);

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import prisma from '../database.js';
 import {
 	id,
+	memberProof,
 	pins,
 	publicKey,
 	teamId,
@@ -33,15 +34,19 @@ const orgKey = sent.extend({
 });
 /// The wraps of current keys of teams and vaults for a renewed key
 const teams = z.array(sent.extend({ teamId }));
-export const vaults = z.array(
-	z.strictObject({ vaultId: id, keyVersion: keyId, from, wrap: vaultKey })
-);
+const vault = z.strictObject({
+	vaultId: id,
+	keyVersion: keyId,
+	from,
+	wrap: vaultKey,
+});
+export const vaults = z.array(vault);
 const renewedMembershipKey = membershipKey.extend({
 	pinsRevision: z.int().nonnegative(),
 	pins,
 	org: sent.optional(),
 	teams,
-	vaults,
+	vaults: z.array(vault.extend({ proof: memberProof })),
 	vouches,
 });
 const renewedOrgKey = z.strictObject({

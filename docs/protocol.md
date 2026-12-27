@@ -859,7 +859,7 @@ interface RenewedMembershipKey {
 	pins: string; // sealed anew
 	org?: Sent & { keyId: number }; // the own wrap of the org key, exactly if the person holds it
 	teams: OfTeam[]; // the own wraps of team keys
-	vaults: OfVault[]; // the own grants
+	vaults: (OfVault & { proof: string })[]; // the own grants
 	vouches: NewVouch[];
 }
 interface RenewedOrgKey {
@@ -886,7 +886,7 @@ interface RenewedVault {
 	seq: number; // of a finished sync
 	version: number; // of the new key
 	name: string; // sealed anew
-	grants: ForGrantee[]; // everybody with a grant
+	grants: (ForGrantee & { proof?: string })[]; // everybody with a grant; no `proof` for the org
 	items: { id: Id; k: string }[]; // every entry that is no tombstone, also in the trash
 }
 // What `GET` answers. `from` and `wrap` are the current wraps, which the caller opens to
@@ -919,11 +919,12 @@ interface OrgKeySet {
 interface TeamKeySet {
 	keyId: number;
 	grants: Grantee[];
-	vaults: OldVault[];
+	vaults: (OldVault & { proof?: string })[]; // that of the grant for the team
 }
 interface VaultSet {
 	version: number; // of the new key
-	grants: (Grantee & { right: string })[]; // not the entries: sync has them
+	// not the entries: sync has them. `proof`: under the old key
+	grants: (Grantee & { right: string; proof?: string })[];
 }
 interface Vouch {
 	id: string;
@@ -946,6 +947,13 @@ wraps of all members come along with it.
 **`GET` first**: sync does not tell a device exactly who receives something. The server
 computes the answer like the check of the `POST`, so it is what would be accepted now. Compare
 each `publicKey` with the pins, or a server could name one of its own.
+
+**It could also name somebody who has no grant.** Before anything is sealed to a team key or a
+vault key gets a successor, open the `proof` of each grant for a member or a team with the old
+vault key: [format.md](format.md#proofs-of-grants) says what has to be in it and what if not. In
+a renewal of a team key this goes for each of `vaults`, or a server could get the key of another
+vault sealed to the team. If the proof for a team is missing or does not open, send nothing:
+somebody with `manage` has to withdraw the grant, or withdraw it and share the vault again.
 
 - **Based on the current key.** `keyId` or `version` is the number after it, else `R-VER`. A
   `publicKey` that equals the current one is `V-IP`, also in `PUT …/keys`.
@@ -1102,7 +1110,7 @@ at most 10 minutes old (`K-PR`). They work in the mode `wirecloud` too.
 | `POST /orgs/<id>/vaults`                    | every member               | `{ id, name, grants }`; 201 `{ revision, epoch }`, `M-NF`, `M-VER`, `O-VER`, `EX`, `S-FL`, `O-LIM`                  |
 | `GET /vaults/<id>/grants`                   | `read`                     | 200 `{ granteeType, granteeId, right }[]`                                                                           |
 | `POST /vaults/<id>/grants`                  | `manage`                   | a `MemberGrant` or `TeamGrant`; 204, `G-EX`, `M-NF`, `M-VER`, `T-VER`, `V-VER`, `R-ORD`, `NF` for no member or team |
-| `PUT /vaults/<id>/grants/mine`              | own grant                  | `{ keyVersion, from, wrap }`; 204, `M-NF`, `V-VER`, `NF` without an own grant                                       |
+| `PUT /vaults/<id>/grants/mine`              | own grant                  | `{ keyVersion, from, wrap, proof }`; 204, `M-NF`, `V-VER`, `NF` without an own grant                                |
 | `PATCH /vaults/<id>/grants/<memberId>`      | `manage`                   | `{ right }`; 204, `O-LM`, `NF` without a grant                                                                      |
 | `DELETE /vaults/<id>/grants/<memberId>`     | `manage`, or the own grant | 204, `O-LM`, `NF` without a grant                                                                                   |
 | `PATCH /vaults/<id>/grants/teams/<teamId>`  | `manage`                   | `{ right }`; 204, `O-LM`, `NF` without a grant                                                                      |
@@ -1117,6 +1125,7 @@ interface MemberGrant {
 	keyVersion: number; // the vault key it holds
 	from: string;
 	wrap: string;
+	proof: string; // under the vault key, see below
 }
 // The same with
 interface TeamGrant {
@@ -1132,11 +1141,14 @@ interface OrgGrant {
 	keyId: number; // the org key it was made for
 	keyVersion: number;
 	from: string;
-	wrap: string;
+	wrap: string; // and no `proof`
 }
 ```
 
 - **`from`** is the current membership key of the caller, else `V-IP`, also in `mine`.
+- **`proof`** says under the vault key that somebody who has it gave this grant:
+  [format.md](format.md#proofs-of-grants). It is there exactly for members and teams, else `V-IP`.
+  The server cannot check it, and gives it only to who [renews](#renewing-keys) a key.
 - **Creating.** `grants` is `[own]` or `[own, org]`: first the `MemberGrant` of the caller, with
   `manage`, then the `OrgGrant`. The second one has to be there exactly while there is an org
   key that is not stale and `adminsSeeAll` is on, else `O-VER`: sync and try again. While the org

@@ -50,10 +50,24 @@ export const isPinned = (
 	publicKey !== DISPUTED &&
 	subjects.some((subject) => pinOf(pins, subject)?.publicKey === publicKey);
 
-// Whether the person has compared the key: before it gets the org key or the new key of a
-// vault, or something is sealed to it as that of the organisation
+// Whether the person has compared the key: before it gets the org key, or the new key of a
+// vault without a proof, or something is sealed to it as that of the organisation
 export const isConfirmed = (pins: Pins, subject: string): boolean =>
 	!!pinOf(pins, subject)?.confirmed;
+
+// Whether `publicKey` is the pinned key or one that it came from
+export function cameFrom(
+	pins: Pins,
+	subject: string,
+	publicKey: string
+): boolean {
+	const pin = pinOf(pins, subject);
+	return (
+		!!pin &&
+		!isDisputed(pin) &&
+		[pin.publicKey, ...(pin.was ?? [])].includes(publicKey)
+	);
+}
 
 // Whether a vouch can move the pin: only the pinned key speaks for its successor, also
 // for the organisation. A server can invent an owner or admin.

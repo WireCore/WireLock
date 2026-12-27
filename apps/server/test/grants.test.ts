@@ -29,6 +29,8 @@ import {
 	newVault,
 	orgGrant,
 	postVault,
+	proof,
+	proofWith,
 	prove,
 	removeMember,
 	result,
@@ -186,7 +188,10 @@ it('opens a shared vault and its entry for the second person, with real keys', a
 		key,
 		key.publicKey
 	);
-	const adopted = { keyVersion: 1, from: mia.key, wrap: sealedAnew };
+	const adopted = {
+		...{ keyVersion: 1, from: mia.key, wrap: sealedAnew },
+		proof: proof(),
+	};
 	expect(
 		await result(call('PUT', `${path}/mine`, mia.headers, adopted))
 	).toBe(204);
@@ -251,6 +256,8 @@ describe('creating a vault', () => {
 			[{ ...own, keyVersion: 2 }],
 			[{ ...own, wrap: wrap(64) }],
 			[{ ...own, more: 1 }],
+			[{ ...own, proof: undefined }],
+			[{ ...own, proof: proof('team') }],
 			[own, own],
 			[own, memberGrant(olga, mia, 'read')],
 		])
@@ -288,6 +295,7 @@ describe('creating a vault', () => {
 		expect(await bad({ granteeId: await newOrg('B') })).toBe('400 V-IP');
 		expect(await bad({ from: base64(32) })).toBe('400 V-IP');
 		expect(await bad({ right: 'read' })).toBe('400 V-IP');
+		expect(await bad({ proof: proof() })).toBe('400 V-IP');
 		expect(await result(postVault(olga, 'v', both))).toBe(201);
 		expect(await grantsOf('v')).toEqual(['olga manage', 'org manage']);
 		expect(await setPolicy(olga, false)).toBe(204);
@@ -338,6 +346,7 @@ describe('rights', () => {
 						keyVersion: 1,
 						from: who.key,
 						wrap: wrap(48),
+						proof: proof(),
 					}),
 			],
 			[
@@ -456,7 +465,14 @@ describe('sharing', () => {
 
 	it('gives one grant to each member, for the current keys', async () => {
 		const refused = (over: object) => share(olga, 'v', mia, 'read', over);
-		expect(await refused({ granteeType: 'team' })).toBe('404 NF');
+		const toTeam = { granteeType: 'team', proof: proof('team') };
+		expect(await refused(toTeam)).toBe('404 NF');
+		for (const bad of [undefined, 'x', proofWith(17), wrap(48)]) {
+			expect(await refused({ proof: bad })).toBe('400 V-IP');
+			expect(await refused({ ...toTeam, proof: bad })).toBe('400 V-IP');
+		}
+		expect(await refused({ proof: toTeam.proof })).toBe('400 V-IP');
+		expect(await refused({ ...toTeam, proof: proof() })).toBe('400 V-IP');
 		expect(await refused(orgGrant(olga))).toBe('400 V-IP');
 		expect(await refused({ right: 'all' })).toBe('400 V-IP');
 		expect(await refused({ from: mia.key })).toBe('400 V-IP');
@@ -469,8 +485,8 @@ describe('sharing', () => {
 		expect(await grantsOf('v')).toEqual(['olga manage']);
 
 		const before = await vaultOf('v');
-		const sent = wrap(48);
-		expect(await share(olga, 'v', mia, 'read', { wrap: sent })).toBe(204);
+		const sent = { wrap: wrap(48), proof: proof() };
+		expect(await share(olga, 'v', mia, 'read', sent)).toBe(204);
 		expect(
 			await prisma.vaultGrant.findFirst({ where: { granteeId: mia.id } })
 		).toEqual({
@@ -479,7 +495,7 @@ describe('sharing', () => {
 			granteeId: mia.id,
 			right: 'read',
 			from: olga.key,
-			wrap: sent,
+			...sent,
 			keyVersion: 1,
 		});
 		const after = await vaultOf('v');
@@ -566,12 +582,15 @@ describe('sharing', () => {
 					keyVersion: 1,
 					from: who.key,
 					wrap: wrap(48),
+					proof: proof(),
 					...over,
 				})
 			);
 		expect(await put(mia, { from: olga.key })).toBe('400 V-IP');
+		for (const bad of [undefined, 'x', proofWith(17), proof('team')])
+			expect(await put(mia, { proof: bad })).toBe('400 V-IP');
 		expect(await put(mia, { keyVersion: 2 })).toBe('409 V-VER');
-		const own = { from: mia.key, wrap: wrap(48) };
+		const own = { from: mia.key, wrap: wrap(48), proof: proof() };
 		const { seq } = await vaultOf('v');
 		expect(await put(mia, own)).toBe(204);
 		expect((await vaultOf('v')).seq).toBe(seq + 1);

@@ -36,6 +36,7 @@ import {
 	newVault,
 	orgGrant,
 	postVault,
+	proof,
 	prove,
 	result,
 	setPolicy,
@@ -668,6 +669,10 @@ async function renew(by: Member, path: string, over: object = {}) {
 		);
 	const long = { from: by.key, wrap: wrap() };
 	const short = { from: by.key, wrap: wrap(48) };
+	// The proofs go with a new vault key or the own membership key
+	const toProve = version
+		? 'grants'
+		: path.endsWith('membership-key/renew') && 'vaults';
 	const again = (name: string, sent: object) =>
 		name in sets && {
 			[name]: (sets[name] as object[]).map((one) => ({
@@ -675,6 +680,12 @@ async function renew(by: Member, path: string, over: object = {}) {
 					Object.entries(one).filter(([key]) => ids.includes(key))
 				),
 				...sent,
+				...(name === toProve &&
+					Reflect.get(one, 'granteeType') !== 'org' && {
+						proof: proof(
+							Reflect.get(one, 'granteeType') as 'member'
+						),
+					}),
 			})),
 		};
 	return () =>
@@ -1473,7 +1484,10 @@ describe('a suspended company', () => {
 			[
 				'PUT',
 				`${v}/grants/mine`,
-				{ keyVersion: 1, from: olga.key, wrap: wrap(48) },
+				{
+					...{ keyVersion: 1, from: olga.key, wrap: wrap(48) },
+					proof: proof(),
+				},
 			],
 			['GET', `${v}/renew`],
 			['DELETE', `${v}/exposure`, { exposedAt: 1 }],

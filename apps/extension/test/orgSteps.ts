@@ -3,9 +3,8 @@ import {
 	createSharedVault,
 	createTeamKey,
 	openMembershipKey,
-	openPins,
+	proveGrant,
 	sealItem,
-	sealPins,
 	wrapTeamKey,
 	wrapVaultKey,
 	type KeyPair,
@@ -16,7 +15,7 @@ import { acceptPin, orgReportItem, syncOrgKeys } from '../utils/orgKeys';
 import { readRecords } from '../utils/records';
 import { serverArea } from '../utils/serverArea';
 import { runSync } from '../utils/syncRunner';
-import { Person, idOf } from './orgServer';
+import { Person, idOf, type OrgServer } from './orgServer';
 
 // As an open page does: until a pass changes nothing
 export async function work(person: Person): Promise<void> {
@@ -54,20 +53,6 @@ export const keyOf = ({ name, org, opened }: Person): Promise<KeyPair> =>
 		...([org.members.get(name)!.key!, opened.userKey] as const)
 	);
 
-// Has compared the key of `name` before, on another device
-export async function compare(person: Person, name: string): Promise<void> {
-	const { org } = person;
-	const me = org.members.get(person.name)!;
-	const key = await keyOf(person);
-	const about = [`user-${person.name}`, org.id] as const;
-	const pins = me.pins ? await openPins(...about, me.pins, key) : {};
-	const { keyId, publicKey } = org.members.get(name)!.key!;
-	const pin = { keyId, publicKey, confirmed: true as const };
-	const next = { ...pins, [org.memberId(name)]: pin };
-	me.pins = await sealPins(...about, next, key);
-	me.pinsRevision++;
-}
-
 // What the device shows of the shared vaults
 export const shown = (person: Person) =>
 	person.on(async () => {
@@ -84,6 +69,26 @@ export const shown = (person: Person) =>
 					.sort(),
 			]);
 	});
+
+// By somebody who has the key of the vault. `grantee`: as in the vaults of `OrgServer`
+export function proofFor(
+	org: OrgServer,
+	grantee: string,
+	{ id: vault, key, version = 1 }: VaultKey
+): Promise<string> {
+	const [type, name] = grantee.split(':');
+	if (type === 'team')
+		return proveGrant(vault, version, key, { type, id: name });
+	const { id, key: own } = org.members.get(name)!;
+	const { publicKey } = own!;
+	const member = { type: 'member' as const, id, publicKey };
+	return proveGrant(vault, version, key, member);
+}
+interface VaultKey {
+	id: string;
+	key: CryptoKey;
+	version?: number;
+}
 
 // A vault with an entry, sealed by `by` for each of the grantees
 export async function share(
@@ -107,7 +112,10 @@ export async function share(
 		Object.entries(grants).map(async ([grantee, right]) => {
 			const to = publicOf(grantee);
 			const wrap = await wrapVaultKey(id, 1, vault.raw, me, to);
-			return [grantee, { right, from: me.publicKey, wrap }] as const;
+			const grant = { right, from: me.publicKey, wrap };
+			if (grantee === 'org') return [grantee, grant] as const;
+			const proof = await proofFor(org, grantee, vault);
+			return [grantee, { ...grant, proof }] as const;
 		})
 	);
 	org.vaults.set(id, {

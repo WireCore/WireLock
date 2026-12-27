@@ -13,12 +13,14 @@ import {
 	openOrgKey,
 	openPending,
 	openPins,
+	openProof,
 	openRecovery,
 	openReleased,
 	openTeamKey,
 	openVaultKey,
 	openVaultName,
 	openVouch,
+	proveGrant,
 	releaseMembershipKey,
 	rewrapItemKey,
 	sealItem,
@@ -37,7 +39,7 @@ import {
 } from '../src/index.ts';
 import { aad } from '../src/aad.ts';
 import { fromBase64Url, utf8 } from '../src/bytes.ts';
-import { sealTo } from '../src/envelope.ts';
+import { seal, sealTo } from '../src/envelope.ts';
 
 // Argon2id is not what is tested here
 vi.mock('hash-wasm', async () => {
@@ -583,6 +585,13 @@ describe('what goes into the AAD', () => {
 		],
 		['sealPins', 2, [USER, ORG], (u, o) => sealPins(u, o, {}, me)],
 		[
+			'proveGrant',
+			2,
+			[VAULT, TEAM, 1],
+			async (v, id, n) =>
+				proveGrant(v, n, await key(), { type: 'team', id }),
+		],
+		[
 			'wrapVaultKey',
 			1,
 			[VAULT, 1],
@@ -630,6 +639,86 @@ describe('what goes into the AAD', () => {
 					call(good.with(index, value))
 				).rejects.toMatchObject(core('format'));
 			}
+		}
+	});
+});
+
+describe('proof of a grant', () => {
+	const member = { type: 'member', id: MEMBER } as const;
+	const team = { type: 'team', id: TEAM } as const;
+	const key = async () => (await createSharedVault('x')).key;
+
+	it('names the key of a member, and nothing for a team', async () => {
+		const vault = await key();
+		const { publicKey } = me;
+		const ofMember = await proveGrant(VAULT, 2, vault, {
+			...{ ...member, publicKey },
+		});
+		expect(await openProof(VAULT, 2, vault, member, ofMember)).toBe(
+			publicKey
+		);
+		const ofTeam = await proveGrant(VAULT, 2, vault, team);
+		expect(await openProof(VAULT, 2, vault, team, ofTeam)).toBe('');
+	});
+
+	it('opens for no other vault, version, grantee, type or key', async () => {
+		const vault = await key();
+		const { publicKey } = me;
+		for (const [grant, type] of [
+			[{ ...member, publicKey }, 'team'],
+			[team, 'member'],
+		] as const) {
+			const proof = await proveGrant(VAULT, 1, vault, grant);
+			const { type: own, id } = grant;
+			const to = { type: own, id };
+			for (const call of [
+				() => openProof('other', 1, vault, to, proof),
+				() => openProof(VAULT, 2, vault, to, proof),
+				() => openProof(VAULT, 1, vault, { type, id }, proof),
+				() =>
+					openProof(
+						VAULT,
+						1,
+						vault,
+						{ type: own, id: 'other' },
+						proof
+					),
+			])
+				await expect(call()).rejects.toMatchObject(decrypt);
+			await expect(
+				openProof(VAULT, 1, await key(), to, proof)
+			).rejects.toMatchObject(decrypt);
+		}
+		// Nor is another envelope under the vault key one
+		const name = await sealVaultName(VAULT, 1, vault, '');
+		await expect(
+			openProof(VAULT, 1, vault, team, name)
+		).rejects.toMatchObject(decrypt);
+	});
+
+	it('is refused in another form', async () => {
+		const vault = await key();
+		const org = { type: 'org', id: ORG } as never;
+		for (const call of [
+			() => proveGrant(VAULT, 1, vault, org),
+			() => openProof(VAULT, 1, vault, org, 'x'),
+			() => openProof(VAULT, 1, vault, team, 5 as never),
+			() => proveGrant(VAULT, 1, vault, { ...member, publicKey: 'AAAA' }),
+		])
+			await expect(call()).rejects.toMatchObject(core('format'));
+		for (const [to, length] of [
+			[member, 0],
+			[member, 31],
+			[team, 32],
+		] as const) {
+			const proof = await seal(
+				vault,
+				new Uint8Array(length),
+				aad('wirelock/grant-proof/v1', VAULT, 1, to.type, to.id)
+			);
+			await expect(
+				openProof(VAULT, 1, vault, to, proof)
+			).rejects.toMatchObject(core('format'));
 		}
 	});
 });
