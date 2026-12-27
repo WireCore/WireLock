@@ -21,6 +21,7 @@
 //   srv:moved          what it has taken from the other place
 import {
 	MAX_CONTENT,
+	isHidden,
 	isStorable,
 	type Kept,
 	type Mark,
@@ -442,6 +443,50 @@ const marksIn = (stored: Record<string, unknown>): Pending =>
 // The whole queue, or what is in it of `keys`
 export const readPending = async (keys?: string[]): Promise<Pending> =>
 	marksIn(await local().get(keys?.map(markKey) ?? null));
+
+// By `wl1:` key: the changes in vaults to which this account has lost the access. They
+// wait for its return, and nothing shows them: `isHidden`.
+export async function hiddenChanges(): Promise<string[]> {
+	const pending = Object.entries(await readPending()).filter(
+		([key]) => !key.startsWith(VAULT_KEY)
+	);
+	if (pending.length === 0) return [];
+	const { now } = parse(
+		await local().get(pending.map(([key]) => COPY + key))
+	);
+	const places = pending.map(([key, { base, sent, theirs }]) => {
+		const versions = [now.records.get(key), base, sent, theirs?.record];
+		return { key, v: versions.find((version) => version)?.v ?? '' };
+	});
+	const vaults = [...new Set(places.map(({ v }) => VAULT_KEY + v))];
+	const { now: there } = parse(
+		await local().get([
+			...vaults.flatMap((key) => [COPY + key, markKey(key)]),
+			...[VAULTS, KEPT],
+		])
+	);
+	return places.filter(({ v }) => isHidden(there, v)).map(({ key }) => key);
+}
+
+// Gives up changes which cannot be sent: hidden ones with their record, as nobody can
+// open them here, others for what the server has.
+export const discardChanges = (keys: string[]): Promise<void> =>
+	createReplicaStore().apply((now) => {
+		const given = keys.flatMap((key) => {
+			const mark = now.marks.get(key);
+			const v = (now.records.get(key) ?? mark?.base)?.v ?? '';
+			// The answer to it, or the choice of the user, is still open
+			if (!mark || (!isHidden(now, v) && (mark.sent || mark.theirs)))
+				return [];
+			const base = isHidden(now, v) ? null : mark.base;
+			return [{ key, base, revision: base ? mark.revision : undefined }];
+		});
+		return {
+			records: new Map(given.map((i) => [i.key, i.base ?? undefined])),
+			revisions: new Map(given.map((i) => [i.key, i.revision])),
+			marks: new Map(given.map((i) => [i.key, undefined])),
+		};
+	});
 
 // Of a change of `storage.local`: the marks as they are now, `null` without one
 export const changedMarks = (

@@ -22,6 +22,15 @@ export type Notice =
 	// A vault which was deleted, here or on another device
 	| 'returned'
 	| 'lostVault'
+	// No access any more to a vault of an organisation
+	| 'lostAccess'
+	// Its right was lowered, and changes wait
+	| 'noRight'
+	// Sealed to a key from before a recovery
+	| 'oldKey'
+	// What was removed for good is back, or a move has left the entry
+	| 'undone'
+	| 'unmoved'
 	// The user has to choose between two versions
 	| 'conflict'
 	| 'refused'
@@ -44,6 +53,10 @@ function create() {
 		lostVaults,
 		dismissReturned,
 		uploadVaults,
+		hidden,
+		refused: withoutRight,
+		dismiss,
+		discard,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
 
@@ -103,6 +116,9 @@ function create() {
 	// `keepHere` leaves these versions behind
 	const notKept = computed(() => notOpening.value.length > 0);
 
+	// Until this page is opened again
+	const isLater = ref(false);
+
 	// The one which matters most: first what keeps everything from getting
 	// through, then a whole vault, then single entries. A conflict comes before a refused
 	// one, as it can be solved at once.
@@ -113,6 +129,7 @@ function create() {
 		if (state.value === 'signedOut') return 'signedOut';
 		if (isOffline.value) return 'offline';
 		const { keys, error, failures = 0, refused = {} } = status.value;
+		const { lost = [], undone = [], unmoved = [] } = status.value;
 		const codes = Object.values(refused);
 		if (keys === 'other') return 'otherAccount';
 		if (isEmpty.value) return 'noVaults';
@@ -126,6 +143,12 @@ function create() {
 		if (lostVaults.value.length > 0) return 'lostVault';
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
+		if (lost.length > 0 || (hidden.value.length > 0 && !isLater.value))
+			return 'lostAccess';
+		if (withoutRight.value.length > 0 && !isLater.value) return 'noRight';
+		if (codes.includes('S-SL')) return 'oldKey';
+		if (undone.length > 0) return 'undone';
+		if (unmoved.length > 0) return 'unmoved';
 		return undefined;
 	});
 
@@ -133,6 +156,27 @@ function create() {
 	const isInSync = computed(
 		() => pendingCount.value === 0 && !status.value.keys
 	);
+
+	// The changes which `giveUp` discards
+	const waiting = computed(() =>
+		notice.value === 'lostAccess'
+			? hidden.value
+			: notice.value === 'noRight'
+				? withoutRight.value
+				: []
+	);
+	const giveUp = async () => {
+		await discard(waiting.value);
+		await dismiss('lost');
+	};
+	async function seen() {
+		const { value } = notice;
+		if (waiting.value.length > 0) isLater.value = true;
+		if (value === 'lostAccess') await dismiss('lost');
+		else if (value === 'undone' || value === 'unmoved')
+			await dismiss(value);
+	}
+	const unmoved = computed(() => status.value.unmoved ?? []);
 
 	// The id of the one which the notice is about
 	const vault = computed(() =>
@@ -160,6 +204,10 @@ function create() {
 		vault,
 		dismissReturned,
 		uploadVaults,
+		waiting,
+		giveUp,
+		seen,
+		unmoved,
 		conflicts,
 		notKept,
 		pendingCount,

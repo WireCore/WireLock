@@ -17,6 +17,7 @@
 	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
 	import { LossError, useServer } from '@@/composables/useServer';
+	import { useItems } from '@@/composables/useItems';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import {
 		useStorageMove,
@@ -56,6 +57,8 @@
 		openMove,
 	} = useStorageMove();
 	const { login, status } = useServer();
+	const { vaults, ownVaults } = useItems();
+	const shared = computed(() => vaults.value.length - ownVaults.value.length);
 
 	const PLACES = {
 		server: { icon: Server, label: 'setup.server' },
@@ -456,6 +459,9 @@
 						</Button>
 					</p>
 				</template>
+				<Alert v-if="shared > 0" status="info">
+					{{ t('move.shared', { n: shared }, shared) }}
+				</Alert>
 				<template v-if="isFromServer && !isStopped">
 					<Alert status="warn">
 						{{ t('serverMove.erased', { host }) }}

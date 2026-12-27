@@ -308,7 +308,8 @@
 		"deleteCopyTitle": "Kopie löschen?",
 		"leftCopy": "Am anderen Speicherort liegen noch Daten deiner Tresore.",
 		"aboutLeftCopy": "Das kann eine alte Kopie von einem abgebrochenen Umzug sein. Es können auch Einträge sein, die erst nach dem Umzug dort angekommen sind. Um sie zu behalten, zieh dorthin um. Gibt es etwas in zwei Fassungen, hält der Umzug an und überschreibt nichts.",
-		"conflicts": "Am neuen Ort gibt es davon eine andere Fassung: {names}. | Am neuen Ort gibt es davon andere Fassungen: {names}."
+		"conflicts": "Am neuen Ort gibt es davon eine andere Fassung: {names}. | Am neuen Ort gibt es davon andere Fassungen: {names}.",
+		"shared": "{n} geteilter Tresor zieht nicht mit um. Er bleibt auf dem Server der Organisation, und hier siehst du ihn danach nicht mehr. | {n} geteilte Tresore ziehen nicht mit um. Sie bleiben auf dem Server der Organisation, und hier siehst du sie danach nicht mehr."
 	},
 	"storage": {
 		"full": "Kein Platz mehr in der Browsercloud",
@@ -513,7 +514,8 @@
 		"kept": "{n} behalten",
 		"skipped": "{n} Eintrag wurde ausgelassen, weil er beschädigt oder abgelaufen ist. | {n} Einträge wurden ausgelassen, weil sie beschädigt oder abgelaufen sind.",
 		"stopped": "Es wurde noch keine Datei gespeichert. Speichere noch einmal, wenn das Backup ohne die unlesbaren Einträge in Ordnung ist.",
-		"noMemory": "Der Arbeitsspeicher reicht gerade nicht, um das Passwort zu verarbeiten. Schließ andere Tabs und versuch es noch einmal."
+		"noMemory": "Der Arbeitsspeicher reicht gerade nicht, um das Passwort zu verarbeiten. Schließ andere Tabs und versuch es noch einmal.",
+		"shared": "{n} geteilter Tresor ist nicht im Backup. Er liegt weiter auf dem Server der Organisation. | {n} geteilte Tresore sind nicht im Backup. Sie liegen weiter auf dem Server der Organisation."
 	},
 	"duplicates": {
 		"heading": "Doppelte Einträge",
@@ -777,7 +779,25 @@
 		"returnedText": "Du hast ihn hier gelöscht, aber auf einem anderen Gerät wurde etwas daran geändert.",
 		"keepVault": "Behalten",
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
-		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier."
+		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier.",
+		"lostAccess": "Du hast keinen Zugriff mehr auf einen geteilten Tresor",
+		"lostAccessText": "Er ist von diesem Gerät verschwunden. | Er ist von diesem Gerät verschwunden. {n} Änderung von dir war noch nicht auf dem Server. Sie bleibt verschlüsselt hier, bis du wieder Zugriff hast. | Er ist von diesem Gerät verschwunden. {n} Änderungen von dir waren noch nicht auf dem Server. Sie bleiben verschlüsselt hier, bis du wieder Zugriff hast.",
+		"noRight": "{n} Änderung darf nicht mehr gespeichert werden | {n} Änderungen dürfen nicht mehr gespeichert werden",
+		"noRightText": "In dem geteilten Tresor kannst du nur noch lesen. Die Änderungen gibt es nur auf diesem Gerät, bis du wieder schreiben darfst.",
+		"oldKey": "Ein Tresor braucht noch deinen alten Schlüssel",
+		"oldKeyText": "Was du darin änderst, bleibt auf diesem Gerät, bis er sich wieder öffnen lässt.",
+		"undone": "Endgültig Gelöschtes ist wieder da",
+		"undoneText": "Der Server hat das Löschen in einem geteilten Tresor nicht angenommen. Vielleicht reicht dein Recht nicht, oder jemand hat dort inzwischen etwas geändert.",
+		"unmoved": "{n} verschobener Eintrag liegt noch am alten Ort | {n} verschobene Einträge liegen noch am alten Ort",
+		"unmovedText": "Im neuen Tresor ist alles angekommen. Am alten Ort wurde inzwischen etwas geändert. Lösche, was du dort nicht mehr brauchst.",
+		"unmovedRight": "Im neuen Tresor ist alles angekommen. Am alten Ort darfst du nicht mehr endgültig löschen.",
+		"unmovedLost": "Im neuen Tresor ist alles angekommen. Auf den alten Tresor hast du keinen Zugriff mehr.",
+		"discard": "Änderungen verwerfen",
+		"later": "Später",
+		"seen": "Verstanden",
+		"discardTitle": "{n} Änderung verwerfen? | {n} Änderungen verwerfen?",
+		"discardAccess": "Das lässt sich nicht rückgängig machen. Solange Änderungen warten, zeigt WireLock auch keinen neuen Tresor, der den Platz des alten eingenommen hat.",
+		"discardRight": "Danach siehst du wieder den Stand vom Server. Das lässt sich nicht rückgängig machen."
 	},
 	"stopped": {
 		"title": "Deine Tresore wurden auf dem Server gelöscht",

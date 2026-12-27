@@ -2,7 +2,12 @@
 	import { computed, nextTick, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { LogOut, WifiOff } from '@lucide/vue';
-	import { Banner, Button } from '@wirecore/wirelayer-vue';
+	import {
+		Banner,
+		Button,
+		Dialog,
+		DialogContent,
+	} from '@wirecore/wirelayer-vue';
 	import { ApiError } from '@wirelock/client';
 	import { useItems } from '@@/composables/useItems';
 	import { useServer } from '@@/composables/useServer';
@@ -38,6 +43,10 @@
 		vault,
 		dismissReturned,
 		uploadVaults,
+		waiting,
+		giveUp,
+		seen,
+		unmoved,
 		conflicts,
 		notKept,
 		pendingCount,
@@ -102,6 +111,24 @@
 		}
 	}
 
+	const isAsking = ref(false);
+	async function submitGiveUp() {
+		try {
+			await giveUp();
+			isAsking.value = false;
+			await nextTick();
+			if (document.activeElement === document.body) emit('left');
+		} catch (error) {
+			report(error);
+		}
+	}
+	const unmovedText = () => {
+		const reasons = new Set(unmoved.value.map(({ reason }) => reason));
+		if (reasons.size > 1) return t('sync.unmovedText');
+		if (reasons.has('A-NATR')) return t('sync.unmovedRight');
+		return t(reasons.has('lost') ? 'sync.unmovedLost' : 'sync.unmovedText');
+	};
+
 	const shown = computed(() => {
 		const n = pendingCount.value;
 		switch (notice.value) {
@@ -160,6 +187,31 @@
 					title: t('sync.refused'),
 					text: t('sync.refusedText'),
 				};
+			case 'lostAccess': {
+				const { length } = waiting.value;
+				return {
+					title: t('sync.lostAccess'),
+					text: t('sync.lostAccessText', { n: length }, length),
+				};
+			}
+			case 'noRight': {
+				const { length } = waiting.value;
+				return {
+					title: t('sync.noRight', { n: length }, length),
+					text: t('sync.noRightText'),
+				};
+			}
+			case 'oldKey':
+				return { title: t('sync.oldKey'), text: t('sync.oldKeyText') };
+			case 'undone':
+				return { title: t('sync.undone'), text: t('sync.undoneText') };
+			case 'unmoved': {
+				const { length } = unmoved.value;
+				return {
+					title: t('sync.unmoved', { n: length }, length),
+					text: unmovedText(),
+				};
+			}
 			case 'returned':
 				return {
 					title: t('sync.returned', { name: vaultName.value }),
@@ -199,6 +251,11 @@
 	});
 	const isVault = computed(
 		() => notice.value === 'returned' || notice.value === 'lostVault'
+	);
+	const isTold = computed(() =>
+		['lostAccess', 'noRight', 'undone', 'unmoved'].includes(
+			notice.value ?? ''
+		)
 	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
@@ -240,6 +297,7 @@
 				notice === 'conflict' ||
 				notice === 'noVaults' ||
 				isVault ||
+				isTold ||
 				(!isPlain && !settings)
 			"
 			#actions
@@ -293,6 +351,31 @@
 			>
 				{{ t('sync.uploadVaults') }}
 			</Button>
+			<template v-else-if="isTold">
+				<Button
+					v-if="waiting.length > 0 && popup"
+					size="sm"
+					variant="soft"
+					@click="emit('page')"
+				>
+					{{ t('page.open') }}
+				</Button>
+				<Button
+					v-else-if="waiting.length > 0"
+					size="sm"
+					variant="text"
+					@click="isAsking = true"
+				>
+					{{ t('sync.discard') }}
+				</Button>
+				<Button
+					size="sm"
+					:variant="waiting.length > 0 ? 'text' : 'soft'"
+					@click="seen().catch(report)"
+				>
+					{{ t(waiting.length > 0 ? 'sync.later' : 'sync.seen') }}
+				</Button>
+			</template>
 			<template v-else-if="isVault">
 				<Button
 					v-if="notice === 'returned'"
@@ -329,4 +412,29 @@
 			</Button>
 		</template>
 	</Banner>
+	<Dialog v-model:open="isAsking" role="alertdialog">
+		<DialogContent
+			:title="
+				t('sync.discardTitle', { n: waiting.length }, waiting.length)
+			"
+			:description="
+				t(
+					notice === 'noRight'
+						? 'sync.discardRight'
+						: 'sync.discardAccess'
+				)
+			"
+			:close-label="t('common.close')"
+			size="sm"
+		>
+			<template #footer>
+				<Button variant="text" data-autofocus @click="isAsking = false">
+					{{ t('common.cancel') }}
+				</Button>
+				<Button variant="danger" @click="submitGiveUp">
+					{{ t('sync.discard') }}
+				</Button>
+			</template>
+		</DialogContent>
+	</Dialog>
 </template>

@@ -20,7 +20,8 @@
 
 	const { t } = useI18n();
 	const { userKey } = useAuth();
-	const { items, trash, backupContent } = useItems();
+	const { items, trash, vaults, ownVaults, backupContent } = useItems();
+	const shared = computed(() => vaults.value.length - ownVaults.value.length);
 
 	const password = ref('');
 	const repeat = ref('');
@@ -34,7 +35,10 @@
 	const stopped = ref(false);
 	const busy = ref(false);
 	const missing = ref(
-		unreadableOf(items.value).length + unreadableOf(trash.value).length
+		unreadableOf([...items.value, ...trash.value]).filter(
+			({ vaultId }) =>
+				!vaults.value.some((v) => v.id === vaultId && v.shared)
+		).length
 	);
 
 	let gone = false;
@@ -89,6 +93,9 @@
 				<p class="text-muted text-pretty">
 					{{ t('backup.createText') }}
 				</p>
+				<Alert v-if="shared > 0" status="info">
+					{{ t('backup.shared', { n: shared }, shared) }}
+				</Alert>
 				<Alert v-if="missing > 0" status="warn">
 					{{ t('backup.unreadable', { n: missing }, missing) }}
 				</Alert>

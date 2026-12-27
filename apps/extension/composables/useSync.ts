@@ -14,6 +14,8 @@ import {
 	changedRecords,
 	conflictKey,
 	createReplicaStore,
+	discardChanges,
+	hiddenChanges,
 	mergingVaults,
 	readPending,
 	serverArea,
@@ -35,7 +37,23 @@ const _stale = shallowRef<StaleKey[]>([]);
 const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
 
-const _count = computed(() => Object.keys(_pending.value).length);
+// By `wl1:` key: changes in vaults without access any more
+const _hidden = shallowRef<string[]>([]);
+const _count = computed(
+	() =>
+		Object.keys(_pending.value).filter(
+			(key) => !_hidden.value.includes(key)
+		).length
+);
+const _shownConflicts = computed(() =>
+	_conflicts.value.filter((key) => !_hidden.value.includes(key))
+);
+// By `wl1:` key: changes which wait for a higher right
+const _refused = computed(() =>
+	Object.entries(status.value.refused ?? {}).flatMap(([key, code]) =>
+		code === 'A-NATR' && Object.hasOwn(_pending.value, key) ? [key] : []
+	)
+);
 // Those which a merge still needs come later: the same question would come back
 const _here = shallowRef(new Set<string>());
 const _merging = computed(() => mergingVaults(_pending.value));
@@ -72,6 +90,13 @@ async function readConflicts() {
 	// One which was deleted here since is no question: the next sync decides
 	const stored = await serverArea.get(open);
 	_conflicts.value = open.filter((key) => key in stored);
+}
+
+let lastHidden = 0;
+async function readHidden() {
+	const turn = ++lastHidden;
+	const found = await hiddenChanges();
+	if (turn === lastHidden) _hidden.value = found;
 }
 
 // By `wl1:` key. Only once the server was emptied: before that, a sync may
@@ -185,6 +210,7 @@ async function load() {
 	_stale.value = (await orgReportItem.getValue())?.stale ?? [];
 	watch([status, userKey], () => void goOn());
 	watch(status, () => void readVaults().catch(report));
+	watch([_pending, status], () => void readHidden().catch(report));
 	watch(
 		[_pending, status, userKey],
 		() => void readNotOpening().catch(report)
@@ -193,7 +219,7 @@ async function load() {
 	_pending.value = await readPending();
 	follow(early);
 	early = undefined;
-	await Promise.all([readConflicts(), readVaults()]);
+	await Promise.all([readConflicts(), readVaults(), readHidden()]);
 	void goOn();
 }
 
@@ -211,13 +237,27 @@ const dismissReturned = (vaultId: string): Promise<void> =>
 		toConfirm: now.toConfirm?.filter((id) => id !== vaultId),
 	}));
 
+// The user has seen what the sync has told
+const dismiss = (told: 'lost' | 'unmoved' | 'undone'): Promise<void> =>
+	updateStatus((now) => ({ ...now, [told]: [] }));
+
+// Gives them up. A sync may bring back a vault whose id waited for that.
+async function discard(keys: string[]): Promise<void> {
+	await discardChanges(keys);
+	void askForSync(true);
+}
+
 export function useSync() {
 	return {
 		start,
 		// Changes which the server does not have yet
 		pendingCount: _count,
 		// `wl1:` keys of entries and vaults which only the user can merge
-		conflicts: _conflicts as Readonly<typeof _conflicts>,
+		conflicts: _shownConflicts,
+		hidden: _hidden as Readonly<typeof _hidden>,
+		refused: _refused,
+		dismiss,
+		discard,
 		// Those with a version of another device which will never open here
 		notOpening: _notOpening as Readonly<typeof _notOpening>,
 		// Ids of vaults deleted here which are back

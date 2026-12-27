@@ -308,7 +308,8 @@
 		"deleteCopyTitle": "Delete the copy?",
 		"leftCopy": "There is still data of your vaults in the other storage location.",
 		"aboutLeftCopy": "It can be an old copy left by an interrupted move. It can also be entries which arrived there after the move. To keep them, move there. If something exists in two versions, the move stops and overwrites nothing.",
-		"conflicts": "The new place has another version of this: {names}. | The new place has other versions of these: {names}."
+		"conflicts": "The new place has another version of this: {names}. | The new place has other versions of these: {names}.",
+		"shared": "{n} shared vault does not move along. It stays on the server of the organisation, and you will no longer see it here. | {n} shared vaults do not move along. They stay on the server of the organisation, and you will no longer see them here."
 	},
 	"storage": {
 		"full": "No room left in the browser cloud",
@@ -513,7 +514,8 @@
 		"kept": "{n} kept",
 		"skipped": "{n} entry was left out because it is damaged or expired. | {n} entries were left out because they are damaged or expired.",
 		"stopped": "No file has been saved yet. Save again if the backup is fine without the unreadable entries.",
-		"noMemory": "There is not enough memory right now to process the password. Close other tabs and try again."
+		"noMemory": "There is not enough memory right now to process the password. Close other tabs and try again.",
+		"shared": "{n} shared vault is not in the backup. It stays on the server of the organisation. | {n} shared vaults are not in the backup. They stay on the server of the organisation."
 	},
 	"duplicates": {
 		"heading": "Duplicate entries",
@@ -777,7 +779,25 @@
 		"returnedText": "You deleted it here, but something about it was changed on another device.",
 		"keepVault": "Keep it",
 		"lostVault": "The server no longer has the vault “{name}”.",
-		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here."
+		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here.",
+		"lostAccess": "You no longer have access to a shared vault",
+		"lostAccessText": "It has disappeared from this device. | It has disappeared from this device. {n} change of yours was not on the server yet. It stays here, encrypted, until you have access again. | It has disappeared from this device. {n} changes of yours were not on the server yet. They stay here, encrypted, until you have access again.",
+		"noRight": "{n} change may no longer be saved | {n} changes may no longer be saved",
+		"noRightText": "You can only read in the shared vault now. The changes exist only on this device until you may write again.",
+		"oldKey": "A vault still needs your old key",
+		"oldKeyText": "What you change in it stays on this device until it can be opened again.",
+		"undone": "What was deleted for good is back",
+		"undoneText": "The server did not accept the deletion in a shared vault. Your right may not be enough, or somebody has changed something there in the meantime.",
+		"unmoved": "{n} moved entry is still in its old place | {n} moved entries are still in their old place",
+		"unmovedText": "Everything has arrived in the new vault. Something was changed in the old place in the meantime. Delete what you no longer need there.",
+		"unmovedRight": "Everything has arrived in the new vault. You may no longer delete for good in the old place.",
+		"unmovedLost": "Everything has arrived in the new vault. You no longer have access to the old one.",
+		"discard": "Discard changes",
+		"later": "Later",
+		"seen": "Got it",
+		"discardTitle": "Discard {n} change? | Discard {n} changes?",
+		"discardAccess": "This cannot be undone. As long as changes wait, WireLock also shows no new vault which has taken the place of the old one.",
+		"discardRight": "You will see what the server has again. This cannot be undone."
 	},
 	"stopped": {
 		"title": "Your vaults were deleted on the server",

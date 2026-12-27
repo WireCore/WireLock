@@ -209,6 +209,22 @@ describe('a shared vault', () => {
 		]);
 	});
 
+	it('keeps its id while it is out of reach, whatever a backup brings', async () => {
+		const page = await open();
+		const { store } = page;
+		const { content } = await store.backupContent();
+		const kept = idOf('kept');
+		content.vaults[0] = { id: kept, name: 'Kept', items: [] };
+		await browser.storage.local.set({
+			'srv:kept': { [kept]: { grants: [] } },
+		});
+		await store.restoreBackup(content, 'keep');
+		await store.load();
+		const found = store.vaults.value.find(({ name }) => name === 'Kept');
+		expect(found).toBeDefined();
+		expect(found!.id).not.toBe(kept);
+	});
+
 	it('stays on the server when the own ones leave it', async () => {
 		const page = await open();
 		await page.add(bookmark(OWN));

@@ -573,8 +573,11 @@
 				:key="savingMethod"
 				:saving-method="savingMethod"
 				:entries="
-					items.filter((i) => i.type !== 'folder').length +
-					unreadable.length
+					stored.filter(
+						(i) =>
+							i.type !== 'folder' &&
+							!sharedIds.includes(i.vaultId)
+					).length
 				"
 				@sign-in="askToSignIn"
 				@invites="openSection('invites')"
