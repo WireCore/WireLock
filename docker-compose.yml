@@ -72,7 +72,7 @@ services:
         depends_on:
             - wirelock_db
         user: node
-        mem_limit: 4g
+        mem_limit: 5g
         environment:
             # Of the server which the tests start
             DATABASE_URL: mysql://wirelock:wirelock@wirelock_db:3306/wirelock_e2e_test
