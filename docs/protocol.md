@@ -562,8 +562,8 @@ An invitation is for one address, works once and for 14 days. `role` is never
   organisation: `accept` does both, and works for an account that was there before
   as well.
 - Whoever has the code sees before joining what it leads into: `teamName` is there if the
-  invitation names a team, and `recovery` is `true` while
-  that policy of the organisation is on.
+  invitation names a team, and `recovery` is `true` while that policy of the organisation
+  is on.
 - `I-IV` for a code that is wrong, used, withdrawn, expired or, in `accept`, for
   another address. A refused `accept` does not use the code up.
 - With `teamId`, which has to be a team of the organisation (else `NF`), `accept` puts the
