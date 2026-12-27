@@ -1,11 +1,11 @@
 import type { AccountRecord } from '@wirelock/core';
 import type { Api } from './api.ts';
-import { MAX_CONTENT } from './check.ts';
+import { isIntact, MAX_CONTENT } from './check.ts';
 import { accountOf, itemRecord } from './pull.ts';
 import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
 import { ApiError } from './http.ts';
 import { confirm, same, settle } from './settle.ts';
-import { allows, checkPlace, sharedVault } from './shared.ts';
+import { allows, isForeign, placeOf, sharedVault } from './shared.ts';
 import type {
 	Change,
 	ChangeResult,
@@ -154,7 +154,9 @@ function settleResult(
 		progress.waiting.add(key);
 		return;
 	}
-	if (result.ok || (result.code === 'NF' && isRemoval)) {
+	// In a vault of an organisation, `NF` can also mean that the access is gone
+	const isShared = !!sharedVault(draft, placeOf(draft.local(key)));
+	if (result.ok || (result.code === 'NF' && isRemoval && !isShared)) {
 		progress.pushed++;
 		const revision = result.ok ? result.revision : 0;
 		draft.set(key, confirm(draft.local(key), value, revision));
@@ -163,12 +165,16 @@ function settleResult(
 		return;
 	}
 	const { code, current } = result;
-	if (current) checkPlace(draft, draft.local(key), current);
 	withdraw(draft, sending);
+	if (current && isForeign(draft, draft.local(key), current)) {
+		// Another pull would not tell more
+		progress.waiting.add(key);
+		return;
+	}
 	if (['S-CF', 'S-EP', 'S-KV', 'NF'].includes(code)) {
 		progress.waiting.add(key);
 		progress.again = true;
-		if (code === 'NF') progress.missing.add(key);
+		if (code === 'NF' && !isRemoval) progress.missing.add(key);
 		// Into a vault removed here, only the next pull can bring it back
 		if (current && draft.local(VAULT + current.v).record) {
 			const { revision } = current;
@@ -177,7 +183,15 @@ function settleResult(
 		}
 		return;
 	}
-	progress.refused.set(key, code);
+	// The answer for a damaged entry, but also for a new one if its id is taken in a
+	// vault of an organisation that the person can reach
+	const isTaken =
+		code === 'V-IP' &&
+		draft.now.orgs.length > 0 &&
+		change.revision === 0 &&
+		value &&
+		isIntact(value);
+	progress.refused.set(key, isTaken ? 'EX' : code);
 	if (code === 'A-NATR' && isRemoval) undoRemoval(draft, key);
 }
 

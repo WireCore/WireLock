@@ -1658,7 +1658,8 @@ Without these rules, entries can be lost or come back.
   without asking. This is different for a vault which a backup has just brought
   back and which was never sent: give it another ID by itself, always the same
   one, so that restoring again finds it.
-- `NF` for `deleteItem` means done. `NF` for a changed entry: sync, and send it
+- `NF` for `deleteItem` means done, but not in a vault of an organisation: there the access
+  can be gone for a moment. Sync, and send it again. `NF` for a changed entry: sync, and send it
   with revision 0 only if it is not known as deleted. Entries of `unknownVaults`
   go up with revision 0, after their vault.
 - Send `deleteVault` in a request of its own, after every move out of the vault
@@ -1676,10 +1677,21 @@ Without these rules, entries can be lost or come back.
   `unknownVaults` because its organisation is gone: that is lost access. One which
   changes between private and shared is an invalid answer. An answer without `orgs`
   says nothing about them: what the device knows stays. Only `[]` empties the list.
-- An entry stays in its vault. If the answer names it in another one than any version on
-  the device (the entry, `base`, what was sent, what waits for a merge), and either of the
-  two is a vault of an organisation, the whole answer is invalid, also as `current` of an
-  `S-CF`. Store nothing of it: what waits on the device would go to other people.
+- An entry stays in its vault. IDs are free again once their vault is deleted, and anybody
+  can use one they know. So if the answer names an entry in another vault than any version
+  on the device (the entry, `base`, what was sent, what waits for a merge), and either of
+  the two is a vault of an organisation, it is another entry. Leave it out as if it had not
+  been named, and never compare or merge the two: what waits on the device would go to other
+  people. Keep the `seq` that the device had for the vault it was named in, or 0 after a new
+  `epoch`, so that it comes again. If the one on the device is new and was never confirmed, do
+  not send it: treat it as after `EX`, with another ID. The same after `V-IP` for a new entry
+  whose content is in the right form: the server does not name an entry again which the device
+  already knew of. As `current` of an `S-CF`, leave it out as well, and send the change again
+  only with the next sync.
+- A vault that comes with another `org` than the one on the device is another vault: the
+  organisation was deleted, and its IDs are free again. The old one is lost access. Do not
+  take the new one before that was told and nothing of the old one waits any more. Never
+  seal or send what waits for it.
 - After losing the access, drop the vault, its key and every entry without unsent
   changes. Unsent changes stay sealed on the device, with the grant that opens them,
   and are not shown or sent. Tell the user once which vault went and how many
@@ -1705,9 +1717,11 @@ Without these rules, entries can be lost or come back.
   not enough. If neither is the same, store nothing and let the page open the vault again.
 - Nobody seals the key of a deleted vault anew. As long as unsent changes wait in one, keep
   the grant as it was, with the membership, team or org key it hangs on. Seal what is
-  stored there only with a kept grant, never with the wrap in the record of the vault.
+  stored there only with a kept grant, never with the wrap in the record of the vault. Take
+  that grant only from the sync that first names the vault as deleted.
 - A move into or out of such a vault makes a new entry with a new ID. Delete the old one
-  only after the new one is confirmed, and only if nobody has changed it meanwhile.
+  only after the new one is confirmed, and only if nobody has changed it meanwhile. An entry
+  of somebody else under the new ID is no confirmation.
   Without the right to delete there, do not start. The new ID follows from the old one and
   the target vault (`movedId` in `packages/core/src/bytes.ts`), so that moving again finds
   the first copy. It must differ by vault: the same ID in two vaults would be an entry that

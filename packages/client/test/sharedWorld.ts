@@ -72,8 +72,13 @@ export async function runSharedWorld(
 	const arrived = new Set<string>();
 	const noteArrivals = ({ server }: Person) => {
 		for (const items of [org.items, server.data.items])
-			for (const item of items.keys()) arrived.add(item);
+			for (const item of items.keys())
+				if (!planted.has(item)) arrived.add(item);
 	};
+	// Copies whose id somebody else took before they arrived
+	const planted = new Set<string>();
+	// The first title of what somebody made with an id that was known
+	const strange = new Map<string, string>();
 	// What somebody has removed: that goes without a copy
 	const purged = new Set<string>();
 	const copyIds = new Map<string, string>();
@@ -111,6 +116,8 @@ export async function runSharedWorld(
 			refusals: new Set<string>(),
 			// By the id of the entry, with the copy
 			moves: new Map<string, string>(),
+			// Copies moved once more, with the next one
+			wentOn: new Map<string, string>(),
 			result: undefined as SyncResult | undefined,
 		};
 	});
@@ -122,6 +129,16 @@ export async function runSharedWorld(
 		person.server.pageSize = seed % 3 === 0 ? 1_000 : 2 + (seed % 5);
 		person.server.withCurrent = seed % 5 !== 0;
 		person.server.data.vaults.set(own, { id: own, key, name, ...state });
+	}
+	// An id is taken for everybody, also by an entry in a private vault of another
+	for (const { person } of devices) {
+		const { server } = person;
+		server.foreign.has = (item) =>
+			devices.some(
+				(other) =>
+					other.person.server !== server &&
+					other.person.server.data.items.has(item)
+			);
 	}
 	const note = ({ number }: It, text: string) =>
 		log(`device ${number}: ${text}`);
@@ -135,7 +152,11 @@ export async function runSharedWorld(
 				if (isChange) await checkResults(it, body, response.clone());
 				return response;
 			};
-			if (calm) return answer();
+			if (calm) {
+				const response = await answer();
+				if (isChange) await endMoves(it, body, response.clone());
+				return response;
+			}
 			await meanwhile();
 			// After the device has looked at its right
 			if (isChange && chance(0.05)) lowerRight(it.name);
@@ -155,14 +176,30 @@ export async function runSharedWorld(
 				count('lost');
 				throw new TypeError('reset');
 			}
+			if (isChange) await endMoves(it, body, response.clone());
 			await meanwhile();
 			return response;
 		};
 		person.beforeApply = () => {
+			noteMarks(it);
 			if (calm || !it.syncing || !chance(0.03)) return;
 			count('killed');
 			throw new Killed();
 		};
+	}
+
+	// Once the device knows that the entry is gone, it can only come back by a change
+	// of somebody else, also within the same sync
+	async function endMoves(it: It, body: unknown, response: Response) {
+		if (!response.ok) return;
+		const { changes } = body as ChangesRequest;
+		const { results } = (await response.json()) as {
+			results: { ok: boolean }[];
+		};
+		results.forEach(({ ok }, i) => {
+			const { kind, id } = changes[i]!;
+			if (ok && kind === 'deleteItem') it.moves.delete(id);
+		});
 	}
 
 	async function checkResults(it: It, body: unknown, response: Response) {
@@ -222,8 +259,10 @@ export async function runSharedWorld(
 			log(`renew ${vault.id}`);
 			return org.renew(vault.id);
 		}
-		// Before the server goes back: only then can the vault return
-		if (withRestore && luck < 0.33) return deleteElsewhere();
+		// More often if the server goes back: only then can the vault return
+		if (luck < 0.33 && (withRestore || chance(0.15)))
+			return deleteElsewhere();
+		if (luck < 0.4) return takeId();
 		generation++;
 		org.change(() => {
 			if (luck < 0.65) {
@@ -251,6 +290,58 @@ export async function runSharedWorld(
 		log(`${person} may only read ${vault.id}`);
 		generation++;
 		org.change(() => vault.grants.set(`member:${person}`, 'read'));
+	}
+
+	// Somebody makes an entry with an id that is known elsewhere: one that is free
+	// again, or that of a copy which waits
+	function takeId() {
+		const isStored = (item: string) =>
+			org.items.has(item) ||
+			devices.some(({ person }) => person.server.data.items.has(item));
+		const waiting = devices.flatMap(({ person }) =>
+			[...person.marks].flatMap(([key, { moved }]) =>
+				moved ? [key.slice(ITEM.length)] : []
+			)
+		);
+		const isFree = (item: string) => !isStored(item);
+		const free = [...arrived].filter(isFree);
+		const copy = waiting.filter(isFree);
+		const isCopy = copy.length > 0 && chance(0.5);
+		const list = isCopy ? copy : free;
+		if (list.length === 0) return;
+		const item = pick(list);
+		// In the vault of the copy, the two are merged
+		const others = SHARED.slice(0, 2).filter(
+			(vault) =>
+				!isCopy ||
+				devices.every(
+					({ person }) => person.records.get(ITEM + item)?.v !== vault
+				)
+		);
+		if (others.length === 0) return;
+		const vault = org.vaults.get(pick(others))!;
+		if (!arrived.has(item)) planted.add(item);
+		count(isCopy ? 'planted' : 'reused');
+		const title = token('title');
+		written.add(title);
+		strange.set(item, title);
+		log(`${item} ${title} is new in ${vault.id}`);
+		const content = { type: 'bookmark', title, seen: [title] };
+		const key = { key: vault.raw, version: vault.version };
+		const record = sealShared(
+			item,
+			vault.id,
+			key,
+			content as unknown as Content
+		);
+		// Above what a deleted vault had in it
+		const before = [...org.vaults.values()].map((v) => v.revision);
+		org.items.set(item, {
+			...(record as Required<StoredRecord>),
+			...{ id: item, t: null, editedAt: seconds * 1000, moved: false },
+			revision: Math.max(seconds, ...before.map((n) => n + 1)),
+			seq: ++vault.seq,
+		});
 	}
 
 	const rightIn = ({ person }: It, vault: string) => {
@@ -424,6 +515,10 @@ export async function runSharedWorld(
 			count(`not moved: ${problem.reason}`);
 			return problem.reason;
 		}
+		// A copy that never arrived has gone on: this one stands for it
+		for (const made of copies.values())
+			if (made.includes(item)) made.push(copy);
+		it.wentOn.set(item, copy);
 		it.moves.set(item, copy);
 		it.touched.add(copy).add(item);
 		copies.set(item, [...(copies.get(item) ?? []), copy]);
@@ -519,10 +614,19 @@ export async function runSharedWorld(
 	}
 
 	// Whoever has moved something hears if it is there twice
-	function checkMoves({ person, moves, number }: It, result?: SyncResult) {
+	function checkMoves(it: It, result?: SyncResult) {
+		const { person, moves, wentOn, number } = it;
 		const told = new Set(result?.unmoved.map(({ key }) => key));
 		if (told.size > 0) count('unmoved');
-		for (const [item, copy] of moves) {
+		for (const [item, first] of moves) {
+			let copy = first;
+			// One that has arrived ended the move of its source
+			while (
+				!arrived.has(copy) &&
+				!person.records.get(ITEM + copy) &&
+				wentOn.has(copy)
+			)
+				copy = wentOn.get(copy)!;
 			if (told.has(ITEM + item)) {
 				moves.delete(item);
 				continue;
@@ -530,6 +634,11 @@ export async function runSharedWorld(
 			const isOnItsWay = person.marks.get(ITEM + copy)?.moved;
 			if (isOnItsWay) continue;
 			const record = person.records.get(ITEM + item);
+			// Ours is gone, and this one has its id
+			if (record && contentIn(record).seen[0] === strange.get(item)) {
+				moves.delete(item);
+				continue;
+			}
 			if (record ? !result : person.marks.has(ITEM + item)) continue;
 			// Gone: whoever brings it back later has changed it
 			moves.delete(item);
@@ -558,9 +667,20 @@ export async function runSharedWorld(
 		].filter((record) => !!record);
 	}
 
+	// After a restore it may mark what it was allowed to write then, though the right
+	// goes within the same sync
+	function noteMarks(it: It) {
+		for (const key of it.person.marks.keys()) {
+			const { v } = versions(it.person, key)[0] ?? {};
+			if (key.startsWith(ITEM) && rightIn(it, v!) !== 'read')
+				it.touched.add(key.slice(ITEM.length));
+		}
+	}
+
 	// At every moment
 	function checkDevice(it: It) {
 		const { person, number } = it;
+		noteMarks(it);
 		for (const key of person.marks.keys()) {
 			if (!key.startsWith(ITEM)) continue;
 			const item = key.slice(ITEM.length);
@@ -571,9 +691,6 @@ export async function runSharedWorld(
 						`device ${number}: ${item} does not open, kv ${record.kv}`
 					);
 			}
-			const { v } = versions(person, key)[0] ?? {};
-			// It may have marked it when it was allowed to: after a restore
-			if (rightIn(it, v!) !== 'read') it.touched.add(item);
 			if (!it.touched.has(item))
 				problems.add(`device ${number} has marked ${item} by itself`);
 		}
@@ -601,9 +718,77 @@ export async function runSharedWorld(
 			}
 	}
 
+	// As `finishSync`: another id for what cannot be sent with its own
+	function giveNewIds(it: It) {
+		const { person, result } = it;
+		for (const [key, code] of result?.refused ?? []) {
+			const mark = person.marks.get(key);
+			const record = person.records.get(key);
+			if (code !== 'EX' || !key.startsWith(ITEM) || !record) continue;
+			if (mark?.base !== null || mark.theirs || !person.vault(record.v!))
+				continue;
+			const item = key.slice(ITEM.length);
+			const newId = (n: number) => {
+				const way = `${item} new ${n}`;
+				if (!copyIds.has(way)) copyIds.set(way, id(token('again')));
+				return copyIds.get(way)!;
+			};
+			let n = 1;
+			while (person.records.has(ITEM + newId(n))) n++;
+			const next = newId(n);
+			const sealed = person.seal(
+				next,
+				record.v!,
+				contentIn(record),
+				record.t
+			);
+			const { moved } = mark;
+			person.records.set(ITEM + next, sealed);
+			person.marks.set(ITEM + next, {
+				...{ revision: 0, base: null },
+				...(moved && { moved }),
+			});
+			person.records.delete(key);
+			person.marks.delete(key);
+			for (const [other, { moved: from, ...rest }] of person.marks)
+				if (from?.key === key) {
+					const isSame =
+						from.record.d === record.d &&
+						(from.record.t ?? null) === (record.t ?? null);
+					person.marks.set(other, {
+						...rest,
+						moved: {
+							key: ITEM + next,
+							record: isSame ? sealed : from.record,
+						},
+					});
+				}
+			it.touched.add(next);
+			const made = copies.get(item);
+			if (made) copies.set(next, made);
+			for (const [entry, copy] of it.moves)
+				if (copy === item) it.moves.set(entry, next);
+			// Also if a removal of the copy was undone
+			for (const all of copies.values())
+				if (all.includes(item)) all.push(next);
+			const last = it.wentOn.get(item);
+			if (last) it.wentOn.set(next, last);
+			for (const [before, copy] of it.wentOn)
+				if (copy === item) it.wentOn.set(before, next);
+			const own = it.moves.get(item);
+			if (own) {
+				it.moves.delete(item);
+				it.moves.set(next, own);
+			}
+			count('newId');
+			note(it, `${item} is ${next} now`);
+		}
+	}
+
 	// What an unlocked page does after a sync
 	async function unlock(it: It) {
 		const { person } = it;
+		giveNewIds(it);
 		for (const vault of person.list(VAULT))
 			it.opened.set(vault, person.vault(vault)!);
 		for (const [key, mark] of (await person.read()).marks) {
@@ -688,6 +873,7 @@ export async function runSharedWorld(
 			}
 		const { vaults, items } = structuredClone(backup);
 		Object.assign(org, { vaults, items });
+		for (const item of planted) if (!items.has(item)) planted.delete(item);
 		for (const vault of vaults.values()) vault.epoch = newEpoch();
 		// Then its number can stand for another key than before
 		if (chance(0.5)) org.renew(SHARED[2]!);

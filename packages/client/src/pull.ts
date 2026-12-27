@@ -6,8 +6,9 @@ import { ApiError, INVALID } from './http.ts';
 import { isTrashed, same, settle, type Local } from './settle.ts';
 import {
 	allows,
-	checkPlace,
 	dropGrants,
+	isForeign,
+	isOfOther,
 	keepGrant,
 	loseVault,
 	mergeOrgs,
@@ -126,6 +127,11 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 			pass.lost = new Set([
 				...lostVaults,
 				...unknownVaults.filter(isShared),
+				// Another one under this id is not taken as long as something of
+				// the old one is here: it must not get what waits
+				...[...pass.vaults.values()]
+					.filter((vault) => isOfOther(draft, vault))
+					.map(({ id }) => id),
 			]);
 			// Deleted since an earlier page
 			for (const id of [...pass.deleted, ...pass.unknown, ...pass.lost]) {
@@ -219,6 +225,8 @@ export interface Pulled {
 	lostVaults: string[];
 	// By `wl1:` key: removals of the user which their right does not allow
 	denied: string[];
+	// By `wl1:` key: new entries whose id somebody else has by now
+	taken: string[];
 }
 
 // `missing`: entries the server said it does not have
@@ -379,6 +387,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	};
 	const alive = draft.vaults;
 	const denied: string[] = [];
+	const taken: string[] = [];
 	const isRemovedHere = (id: string) =>
 		draft.local(VAULT + id).record === null;
 	const itemKeys = new Set(
@@ -393,8 +402,16 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	for (const key of [...itemKeys].sort((a, b) => isCopy(a) - isCopy(b))) {
 		const before = draft.local(key);
 		const id = key.slice(ITEM.length);
-		const item = items.get(id);
-		if (item) checkPlace(draft, before, item);
+		let item = items.get(id);
+		const other = item && isForeign(draft, before, item) ? item.v : null;
+		if (other !== null) {
+			// As if the server had not named it. It comes again with its vault.
+			item = undefined;
+			const { epoch } = draft.vaults.get(other)!;
+			const was = now.vaults.get(other);
+			const state = was?.epoch === epoch ? was : { seq: 0, epoch };
+			draft.patch.vaults.set(other, state);
+		}
 		const place = placeOf(before) ?? item?.v;
 		if (place === undefined || draft.isHidden(place)) continue;
 		const vault = sharedVault(draft, place);
@@ -422,6 +439,11 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			if (allowed.isDenied) denied.push(key);
 		}
 		if (next !== before) put(key, before, next);
+		// The server cannot take a new one with this id, nor can it have arrived
+		if (other !== null && next.mark?.base === null && !next.mark.theirs) {
+			if (next.record) taken.push(key);
+			else draft.set(key, { record: null, revision: 0 });
+		}
 	}
 	// Vaults with something in them, or which a merge may choose
 	const inUse = new Set<string | undefined>();
@@ -443,7 +465,8 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			// Its key is still needed
 			if (record === null && keyOf(local))
 				draft.set(VAULT + id, { record: keyOf(local), revision: 0 });
-			keepGrant(draft, id);
+			// Only now: later its wrap can hang on a key which was renewed
+			if (now.vaults.has(id)) keepGrant(draft, id);
 			continue;
 		}
 		put(VAULT + id, local, { record: null, revision: 0 });
@@ -452,7 +475,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	dropGrants(draft);
 	dropRecords(draft);
 
-	return { pulled, lostVaults, inUse, denied };
+	return { pulled, lostVaults, inUse, denied, taken };
 }
 
 // Which old account records something hangs on: vaults, also those removed here

@@ -634,6 +634,78 @@ describe('an id which belongs to somebody else', () => {
 		expect(await find(page, id)).toBeUndefined();
 	});
 
+	// As `writeMove` leaves it: `source` goes once the server has the copy
+	const copyTo = async (page: Page, source: string, copy: string) => {
+		await page.add(bookmark(copy));
+		await createReplicaStore().apply(({ records, marks }) => {
+			const key = `wl1:item:${copy}`;
+			const moved = {
+				key: `wl1:item:${source}`,
+				record: records.get(`wl1:item:${source}`)!,
+			};
+			return { marks: new Map([[key, { ...marks.get(key)!, moved }]]) };
+		});
+	};
+	const live = () =>
+		[...server.data.data.items.values()]
+			.filter(({ k }) => k !== null)
+			.map(({ id }) => id)
+			.sort();
+
+	it('is replaced for a copy, and its source goes nevertheless', async () => {
+		const page = await openVault('server');
+		const [a, copy] = [randomId(), randomId()];
+		await page.add(bookmark(a));
+		await runSync();
+		await copyTo(page, a, copy);
+		server.data.foreign.add(copy);
+		await runSync();
+		await vi.waitFor(async () => {
+			await runSync();
+			expect(await readPending()).toEqual({});
+		});
+		expect(live()).toEqual([copyId(copy, 1)]);
+	});
+
+	it.each(['the same', 'changed', 'in a folder with another id'])(
+		'is replaced for the source of a copy: %s',
+		async (what) => {
+			const page = await openVault('server');
+			const [F, a, copy] = [randomId(), randomId(), randomId()];
+			const inFolder = what === 'in a folder with another id';
+			if (inFolder) await page.add(folder(F));
+			await page.add(bookmark(a, inFolder ? F : undefined));
+			await copyTo(page, a, copy);
+			if (what === 'changed') await edit(page, a, { title: 'Later' });
+			server.data.foreign.add(inFolder ? F : a);
+			// The copy still waits when the id is replaced
+			server.data.maxItems = 0;
+			const source = inFolder ? a : copyId(a, 1);
+			await runSync();
+			await vi.waitFor(async () => {
+				const { parentId } = (await find(page, source)) ?? {};
+				expect(parentId).toBe(inFolder ? copyId(F, 1) : null);
+			});
+			server.data.maxItems = Infinity;
+			const told: unknown[] = [];
+			await vi.waitFor(async () => {
+				told.push(...((await runSync())?.unmoved ?? []));
+				expect(await readPending()).toEqual({});
+			});
+			const isLeft = what === 'changed';
+			expect(live()).toEqual(
+				[
+					copy,
+					...(inFolder ? [copyId(F, 1)] : []),
+					...(isLeft ? [source] : []),
+				].sort()
+			);
+			expect(told).toEqual(
+				isLeft ? [{ key: `wl1:item:${source}`, reason: 'changed' }] : []
+			);
+		}
+	);
+
 	it('does not keep a merge waiting if it cannot be replaced', async () => {
 		const [id, other] = [randomId(), randomId()];
 		const first = await openVault('server');

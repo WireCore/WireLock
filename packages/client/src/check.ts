@@ -15,6 +15,7 @@ import type {
 	RefusalCode,
 	SealedKeys,
 	Shared,
+	StoredRecord,
 	SyncAnswer,
 	TeamDto,
 	VaultDto,
@@ -80,6 +81,10 @@ const isContent: Check = (value) =>
 	typeof value === 'string' &&
 	value.length <= MAX_CONTENT &&
 	isEnvelope(value, 'a256gcm');
+
+// Whether the server can take the contents of an entry
+export const isIntact = ({ k, d }: StoredRecord): boolean =>
+	isSymmetric(k) && isContent(d);
 
 // The private key is 48 bytes, with 16 for the tag
 const isWrap = has({

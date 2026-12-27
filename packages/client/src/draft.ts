@@ -122,7 +122,14 @@ export class Draft {
 		// Under a mark, its own revision counts
 		if (!next.mark && next.revision !== before.revision)
 			revisions.set(key, next.revision);
-		if (moved && next.record && !next.mark?.moved) this.finishMove(moved);
+		if (!moved || !next.record || next.mark?.moved) return;
+		// With the id of the copy, but what somebody else has made
+		const theirs = before.mark!.theirs?.record ?? null;
+		const isOther =
+			!before.record ||
+			(same(next.record, theirs) && !same(before.record, theirs));
+		if (!isOther) this.finishMove(moved);
+		else if (this.local(moved.key).record) this.tell(moved.key, 'changed');
 	}
 
 	private tell(key: string, reason: Unmoved['reason']): void {
@@ -171,5 +178,7 @@ export class Draft {
 					: { ...(mark ?? { revision, base: now }), copied: true },
 			revision,
 		});
+		// A copy itself, which never arrived: the server has what it was made from
+		if (mark?.moved) this.finishMove(mark.moved);
 	}
 }

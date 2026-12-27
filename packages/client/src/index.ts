@@ -12,6 +12,7 @@ export {
 	type Side,
 } from './merge.ts';
 export { moveAcross, writeMove, type Move, type Named } from './moves.ts';
+export { same } from './settle.ts';
 export { isHidden, isStorable, writeSealed } from './shared.ts';
 export { syncOnce, writeMerge, type SyncResult } from './sync.ts';
 export type { KeysProblem } from './pull.ts';

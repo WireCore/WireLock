@@ -2,6 +2,7 @@
 import {
 	compareEntries,
 	mergeEntry,
+	same,
 	writeMerge,
 	type Entry,
 	type Mark,
@@ -399,8 +400,23 @@ async function renameItems(
 		records: new Map<string, StoredRecord | undefined>(sealed),
 		marks: new Map<string, Mark | undefined>(),
 	};
+	// The source of a copy goes only as it was copied, and under its new id
+	const sources = new Map([...from].map(([key, old]) => [old, key]));
+	const movedOn = (mark: Mark): Mark => {
+		const key = sources.get(mark.moved?.key ?? '');
+		if (!mark.moved || !key) return mark;
+		const { record } = mark.moved;
+		const source = records.get(mark.moved.key)!;
+		const isSame = same({ ...source, k: record.k }, record);
+		const moved = { key, record: isSame ? sealed.get(key)! : record };
+		return { ...mark, moved };
+	};
+	for (const [key, mark] of marks)
+		if (mark.moved) next.marks.set(key, movedOn(mark));
 	for (const [key, old] of from) {
-		next.marks.set(key, key === old ? marked(now, key) : NEW);
+		const mark = movedOn(marked(now, old));
+		const { moved } = mark;
+		next.marks.set(key, key === old ? mark : { ...NEW, moved });
 		if (key === old) continue;
 		next.records.set(old, undefined);
 		next.marks.set(old, undefined);

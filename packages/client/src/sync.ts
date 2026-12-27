@@ -103,6 +103,7 @@ export async function syncOnce(
 		result.lostVaults = pulled.lostVaults;
 		result.toConfirm = pulled.toConfirm;
 		for (const key of pulled.denied) refused.set(key, 'A-NATR');
+		for (const key of pulled.taken) refused.set(key, 'EX');
 		if (pulled.toConfirm.length > 0) break;
 
 		missing = new Set();

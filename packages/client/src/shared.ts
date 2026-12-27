@@ -1,7 +1,6 @@
 // Vaults of organisations: other people take part in them, access and rights can
 // go and come back, and their key is renewed. Nothing here opens anything.
 import { ACCOUNT, Draft, ITEM, VAULT } from './draft.ts';
-import { ApiError, INVALID } from './http.ts';
 import { same, type Local } from './settle.ts';
 import type { AccountRecord } from '@wirelock/core';
 import type {
@@ -55,20 +54,30 @@ const versionsOf = ({ record, mark }: Local): StoredRecord[] =>
 export const placeOf = (local: Local): string | undefined =>
 	versionsOf(local)[0]?.v;
 
-// A move across the border of an organisation always makes a new entry. An answer that
-// says otherwise could bring what waits here to other people, so it is no answer.
-export function checkPlace(
+// A move across the border of an organisation always makes a new entry. So one that
+// the server names elsewhere is another entry, whose id was free again or was taken by
+// somebody. It must never meet what waits here: that could go to other people.
+export function isForeign(
 	draft: Draft,
 	local: Local,
 	{ v, kv }: ItemDto
-): void {
+): boolean {
 	const isShared = (id: string) =>
 		!!sharedVault(draft, id) || draft.kept.has(id);
-	const isForeign = versionsOf(local).some(
+	return versionsOf(local).some(
 		({ v: old }) =>
 			old !== v && (kv !== undefined || isShared(v) || isShared(old!))
 	);
-	if (isForeign) throw new ApiError(INVALID, 200);
+}
+
+// Whether the vault is only another one with the same id. The server frees that of an
+// organisation which is deleted.
+export function isOfOther(
+	draft: Draft,
+	{ id, shared }: Pick<VaultDto, 'id' | 'shared'>
+): boolean {
+	const old = sharedVault(draft, id) ?? draft.kept.get(id)?.grants[0];
+	return !!old && !!shared && old.org !== shared.org;
 }
 
 // `change` returns its argument for what stays
@@ -356,12 +365,13 @@ export function dropGrants(draft: Draft): void {
 		const current = vaults.has(id)
 			? sharedVault(draft, id)?.version
 			: undefined;
+		// They name the organisation until the loss is told
+		const isUntold = kept.lost !== undefined;
 		const grants = kept.grants.filter(
-			({ kv }) => kv !== current && versions.has(kv)
+			({ kv }) => isUntold || (kv !== current && versions.has(kv))
 		);
 		const isOver =
 			grants.length === 0 &&
-			kept.lost === undefined &&
 			(current !== undefined || versions.size === 0);
 		if (isOver) draft.patch.kept.set(id, undefined);
 		else if (grants.length < kept.grants.length)

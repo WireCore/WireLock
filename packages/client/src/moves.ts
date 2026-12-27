@@ -64,15 +64,19 @@ function refusal(
 	{ entry, target, opened }: Move
 ): Unmoved['reason'] | undefined {
 	const { record, mark } = draft.local(entry.key);
-	if ([...now.marks.values()].some(({ moved }) => moved?.key === entry.key))
+	// What is rescued from a deleted vault leaves nothing to delete
+	const isThere = now.vaults.has(record?.v ?? '');
+	// A copy that waits in one cannot arrive, so it can only go on: `finishMove`
+	if (
+		(mark?.moved && isThere) ||
+		[...now.marks.values()].some(({ moved }) => moved?.key === entry.key)
+	)
 		return 'moving';
 	const there = draft.local(target.key);
 	if (there.record || there.mark) return 'exists';
 	if (mark?.theirs) return 'conflict';
 	if (!same(record, entry.record)) return 'changed';
 	const vault = sharedVault(draft, record?.v);
-	// What is rescued from a deleted vault leaves nothing to delete
-	const isThere = now.vaults.has(record!.v!);
 	if (vault && isThere && !allows(vault, 'manage')) return 'A-NATR';
 	return isStorable(now, target.record, opened) ? undefined : 'key';
 }
