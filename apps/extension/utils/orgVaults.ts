@@ -1,7 +1,12 @@
 // What a person does with the vaults of an organisation: make one, and say who gets
 // access. Each is one request and never waits for the pass over the keys, which can
 // take minutes. The rules are in docs/format.md, "Pinned public keys" and what follows.
-import { ApiError, type OrgDto, type Right } from '@wirelock/client';
+import {
+	ApiError,
+	type MemberDto,
+	type OrgDto,
+	type Right,
+} from '@wirelock/client';
 import {
 	createSharedVault,
 	hashVaultKey,
@@ -15,6 +20,9 @@ import { orgReportItem, readKnown, readVaults } from './orgKeys';
 import * as requests from './orgs';
 import { ORG, checkPin, isConfirmed } from './pins';
 import { StorageError } from './records';
+import { report } from './report';
+import { may, rightsOf } from './rights';
+import { syncedVaults } from './serverArea';
 import {
 	isRefusal,
 	openAll,
@@ -32,6 +40,18 @@ export interface Grantee {
 	id: string;
 }
 export const granteeName = ({ type, id }: Grantee) => `${type}:${id}`;
+
+// Whether a grant is a way to the vault for this member
+export const wayOf =
+	(org: OrgDto | undefined, { id, role }: Pick<MemberDto, 'id' | 'role'>) =>
+	({ granteeType, granteeId }: requests.Grant): boolean =>
+		granteeType === 'member'
+			? granteeId === id
+			: granteeType === 'team'
+				? !!org?.teams
+						?.find((team) => team.id === granteeId)
+						?.members.includes(id)
+				: role !== 'member';
 
 interface OpenOrg {
 	org: OrgDto;
@@ -52,7 +72,8 @@ export async function openOrg(opened: Opened, id: string): Promise<OpenOrg> {
 async function openManaged(opened: Opened, id: string) {
 	const vault = (await readVaults()).get(id);
 	if (!vault?.org) throw new StorageError('noVault');
-	if (vault.right !== 'manage') throw new StorageError('right');
+	const rights = rightsOf(vault, (await syncedVaults()).has(id));
+	if (!may(rights, 'manage')) throw new StorageError('right');
 	return { vault, ...(await openOrg(opened, vault.org)) };
 }
 
@@ -86,6 +107,7 @@ export function startVault(
 	let made: Awaited<ReturnType<typeof createSharedVault>> | undefined;
 	let isSent = false;
 	return async (name) => {
+		let isSecond = false;
 		for (;;) {
 			const { org, known } = await openOrg(opened, id);
 			const { key: me, anchors, pins } = known;
@@ -133,6 +155,9 @@ export function startVault(
 					// The answer to an earlier try was lost
 					if (isSent) return vault;
 					made = undefined;
+					// An id is never taken by chance twice
+					if (isSecond) throw error;
+					isSecond = true;
 					continue;
 				}
 				isSent ||= !isRefusal(error);
@@ -175,7 +200,8 @@ async function checkShown(
 		throw new StorageError('changed');
 }
 
-// Remembers beside the anchor from whom the vault was taken away
+// Remembers beside the anchor from whom the vault was taken away. False: this device has
+// accepted no key of the vault, so there is no anchor.
 // shortcut: other devices of the person do not know it, until the server has a place for
 // it which it cannot read
 async function remember(
@@ -183,21 +209,54 @@ async function remember(
 	{ org, known }: OpenOrg,
 	vault: string,
 	change: (withdrawn: string[]) => string[]
-): Promise<void> {
+): Promise<boolean> {
 	const { anchors } = known;
 	do {
 		const anchor = anchors.now.get(vault);
-		if (!anchor) return;
+		if (!anchor) return false;
 		const { withdrawn = [], ...rest } = anchor;
 		const next = change(withdrawn);
 		moveAnchor(anchors, vault, {
 			...{ ...rest, ...(next.length > 0 && { withdrawn: next }) },
 		});
 	} while (!(await saveAnchors(opened, org.id, known)));
+	return true;
+}
+
+// Whoever has access already gets it anew only after the server has taken it away. Not if
+// this person manages the vault only by it: they could not give it again.
+async function giveAnew(
+	ask: Ask,
+	{ org }: OpenOrg,
+	vault: string,
+	to: Grantee,
+	send: () => Promise<unknown>
+): Promise<void> {
+	const { memberId: id, role, orgKey, teams } = org;
+	const isWay = wayOf(org, { id, role });
+	// Also with the key for it
+	const isOpen = ({ granteeType, granteeId }: requests.Grant) =>
+		granteeType === 'member' ||
+		(granteeType === 'org'
+			? !!orgKey?.own
+			: !!teams?.find((team) => team.id === granteeId)?.own);
+	const isLeft = (await requests.listGrants(ask, vault)).some(
+		(grant) =>
+			grant.right === 'manage' &&
+			!(grant.granteeType === to.type && grant.granteeId === to.id) &&
+			isWay(grant) &&
+			isOpen(grant)
+	);
+	if (!isLeft) throw new StorageError('onlyWay');
+	await requests.removeGrant(ask, vault, to);
+	await send().catch((error: unknown) => {
+		report(error);
+		throw new StorageError('notGiven');
+	});
 }
 
 // `shown`: the key which the user has seen, and no other one gets the vault. Whoever has
-// access already gets it anew.
+// access already gets it anew. `StorageError('notGiven')`: they have none now.
 export async function share(
 	opened: Opened,
 	ask: Ask,
@@ -224,8 +283,7 @@ export async function share(
 	const send = () => requests.addGrant(ask, id, grant);
 	await send().catch(async (error: unknown) => {
 		if (!(error instanceof ApiError && error.code === 'G-EX')) throw error;
-		await requests.removeGrant(ask, id, to);
-		await send();
+		await giveAnew(ask, open, id, to, send);
 	});
 	await remember(opened, open, id, (list) =>
 		list.filter((one) => one !== granteeName(to))
@@ -243,17 +301,21 @@ export async function changeRight(
 	await requests.changeGrant(ask, id, to, right);
 }
 
-// Remembered before it is sent: whatever comes of it, no renewal gives them the next key
+// Remembered before it is sent: whatever comes of it, no renewal gives them the next key.
+// False: this device cannot remember it.
 export async function takeAway(
 	opened: Opened,
 	ask: Ask,
 	id: string,
 	from: Grantee
-): Promise<void> {
-	const open = await openManaged(opened, id);
+): Promise<boolean> {
+	const { vault, ...open } = await openManaged(opened, id);
+	const { org, known, keys } = open;
+	// Its key may not have been accepted yet
+	await openAll(org.id, [[id, vault]], known, keys, opened);
 	const name = granteeName(from);
 	const before = open.known.anchors.now.get(id)?.withdrawn ?? [];
-	await remember(opened, open, id, (list) => [
+	const isRemembered = await remember(opened, open, id, (list) => [
 		...list.filter((one) => one !== name),
 		name,
 	]);
@@ -267,4 +329,5 @@ export async function takeAway(
 			);
 		throw error;
 	}
+	return isRemembered;
 }

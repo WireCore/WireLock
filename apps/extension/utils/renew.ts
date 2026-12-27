@@ -55,7 +55,7 @@ import {
 	openShared,
 	openWrap,
 	saveAnchors,
-	withdrawnFrom,
+	readWithdrawn,
 	type Ask,
 	type Keys,
 	type Known,
@@ -67,7 +67,8 @@ import {
 // does not, or is from nobody known. `right`: this person may not renew it, or lacks
 // a key for it. `unproven`: only the server says that a vault is shared with a team; in
 // `ids` the teams, for the key of a team the vaults. `withdrawn`: the server names those in
-// `ids` again, from whom this device has taken the vault away. `order`: another key first.
+// `ids` again, from whom this device has taken the vault away; for the key of a team the
+// vaults which were taken from it. `order`: another key first.
 // `limit`: too many requests for now. `failed`: the request did not go through, though the
 // server was there. `refused`: the server does not take it, or what it says does not fit
 // each time.
@@ -200,11 +201,11 @@ export function hintOf(
 	const team = stale.find(
 		(one) =>
 			one.kind === 'team' &&
-			one.reason === 'unproven' &&
+			(one.reason === 'unproven' || one.reason === 'withdrawn') &&
 			one.ids?.includes(vault)
 	);
 	if (team && (!own || own.reason === 'order'))
-		return { ...team, reason: 'unproven' };
+		return { ...team, reason: team.reason! };
 	if (!own) return undefined;
 	const isUrgent = ({ reason, fails = 0 }: StaleKey) =>
 		reason === 'failed'
@@ -534,6 +535,15 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	const set = await pass.ask('GET', path, undefined, isTeamKeySet);
 	const { keyId } = set;
 	if (keyId <= team.key!.keyId) throw new Stop('behind');
+	// As in `renewVault`. The server wants all of them, so none can be left out.
+	const checkWithdrawn = async () => {
+		const from = await readWithdrawn(pass.opened, org.id, known);
+		const ids = set.vaults
+			.map(({ vaultId }) => vaultId)
+			.filter((vault) => from(vault).includes(`team:${id}`));
+		if (ids.length > 0) throw new Stop('withdrawn', { ids });
+	};
+	await checkWithdrawn();
 	check(place, set.grants.map(recipientOf(org)));
 	// Whoever has the new key of the team opens all of these
 	const unproven: string[] = [];
@@ -547,7 +557,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	if (unproven.length > 0) throw new Stop('unproven', { ids: unproven });
 	const pair = await createTeamKey();
 	const { publicKey } = pair;
-	await send(pass, path, {
+	const body = {
 		...{ keyId, publicKey },
 		grants: await Promise.all(
 			set.grants.map(async (to) => {
@@ -567,7 +577,9 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 			})
 		),
 		vaults: await sealVaults(place, set.vaults, old, me, publicKey),
-	});
+	};
+	await checkWithdrawn();
+	await send(pass, path, body);
 }
 
 const recipientOf =
@@ -612,7 +624,7 @@ async function renewVault(place: Place, id: string): Promise<void> {
 	if (version !== old.version + 1) throw new Stop('behind');
 	// The user can take the vault away from somebody while this is under way
 	const checkWithdrawn = async () => {
-		const gone = await withdrawnFrom(pass.opened, org.id, known, id);
+		const gone = (await readWithdrawn(pass.opened, org.id, known))(id);
 		const ids = grants
 			.map(({ granteeType, granteeId }) => `${granteeType}:${granteeId}`)
 			.filter((grantee) => gone.includes(grantee));

@@ -64,7 +64,12 @@
 		{ immediate: true }
 	);
 	const text = computed(() => {
-		const { reason, ids = [] } = hint.value!;
+		const { kind, reason, ids = [] } = hint.value!;
+		if (kind === 'team' && reason === 'withdrawn')
+			return t('renewal.withdrawnTeam', {
+				team: teams.value[0] ?? t('share.unknownTeam'),
+				vault: props.vault.name,
+			});
 		if (reason !== 'unproven' || teams.value.length === 0)
 			return t(`renewal.${reason}`, { n: ids.length }, ids.length);
 		const names = new Intl.ListFormat(locale.value).format(teams.value);

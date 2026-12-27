@@ -25,14 +25,14 @@
 	import FingerprintLine from './FingerprintLine.vue';
 	import OrgFailure from './OrgFailure.vue';
 	import { useItems } from '@@/composables/useItems';
-	import { useOrg, wayOf, type SharedWith } from '@@/composables/useOrg';
+	import { useOrg, type SharedWith } from '@@/composables/useOrg';
 	import { useSync } from '@@/composables/useSync';
 	import {
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
 	import { memberName } from '@@/utils/orgs';
-	import { granteeName, type Grantee } from '@@/utils/orgVaults';
+	import { granteeName, wayOf, type Grantee } from '@@/utils/orgVaults';
 	import { report } from '@@/utils/report';
 	import type { PublicKey } from '@@/utils/sharedKeys';
 	import { notify } from '@@/utils/toast';
@@ -320,11 +320,20 @@
 	async function takeAway() {
 		const row = taking.value;
 		if (!row) return;
-		const isDone = await run('take', () =>
-			own.takeAway(props.vault.id, row)
-		);
+		let isRemembered = true;
+		const isDone = await run('take', async () => {
+			isRemembered = await own.takeAway(props.vault.id, row);
+		});
 		if (!isDone) return;
-		notify({ title: t('share.taken'), type: 'success' });
+		notify(
+			isRemembered
+				? { title: t('share.taken'), type: 'success' }
+				: {
+						title: t('share.taken'),
+						description: t('share.notRemembered'),
+						type: 'warning',
+					}
+		);
 		await leaveTaking();
 	}
 	async function askTaking(row: Row) {
@@ -378,7 +387,15 @@
 						{{ t('share.stillReaches', { ways: left }) }}
 					</Alert>
 					<template v-else>
-						<p class="text-pretty">{{ t('share.renewed') }}</p>
+						<p class="text-pretty">
+							{{
+								t(
+									taking.type === 'team'
+										? 'share.renewedTeam'
+										: 'share.renewed'
+								)
+							}}
+						</p>
 						<p class="text-pretty">{{ t('share.staysKnown') }}</p>
 					</template>
 					<OrgFailure v-if="failure" :failure="failure" />

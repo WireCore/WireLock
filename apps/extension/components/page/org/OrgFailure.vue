@@ -22,16 +22,18 @@
 				...orgs.value.flatMap(({ teams = [] }) => teams),
 			].map(({ id, name }) => [id, name])
 		);
-		const ids = [
-			...(props.failure.vaults ?? []),
-			...(props.failure.teams ?? []),
-		];
+		const { vaults: closed = [], teams = [] } = props.failure;
+		// Not open here: somebody else has to say what they are called
+		const unknown = (ids: string[]) =>
+			ids.filter((id) => !known.has(id)).map((id) => id.slice(0, 8));
 		return {
-			names: listed(ids.flatMap((id) => known.get(id) ?? [])),
-			// Not open here: somebody else has to say what they are called
-			closed: ids
-				.filter((id) => !known.has(id))
-				.map((id) => id.slice(0, 8)),
+			names: listed(
+				[...closed, ...teams].flatMap((id) => known.get(id) ?? [])
+			),
+			others: [
+				{ text: 'orgError.closedOnes', ids: unknown(closed) },
+				{ text: 'orgError.closedTeams', ids: unknown(teams) },
+			].filter(({ ids }) => ids.length > 0),
 		};
 	});
 </script>
@@ -41,13 +43,7 @@
 	<p v-if="about.names">
 		{{ t('orgError.noNames', { names: about.names }) }}
 	</p>
-	<p v-if="about.closed.length > 0">
-		{{
-			t(
-				'orgError.closedOnes',
-				{ ids: listed(about.closed) },
-				about.closed.length
-			)
-		}}
+	<p v-for="{ text, ids } in about.others" :key="text">
+		{{ t(text, { ids: listed(ids) }, ids.length) }}
 	</p>
 </template>

@@ -60,7 +60,11 @@ type StorageErrorCode =
 	// The entry is in the vault of an organisation by now: the user says where to save
 	| 'movedShared'
 	// The entry is on its way into another vault
-	| 'onTheWay';
+	| 'onTheWay'
+	// The person manages the vault only by the access which would be given anew
+	| 'onlyWay'
+	// It was taken away to be given anew, and that has failed
+	| 'notGiven';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;

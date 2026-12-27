@@ -26,16 +26,18 @@ import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
-import { discardChanges, unsentIn } from '../utils/serverArea';
+import { may, rightsOf } from '../utils/rights';
+import { discardChanges, syncedVaults, unsentIn } from '../utils/serverArea';
 import {
 	ORGS,
 	ORG_KEYS,
 	readOrgs,
-	withdrawnFrom,
+	readWithdrawn,
 	type Ask,
 	type PublicKey,
 } from '../utils/sharedKeys';
 import { statusItem } from '../utils/syncRunner';
+import { wasPrivate } from './itemStore';
 import { useAuth } from './useAuth';
 import { useItems } from './useItems';
 import { LossError } from './useServer';
@@ -229,18 +231,6 @@ async function members(id: string): Promise<MemberDto[]> {
 	return list;
 }
 
-// Whether a grant is a way to the vault for this member
-export const wayOf =
-	(org: OrgDto | undefined, { id, role }: Pick<MemberDto, 'id' | 'role'>) =>
-	({ granteeType, granteeId }: requests.Grant): boolean =>
-		granteeType === 'member'
-			? granteeId === id
-			: granteeType === 'team'
-				? !!org?.teams
-						?.find((team) => team.id === granteeId)
-						?.members.includes(id)
-				: role !== 'member';
-
 // Who has access to a vault, as the server says it
 async function sharedWith(vault: string) {
 	const id = (await readVaults()).get(vault)?.org;
@@ -265,7 +255,7 @@ async function vaultsOf(
 	{ id: member, role }: Pick<MemberDto, 'id' | 'role'>
 ): Promise<{ ids: string[]; isAll: boolean }> {
 	const org = _orgs.value.find((one) => one.id === id);
-	const isWay = wayOf(org, { id: member, role });
+	const isWay = sharing.wayOf(org, { id: member, role });
 	return vaultsWith(await vaultsHere(id), (grants) => grants.some(isWay));
 }
 
@@ -383,19 +373,26 @@ async function lonely(
 async function onlyMine(): Promise<{ ids: string[]; isAll: boolean }> {
 	const { orgs } = await readOrgs();
 	const all = [...(await readVaults())];
+	const synced = await syncedVaults();
 	const found = { ids: [] as string[], isAll: true };
 	for (const org of orgs) {
 		const mine = all.flatMap(([id, vault]) =>
-			vault.org === org.id && vault.right === 'manage' ? [id] : []
+			vault.org === org.id &&
+			!wasPrivate(id) &&
+			may(rightsOf(vault, synced.has(id)), 'manage')
+				? [id]
+				: []
 		);
 		if (mine.length === 0) continue;
-		const { others, holders } = await othersIn(org).catch(
-			(error: unknown) => {
-				report(error);
-				found.isAll = false;
-				return { others: [], holders: [] };
-			}
-		);
+		const people = await othersIn(org).catch((error: unknown) => {
+			report(error);
+			return undefined;
+		});
+		if (!people) {
+			found.isAll = false;
+			continue;
+		}
+		const { others, holders } = people;
 		const isOther = (id: string) => others.some((one) => one.id === id);
 		const { ids, isAll } = await vaultsWith(
 			mine,
@@ -421,8 +418,17 @@ async function onlyMine(): Promise<{ ids: string[]; isAll: boolean }> {
 // Whatever came of it: the next click needs what the server has now
 const following = <T>(task: Promise<T>): Promise<T> => task.finally(follow);
 
-// For one form: called again after a failure, it goes on with the same vault
-function startVault(org: string): (name: string) => Promise<string> {
+// What was private when the page has shown it is no vault which the user shares: see
+// `isTurned`
+function checkShared(vault: string) {
+	if (wasPrivate(vault)) throw new StorageError('right');
+}
+
+// For one form: called again after a failure, it goes on with the same vault. `name`: what
+// it is called by now, which is that of the first try if it could not get another one.
+function startVault(
+	org: string
+): (name: string) => Promise<{ id: string; name: string }> {
 	const make = sharing.startVault(unlocked(), ask, org);
 	let first: string | undefined;
 	return async (name) => {
@@ -430,8 +436,13 @@ function startVault(org: string): (name: string) => Promise<string> {
 		const id = await following(make(name));
 		// The one from before a lost answer
 		if (name !== first)
-			await useItems().renameVault(id, name).catch(report);
-		return id;
+			try {
+				await useItems().renameVault(id, name);
+				first = name;
+			} catch (error) {
+				report(error);
+			}
+		return { id, name: first };
 	};
 }
 
@@ -444,11 +455,22 @@ async function share(
 	key: PublicKey,
 	{ isCompared = false } = {}
 ): Promise<void> {
+	checkShared(vault);
 	const opened = unlocked();
 	const org = (await readVaults()).get(vault)?.org;
 	await following(sharing.share(opened, ask, vault, to, right, key));
 	if (to.type === 'member')
 		void noteShared(opened, org!, to.id, key, isCompared).catch(report);
+}
+
+async function changeRight(vault: string, to: sharing.Grantee, right: Right) {
+	checkShared(vault);
+	await following(sharing.changeRight(unlocked(), ask, vault, to, right));
+}
+
+async function takeAway(vault: string, from: sharing.Grantee) {
+	checkShared(vault);
+	return following(sharing.takeAway(unlocked(), ask, vault, from));
 }
 
 // The teams whose key this device can open: only with them it can share something
@@ -463,7 +485,7 @@ async function withdrawnOf(vault: string): Promise<string[]> {
 	const org = (await readVaults()).get(vault)?.org ?? '';
 	const known = await readKnown(opened, org);
 	return known && typeof known !== 'string'
-		? withdrawnFrom(opened, org, known, vault)
+		? (await readWithdrawn(opened, org, known))(vault)
 		: [];
 }
 
@@ -523,10 +545,8 @@ export function useOrg() {
 		openTeams,
 		withdrawnFrom: withdrawnOf,
 		sharedWith,
-		changeRight: (vault: string, to: sharing.Grantee, right: Right) =>
-			following(sharing.changeRight(unlocked(), ask, vault, to, right)),
-		takeAway: (vault: string, from: sharing.Grantee) =>
-			following(sharing.takeAway(unlocked(), ask, vault, from)),
+		changeRight,
+		takeAway,
 		rename: (id: string, name: string) =>
 			following(requests.renameOrg(ask, id, name)),
 		removeOrg: (id: string) => following(requests.deleteOrg(ask, id)),

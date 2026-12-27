@@ -6,8 +6,11 @@ import { closePages, type Page } from '../test/pages';
 import { Person, type OrgServer } from '../test/orgServer';
 import {
 	addTeam,
+	closeVault,
 	confirm,
 	onPage,
+	setRight,
+	share as plantVault,
 	shown,
 	team,
 	warnings,
@@ -15,6 +18,8 @@ import {
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import { readKnown } from '../utils/orgKeys';
+import { hintOf } from '../utils/renew';
+import { VAULT_KEYS } from '../utils/sharedKeys';
 
 let org: OrgServer;
 let ann: Person;
@@ -70,6 +75,11 @@ async function swap(name: string, person: Person) {
 	);
 	org.members.get(name)!.key!.publicKey = record.publicKey;
 }
+const setGrant = (name: string) =>
+	vaultOf().grants.set(`member:${name}`, {
+		...vaultOf().grants.get('member:ann')!,
+		right: 'read',
+	});
 const names = ({ store }: Page) => store.vaults.value.map(({ name }) => name);
 
 describe('a new vault', () => {
@@ -77,7 +87,7 @@ describe('a new vault', () => {
 		await onPage(ben, async (page) => {
 			const own = await view();
 			const make = own.startVault(org.id);
-			const made = await make('Neu');
+			const { id: made } = await make('Neu');
 			await page.store.load();
 			expect(names(page)).toContain('Neu');
 			const known = await readKnown(ben.opened, org.id);
@@ -144,6 +154,55 @@ describe('a new vault', () => {
 		});
 	});
 
+	it('gets one other id if the first is taken, and no third one', async () => {
+		await onPage(ben, async () => {
+			const own = await view();
+			const { intercept } = ben.server;
+			const sent: string[] = [];
+			let left = 1;
+			ben.server.intercept = (call) => {
+				if (call.method !== 'POST' || !call.path.endsWith('/vaults'))
+					return intercept(call);
+				sent.push((call.body as { id: string }).id);
+				// Else a test without a limit would never end
+				return left-- > 0 || (left > -9 && isTaken)
+					? Response.json({ code: 'EX' }, { status: 409 })
+					: intercept(call);
+			};
+			let isTaken = false;
+			const { id: made } = await own.startVault(org.id)('Neu');
+			expect(sent).toHaveLength(2);
+			expect(made).toBe(sent[1]);
+			isTaken = true;
+			left = 1;
+			await expect(own.startVault(org.id)('Neu')).rejects.toMatchObject({
+				code: 'EX',
+			});
+			expect(new Set(sent).size).toBe(4);
+		});
+	});
+
+	it('says which name it has if it cannot get the other one', async () => {
+		await onPage(ben, async (page) => {
+			const make = (await view()).startVault(org.id);
+			const { intercept } = ben.server;
+			ben.server.intercept = (call) => {
+				const answer = intercept(call);
+				return call.method === 'POST' && call.path.endsWith('/vaults')
+					? new Response(null, { status: 503 })
+					: answer;
+			};
+			await expect(make('Alt')).rejects.toThrow();
+			ben.server.intercept = intercept;
+			const [made] = [...org.vaults.keys()].filter((one) => one !== id);
+			setRight(org, made, 'ben', 'read');
+			await page.store.load();
+			expect(await make('Neu')).toEqual({ id: made, name: 'Alt' });
+			setRight(org, made, 'ben', 'manage');
+			expect(await make('Neu')).toEqual({ id: made, name: 'Neu' });
+		});
+	});
+
 	it('is never a private one, whatever the server answers', async () => {
 		await onPage(ben, async (page) => {
 			const own = await view();
@@ -152,7 +211,7 @@ describe('a new vault', () => {
 				path.endsWith('/vaults')
 					? { ...(answer as object), id: mine.id }
 					: answer;
-			const made = await own.startVault(org.id)('Neu');
+			const { id: made } = await own.startVault(org.id)('Neu');
 			expect(made).not.toBe(mine.id);
 			await page.store.load();
 			const { vaults } = page.store;
@@ -264,6 +323,116 @@ describe('sharing', () => {
 		expect(vaultOf().version).toBe(2);
 	});
 
+	describe('again', () => {
+		const to = { type: 'team' as const, id: 'T' };
+		const teamKeyNow = () => {
+			const { keyId, publicKey } = org.teams.get('T')!.key!;
+			return { keyId, publicKey };
+		};
+		const failSecond = (person: Person) => {
+			const { intercept } = person.server;
+			let isGone = false;
+			person.server.intercept = (call) => {
+				isGone ||= call.method === 'DELETE';
+				return isGone &&
+					call.method === 'POST' &&
+					call.path.endsWith('/grants')
+					? new Response(null, { status: 503 })
+					: intercept(call);
+			};
+			return () => (person.server.intercept = intercept);
+		};
+		beforeEach(async () => {
+			await addTeam('T', ann, [ben]);
+			await work(ann);
+			await confirm(ann);
+			await work(ben);
+			await onPage(ann, async () =>
+				(await view()).share(id, to, 'manage', teamKeyNow())
+			);
+		});
+
+		it('takes nothing from a team over which alone the user manages', async () => {
+			setRight(org, id, 'ben');
+			await work(ben);
+			await onPage(ben, async () => {
+				const own = await view();
+				await expect(
+					own.share(id, to, 'manage', teamKeyNow())
+				).rejects.toMatchObject({ code: 'onlyWay' });
+			});
+			expect(vaultOf().grants.has('team:T')).toBe(true);
+			await work(ben);
+			expect(await shown(ben)).toEqual([['Team', 'In Team']]);
+		});
+
+		it('nor from the user', async () => {
+			setRight(org, id, 'ben', 'manage');
+			vaultOf().grants.delete('team:T');
+			await work(ben);
+			await onPage(ben, async () => {
+				const own = await view();
+				await own.members(org.id);
+				await expect(
+					own.share(id, member('ben'), 'manage', keyOf('ben'))
+				).rejects.toMatchObject({ code: 'onlyWay' });
+			});
+			expect(vaultOf().grants.has('member:ben')).toBe(true);
+		});
+
+		it('says it if the access is gone, and the next try gives it', async () => {
+			await onPage(ann, async () => {
+				const own = await view();
+				await own.members(org.id);
+				const targets = [
+					[to, teamKeyNow()],
+					[member('ben'), keyOf('ben')],
+				] as const;
+				for (const [one, key] of targets) {
+					const name = `${one.type}:${one.type === 'team' ? 'T' : 'ben'}`;
+					const goOn = failSecond(ann);
+					await expect(
+						own.share(id, one, 'write', key)
+					).rejects.toMatchObject({ code: 'notGiven' });
+					expect(vaultOf().grants.has(name)).toBe(false);
+					goOn();
+					await own.share(id, one, 'write', key);
+					expect(vaultOf().grants.get(name)).toMatchObject({
+						right: 'write',
+					});
+				}
+			});
+		});
+	});
+
+	it('is not for a vault which was private until now', async () => {
+		await onPage(ben, async ({ store }) => {
+			const own = store.ownVaults.value[0].id;
+			await store.createVault('Later');
+			await store.deleteVault(own);
+			const { runSync } = await import('../utils/syncRunner');
+			await runSync();
+			const grants = {
+				'member:ann': 'manage',
+				'member:ben': 'manage',
+			} as const;
+			await plantVault('Planted', ann, grants, undefined, own);
+			org.touch();
+			const org1 = await view();
+			await runSync();
+			await store.load();
+			await org1.members(org.id);
+			for (const change of [
+				() => org1.share(own, member('cem'), 'read', keyOf('cem')),
+				() => org1.changeRight(own, member('ann'), 'read'),
+				() => org1.takeAway(own, member('ann')),
+			])
+				await expect(change()).rejects.toMatchObject({ code: 'right' });
+			vaultOf(own).grants.delete('member:ann');
+			expect((await org1.onlyMine()).ids).toEqual([]);
+		});
+	});
+
 	it('is only for who manages the vault', async () => {
 		await onPage(ben, async () => {
 			const own = await view();
@@ -288,6 +457,28 @@ describe('withdrawing', () => {
 				{ code: 'O-LM' }
 			);
 			expect(await own.withdrawnFrom(id)).toEqual([]);
+		});
+	});
+
+	it('is remembered without a key accepted before, or it says so', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			await browser.storage.local.remove(VAULT_KEYS);
+			expect(await own.takeAway(id, member('ben'))).toBe(true);
+			expect(await own.withdrawnFrom(id)).toEqual([
+				`member:${org.memberId('ben')}`,
+			]);
+		});
+		await work(ann);
+		setGrant('ben');
+		closeVault(org, id, 'ann');
+		vaultOf().grants.delete('org');
+		await work(ann);
+		await onPage(ann, async () => {
+			const own = await view();
+			await browser.storage.local.remove(VAULT_KEYS);
+			expect(await own.takeAway(id, member('ben'))).toBe(false);
+			expect(vaultOf().grants.has('member:ben')).toBe(false);
 		});
 	});
 
@@ -354,6 +545,109 @@ describe('withdrawing', () => {
 		});
 	});
 
+	describe('from a team', () => {
+		const to = { type: 'team' as const, id: 'T' };
+		const teamKeyNow = () => {
+			const { keyId, publicKey } = org.teams.get('T')!.key!;
+			return { keyId, publicKey };
+		};
+		beforeEach(async () => {
+			await addTeam('T', ann, [ben]);
+			await work(ann);
+			await confirm(ann);
+			await work(ben);
+			await onPage(ann, async () =>
+				(await view()).share(id, to, 'read', teamKeyNow())
+			);
+			await work(ann);
+			expect(await stale(ann)).toEqual([]);
+		});
+		const staleTeam = () => {
+			org.teams.get('T')!.key!.stale = true;
+			org.touch();
+		};
+		// The server names the team again, and somebody new in it
+		const takenAndNamed = async () => {
+			const kept = vaultOf().grants.get('team:T')!;
+			await onPage(ann, async () => (await view()).takeAway(id, to));
+			await work(ann);
+			vaultOf().grants.set('team:T', kept);
+			org.teams.get('T')!.members.add('cem');
+			staleTeam();
+			return kept;
+		};
+
+		it.each(['share', 'takeAway'] as const)(
+			'keeps the vault from the next key of the team, until %s',
+			async (way) => {
+				const kept = await takenAndNamed();
+				await work(ann);
+				expect(org.teams.get('T')!.key!.keyId).toBe(1);
+				expect(vaultOf().grants.get('team:T')).toEqual(kept);
+				const waiting = await stale(ann);
+				expect(waiting).toMatchObject([
+					{ kind: 'team', id: 'T', reason: 'withdrawn', ids: [id] },
+				]);
+				expect(hintOf(waiting!, id)).toMatchObject({
+					...{ kind: 'team', id: 'T', reason: 'withdrawn' },
+				});
+				await onPage(ann, async () => {
+					const own = await view();
+					if (way === 'share')
+						await own.share(id, to, 'read', teamKeyNow());
+					else await own.takeAway(id, to);
+				});
+				await work(ann);
+				expect(org.teams.get('T')!.key!.keyId).toBe(2);
+				expect(await stale(ann)).toEqual([]);
+			}
+		);
+
+		it('counts for a renewal of the team which has begun before it', async () => {
+			await onPage(ann, async () => {
+				const own = await view();
+				const { useSync } = await import('./useSync');
+				const { intercept } = ann.server;
+				ann.server.intercept = (call) =>
+					call.method === 'DELETE'
+						? new Response(null, { status: 503 })
+						: intercept(call);
+				ann.server.after = async ({ method, path }) => {
+					if (method !== 'GET' || !path.endsWith('/keys/renew'))
+						return;
+					ann.server.after = async () => {};
+					await own.takeAway(id, to).catch(() => {});
+				};
+				staleTeam();
+				await useSync().refresh();
+				await vi.waitFor(() =>
+					expect(useSync().stale.value).toMatchObject([
+						{ kind: 'team', reason: 'withdrawn' },
+					])
+				);
+				expect(org.teams.get('T')!.key!.keyId).toBe(1);
+			});
+		});
+
+		it('stops nothing while the server does what it is told', async () => {
+			for (const isStaleFirst of [true, false]) {
+				if (isStaleFirst) staleTeam();
+				await onPage(ann, async () => (await view()).takeAway(id, to));
+				if (!isStaleFirst) staleTeam();
+				await work(ann);
+				expect(await stale(ann)).toEqual([]);
+				await onPage(ann, async () =>
+					(await view()).share(id, to, 'read', teamKeyNow())
+				);
+				staleTeam();
+				markStale();
+				await work(ann);
+				expect(await stale(ann)).toEqual([]);
+			}
+			expect(org.teams.get('T')!.key!.keyId).toBe(5);
+		});
+	});
+
 	it('of a team whose proof is missing helps, and sharing again', async () => {
 		await addTeam('T', ann, [ben]);
 		await work(ann);
@@ -375,6 +669,18 @@ describe('withdrawing', () => {
 		expect(vaultOf().grants.get('team:T')).toMatchObject({
 			right: 'write',
 		});
+	});
+});
+
+it('nothing is said of vaults for which the others could not be read', async () => {
+	await onPage(ann, async () => {
+		const own = await view();
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			call.path.endsWith('/members')
+				? new Response(null, { status: 503 })
+				: intercept(call);
+		expect(await own.onlyMine()).toEqual({ ids: [], isAll: false });
 	});
 });
 

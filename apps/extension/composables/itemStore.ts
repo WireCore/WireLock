@@ -47,8 +47,9 @@ export const _shared = ref(0);
 const places = new Map<string, string>();
 const privateIds = new Set<string>();
 // A vault which was private: nobody has chosen it as a shared one
+export const wasPrivate = (vaultId: string) => privateIds.has(vaultId);
 export const isTurned = (rights: Map<string, Rights>, vaultId: string) =>
-	rights.has(vaultId) && privateIds.has(vaultId);
+	rights.has(vaultId) && wasPrivate(vaultId);
 let generation = 0;
 let newest: Promise<void>;
 let clearing: Promise<void> | undefined;

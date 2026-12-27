@@ -1006,7 +1006,8 @@
 		"limit": "The server has had too many requests just now. WireLock tries again later.",
 		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
 		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows.",
-		"withdrawn": "The server names somebody again from whom you have taken this vault away. There is no new key until that is settled: take the access away once more, or share the vault with them again."
+		"withdrawn": "The server names somebody again from whom you have taken this vault away. There is no new key until that is settled: take the access away once more, or share the vault with them again.",
+		"withdrawnTeam": "For “{vault}” the server names the team “{team}” again, from which you have taken the access away. Until that is settled, the team gets no new key from this device: take the access away once more, or share the vault with the team again."
 	},
 	"place": {
 		"reachTitle": "Other people get access",
@@ -1305,7 +1306,10 @@
 		"outdated": "Something has changed meanwhile. Nothing was saved. Look at the new state and try again.",
 		"closed": "A key which is needed for this does not open on this device.",
 		"notShared": "The server names another key by now than the one you have seen. Nothing was shared.",
-		"closedOnes": "A vault whose name this device does not know is affected, too. Its id begins with: {ids} | {n} vaults whose names this device does not know are affected, too. Their ids begin with: {ids}"
+		"closedOnes": "Affected: a vault whose name this device does not know. Its id begins with: {ids} | Affected: {n} vaults whose names this device does not know. Their ids begin with: {ids}",
+		"onlyWay": "Nothing was changed: you manage this vault only by this access yourself, and could not give it again afterwards. Somebody with access of their own to manage it can. If admins see all vaults, an admin can, too.",
+		"notGiven": "The access from before was removed, but sharing again has not worked. Click “Share” once more now, or the access stays gone.",
+		"closedTeams": "Affected: a team whose name this device does not know. Its id begins with: {ids} | Affected: {n} teams whose names this device does not know. Their ids begin with: {ids}"
 	},
 	"right": {
 		"read": "Read",
@@ -1333,7 +1337,10 @@
 		"deleteAnyway": "Delete anyway",
 		"mayNot": "Only somebody who manages the vault may delete it.",
 		"tab": "Vaults",
-		"look": "View sharing"
+		"look": "View sharing",
+		"laterAdmins": "You manage it and share it with others afterwards. Owners and admins see it only once you have compared the key of the organisation. You can create it right now.",
+		"compare": "Compare the key of the organisation",
+		"oldName": "It is still called “{name}”, renaming it did not work."
 	},
 	"share": {
 		"title": "Share “{name}”",
@@ -1376,7 +1383,9 @@
 		"taken": "Access taken away",
 		"named": "You have taken this access away, but the server names it again. Perhaps somebody else has given it anew. As long as that is so, the vault gets no new key from this device. Take the access away once more, or share again.",
 		"unproven": "It cannot be verified that somebody has really shared the vault with this team. So it gets no new key. If the team belongs here, share the vault with it again. Otherwise take the access away.",
-		"again": "Share again"
+		"again": "Share again",
+		"renewedTeam": "If somebody loses access by this, the vault gets a new key by itself, as soon as somebody who manages it has WireLock open. Those people can then read nothing new any more. Whoever still reaches the vault another way keeps the access.",
+		"notRemembered": "This device could not remember that you have taken the access away. If the server names it again later, it does not warn you."
 	},
 	"onlyMine": {
 		"title": "Only you manage these vaults",
@@ -1397,7 +1406,7 @@
 		"onLabel": "Switch on: admins see all vaults",
 		"offLabel": "Switch off: admins see all vaults",
 		"onTitle": "Should admins see all vaults?",
-		"onText": "Owners and admins can then read, change and manage all vaults of the organisation, also those which are there already. Each vault follows as soon as somebody who manages it has WireLock open. Private vaults are not among them.",
+		"onText": "Owners and admins can then read, change and manage all vaults of the organisation, also those which are there already. Each vault follows as soon as somebody who manages it has WireLock open and has compared the key of the organisation. Private vaults are not among them.",
 		"offTitle": "Should admins no longer see all vaults?",
 		"offText": "Owners and admins lose the access at once to all vaults which are not shared with themselves or one of their teams, you too. What they have read already stays known to them.",
 		"offManager": "Each vault still needs somebody who manages it afterwards. If one has nobody, nothing changes and WireLock names the vaults.",

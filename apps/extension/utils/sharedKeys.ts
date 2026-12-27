@@ -283,15 +283,16 @@ async function readAnchors(
 	return { all, now: new Map(now) };
 }
 
-// From whom this device has taken a vault away, as it is stored by now: `known` can be
+// From whom this device has taken which vault away, as it is stored by now: `known` can be
 // older
-export const withdrawnFrom = async (
+export async function readWithdrawn(
 	opened: Opened,
 	id: string,
-	known: Known,
-	vault: string
-): Promise<string[]> =>
-	(await readAnchors(id, known, opened)).now.get(vault)?.withdrawn ?? [];
+	known: Known
+): Promise<(vault: string) => string[]> {
+	const { now } = await readAnchors(id, known, opened);
+	return (vault) => now.get(vault)?.withdrawn ?? [];
+}
 
 // Before anything is done with a key which was accepted. False: another page was
 // faster with other ones, which are in `known` now.

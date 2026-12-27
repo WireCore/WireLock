@@ -244,6 +244,7 @@
 							:org="org"
 							:cloud="isCloud"
 							@delete="deleting = org"
+							@left="focusHeading"
 						/>
 					</TabsContent>
 				</template>

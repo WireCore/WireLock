@@ -12,9 +12,10 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useItems } from '@@/composables/useItems';
-	import { useOrg, wayOf } from '@@/composables/useOrg';
+	import { useOrg } from '@@/composables/useOrg';
 	import { LossError } from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
+	import { wayOf } from '@@/utils/orgVaults';
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import type { Vault } from '@@/types/items';

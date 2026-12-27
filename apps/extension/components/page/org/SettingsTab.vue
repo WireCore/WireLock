@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref, shallowRef, watch } from 'vue';
+	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Eye, KeyRound, Trash2 } from '@lucide/vue';
 	import type { OrgDto } from '@wirelock/client';
@@ -23,7 +23,8 @@
 		cloud: boolean;
 	}>();
 	// Asked for by the view, which is still there once the organisation is gone
-	const emit = defineEmits<{ delete: [] }>();
+	// `left`: the button with the focus is gone
+	const emit = defineEmits<{ delete: []; left: [] }>();
 
 	const { t } = useI18n();
 	const { stale } = useSync();
@@ -67,7 +68,6 @@
 			lost.value.teams.includes(id)
 		)
 	);
-
 	interface Asked {
 		title: string;
 		texts: string[];
@@ -75,6 +75,8 @@
 		danger?: boolean;
 		task: () => Promise<unknown>;
 		done: string;
+		// The id of the organisation or team whose key it is
+		replaces?: string;
 	}
 	const asked = shallowRef<Asked>();
 	function done() {
@@ -82,7 +84,18 @@
 		asked.value = undefined;
 		if (!now) return;
 		notify({ title: now.done, type: 'success' });
+		replaced.value = now.replaces;
 	}
+	// Its row goes with the next sync, and the button which has the focus with it
+	const replaced = ref<string>();
+	watch([lost, replaced], async ([{ org, teams }, id]) => {
+		if (!id || (id === props.org.id ? org : teams.includes(id))) return;
+		replaced.value = undefined;
+		await nextTick();
+		const at = document.activeElement;
+		if (!at || at === document.body || at.closest('[role=alertdialog]'))
+			emit('left');
+	});
 	function askPolicy() {
 		const { id, recovery } = props.org;
 		const isOn = !seesAll.value;
@@ -113,6 +126,7 @@
 			danger: true,
 			task: () => replaceOrgKey(id),
 			done: t('orgSettings.replaced'),
+			replaces: id,
 		};
 	}
 	function askTeamKey(team: string, teamName: string) {
@@ -124,6 +138,7 @@
 			danger: true,
 			task: () => replaceTeamKey(id, team),
 			done: t('orgSettings.replaced'),
+			replaces: team,
 		};
 	}
 </script>

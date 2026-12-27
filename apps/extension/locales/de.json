@@ -1006,7 +1006,8 @@
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
 		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
 		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt.",
-		"withdrawn": "Der Server nennt wieder jemanden, dem du den Zugriff auf diesen Tresor entzogen hast. Einen neuen Schlüssel gibt es erst, wenn das geklärt ist: Entziehe den Zugriff noch einmal oder teile den Tresor neu."
+		"withdrawn": "Der Server nennt wieder jemanden, dem du den Zugriff auf diesen Tresor entzogen hast. Einen neuen Schlüssel gibt es erst, wenn das geklärt ist: Entziehe den Zugriff noch einmal oder teile den Tresor neu.",
+		"withdrawnTeam": "Der Server nennt für „{vault}“ wieder das Team „{team}“, dem du den Zugriff entzogen hast. Bis das geklärt ist, bekommt das Team von diesem Gerät keinen neuen Schlüssel: Entziehe ihm den Zugriff noch einmal oder teile den Tresor neu mit ihm."
 	},
 	"place": {
 		"reachTitle": "Andere Personen bekommen Zugriff",
@@ -1305,7 +1306,10 @@
 		"outdated": "Inzwischen hat sich etwas geändert. Es wurde nichts gespeichert. Sieh dir den neuen Stand an und versuche es noch einmal.",
 		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
 		"notShared": "Der Server nennt inzwischen einen anderen Schlüssel als den, den du gesehen hast. Es wurde nichts geteilt.",
-		"closedOnes": "Betroffen ist auch ein Tresor, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen sind auch {n} Tresore, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}"
+		"closedOnes": "Betroffen: ein Tresor, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Tresore, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}",
+		"onlyWay": "Es wurde nichts geändert: Du verwaltest diesen Tresor selbst nur über diese Freigabe und könntest sie danach nicht neu geben. Das kann jemand mit einer eigenen Freigabe zum Verwalten. Sehen Admins alle Tresore, kann es auch ein Admin.",
+		"notGiven": "Der bisherige Zugriff wurde entfernt, aber das neue Teilen hat nicht geklappt. Klicke gleich noch einmal auf „Teilen“, sonst bleibt der Zugriff weg.",
+		"closedTeams": "Betroffen: ein Team, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen: {n} Teams, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}"
 	},
 	"right": {
 		"read": "Lesen",
@@ -1333,7 +1337,10 @@
 		"deleteAnyway": "Trotzdem löschen",
 		"mayNot": "Löschen darf nur, wer den Tresor verwaltet.",
 		"tab": "Tresore",
-		"look": "Freigaben ansehen"
+		"look": "Freigaben ansehen",
+		"laterAdmins": "Du verwaltest ihn und teilst ihn danach mit anderen. Inhaber und Admins sehen ihn erst, wenn du den Schlüssel der Organisation verglichen hast. Anlegen kannst du ihn schon jetzt.",
+		"compare": "Schlüssel der Organisation vergleichen",
+		"oldName": "Er heißt noch „{name}“, das Umbenennen hat nicht geklappt."
 	},
 	"share": {
 		"title": "„{name}“ teilen",
@@ -1376,7 +1383,9 @@
 		"taken": "Zugriff entzogen",
 		"named": "Du hast hier den Zugriff entzogen, aber der Server nennt ihn wieder. Vielleicht hat ihn jemand anderes neu gegeben. Solange das so ist, bekommt der Tresor von diesem Gerät keinen neuen Schlüssel. Entziehe den Zugriff noch einmal oder teile neu.",
 		"unproven": "Es lässt sich nicht prüfen, ob jemand den Tresor wirklich mit diesem Team geteilt hat. Deshalb bekommt es keinen neuen Schlüssel. Gehört das Team hierher, teile den Tresor neu mit ihm. Sonst entziehe den Zugriff.",
-		"again": "Neu teilen"
+		"again": "Neu teilen",
+		"renewedTeam": "Verliert dadurch jemand den Zugriff, bekommt der Tresor von selbst einen neuen Schlüssel, sobald jemand, der ihn verwaltet, WireLock offen hat. Diese Personen können Neues dann nicht mehr lesen. Wer den Tresor noch auf einem anderen Weg erreicht, behält den Zugriff.",
+		"notRemembered": "Dieses Gerät konnte sich nicht merken, dass du den Zugriff entzogen hast. Nennt der Server ihn später wieder, warnt es dich nicht."
 	},
 	"onlyMine": {
 		"title": "Diese Tresore verwaltest nur du",
@@ -1397,7 +1406,7 @@
 		"onLabel": "Einschalten: Admins sehen alle Tresore",
 		"offLabel": "Ausschalten: Admins sehen alle Tresore",
 		"onTitle": "Sollen Admins alle Tresore sehen?",
-		"onText": "Inhaber und Admins können dann alle Tresore der Organisation lesen, ändern und verwalten, auch die, die schon da sind. Jeder Tresor kommt dazu, sobald jemand, der ihn verwaltet, WireLock offen hat. Private Tresore gehören nicht dazu.",
+		"onText": "Inhaber und Admins können dann alle Tresore der Organisation lesen, ändern und verwalten, auch die, die schon da sind. Jeder Tresor kommt dazu, sobald jemand, der ihn verwaltet, WireLock offen hat und den Schlüssel der Organisation verglichen hat. Private Tresore gehören nicht dazu.",
 		"offTitle": "Sollen Admins nicht mehr alle Tresore sehen?",
 		"offText": "Inhaber und Admins verlieren sofort den Zugriff auf alle Tresore, die nicht mit ihnen selbst oder einem ihrer Teams geteilt sind, auch du. Was sie schon gelesen haben, bleibt ihnen bekannt.",
 		"offManager": "Jeder Tresor braucht danach noch jemanden, der ihn verwaltet. Fehlt das irgendwo, ändert sich nichts, und WireLock nennt dir die Tresore.",
