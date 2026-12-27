@@ -777,6 +777,35 @@ test.describe('with a vault from the server', () => {
 		await expect(heading('Wo sollen deine Einträge liegen?')).toBeVisible();
 	});
 
+	test('leaves members, roles and invitations to WireCloud', async () => {
+		await openSettings();
+		await expect(heading('Organisationen')).toHaveCount(0);
+		const company = { company: crypto.randomUUID(), name: 'Firma' };
+		await answers({
+			...person,
+			wc: {
+				...wc,
+				private_access: true,
+				memberships: [{ ...company, tool_role: 'owner', teams: [] }],
+			},
+		});
+		await asks(false);
+		await endToken(CLOUD_ORIGIN, (await token())!);
+		await askForSync();
+		await expect(heading('Organisationen')).toBeVisible();
+		await expect(button('Einladungscode eingeben')).toHaveCount(0);
+		await expect(button('Organisation anlegen')).toHaveCount(0);
+		await button('Firma öffnen').click();
+		await expect(heading('Firma')).toBeVisible();
+		await expect(
+			page.getByText('Mitglieder und Teams kommen aus WireCloud')
+		).toBeVisible();
+		await expect(page.getByRole('row')).toHaveCount(2);
+		await expect(button('Mitglied einladen')).toHaveCount(0);
+		await expect(button('Organisation verlassen')).toHaveCount(0);
+		await expect(heading('Offene Einladungen')).toHaveCount(0);
+	});
+
 	test('signs in again after 12 hours, from the popup', async () => {
 		await expire();
 		await addBookmark('Ohne Anmeldung');

@@ -18,6 +18,7 @@ import {
 	Line,
 	MAIL_PORT,
 	ServerAccount,
+	ServerOrg,
 	codeOfAdmin,
 	createInvite,
 	enableTwoFactor,
@@ -787,9 +788,10 @@ test.describe('with mails', () => {
 
 	async function signUpInvited(
 		email: string,
-		meanwhile?: () => Promise<void>
+		meanwhile?: () => Promise<void>,
+		inviteCode?: string
 	) {
-		const code = await createInvite();
+		const code = inviteCode ?? (await createInvite());
 		await connect();
 		await button('Konto mit Einladungscode anlegen').click();
 		await field('Einladungscode').fill(code);
@@ -818,6 +820,24 @@ test.describe('with mails', () => {
 		await button('Anmelden').click();
 		await setMaster();
 		await readRecoveryKey(page);
+	});
+
+	test('leads from the code of an organisation into it', async () => {
+		const owner = await ServerAccount.create();
+		const org = await ServerOrg.create(owner);
+		const email = newEmail();
+		const code = await org.invite(email);
+		owner.line.close();
+		await signUpInvited(email, undefined, code);
+		await typeCode(await mailbox.codeOf(email));
+		await button('Bestätigen').click();
+		await setMaster();
+		await readRecoveryKey(page);
+		await text('Ich habe den Key an einem sicheren Ort').click();
+		await button('WireLock öffnen').click();
+		await expect(heading('Firma lädt dich ein')).toBeVisible();
+		await button('Beitreten').click();
+		await expect(heading('Du bist dabei')).toBeVisible();
 	});
 
 	test('confirms the address which was sent, not a later one', async () => {

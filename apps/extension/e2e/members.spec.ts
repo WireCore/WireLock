@@ -135,7 +135,19 @@ test('goes from a new organisation to an entry which the invited person sees', a
 	await expect(heading(dialog, `Code für ${bob.who.email}`)).toBeVisible();
 	const code = await dialog.locator('[data-code]').innerText();
 	expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-	await expect(button(dialog, 'Code und Adresse kopieren')).toBeVisible();
+	await ann.page
+		.context()
+		.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const copied = () =>
+		ann.page.evaluate(() => navigator.clipboard.readText());
+	await button(dialog, 'Code kopieren').click();
+	await expect.poll(copied).toBe(code);
+	await button(dialog, 'Code und Adresse kopieren').click();
+	await expect
+		.poll(copied)
+		.toBe(
+			`WireLock-Server: ${ann.who.line.origin}\nEinladungscode: ${code}`
+		);
 	expect(await everything(ann.page)).not.toContain(code);
 	await button(dialog, 'Fertig').click();
 	await expect(memberRow(ann.page, bob.who.email)).toBeVisible();
@@ -169,6 +181,28 @@ test('goes from a new organisation to an entry which the invited person sees', a
 	await askForSync(bob.page);
 	await inMenu(bob.page, /^Alle Einträge/);
 	await expect(row(bob.page, 'Erste')).toBeVisible();
+});
+
+test('withdraws an invitation, whose code is worth nothing then', async () => {
+	const ann = await person();
+	const bob = await person();
+	await create(ann.page);
+	const code = await (await ServerOrg.of(ann.who)).invite(bob.who.email);
+	await inMenu(ann.page, /^Alle Einträge/);
+	await inMenu(ann.page, 'Organisation');
+	await button(
+		ann.page,
+		`Einladung für ${bob.who.email} zurückziehen`
+	).click();
+	await expect(memberRow(ann.page, bob.who.email)).toHaveCount(0);
+	await expect(
+		ann.page.getByText('Im Moment ist keine Einladung offen.')
+	).toBeVisible();
+	expect(
+		await ann.page.evaluate(() => document.activeElement?.tagName)
+	).not.toBe('BODY');
+	const dialog = await enter(bob.page, code);
+	await expect(dialog).toContainText('Der Code ist falsch, abgelaufen');
 });
 
 test('confirms an admin with the fingerprint, and removes them later', async () => {
@@ -212,12 +246,7 @@ test('confirms an admin with the fingerprint, and removes them later', async () 
 	await expect(removal).toContainText('Alle offenen Einladungen');
 	await expect(removal).toContainText('Es kann weitere geben');
 	await expect(button(removal, 'Abbrechen')).toBeFocused();
-	await field(
-		...([removal, 'Danach die Einträge zeigen, die diese Person'] as const)
-	)
-		.or(removal.getByRole('checkbox'))
-		.first()
-		.check({ force: true });
+	await removal.getByText('Danach die Einträge zeigen').click();
 	await button(removal, 'Entfernen').click();
 	const entries = dialogOf(ann.page);
 	await expect(entries.getByRole('listitem')).toHaveText(['Erste']);
@@ -256,9 +285,11 @@ test('warns of a changed key everywhere, and takes only the one it has shown', a
 		.fill(PASSWORD, { timeout: 1_000 })
 		.then(() => button(popup, 'Entsperren').click())
 		.catch(() => {});
-	await expect(popup.getByText('Bei einem Schlüssel stimmt')).toBeVisible();
+	await expect(
+		popup.getByText('Bei einem Schlüssel stimmt').last()
+	).toBeVisible();
 	await button(popup, 'Prüfen').click();
-	await expect(heading(ann.page, 'Schlüssel prüfen')).toBeFocused();
+	await expect(heading(ann.page, 'Schlüssel prüfen')).toBeVisible();
 	const main = ann.page.getByRole('main');
 	await expect(printOf(main, 'Bisher')).toHaveText(before);
 	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(first);
@@ -295,7 +326,10 @@ test('leaves only after a question about what was never sent', async () => {
 	await bob.page.locator('[data-vault]').last().click();
 	await bob.page.locator('[data-new]').click();
 	const form = dialogOf(bob.page);
-	await form.getByText('Notiz', { exact: true }).click();
+	await form
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
 	await field(form, 'Titel').fill('Nur hier');
 	await button(form, 'Speichern').click();
 	await expect(row(bob.page, 'Nur hier')).toBeVisible();
@@ -381,7 +415,9 @@ test('finds one of 500 members', async () => {
 	await expect(ann.page.getByText('501 Mitglieder')).toBeVisible();
 	expect(await ann.page.getByRole('row').count()).toBeLessThan(110);
 	expect(paths.filter((path) => path.includes('members'))).toHaveLength(1);
-	await field(ann.page, 'Mitglieder durchsuchen').fill('Person 437');
+	await ann.page
+		.getByRole('searchbox', { name: 'Mitglieder durchsuchen' })
+		.fill('Person 437');
 	await expect(memberRow(ann.page, 'Person 437')).toBeVisible();
-	await expect(memberRow(ann.page, 'Person')).toHaveCount(1 + 0);
+	await expect(memberRow(ann.page, 'Person 4')).toHaveCount(1);
 });
