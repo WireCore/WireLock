@@ -70,6 +70,8 @@ const row = (page: Page, title: string) =>
 		.filter({ has: page.getByText(title, { exact: true }) });
 const memberRow = (page: Page, text: string) =>
 	page.getByRole('row').filter({ hasText: text });
+// Followed by whose key it is
+const ACCEPT = /^Verglichen, annehmen: /;
 const print = /^[0-9A-F ]{39}$/;
 // As shown beside this label
 const printOf = (at: Page | Locator, label: string) =>
@@ -131,7 +133,12 @@ test('goes from a new organisation to an entry which the invited person sees', a
 	await field(dialog, 'E-Mail').fill(bob.who.email);
 	// There is none yet
 	await expect(field(dialog, 'Team')).toHaveCount(0);
+	// Closed meanwhile, nobody would ever see the code
+	const release = ann.who.line.hold(/\/invites$/);
 	await button(dialog, 'Code erzeugen').click();
+	await ann.page.keyboard.press('Escape');
+	await expect(dialog).toBeVisible();
+	release();
 	await expect(heading(dialog, `Code für ${bob.who.email}`)).toBeVisible();
 	const code = await dialog.locator('[data-code]').innerText();
 	expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
@@ -224,13 +231,23 @@ test('confirms an admin with the fingerprint, and removes them later', async () 
 	await expect(dialog).toContainText('erst, wenn ihn jemand mit diesem');
 	await button(dialog, 'Speichern').click();
 	await expect(dialog).toContainText('Es fehlt noch der Vergleich');
-	const accept = button(dialog, 'Verglichen, annehmen');
+	const accept = button(dialog, ACCEPT);
 	await expect(accept).toBeVisible();
 	await expect(accept).not.toBeFocused();
 	await expect(printOf(dialog, 'Fingerabdruck').first()).toHaveText(told);
 	const holds = async () => !!(await bob.who.org(org.id)).orgKey?.own;
 	expect(await holds()).toBe(false);
+	// Whose turn it is, where only the warnings are too
+	await askForSync(bob.page);
+	await bob.page.evaluate(() => (location.hash = 'keys'));
+	await expect(bob.page.getByRole('main')).toContainText(
+		'Lies ihm dafür deinen Fingerabdruck vor.'
+	);
+	await expect(accept).toHaveAccessibleName(
+		`Verglichen, annehmen: ${bob.who.email}, Firma`
+	);
 	await accept.click();
+	await expect(button(dialog, 'Schließen').last()).toBeFocused();
 	await expect.poll(holds, { timeout: 15_000 }).toBe(true);
 	await expect(accept).toBeHidden();
 	await ann.page.keyboard.press('Escape');
@@ -250,6 +267,9 @@ test('confirms an admin with the fingerprint, and removes them later', async () 
 	await button(removal, 'Entfernen').click();
 	const entries = dialogOf(ann.page);
 	await expect(entries.getByRole('listitem')).toHaveText(['Erste']);
+	await expect(
+		entries.getByText('Diese Einträge konnte die Person')
+	).toBeFocused();
 	await button(entries, 'Schließen').first().click();
 	await expect(memberRow(ann.page, bob.who.email)).toHaveCount(0);
 	await expect(heading(ann.page, 'Firma')).toBeFocused();
@@ -273,7 +293,7 @@ test('warns of a changed key everywhere, and takes only the one it has shown', a
 	const dialog = dialogOf(ann.page);
 	await expect(printOf(dialog, 'Bisher')).toHaveText(before);
 	await expect(printOf(dialog, 'Jetzt nennt der Server')).toHaveText(first);
-	await expect(button(dialog, 'Verglichen, annehmen')).not.toBeFocused();
+	await expect(button(dialog, ACCEPT)).not.toBeFocused();
 	await ann.page.keyboard.press('Escape');
 
 	// From the popup, too
@@ -300,20 +320,82 @@ test('warns of a changed key everywhere, and takes only the one it has shown', a
 	await expect(main).toContainText('Inzwischen nennt der Server etwas', {
 		timeout: 15_000,
 	});
-	await expect(button(main, 'Verglichen, annehmen')).toHaveCount(0);
+	await expect(button(main, ACCEPT)).toHaveCount(0);
 	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(first);
 	await button(main, 'Neuen Stand zeigen').click();
 	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(second);
-	await expect(button(main, 'Verglichen, annehmen')).not.toBeFocused();
+	await expect(button(main, ACCEPT)).not.toBeFocused();
 
 	// By keyboard
-	await button(main, 'Verglichen, annehmen').focus();
+	await button(main, ACCEPT).focus();
 	await ann.page.keyboard.press('Enter');
 	await expect(main).toContainText('Im Moment fragt WireLock hier nichts.');
 	await expect(heading(ann.page, 'Schlüssel prüfen')).toBeFocused();
 	await inMenu(ann.page, 'Organisation');
 	await expect(memberRow(ann.page, bob.who.email)).not.toContainText(
 		'geändert'
+	);
+});
+
+test('says each reason in words of its own, and to a manager what to do', async () => {
+	const { ann, org } = await pair();
+	const key = { keyId: 9, publicKey: 'A'.repeat(42) + 'E' };
+	const vault = { id: 'V'.repeat(21) + 'A', version: 2, hash: 'h' };
+	const member = (await org.members()).find(
+		({ email }) => email !== ann.who.email
+	)!.id;
+	const of = (reason: string, more: object = {}) => ({
+		...{ org: org.id, reason },
+		...more,
+	});
+	const cases: [object, string, string | null][] = [
+		[of('changed', { member, key }), 'hat einen anderen', 'Verglichen'],
+		[of('changed', { member }), 'Der Server nennt zwei', null],
+		[of('changed', { key }), 'Die Organisation hat einen', 'Verglichen'],
+		[of('changed'), 'Organisation passt nicht mehr', null],
+		[of('confirm', { member, key }), 'Vergleiche den', 'Verglichen'],
+		[of('confirm', { key }), 'Schlüssel der Organisation', 'Verglichen'],
+		[of('own', { key }), 'anderen Schlüssel für dich', 'Verglichen'],
+		[of('own'), 'in dieser Organisation fehlt', 'Neuen Schlüssel'],
+		[of('pins', { key }), 'fehlt etwas auf dem Server', 'Verglichen'],
+		[of('sender'), 'den WireLock nicht kennt', null],
+		[of('closed'), 'öffnet sich nicht', null],
+		[of('vaultKey', { vault }), 'anderen Schlüssel', 'Nachgefragt'],
+		[of('vaultOlder', { vault }), 'älteren Schlüssel', 'Nachgefragt'],
+	];
+	await inMenu(ann.page, 'Organisation');
+	await expect(memberRow(ann.page, ann.who.email)).toBeVisible();
+	// As a pass would find them, while the lock of the passes lets no other one begin
+	await ann.page.evaluate(
+		([warnings, id]) =>
+			new Promise<void>((done) => {
+				void navigator.locks.request('wirelock-orgs', async () => {
+					await chrome.storage.local.set({
+						'srv:orgReport': { warnings, waiting: [id], stale: [] },
+					});
+					done();
+					await new Promise(() => {});
+				});
+			}),
+		[cases.map(([warning]) => warning), org.id] as const
+	);
+	await button(ann.page, 'Prüfen').first().click();
+	const all = ann.page.locator('[data-warning]');
+	await expect(all).toHaveCount(cases.length);
+	for (const [n, [, text, action]] of cases.entries()) {
+		await expect(all.nth(n)).toContainText(text);
+		const accept = button(
+			all.nth(n),
+			/^(Verglichen, annehmen|Nachgefragt, annehmen|Neuen Schlüssel anlegen): /
+		);
+		await expect(accept).toHaveCount(action ? 1 : 0);
+		if (action) await expect(accept).toContainText(action);
+	}
+	await expect(all.nth(11)).toContainText(
+		'Seine Kennung beginnt mit VVVVVVVV'
+	);
+	await expect(all.nth(11)).toContainText(
+		'jemanden, der diesen Tresor verwaltet'
 	);
 });
 
