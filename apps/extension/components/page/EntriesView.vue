@@ -41,6 +41,7 @@
 	import { usePageDialogs } from '@@/composables/usePageDialogs';
 	import { usePageNavigation } from '@@/composables/usePageNavigation';
 	import {
+		hashSection,
 		usePageView,
 		type Entry,
 		type Section,
@@ -384,6 +385,8 @@
 		];
 		const before = seen();
 		return () =>
+			// "Back" or the popup: the page hears of the new address a little later
+			hashSection() !== section.value ||
 			(current.value !== place && place !== closes) ||
 			seen().some((value, i) => value !== before.at(i));
 	}

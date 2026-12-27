@@ -1851,6 +1851,19 @@ test.describe('while the list is read again after adding an entry', () => {
 		await expect(page).toHaveURL(/#settings$/);
 	});
 
+	// As from the popup, or with "back": the browser changes the address first and tells
+	// the page a little later
+	test('goes to a section of which the page has not heard yet', async () => {
+		await add('Example');
+		await page.evaluate(() => history.replaceState(null, '', '#settings'));
+		await finish();
+		await page.evaluate(() =>
+			window.dispatchEvent(new HashChangeEvent('hashchange'))
+		);
+		await expect(heading('Einstellungen')).toBeVisible();
+		await expect(page).toHaveURL(/#settings$/);
+	});
+
 	test('stays with the kind which was chosen', async () => {
 		await add('Example');
 		await side('Notizen').click();
