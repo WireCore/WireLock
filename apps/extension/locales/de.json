@@ -33,7 +33,9 @@
 		"moveFolderVault": "In anderen Tresor oder Ordner verschieben",
 		"move": "Verschieben",
 		"moveTitle": "„{title}“ verschieben",
-		"fromBrowser": "Aus dem Browser holen"
+		"fromBrowser": "Aus dem Browser holen",
+		"moved": "Wird verschoben",
+		"movedText": "Der alte Eintrag verschwindet, sobald der Server den neuen hat."
 	},
 	"setup": {
 		"vaultName": "Privat",
@@ -270,7 +272,8 @@
 		"noShortcut": "Noch keins festgelegt. Du änderst es in den Einstellungen deines Browsers.",
 		"setShortcut": "Festlegen",
 		"setShortcutLabel": "Tastenkürzel festlegen",
-		"lockAndSave": "Sperren und Speichern"
+		"lockAndSave": "Sperren und Speichern",
+		"defaultGone": "Im Tresor deines Standardordners kannst du nicht mehr speichern. Bis du einen anderen wählst, gilt der hier gezeigte."
 	},
 	"changePassword": {
 		"title": "Master-Passwort ändern",
@@ -313,7 +316,13 @@
 		"failed": "Das Speichern hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal.",
 		"deviceFull": "Kein Platz mehr im Speicher dieses Browsers. Es wurde nichts gespeichert.",
 		"tooLarge": "Ein einzelner Eintrag darf auf dem Server höchstens rund 750 KB groß sein. Es wurde nichts gespeichert.",
-		"shared": "In einem geteilten Tresor kannst du hier nur lesen. Es wurde nichts geändert."
+		"shared": "Ein geteilter Tresor wird hier noch nicht umbenannt oder gelöscht. Es wurde nichts geändert.",
+		"right": "Dein Recht in diesem Tresor reicht dafür nicht mehr aus. Es wurde nichts gespeichert.",
+		"noAccess": "Du hast keinen Zugriff mehr auf diesen Tresor. Es wurde nichts gespeichert.",
+		"copyTyped": "Meinen Text kopieren",
+		"onTheWay": "Dieser Eintrag wird gerade in einen anderen Tresor verschoben. Versuch es nach dem nächsten Abgleich noch einmal.",
+		"unmerged": "Dieser Eintrag wurde auch auf einem anderen Gerät geändert. Löse zuerst den Konflikt.",
+		"changed": "Inzwischen hat sich etwas geändert. Es wurde nichts gespeichert. Versuch es noch einmal."
 	},
 	"unreadable": {
 		"title": "Unlesbarer Eintrag",
@@ -424,7 +433,8 @@
 		"exists": "Schon gespeichert",
 		"existsText": "Diese Adresse liegt seit dem {date} in deinem Tresor.",
 		"existsMore": "Es gibt {n} Einträge mit dieser Adresse. Hier steht der neueste.",
-		"anyway": "Trotzdem speichern"
+		"anyway": "Trotzdem speichern",
+		"missing": "Im Tresor deines Standardordners kannst du nicht mehr speichern. Wähle, wohin die Seite kommt."
 	},
 	"transfer": {
 		"title": "Import und Export",
@@ -968,5 +978,16 @@
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
 		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
 		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt."
+	},
+	"place": {
+		"reachTitle": "Andere Personen bekommen Zugriff",
+		"reach": "Alle mit Zugriff auf „{to}“ sehen danach diesen Ordner. | Alle mit Zugriff auf „{to}“ können danach 1 Eintrag lesen, mit Notiz und Tags. | Alle mit Zugriff auf „{to}“ können danach {n} Einträge lesen, mit Notizen und Tags.",
+		"leaveTitle": "Andere Personen verlieren den Zugriff",
+		"leave": "Alle anderen sehen diesen Ordner in „{from}“ danach nicht mehr. Du behältst ihn für dich in „{to}“. | Alle anderen können 1 Eintrag aus „{from}“ danach nicht mehr lesen. Du behältst ihn für dich in „{to}“. | Alle anderen können {n} Einträge aus „{from}“ danach nicht mehr lesen. Du behältst sie für dich in „{to}“.",
+		"part": "Wer nur Zugriff auf „{from}“ hat, verliert ihn."
+	},
+	"rights": {
+		"readOnly": "Du kannst hier nur lesen",
+		"readOnlyText": "Bearbeiten dürfen andere aus der Organisation."
 	}
 }

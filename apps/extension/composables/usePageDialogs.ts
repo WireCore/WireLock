@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import type { Folder, Item, ReadableItem, Vault } from '../types/items';
+import type { Folder, Item, Place, ReadableItem, Vault } from '../types/items';
 
 // The dialogs of the full page for entries, folders and vaults, shown by
 // `PageDialogs.vue`
@@ -39,8 +39,11 @@ export function usePageDialogs(
 
 	const moveDialog = ref(false);
 	const moving = ref<ReadableItem>();
-	function askMove(item: ReadableItem) {
+	// Where it was dropped
+	const movingTo = ref<Place>();
+	function askMove(item: ReadableItem, to?: Place) {
 		moving.value = item;
+		movingTo.value = to;
 		moveDialog.value = true;
 	}
 
@@ -60,6 +63,7 @@ export function usePageDialogs(
 		askDeleteVault,
 		moveDialog,
 		moving,
+		movingTo,
 		askMove,
 		deleteDialog,
 		deleting,

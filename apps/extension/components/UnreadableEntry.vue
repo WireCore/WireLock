@@ -11,7 +11,7 @@
 	const emit = defineEmits<{ delete: [] }>();
 
 	const { t } = useI18n();
-	const { vaults, load } = useItems();
+	const { vaults, load, mayIn } = useItems();
 	const vault = computed(() => vaultLabel(vaults.value, props.vaultId));
 
 	const failed = ref(false);
@@ -41,7 +41,12 @@
 			<Button variant="soft" :leading-icon="RotateCw" @click="retry">
 				{{ t('start.retry') }}
 			</Button>
-			<Button variant="text" color="danger" @click="emit('delete')">
+			<Button
+				v-if="mayIn(vaultId)"
+				variant="text"
+				color="danger"
+				@click="emit('delete')"
+			>
 				{{ t('entry.delete') }}
 			</Button>
 		</div>

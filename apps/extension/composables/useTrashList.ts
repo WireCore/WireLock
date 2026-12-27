@@ -30,7 +30,7 @@ export function finalText(
 // `data-restore`; the page has its heading in `root`.
 export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 	const { t, locale } = useI18n();
-	const { items, trash, vaults, load, restore } = useItems();
+	const { items, trash, vaults, load, restore, mayIn } = useItems();
 
 	const roots = computed(() =>
 		trashRoots(trash.value).sort((a, b) => b.deletedAt - a.deletedAt)
@@ -68,6 +68,8 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 				folder,
 				place,
 				days,
+				canRestore: mayIn(item.vaultId),
+				canDelete: mayIn(item.vaultId, 'manage'),
 				// Nothing clears what has no vault here
 				left:
 					item.type === 'unreadable' && item.noVault
@@ -83,9 +85,13 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 		});
 	});
 
-	// Without a vault here, one by one only
+	// Without a vault here, one by one only, and never what others have to delete
 	const emptiable = computed(() =>
-		roots.value.some((item) => item.type !== 'unreadable' || !item.noVault)
+		roots.value.some(
+			(item) =>
+				(item.type !== 'unreadable' || !item.noVault) &&
+				mayIn(item.vaultId, 'manage')
+		)
 	);
 
 	const indexOf = (id: string) =>

@@ -18,7 +18,7 @@
 	import type { Item, Tag } from '@@/types/items';
 
 	const { t } = useI18n();
-	const { items, trash, tags, vaults, ownVaults, load, removeTag } =
+	const { items, trash, tags, vaults, writable, load, removeTag, mayIn } =
 		useItems();
 
 	// Where a new one goes; a vault which is gone is the first one
@@ -26,8 +26,8 @@
 	const vaultId = computed({
 		get: () =>
 			(
-				ownVaults.value.find((v) => v.id === chosen.value) ??
-				ownVaults.value[0]
+				writable.value.find((v) => v.id === chosen.value) ??
+				writable.value[0]
 			)?.id ?? '',
 		set: (id: string) => (chosen.value = id),
 	});
@@ -144,14 +144,14 @@
 			</h2>
 			<TagForm :vault-id="vaultId" layout="row">
 				<Field
-					v-if="ownVaults.length > 1"
+					v-if="writable.length > 1"
 					:label="t('vault.vault')"
 					class="w-full max-w-[200px]"
 				>
 					<NativeSelect
 						v-model="vaultId"
 						:items="
-							ownVaults.map((v) => ({
+							writable.map((v) => ({
 								value: v.id,
 								label: v.name,
 							}))
@@ -180,7 +180,14 @@
 					:key="tag.id"
 					class="border-line flex min-h-[52px] items-center gap-3 border-t"
 				>
+					<span
+						v-if="!mayIn(tag.vaultId)"
+						class="mx-2 size-4 shrink-0 rounded-full"
+						:style="{ background: tagCss(tag.color) }"
+						aria-hidden="true"
+					/>
 					<button
+						v-else
 						type="button"
 						:aria-label="
 							t('tags.changeColor', {
@@ -205,6 +212,7 @@
 					</span>
 					<div class="flex shrink-0">
 						<IconButton
+							v-if="mayIn(tag.vaultId)"
 							:icon="Pencil"
 							:label="t('tags.rename', { name: tag.name })"
 							variant="text"
@@ -212,6 +220,7 @@
 							@click="edit(tag)"
 						/>
 						<IconButton
+							v-if="mayIn(tag.vaultId, 'manage')"
 							:icon="Trash2"
 							:label="t('tags.remove', { name: tag.name })"
 							variant="text"

@@ -43,7 +43,7 @@
 				selected || (item.type === 'folder' && drag.isOver(item.id)),
 		}"
 		v-bind="{
-			...(item.type === 'unreadable' ? {} : drag.source(item.id)),
+			...(item.type === 'unreadable' ? {} : drag.source(item)),
 			...(item.type === 'folder' ? drag.target(item.id) : {}),
 		}"
 	>

@@ -35,11 +35,24 @@
 	onBeforeUnmount(() => (busy.value = false));
 
 	const { t, locale } = useI18n();
-	const { ownItems, tags, ownVaults, load, mergeDuplicates, keepDuplicates } =
-		useItems();
+	const {
+		writableItems,
+		tags,
+		vaults,
+		load,
+		mergeDuplicates,
+		keepDuplicates,
+	} = useItems();
 
-	const all = computed(() => duplicateGroups(readable(ownItems.value)));
-	const folderLabels = computed(() => labelsOf(readable(ownItems.value)));
+	const all = computed(() =>
+		duplicateGroups(
+			readable(writableItems.value),
+			vaults.value.filter((v) => v.shared).map(({ id }) => id)
+		)
+	);
+	const folderLabels = computed(() =>
+		labelsOf(readable(writableItems.value))
+	);
 	const { limit, more } = useRowLimit([]);
 
 	// The chosen entry of a group, by address; the oldest one until then
@@ -76,7 +89,7 @@
 				options: entries.map((item) => ({
 					id: item.id,
 					place: [
-						vaultLabel(ownVaults.value, item.vaultId),
+						vaultLabel(vaults.value, item.vaultId),
 						folderLabels.value.get(item.parentId ?? '') ||
 							t('entry.noFolder'),
 					]

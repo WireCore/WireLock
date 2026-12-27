@@ -23,7 +23,7 @@
 
 	const busy = ref(false);
 	const { t, locale } = useI18n();
-	const { tags } = useItems();
+	const { tags, mayIn } = useItems();
 </script>
 
 <template>
@@ -51,7 +51,9 @@
 				)
 			}}
 		</h1>
-		<template v-if="!editing && item.type !== 'unreadable'">
+		<template
+			v-if="!editing && item.type !== 'unreadable' && mayIn(item.vaultId)"
+		>
 			<IconButton
 				:icon="Pencil"
 				:label="t('entry.edit')"

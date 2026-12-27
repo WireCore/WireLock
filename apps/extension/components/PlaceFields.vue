@@ -1,36 +1,75 @@
 <script lang="ts" setup>
 	import { computed, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Field, NativeSelect } from '@wirecore/wirelayer-vue';
+	import { Alert, Field, NativeSelect } from '@wirecore/wirelayer-vue';
 	import { useItems } from '@@/composables/useItems';
-	import { readable, folderOptions } from '@@/utils/items';
-	import type { Place } from '@@/types/items';
+	import { descendantIds, readable, folderOptions } from '@@/utils/items';
+	import { mayMove } from '@@/utils/rights';
+	import type { Place, ReadableItem } from '@@/types/items';
 
 	// The vault, if there are several, and one of its folders
 	const props = defineProps<{
 		folderLabel: string;
-		// The folder which is moved: never into itself
-		without?: string;
+		// What is moved, a folder never into itself. Without it: a new one.
+		item?: ReadableItem;
 		autofocus?: boolean;
 	}>();
 	const place = defineModel<Place>({ required: true });
 
 	const { t } = useI18n();
-	const { items, vaults, ownVaults } = useItems();
+	const { items, vaults, ownVaults, writable } = useItems();
 
 	const vault = computed({
 		get: () => place.value.vaultId || (ownVaults.value[0]?.id ?? ''),
 		set: (vaultId: string) => (place.value = { vaultId, parentId: null }),
 	});
-	// One which is only for reading shows as long as the entry is in it
+	// As stored: the list may show a move by now
+	const from = computed(() => {
+		const { item } = props;
+		if (!item) return undefined;
+		const now = items.value.find((i) => i.id === item.id) ?? item;
+		return vaults.value.find((v) => v.id === now.vaultId);
+	});
+	// Those where it may go. Its own one, and the chosen one, show in any case.
 	const choices = computed(() =>
-		vaults.value.filter((v) => !v.shared || v.id === vault.value)
+		vaults.value.filter(
+			(v) =>
+				v.id === vault.value ||
+				v.id === from.value?.id ||
+				(from.value
+					? mayMove(from.value, v)
+					: writable.value.includes(v))
+		)
 	);
+	// The question before entries reach other people, or are lost for them
+	const question = computed(() => {
+		const to = vaults.value.find((v) => v.id === vault.value);
+		const { item } = props;
+		if (!item || !from.value || !to || from.value.id === to.id)
+			return undefined;
+		if (!from.value.shared && !to.shared) return undefined;
+		const all = readable(items.value);
+		const ids = new Set(descendantIds(all, item.id));
+		const n = all.filter(
+			(i) => ids.has(i.id) && i.type !== 'folder'
+		).length;
+		const names = { n, from: from.value.name, to: to.name };
+		const reach = to.shared && t('place.reach', names, n);
+		return {
+			title: t(reach ? 'place.reachTitle' : 'place.leaveTitle'),
+			text: [
+				reach || t('place.leave', names, n),
+				reach && from.value.shared && t('place.part', names),
+			]
+				.filter(Boolean)
+				.join(' '),
+		};
+	});
 	const folders = computed(() => [
 		{ value: '', label: t('entry.noFolder') },
 		...folderOptions(
 			readable(items.value).filter((i) => i.vaultId === vault.value),
-			props.without
+			props.item?.id
 		),
 	]);
 	// A folder which is gone shows as none
@@ -68,5 +107,11 @@
 				:data-autofocus="autofocus || undefined"
 			/>
 		</Field>
+	</div>
+	<!-- Always there: a new live region is not announced -->
+	<div role="status" :class="{ 'sr-only': !question }">
+		<Alert v-if="question" status="warn" :title="question.title">
+			{{ question.text }}
+		</Alert>
 	</div>
 </template>

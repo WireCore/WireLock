@@ -6,10 +6,12 @@ import { useItems } from './useItems';
 
 // The vault and the folder which a form chooses for an entry
 export function usePlace() {
-	const { items: stored, vaults, load } = useItems();
+	const { items: stored, vaults, ownVaults, load } = useItems();
 	const items = computed(() => readable(stored.value));
 
 	let id = '';
+	// Of the vaults seen here: one may be gone from the list by the time it is refused
+	const shared = new Set<string>();
 	const start = ref<Place>({ vaultId: '', parentId: null });
 	const place = ref(start.value);
 	const changed = computed(
@@ -18,9 +20,10 @@ export function usePlace() {
 			place.value.parentId !== start.value.parentId
 	);
 
-	// A place without a vault takes the first one as soon as there is one
+	// A place without a vault takes the first private one as soon as there is one
 	function settleVault() {
-		const vaultId = vaults.value[0]?.id;
+		for (const v of vaults.value) if (v.shared) shared.add(v.id);
+		const vaultId = ownVaults.value[0]?.id;
 		if (!vaultId) return;
 		if (!start.value.vaultId) start.value = { ...start.value, vaultId };
 		if (!place.value.vaultId) place.value = { ...place.value, vaultId };
@@ -62,7 +65,7 @@ export function usePlace() {
 					i.vaultId === vaultId
 			);
 		return {
-			vaultId: vaultId || vaults.value[0]?.id || '',
+			vaultId: vaultId || ownVaults.value[0]?.id || '',
 			parentId: gone ? null : parentId,
 		};
 	}
@@ -71,16 +74,25 @@ export function usePlace() {
 	const vaultName = computed(
 		() => vaults.value.find((v) => v.id === chosen().vaultId)?.name
 	);
-	async function refused(error: unknown) {
-		if (!(error instanceof StorageError)) return;
+	// Returns what to tell the user
+	async function refused(error: unknown): Promise<unknown> {
+		if (!(error instanceof StorageError)) return error;
 		let { vaultId } = chosen();
+		if (error.code === 'right') {
+			// The choice follows the new rights, but the place stays: the user decides
+			await load().catch(() => {});
+			return error;
+		}
+		let told = error;
 		if (error.code === 'noVault') {
 			const gone = vaultId;
+			if (shared.has(gone)) told = new StorageError('noAccess');
 			// This page may not know yet
 			await load().catch(() => {});
-			vaultId = vaults.value.find((v) => v.id !== gone)?.id ?? '';
-		} else if (error.code !== 'cycle') return;
+			vaultId = ownVaults.value.find((v) => v.id !== gone)?.id ?? '';
+		} else if (error.code !== 'cycle') return error;
 		place.value = { vaultId, parentId: null };
+		return told;
 	}
 
 	return {

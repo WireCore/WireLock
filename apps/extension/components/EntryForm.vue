@@ -40,7 +40,7 @@
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { tags, ownVaults, load, save } = useItems();
+	const { tags, writable, load, save } = useItems();
 	onMounted(() => {
 		// Reads them itself
 		if (props.submitNow) return void submit();
@@ -120,6 +120,13 @@
 			tagsChanged.value ||
 			moved.value,
 		(value) => (dirty.value = value)
+	);
+
+	// To copy where it cannot be saved any more
+	const typed = computed(() =>
+		[title.value, url.value, content.value, note.value]
+			.filter(Boolean)
+			.join('\n\n')
 	);
 
 	const invalid = ref('');
@@ -206,10 +213,10 @@
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
-			if (ownVaults.value.length === 0) {
+			if (writable.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (ownVaults.value.length > 1) {
+				if (writable.value.length > 1) {
 					await nextTick();
 					return placeFields.value?.focusVault();
 				}
@@ -228,8 +235,7 @@
 				others.value = theirs;
 				return;
 			}
-			await refused(error);
-			failed.value = error;
+			failed.value = await refused(error);
 		} finally {
 			busy.value = false;
 		}
@@ -301,6 +307,7 @@
 				ref="placeFields"
 				v-model="target"
 				:folder-label="t('entry.folder')"
+				:item="item"
 			/>
 			<TagField v-model="tagNames" :vault-id="target.vaultId" />
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
@@ -318,6 +325,7 @@
 				:vault="vaultName"
 				entry
 				:entry-id="item?.id"
+				:typed="typed"
 			/>
 		</div>
 		<div

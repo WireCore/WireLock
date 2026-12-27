@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { inject, nextTick, useTemplateRef, watch } from 'vue';
+	import { computed, inject, nextTick, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ExternalLink } from '@lucide/vue';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
@@ -35,7 +35,8 @@
 	}>();
 
 	const { t, locale } = useI18n();
-	const { tags } = useItems();
+	const { tags, mayIn } = useItems();
+	const canWrite = computed(() => mayIn(props.item.vaultId));
 	const { conflicts } = useSyncNotice();
 	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 
@@ -124,7 +125,12 @@
 						{{ t('entry.copyLink') }}
 					</Button>
 				</template>
-				<Button variant="outline" data-edit @click="editing = true">
+				<Button
+					v-if="canWrite"
+					variant="outline"
+					data-edit
+					@click="editing = true"
+				>
 					{{ t('entry.edit') }}
 				</Button>
 			</div>
@@ -161,7 +167,10 @@
 				<dt class="text-muted text-[13px]">{{ t('entry.savedOn') }}</dt>
 				<dd>{{ longDate(item.createdAt, locale) }}</dd>
 			</dl>
-			<div class="border-line flex flex-wrap gap-2 border-t pt-4">
+			<div
+				v-if="canWrite"
+				class="border-line flex flex-wrap gap-2 border-t pt-4"
+			>
 				<Button variant="soft" size="sm" @click="emit('move')">
 					{{ t('page.move') }}
 				</Button>

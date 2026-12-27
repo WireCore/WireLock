@@ -12,10 +12,13 @@
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
 	import { titleOf } from '@@/utils/items';
-	import type { ReadableItem } from '@@/types/items';
+	import type { Place, ReadableItem } from '@@/types/items';
 
-	const props = defineProps<{ item: ReadableItem }>();
+	// `to`: where it was dropped
+	const props = defineProps<{ item: ReadableItem; to?: Place }>();
 	const open = defineModel<boolean>('open', { required: true });
+	// Into or out of a vault of an organisation, with the id of the copy
+	const emit = defineEmits<{ moved: [id: string] }>();
 
 	const { t } = useI18n();
 	const { items, load, moveItem } = useItems();
@@ -40,6 +43,7 @@
 		(value) => {
 			if (!value) return;
 			begin(props.item.id, props.item);
+			if (props.to) place.value = props.to;
 			loaded.value = false;
 			read();
 		},
@@ -56,11 +60,11 @@
 		failed.value = null;
 		busy.value = true;
 		try {
-			await moveItem(props.item.id, chosen());
+			const id = await moveItem(props.item.id, chosen());
 			open.value = false;
+			if (id !== props.item.id) emit('moved', id);
 		} catch (error) {
-			await refused(error);
-			failed.value = error;
+			failed.value = await refused(error);
 		} finally {
 			busy.value = false;
 		}
@@ -84,7 +88,7 @@
 				<PlaceFields
 					v-model="place"
 					:folder-label="t('entry.folder')"
-					:without="item.id"
+					:item="item"
 					autofocus
 				/>
 				<Alert v-if="failed && !loaded" status="danger">

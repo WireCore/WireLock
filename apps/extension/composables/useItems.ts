@@ -688,15 +688,20 @@ function listen() {
 	});
 }
 
-// Without what is only for reading: where something is written, nothing of an
-// organisation is offered
+// Without those of organisations
 const ownVaults = computed(() => _vaults.value.filter((v) => !v.shared));
-const ownItems = computed(() => {
-	const shared = _vaults.value.filter((v) => v.shared).map(({ id }) => id);
-	return shared.length > 0
-		? _items.value.filter((i) => !shared.includes(i.vaultId))
+// Where something new may go
+const writable = computed(() => _vaults.value.filter((v) => may(v)));
+const writableItems = computed(() => {
+	const closed = _vaults.value.filter((v) => !may(v)).map(({ id }) => id);
+	return closed.length > 0
+		? _items.value.filter((i) => !closed.includes(i.vaultId))
 		: _items.value;
 });
+const byId = computed(() => new Map(_vaults.value.map((v) => [v.id, v])));
+// As the page knows it; each write asks again
+const mayIn = (vaultId: string, needed?: 'manage') =>
+	may(byId.value.get(vaultId), needed);
 
 export function useItems() {
 	if (!listening) {
@@ -709,7 +714,9 @@ export function useItems() {
 		tags: _tags,
 		vaults: _vaults,
 		ownVaults,
-		ownItems,
+		writable,
+		writableItems,
+		mayIn,
 		load,
 		save,
 		moveItem,

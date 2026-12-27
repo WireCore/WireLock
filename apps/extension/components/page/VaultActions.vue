@@ -6,7 +6,7 @@
 	import { useItems } from '@@/composables/useItems';
 	import type { Vault } from '@@/types/items';
 
-	defineProps<{ vault: Vault }>();
+	const props = defineProps<{ vault: Vault }>();
 	const emit = defineEmits<{ select: [action: string] }>();
 
 	const { t } = useI18n();
@@ -17,7 +17,11 @@
 			{ action: 'rename', label: t('folder.rename'), icon: Pencil },
 			{ action: 'delete', label: t('vault.delete'), icon: Trash2 },
 		].filter(
-			({ action }) => action !== 'delete' || ownVaults.value.length > 1
+			// One of an organisation is only here if the server has it no more
+			({ action }) =>
+				props.vault.shared
+					? action === 'delete'
+					: action !== 'delete' || ownVaults.value.length > 1
 		)
 	);
 </script>

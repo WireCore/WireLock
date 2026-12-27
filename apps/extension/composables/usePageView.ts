@@ -18,6 +18,7 @@ import {
 	placeIn,
 	vaultLabel,
 } from '../utils/items';
+import { may } from '../utils/rights';
 import { useRowLimit } from './useRowLimit';
 import { useSearch } from './useSearch';
 
@@ -153,7 +154,7 @@ export function usePageView(
 	// Where a new entry or folder goes
 	const newPlace = computed(() =>
 		placeIn(
-			vaults.value.filter((v) => !v.shared),
+			vaults.value.filter((v) => may(v)),
 			folder.value,
 			vault.value
 		)

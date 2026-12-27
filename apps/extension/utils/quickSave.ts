@@ -42,7 +42,8 @@ export async function takeQuickSave(): Promise<QuickSave | null> {
 }
 
 // Where `stored` puts a new entry: into its folder, also if that is in another
-// vault now. Without the folder if it is gone, in the first vault if the vault is
+// vault now. Without the folder if it is gone, in the first private vault if the
+// vault is, or if nothing may be written there any more: `isElsewhere`
 export function defaultPlace(
 	vaults: Vault[],
 	items: ReadableItem[],
@@ -55,6 +56,14 @@ export function defaultPlace(
 			vaults.some((v) => v.id === i.vaultId)
 	);
 	if (folder) return { vaultId: folder.vaultId, parentId: folder.id };
-	const vault = vaults.find((v) => v.id === stored?.vaultId) ?? vaults[0];
+	const vault =
+		vaults.find((v) => v.id === stored?.vaultId) ??
+		vaults.find((v) => !v.shared);
 	return { vaultId: vault?.id ?? '', parentId: null };
 }
+
+// Whether `place`, from `defaultPlace`, is not where the user wanted it
+export const isElsewhere = (place: Place, stored: Place | null): boolean =>
+	!!stored?.vaultId &&
+	place.parentId === null &&
+	place.vaultId !== stored.vaultId;

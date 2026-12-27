@@ -62,6 +62,8 @@
 					days,
 					left,
 					deleted,
+					canRestore,
+					canDelete,
 				} in rows"
 				:key="item.id"
 				class="border-line flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2"
@@ -92,6 +94,7 @@
 				</span>
 				<div class="ml-auto flex flex-wrap justify-end gap-1">
 					<Button
+						v-if="canRestore"
 						variant="soft"
 						size="sm"
 						data-restore
@@ -101,6 +104,7 @@
 						{{ t('trash.restore') }}
 					</Button>
 					<Button
+						v-if="canDelete"
 						variant="text"
 						color="danger"
 						size="sm"

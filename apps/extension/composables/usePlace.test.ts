@@ -82,6 +82,26 @@ describe('usePlace', () => {
 		expect(place.value.vaultId).toBe(own);
 	});
 
+	it('never goes on to a shared vault, and names the lost access', async () => {
+		const { place, chosen, refused, store, own, third, work } =
+			await form();
+		const { StorageError } = await import('../utils/records');
+		store.vaults.value = store.vaults.value.map((v) =>
+			v.id === own ? v : { ...v, shared: true, right: 'write' }
+		);
+		place.value = { vaultId: work, parentId: null };
+		await store.deleteVault(work);
+		expect(await refused(new StorageError('noVault'))).toMatchObject({
+			code: 'noAccess',
+		});
+		expect(chosen()).toEqual({ vaultId: own, parentId: null });
+		// The right is another one: the user decides where it goes instead
+		place.value = { vaultId: third, parentId: null };
+		const error = new StorageError('right');
+		expect(await refused(error)).toBe(error);
+		expect(chosen().vaultId).toBe(third);
+	});
+
 	it('keeps the chosen vault when saving fails for another reason', async () => {
 		const { place, chosen, refused, store, third } = await form();
 		place.value = { vaultId: third, parentId: null };

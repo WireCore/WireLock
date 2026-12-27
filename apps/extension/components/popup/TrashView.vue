@@ -59,7 +59,16 @@
 			</Alert>
 			<ul>
 				<li
-					v-for="{ item, title, folder, place, days, left } in rows"
+					v-for="{
+						item,
+						title,
+						folder,
+						place,
+						days,
+						left,
+						canRestore,
+						canDelete,
+					} in rows"
 					:key="item.id"
 					class="flex min-h-[52px] items-center gap-2.5"
 				>
@@ -79,6 +88,7 @@
 						</span>
 					</span>
 					<IconButton
+						v-if="canRestore"
 						:icon="RotateCcw"
 						:label="t('trash.restoreOf', { title })"
 						variant="text"
@@ -87,6 +97,7 @@
 						@click="bringBack(item, title)"
 					/>
 					<IconButton
+						v-if="canDelete"
 						:icon="Trash2"
 						:label="t('trash.removeOf', { title })"
 						variant="text"

@@ -19,6 +19,7 @@
 		contextMenuItem,
 		defaultPlace,
 		defaultPlaceItem,
+		isElsewhere,
 	} from '@@/utils/quickSave';
 	import { report } from '@@/utils/report';
 	import {
@@ -30,7 +31,7 @@
 
 	const { t } = useI18n();
 	const { setSessionTimeout } = useAuth();
-	const { items: stored, ownVaults } = useItems();
+	const { items: stored, writable } = useItems();
 	const { failed, setting } = useSettings();
 
 	const timeout = setting(
@@ -48,13 +49,13 @@
 	// By the id of the folder, or of the vault for what has no folder
 	const places = computed(() => {
 		const items = readable(stored.value);
-		return ownVaults.value.flatMap(({ id: vaultId }) =>
+		return writable.value.flatMap(({ id: vaultId }) =>
 			[
 				{ value: '', label: t('entry.noFolder') },
 				...folderOptions(items.filter((i) => i.vaultId === vaultId)),
 			].map(({ value, label }) => ({
 				value: value || vaultId,
-				label: [vaultLabel(ownVaults.value, vaultId), label]
+				label: [vaultLabel(writable.value, vaultId), label]
 					.filter(Boolean)
 					.join(' / '),
 				place: { vaultId, parentId: value || null },
@@ -64,7 +65,7 @@
 	const chosenPlace = computed({
 		get: () => {
 			const { vaultId, parentId } = defaultPlace(
-				ownVaults.value,
+				writable.value,
 				readable(stored.value),
 				storedPlace.value
 			);
@@ -73,6 +74,15 @@
 		set: (value: string) =>
 			(storedPlace.value =
 				places.value.find((p) => p.value === value)?.place ?? null),
+	});
+
+	const isDefaultGone = computed(() => {
+		const place = defaultPlace(
+			writable.value,
+			readable(stored.value),
+			storedPlace.value
+		);
+		return isElsewhere(place, storedPlace.value);
 	});
 
 	const shortcut = ref('');
@@ -130,6 +140,9 @@
 				<NativeSelect v-model="chosenPlace" :items="places" />
 			</Field>
 		</div>
+		<p v-if="isDefaultGone" class="text-muted text-[13px]">
+			{{ t('settings.defaultGone') }}
+		</p>
 		<SettingsRow
 			:icon="SquareMousePointer"
 			:title="t('settings.contextMenu')"

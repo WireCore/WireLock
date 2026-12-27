@@ -14,7 +14,9 @@ import { idOf, type OrgServer, type Person } from '../test/orgServer';
 import { keyOf, onPage, setRight, shown, team, work } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
+import { placeIn } from '../utils/items';
 import { openVaults } from '../utils/open';
+import { defaultPlace, isElsewhere } from '../utils/quickSave';
 import { ITEM, readRecords, writeRecords } from '../utils/records';
 import { serverArea } from '../utils/serverArea';
 import { runSync, statusItem } from '../utils/syncRunner';
@@ -178,6 +180,48 @@ it('who may only read changes nothing at all', async () => {
 		await isRefused(store.addAll([inTeam(bookmark(B))], []));
 		await store.emptyTrash();
 		expect(await storage()).toEqual(before);
+	});
+});
+
+it('a vault which is only for reading is offered nowhere for writing', async () => {
+	const places = (store: Page['store']) => {
+		const [own, theirs] = store.vaults.value;
+		const { value: writable } = store.writable;
+		const folder = { id: 'f', vaultId: id } as never;
+		// A folder of it as the standard one, from before
+		const stored = { vaultId: id, parentId: 'f' };
+		const items = [{ ...bookmark('f'), type: 'folder', vaultId: id }];
+		const standard = defaultPlace(writable, items as never, stored);
+		return {
+			writable: writable.length,
+			items: store.writableItems.value.length,
+			own: own.id,
+			isElsewhere: isElsewhere(standard, stored),
+			places: [
+				placeIn(writable, folder, theirs),
+				placeIn(writable, undefined, theirs),
+				standard,
+			].map((place) => place.vaultId),
+		};
+	};
+	await onPage(ben, async ({ store }) => {
+		expect(places(store)).toMatchObject({
+			...{ writable: 2, items: 1, isElsewhere: false },
+			places: [id, id, id],
+		});
+	});
+	right('read');
+	await work(ben);
+	await onPage(ben, async ({ store }) => {
+		const { own, ...rest } = places(store);
+		expect(rest).toEqual({
+			...{ writable: 1, items: 0, isElsewhere: true },
+			places: [own, own, own],
+		});
+		expect([store.mayIn(id), store.mayIn(own, 'manage')]).toEqual([
+			false,
+			true,
+		]);
 	});
 });
 

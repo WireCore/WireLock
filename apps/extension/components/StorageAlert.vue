@@ -11,6 +11,7 @@
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import CloudUsage from '@@/components/CloudUsage.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
+	import { copyText } from '@@/utils/clipboard';
 	import { report } from '@@/utils/report';
 	import { useItems } from '@@/composables/useItems';
 	import { openPage } from '@@/utils/pages';
@@ -29,6 +30,8 @@
 		vault?: string;
 		entry?: boolean;
 		entryId?: string;
+		// What the user has typed, to copy it if it cannot be saved there any more
+		typed?: string;
 	}>();
 
 	const { t, locale } = useI18n();
@@ -42,6 +45,11 @@
 		if (code.value === 'deviceFull') return 'storage.deviceFull';
 		if (code.value === 'cycle') return 'folder.cycle';
 		if (code.value === 'shared') return 'storage.shared';
+		if (code.value === 'right') return 'storage.right';
+		if (code.value === 'noAccess') return 'storage.noAccess';
+		if (code.value === 'onTheWay') return 'storage.onTheWay';
+		if (code.value === 'unmerged') return 'storage.unmerged';
+		if (code.value === 'changed') return 'storage.changed';
 		return props.noInput ? 'storage.failed' : 'entry.saveFailed';
 	});
 	// The full page provides its own way, which asks about unsaved input
@@ -121,6 +129,26 @@
 				{{ t('vault.nextTry', { name: vault }) }}
 			</template>
 		</template>
+		<div
+			v-else-if="code === 'right' || code === 'noAccess'"
+			class="flex flex-col items-start gap-2"
+		>
+			<span>
+				{{ t(message) }}
+				<template v-if="code === 'noAccess' && vault">
+					{{ t('vault.nextTry', { name: vault }) }}
+				</template>
+			</span>
+			<Button
+				v-if="typed"
+				variant="link"
+				@click="
+					copyText(typed, t('entry.copied'), t('entry.copyFailed'))
+				"
+			>
+				{{ t('storage.copyTyped') }}
+			</Button>
+		</div>
 		<template v-else>{{ t(message) }}</template>
 		<DiscardDialog v-model:open="asking" @discard="leave" />
 	</Alert>

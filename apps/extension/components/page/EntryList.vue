@@ -1,5 +1,7 @@
 <script lang="ts" setup>
+	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Eye } from '@lucide/vue';
 	import { Alert, Button, EmptyState } from '@wirecore/wirelayer-vue';
 	import ActiveTags from '@@/components/ActiveTags.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
@@ -10,6 +12,7 @@
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import type { Entry, usePageView } from '@@/composables/usePageView';
 	import { previewOf, shortUrl } from '@@/utils/items';
+	import { useItems } from '@@/composables/useItems';
 	import type { ReadableItem, Unreadable } from '@@/types/items';
 
 	const props = defineProps<{
@@ -51,6 +54,14 @@
 		links,
 		placeName,
 	} = props.view;
+	const { mayIn, vaults } = useItems();
+	const shownVault = computed(() => folder.value?.vaultId ?? vault.value?.id);
+	const isReadOnly = computed(
+		() =>
+			!!shownVault.value &&
+			!mayIn(shownVault.value) &&
+			!vaults.value.find(({ id }) => id === shownVault.value)?.gone
+	);
 </script>
 
 <template>
@@ -67,7 +78,7 @@
 			</span>
 			<span class="flex-1" />
 			<FolderActions
-				v-if="folder"
+				v-if="folder && (!isReadOnly || links.length > 0)"
 				:key="folder.id"
 				class="shrink-0"
 				:folder="folder"
@@ -75,13 +86,27 @@
 				@select="emit('folderAction', $event)"
 			/>
 			<VaultActions
-				v-else-if="vault"
+				v-else-if="vault && (!vault.shared || vault.gone)"
 				:key="vault.id"
 				class="shrink-0"
 				:vault="vault"
 				@select="emit('vaultAction', $event)"
 			/>
 		</div>
+
+		<p
+			v-if="isReadOnly"
+			class="text-muted flex gap-2 px-6 pb-3 text-[13px]"
+		>
+			<Eye class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+			<span>
+				<span class="text-fg font-semibold">
+					{{ t('rights.readOnly') }}
+				</span>
+				{{ ' ' }}
+				{{ t('rights.readOnlyText') }}
+			</span>
+		</p>
 
 		<RenewalHint
 			v-if="vault"

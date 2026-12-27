@@ -10,7 +10,7 @@
 	const emit = defineEmits<{ select: [action: string] }>();
 
 	const { t } = useI18n();
-	const { ownVaults } = useItems();
+	const { vaults, mayIn } = useItems();
 	const actions = computed(() =>
 		[
 			{ action: 'open', label: t('page.openAll'), icon: Copy },
@@ -19,13 +19,15 @@
 			{
 				action: 'move',
 				label:
-					ownVaults.value.length > 1
+					vaults.value.length > 1
 						? t('page.moveFolderVault')
 						: t('page.moveFolder'),
 				icon: FolderInput,
 			},
 			{ action: 'delete', label: t('folder.delete'), icon: Trash2 },
-		].filter(({ action }) => action !== 'open' || props.links > 0)
+		].filter(({ action }) =>
+			action === 'open' ? props.links > 0 : mayIn(props.folder.vaultId)
+		)
 	);
 </script>
 

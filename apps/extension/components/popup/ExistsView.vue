@@ -14,7 +14,7 @@
 	const emit = defineEmits<{ back: []; edit: []; save: [] }>();
 
 	const { t, locale } = useI18n();
-	const { tags } = useItems();
+	const { tags, mayIn } = useItems();
 </script>
 
 <template>
@@ -67,7 +67,7 @@
 		</div>
 	</main>
 	<footer class="border-line flex shrink-0 gap-2 border-t p-2.5">
-		<Button class="flex-1" @click="emit('edit')">
+		<Button v-if="mayIn(item.vaultId)" class="flex-1" @click="emit('edit')">
 			{{ t('entry.editEntry') }}
 		</Button>
 		<Button variant="text" @click="emit('save')">

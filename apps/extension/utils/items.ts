@@ -201,7 +201,7 @@ export const labelsOf = (items: ReadableItem[]) => {
 };
 
 // Where a new entry or folder goes when `folder` or `vault` is open: there, or into
-// the first of `vaults` if it is in none of them
+// the first private one of `vaults` if it is in none of them: never unasked to others
 export function placeIn(
 	vaults: Vault[],
 	folder?: Folder,
@@ -210,7 +210,8 @@ export function placeIn(
 	const isIn = (id?: string) => vaults.some((v) => v.id === id);
 	if (folder && isIn(folder.vaultId))
 		return { vaultId: folder.vaultId, parentId: folder.id };
-	const { id = '' } = (isIn(vault?.id) ? vault : vaults[0]) ?? {};
+	const { id = '' } =
+		(isIn(vault?.id) ? vault : vaults.find((v) => !v.shared)) ?? {};
 	return { vaultId: id, parentId: null };
 }
 

@@ -29,7 +29,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { ownVaults, load, save } = useItems();
+	const { writable, load, save } = useItems();
 
 	let id = '';
 	const name = ref('');
@@ -83,10 +83,10 @@
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
-			if (ownVaults.value.length === 0) {
+			if (writable.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (ownVaults.value.length > 1) {
+				if (writable.value.length > 1) {
 					await nextTick();
 					return placeFields.value?.focusVault();
 				}
@@ -118,8 +118,7 @@
 				other.value = start.value = error.theirs.name;
 				return;
 			}
-			await refused(error);
-			failed.value = error;
+			failed.value = await refused(error);
 		} finally {
 			busy.value = false;
 		}
@@ -151,7 +150,7 @@
 					ref="placeFields"
 					v-model="target"
 					:folder-label="t('folder.parent')"
-					:without="folder?.id"
+					:item="folder"
 				/>
 				<StorageAlert
 					v-if="failed"

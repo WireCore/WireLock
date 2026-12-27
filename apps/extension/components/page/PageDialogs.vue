@@ -21,6 +21,8 @@
 		// Without an `id`: a vault
 		deleted: [id?: string, title?: string];
 		openTrash: [];
+		// The id of the copy in another vault
+		moved: [id: string];
 	}>();
 
 	// The dialogs which read the entries only exist while open
@@ -34,6 +36,7 @@
 		editedVault,
 		moveDialog,
 		moving,
+		movingTo,
 		deleteDialog,
 		deleting,
 	} = props.dialogs;
@@ -70,6 +73,8 @@
 		v-if="moving && moveDialog"
 		v-model:open="moveDialog"
 		:item="moving"
+		:to="movingTo"
+		@moved="emit('moved', $event)"
 	/>
 	<DeleteDialog
 		v-if="deleting && deleteDialog"

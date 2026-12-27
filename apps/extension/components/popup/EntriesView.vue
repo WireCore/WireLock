@@ -17,6 +17,7 @@
 		Copy,
 		Ellipsis,
 		ExternalLink,
+		Eye,
 		FilePlus,
 		FolderPlus,
 		Import,
@@ -42,6 +43,7 @@
 	import FolderDialog from '@@/components/FolderDialog.vue';
 	import DeleteDialog from '@@/components/DeleteDialog.vue';
 	import OpenDialog from '@@/components/OpenDialog.vue';
+	import MoveDialog from '@@/components/page/MoveDialog.vue';
 	import EntryView from '@@/components/popup/EntryView.vue';
 	import ExistsView from '@@/components/popup/ExistsView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
@@ -63,6 +65,7 @@
 		canSave,
 		defaultPlace,
 		defaultPlaceItem,
+		isElsewhere,
 		type QuickSave,
 	} from '@@/utils/quickSave';
 	import { findSame } from '@@/utils/url';
@@ -107,7 +110,8 @@
 		trash,
 		tags,
 		vaults,
-		ownVaults,
+		writable,
+		mayIn,
 		load,
 		restore,
 	} = useItems();
@@ -228,14 +232,21 @@
 			.join(' / ');
 	// Where a new entry or folder goes
 	const newPlace = computed(() =>
-		placeIn(ownVaults.value, folder.value, vault.value)
+		placeIn(writable.value, folder.value, vault.value)
 	);
 	const storedPlace = ref<Place | null>(null);
 	// Where a page goes: what is open in the list, else the default folder
 	const pagePlace = computed(() =>
 		folder.value || vault.value
 			? newPlace.value
-			: defaultPlace(ownVaults.value, items.value, storedPlace.value)
+			: defaultPlace(writable.value, items.value, storedPlace.value)
+	);
+
+	const isDefaultGone = computed(
+		() =>
+			!folder.value &&
+			!vault.value &&
+			isElsewhere(pagePlace.value, storedPlace.value)
 	);
 
 	// Instead of the list, until the user signs in or goes on without
@@ -324,7 +335,8 @@
 	watch(
 		() => loaded.value && props.quickSave,
 		(page) => {
-			if (page) askSave(page, !page.choose);
+			// Never at once to where nobody has asked for
+			if (page) askSave(page, !page.choose && !isDefaultGone.value);
 		}
 	);
 	function newNote() {
@@ -484,6 +496,10 @@
 		editedFolder.value = target;
 		folderDialog.value = true;
 	}
+	const isReadOnly = computed(() => {
+		const id = folder.value?.vaultId ?? vault.value?.id;
+		return !!id && !mayIn(id);
+	});
 	const folderActions = computed(() => [
 		{ value: 'create', label: t('folder.createSub') },
 		{ value: 'rename', label: t('folder.rename') },
@@ -533,7 +549,23 @@
 		}
 	}
 
-	const drag = useDragMove(items);
+	const moveDialog = ref(false);
+	const moving = ref<ReadableItem>();
+	const movingTo = ref<Place>();
+	const drag = useDragMove(items, (item, to) => {
+		moving.value = item;
+		movingTo.value = to;
+		moveDialog.value = true;
+	});
+	async function moved() {
+		await load().catch(() => {});
+		if (!gone)
+			notify({
+				title: t('page.moved'),
+				description: t('page.movedText'),
+				type: 'success',
+			});
+	}
 </script>
 
 <template>
@@ -571,6 +603,7 @@
 			:preset="view.page"
 			:place="pagePlace"
 			:submit-now="view.now"
+			:is-missing="isDefaultGone"
 			@back="showList"
 			@saved="saved"
 		/>
@@ -635,7 +668,11 @@
 						{{ folderLabel(items, path.at(-2)!.id) }}
 					</span>
 				</div>
-				<Menu :items="folderActions" @select="folderAction">
+				<Menu
+					v-if="!isReadOnly"
+					:items="folderActions"
+					@select="folderAction"
+				>
 					<IconButton
 						:icon="Ellipsis"
 						:label="t('folder.edit')"
@@ -818,6 +855,13 @@
 
 					<template v-else-if="loaded">
 						<p
+							v-if="isReadOnly && !searching"
+							class="text-muted flex items-center gap-1.5 px-1.5 py-1 text-xs"
+						>
+							<Eye class="size-3.5 shrink-0" aria-hidden="true" />
+							{{ t('rights.readOnly') }}
+						</p>
+						<p
 							v-if="rows.length === 0"
 							class="text-muted px-4 py-12 text-center"
 						>
@@ -906,7 +950,7 @@
 							{{ t('search.more', { n: rows.length - limit }) }}
 						</Button>
 						<Button
-							v-if="!folder && !searching"
+							v-if="!folder && !searching && !isReadOnly"
 							variant="text"
 							size="sm"
 							class="mt-1 self-start"
@@ -987,6 +1031,13 @@
 			:item="deleting"
 			@deleted="deleted"
 			@open-trash="showTrash"
+		/>
+		<MoveDialog
+			v-if="moving && moveDialog"
+			v-model:open="moveDialog"
+			:item="moving"
+			:to="movingTo"
+			@moved="moved"
 		/>
 		<OpenDialog
 			v-model:open="confirmOpen"

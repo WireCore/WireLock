@@ -2,7 +2,7 @@
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft } from '@lucide/vue';
-	import { IconButton } from '@wirecore/wirelayer-vue';
+	import { Alert, IconButton } from '@wirecore/wirelayer-vue';
 	import EntryForm from '@@/components/EntryForm.vue';
 	import type { Place, ReadableItem } from '@@/types/items';
 
@@ -10,6 +10,8 @@
 		preset: { title: string; url: string };
 		place: Place;
 		submitNow?: boolean;
+		// The vault of the default folder is gone, or only for reading now
+		isMissing?: boolean;
 	}>();
 	const emit = defineEmits<{ back: []; saved: [item: ReadableItem] }>();
 
@@ -31,6 +33,9 @@
 		/>
 		<h1 class="text-[15px] font-semibold">{{ t('popup.savePage') }}</h1>
 	</header>
+	<Alert v-if="isMissing" status="info" class="m-3.5 mb-0">
+		{{ t('quickSave.missing') }}
+	</Alert>
 	<EntryForm
 		v-model:busy="busy"
 		type="bookmark"

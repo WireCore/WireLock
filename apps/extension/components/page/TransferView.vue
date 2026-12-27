@@ -50,9 +50,13 @@
 	const busy = defineModel<boolean>('busy', { required: true });
 
 	const { t } = useI18n();
-	const { ownItems, ownVaults } = useItems();
+	const { writableItems, vaults, ownVaults } = useItems();
 	const twice = computed(
-		() => duplicateGroups(readable(ownItems.value)).length
+		() =>
+			duplicateGroups(
+				readable(writableItems.value),
+				vaults.value.filter((v) => v.shared).map(({ id }) => id)
+			).length
 	);
 
 	const file = shallowRef<{ name: string; nodes: ImportNode[] }>();

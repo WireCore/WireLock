@@ -33,7 +33,9 @@
 		"moveFolderVault": "Move to another vault or folder",
 		"move": "Move",
 		"moveTitle": "Move “{title}”",
-		"fromBrowser": "Get from the browser"
+		"fromBrowser": "Get from the browser",
+		"moved": "Being moved",
+		"movedText": "The old entry disappears once the server has the new one."
 	},
 	"setup": {
 		"vaultName": "Private",
@@ -270,7 +272,8 @@
 		"noShortcut": "None set yet. You change it in the settings of your browser.",
 		"setShortcut": "Set",
 		"setShortcutLabel": "Set shortcut",
-		"lockAndSave": "Locking and saving"
+		"lockAndSave": "Locking and saving",
+		"defaultGone": "You can no longer save to the vault of your default folder. Until you choose another one, the one shown here applies."
 	},
 	"changePassword": {
 		"title": "Change master password",
@@ -313,7 +316,13 @@
 		"failed": "Saving did not work. Nothing was changed. Try again.",
 		"deviceFull": "No more space in the storage of this browser. Nothing was saved.",
 		"tooLarge": "A single entry on the server can be about 750 KB at most. Nothing was saved.",
-		"shared": "You can only read a shared vault here. Nothing was changed."
+		"shared": "A shared vault cannot be renamed or deleted here yet. Nothing was changed.",
+		"right": "Your right in this vault is no longer enough for that. Nothing was saved.",
+		"noAccess": "You no longer have access to this vault. Nothing was saved.",
+		"copyTyped": "Copy my text",
+		"onTheWay": "This entry is just being moved to another vault. Try again after the next sync.",
+		"unmerged": "This entry was changed on another device too. Solve the conflict first.",
+		"changed": "Something has changed in the meantime. Nothing was saved. Try again."
 	},
 	"unreadable": {
 		"title": "Unreadable entry",
@@ -424,7 +433,8 @@
 		"exists": "Already saved",
 		"existsText": "This address has been in your vault since {date}.",
 		"existsMore": "There are {n} entries with this address. This is the newest one.",
-		"anyway": "Save anyway"
+		"anyway": "Save anyway",
+		"missing": "You can no longer save to the vault of your default folder. Choose where the page goes."
 	},
 	"transfer": {
 		"title": "Import and export",
@@ -968,5 +978,16 @@
 		"limit": "The server has had too many requests just now. WireLock tries again later.",
 		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
 		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows."
+	},
+	"place": {
+		"reachTitle": "Other people get access",
+		"reach": "Everyone with access to “{to}” will see this folder. | Everyone with access to “{to}” will be able to read 1 entry, with its note and tags. | Everyone with access to “{to}” will be able to read {n} entries, with notes and tags.",
+		"leaveTitle": "Other people lose access",
+		"leave": "Everyone else will no longer see this folder in “{from}”. You keep it for yourself in “{to}”. | Everyone else will no longer be able to read 1 entry from “{from}”. You keep it for yourself in “{to}”. | Everyone else will no longer be able to read {n} entries from “{from}”. You keep them for yourself in “{to}”.",
+		"part": "Those who only have access to “{from}” lose it."
+	},
+	"rights": {
+		"readOnly": "You can only read here",
+		"readOnlyText": "Others from the organisation may edit."
 	}
 }

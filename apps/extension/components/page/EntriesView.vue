@@ -64,17 +64,20 @@
 	const { t } = useI18n();
 	const {
 		items: stored,
-		ownItems,
+		writableItems,
 		trash,
 		tags,
 		vaults,
 		load,
 		restore,
 	} = useItems();
+	const sharedIds = computed(() =>
+		vaults.value.filter((v) => v.shared).map(({ id }) => id)
+	);
 	const trashed = computed(() => trashRoots(trash.value).length);
 	const items = computed(() => readable(stored.value));
 	const unreadable = computed(() => unreadableOf(stored.value));
-	const drag = useDragMove(items);
+	const drag = useDragMove(items, (item, to) => askMove(item, to));
 
 	const loaded = ref(false);
 	const failed = ref(false);
@@ -260,7 +263,10 @@
 		showKind('all');
 		await focus('h1');
 		if (gone) return;
-		const n = duplicateGroups(readable(ownItems.value)).length;
+		const n = duplicateGroups(
+			readable(writableItems.value),
+			sharedIds.value
+		).length;
 		notify({
 			title,
 			description: [description, n > 0 && t('duplicates.title', { n }, n)]
@@ -393,6 +399,20 @@
 			notify({
 				title: t('entry.saved'),
 				description: placeName(item as Entry),
+				type: 'success',
+			});
+	}
+
+	// Out of or into a vault of an organisation: the copy shows, and the entry goes
+	// once the server has it
+	async function moved(id: string) {
+		if (!editing.value) selectedId.value = id;
+		await load().catch(() => {});
+		await focus('h1');
+		if (!gone)
+			notify({
+				title: t('page.moved'),
+				description: t('page.movedText'),
 				type: 'success',
 			});
 	}
@@ -665,6 +685,7 @@
 			@close-new="closeNew"
 			@deleted="deleted"
 			@open-trash="openSection('trash')"
+			@moved="moved"
 		/>
 		<OpenDialog
 			v-model:open="confirmOpen"

@@ -26,7 +26,14 @@
 	}>();
 
 	const { t } = useI18n();
-	const { items: stored, trash, load, remove, moveToTrash } = useItems();
+	const {
+		items: stored,
+		trash,
+		vaults,
+		load,
+		remove,
+		moveToTrash,
+	} = useItems();
 	const items = computed(() => readable(stored.value));
 	const { savingMethod } = useApp();
 	// As stored now: what did not open may be a folder after all
@@ -38,6 +45,10 @@
 			? t('unreadable.title')
 			: titleOf(item.value)
 	);
+	// The others may still open it: for them it goes into the trash
+	const isShared = computed(
+		() => vaults.value.find((v) => v.id === item.value.vaultId)?.shared
+	);
 	const inside = computed(
 		() => descendantIds(items.value, props.item.id).length - 1
 	);
@@ -46,7 +57,9 @@
 	// Why it does not fit into the trash
 	const refused = ref<'full' | 'itemTooLarge'>();
 	const final = computed(
-		() => !!refused.value || item.value.type === 'unreadable'
+		() =>
+			!!refused.value ||
+			(item.value.type === 'unreadable' && !isShared.value)
 	);
 	const failed = ref(false);
 	// The count must be right before it can be confirmed
@@ -62,7 +75,7 @@
 			// At once where the list knows already: the focus returns to where it
 			// is now
 			shown.value =
-				props.item.type === 'unreadable' ||
+				final.value ||
 				(props.item.type === 'folder' && inside.value > 0);
 			load().then(
 				() => {

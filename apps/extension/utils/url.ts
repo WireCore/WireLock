@@ -40,10 +40,16 @@ const byAge = (a: Bookmark, b: Bookmark) =>
 	a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1);
 
 // Bookmarks which share their address, unless all of them are to be kept: the
-// older ones first, and the group with the newest entry first
-export function duplicateGroups(items: ReadableItem[]): Bookmark[][] {
+// older ones first, and the group with the newest entry first. Each vault of `shared`
+// is a place of its own, as merging must not cross its border.
+export function duplicateGroups(
+	items: ReadableItem[],
+	shared: string[] = []
+): Bookmark[][] {
 	const bookmarks = items.filter((i) => i.type === 'bookmark');
-	return [...Map.groupBy(bookmarks, (i) => urlKey(i.url)).values()]
+	const placeOf = (id: string) => (shared.includes(id) ? id : '');
+	const keyOf = (i: Bookmark) => `${placeOf(i.vaultId)} ${urlKey(i.url)}`;
+	return [...Map.groupBy(bookmarks, keyOf).values()]
 		.filter((group) => group.length > 1 && !group.every((i) => i.keep))
 		.map((group) => group.sort(byAge))
 		.sort((a, b) => byAge(b.at(-1)!, a.at(-1)!));

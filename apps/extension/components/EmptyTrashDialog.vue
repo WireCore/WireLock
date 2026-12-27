@@ -20,7 +20,7 @@
 	const emit = defineEmits<{ done: [] }>();
 
 	const { t, locale } = useI18n();
-	const { trash, load, emptyTrash } = useItems();
+	const { trash, load, emptyTrash, mayIn } = useItems();
 	const { savingMethod } = useApp();
 
 	// What the question names, and only that goes. `inside`: of a folder
@@ -53,7 +53,8 @@
 						.filter((i) =>
 							props.item
 								? i.id === props.item.id
-								: i.type !== 'unreadable' || !i.noVault
+								: (i.type !== 'unreadable' || !i.noVault) &&
+									mayIn(i.vaultId, 'manage')
 						)
 						.map((item) => ({
 							item,

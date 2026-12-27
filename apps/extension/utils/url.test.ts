@@ -84,6 +84,22 @@ describe('duplicateGroups', () => {
 		at('y', 'https://x.example/?utm_source=x', 7),
 	];
 
+	it('keeps each shared vault apart from all others', () => {
+		const page = 'https://example.com/a';
+		const own = [at('one', page, 1), at('two', page, 2)];
+		const team = at('team', page, 3);
+		const more = { ...at('more', page, 4), vaultId: 'team' };
+		const found = (items: ReadableItem[]) =>
+			duplicateGroups(items, ['team', 'other']).map((g) =>
+				g.map((i) => i.id)
+			);
+		expect(found([...own, team])).toEqual([['one', 'two']]);
+		expect(found([...own, team, more, at('other', page, 5)])).toEqual([
+			['team', 'more'],
+			['one', 'two'],
+		]);
+	});
+
 	it('finds the same address, the older entry first, the newest group first', () => {
 		expect(ids(all)).toEqual([
 			['x', 'y'],

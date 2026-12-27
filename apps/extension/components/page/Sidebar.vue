@@ -210,7 +210,7 @@
 									current === folder.id || undefined
 								"
 								v-bind="{
-									...drag.source(folder.id),
+									...drag.source(folder),
 									...drag.target(folder.id),
 								}"
 								@click="emit('folder', folder.id)"
