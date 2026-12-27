@@ -186,19 +186,31 @@ async function checkShown(
 			throw new StorageError('changed');
 		return;
 	}
+	await checkMembers(ask, { org, known }, [{ id, key: shown }]);
+}
+
+// The same for members. Without a key: they had none.
+export async function checkMembers(
+	ask: Ask,
+	{ org, known }: Pick<OpenOrg, 'org' | 'known'>,
+	shown: { id: string; key?: PublicKey }[]
+): Promise<void> {
 	const { warnings = [] } = (await orgReportItem.getValue()) ?? {};
-	const isAsked = warnings.some(
-		(w) => w.org === org.id && w.member === id && w.reason === 'changed'
-	);
 	const list = await requests.listMembers(ask, org.id);
-	const member = list.find((one) => one.id === id);
-	if (!member) throw new ApiError('NF', 404);
-	if (
-		isAsked ||
-		!isShown(member.key) ||
-		checkPin(known.pins, id, shown) === 'changed'
-	)
-		throw new StorageError('changed');
+	for (const { id, key } of shown) {
+		const isAsked = warnings.some(
+			(w) => w.org === org.id && w.member === id && w.reason === 'changed'
+		);
+		const member = list.find((one) => one.id === id);
+		if (!member) throw new ApiError('NF', 404);
+		if (
+			isAsked ||
+			member.key?.keyId !== key?.keyId ||
+			member.key?.publicKey !== key?.publicKey ||
+			(key && checkPin(known.pins, id, key) === 'changed')
+		)
+			throw new StorageError('changed');
+	}
 }
 
 // Remembers beside the anchor from whom the vault was taken away. False: this device has

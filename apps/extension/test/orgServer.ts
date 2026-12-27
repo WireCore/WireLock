@@ -67,6 +67,8 @@ interface Vault {
 	version: number;
 	lineage?: string;
 	stale: boolean;
+	// When somebody has lost it who has to stay out
+	exposedAt?: number;
 	// By `member:<person>`, `team:<id>` or `org`
 	grants: Map<string, Grant>;
 }
@@ -215,12 +217,13 @@ export class OrgServer {
 
 	wrap(person: string, vault: Vault): { key: string; shared: Shared } {
 		const { grant, via, team, right } = this.way(person, vault)!;
-		const { version, lineage, stale } = vault;
+		const { version, lineage, stale, exposedAt } = vault;
 		return {
 			key: grant.wrap,
 			shared: {
 				...{ org: this.id, right, via, ...(team && { team }) },
 				...{ from: grant.from, version, stale },
+				...(exposedAt !== undefined && { exposedAt }),
 				...(lineage && { lineage }),
 			},
 		};
@@ -433,7 +436,10 @@ export class OrgServer {
 				if (vaultIds.length > 0)
 					return say(409, { code: 'T-VG', vaultIds });
 				this.teams.delete(id);
-			} else team.name = (body as { name: string }).name;
+			} else {
+				if (!isFields(body as object, ['name'])) return no('V-IP', 400);
+				team.name = (body as { name: string }).name;
+			}
 			this.touch();
 			return say(204);
 		}
@@ -486,8 +492,21 @@ export class OrgServer {
 			}
 			// Whoever has another way to it loses nothing
 			const vault = this.vaults.get(id)!;
-			vault.stale ||= reached.some((one) => !this.way(one, vault));
+			if (reached.some((one) => !this.way(one, vault)))
+				this.expose([vault]);
 			this.touch();
+			return say(204);
+		}
+		if (route === 'DELETE vaults exposure') {
+			const vault = this.vaults.get(id);
+			const right = vault && this.way(person, vault)?.right;
+			if (!right) return no('NF', 404);
+			if (!isFields(sent, ['exposedAt'])) return no('V-IP', 400);
+			if (right !== 'manage') return no('A-NATR', 403);
+			if (vault.exposedAt !== (sent as object as Vault).exposedAt)
+				return no('S-CF');
+			delete vault.exposedAt;
+			this.mark([vault], false);
 			return say(204);
 		}
 		if (route === 'GET orgs vouches') return say(200, member.vouches);
@@ -716,8 +735,15 @@ export class OrgServer {
 	// The refusal, if others would lose its key or a manager by it
 	private leaveTeam(team: Team, person: string): object | undefined {
 		const { members, wraps, key } = team;
-		const isLast = wraps.has(person) && wraps.size === 1;
-		if (isLast && members.size > 1) return { code: 'T-LK' };
+		// The wrap for the org counts only while somebody holds the org key
+		const isLast =
+			wraps.has(person) &&
+			![...wraps.keys()].some(
+				(to) =>
+					to !== person && (to !== 'org' || !!this.orgKey?.wraps.size)
+			);
+		if (isLast && members.size > 1)
+			return { code: 'T-LK', teamIds: [team.id] };
 		const reached = this.vaultsOf(person);
 		const managed = reached.filter(({ grants }) => this.isManaged(grants));
 		const own = wraps.get(person);
@@ -732,8 +758,14 @@ export class OrgServer {
 			return { code: 'O-LM', vaultIds };
 		}
 		if (own) key!.stale = true;
-		this.mark(reached.filter((vault) => !this.way(person, vault)));
+		this.expose(reached.filter((vault) => !this.way(person, vault)));
 		return undefined;
+	}
+
+	// Somebody has lost them who has to stay out
+	private expose(vaults: Vault[]): void {
+		this.mark(vaults);
+		for (const vault of vaults) vault.exposedAt = Date.now();
 	}
 
 	private mark(vaults: Iterable<Vault>, isStale = true): void {
@@ -778,7 +810,7 @@ export class OrgServer {
 		}
 		for (const { grants } of this.vaults.values())
 			grants.delete(`member:${person}`);
-		this.mark(reached);
+		this.expose(reached);
 		this.members.delete(person);
 		if (key) this.markSentBy(key.publicKey);
 	}

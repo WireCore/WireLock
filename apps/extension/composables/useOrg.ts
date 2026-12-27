@@ -21,6 +21,7 @@ import {
 } from '../utils/orgKeys';
 import * as requests from '../utils/orgs';
 import * as settings from '../utils/orgSettings';
+import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { StorageError } from '../utils/records';
@@ -495,6 +496,62 @@ async function withdrawnOf(vault: string): Promise<string[]> {
 		: [];
 }
 
+// For one form: called again after a failure, it goes on with the same team. Without
+// `team` it makes one. It never throws: some of it can be done already.
+function saveTeam(org: string, team?: string) {
+	const opened = unlocked();
+	const make = teams.startTeam(opened, ask, org);
+	let id = team;
+	async function run({
+		isIn,
+		...change
+	}: teams.TeamChange & { isIn: boolean }) {
+		const next = { ...change };
+		if (!id) {
+			const { name = '' } = change;
+			const made = await make(name, isIn);
+			id = made.id;
+			// It can be that of an earlier try, whose answer was lost
+			if (made.name === name) delete next.name;
+			if (made.isIn && !isIn)
+				next.removed = [...next.removed, made.me.id];
+			if (!made.isIn && isIn) next.added = [...next.added, made.me];
+		}
+		return teams.changeTeam(opened, ask, org, id, next);
+	}
+	return async (change: Parameters<typeof run>[0]) => {
+		const result = await following(run(change)).catch((error: unknown) => ({
+			...{ done: teams.NOTHING, error },
+		}));
+		return { id, ...result };
+	};
+}
+
+// What was changed here goes to the server first: afterwards it may not any more
+async function leaveTeam(org: string, team: string): Promise<void> {
+	const { memberId } = _orgs.value.find(({ id }) => id === org) ?? {};
+	if (!memberId) throw new ApiError('NF', 404);
+	await refresh();
+	await following(requests.removeFromTeam(ask, team, memberId));
+}
+
+// Those of them on this device
+const vaultsWithTeam = async (org: string, team: string) =>
+	vaultsWith(await vaultsHere(org), (grants) =>
+		grants.some(
+			({ granteeType, granteeId }) =>
+				granteeType === 'team' && granteeId === team
+		)
+	);
+
+// The members of a team who still wait for its key, as far as this person sees it
+const waitingFor = async (org: string, team: string): Promise<string[]> =>
+	(await requests.listRequests(ask, org)).flatMap((request) =>
+		request.kind === 'team_key' && request.teamId === team
+			? [request.memberId]
+			: []
+	);
+
 // Without the first rule there is nothing for the other one: both go together
 const setSeeAll = (id: string, adminsSeeAll: boolean): Promise<unknown> => {
 	const org = _orgs.value.find((one) => one.id === id);
@@ -559,6 +616,13 @@ export function useOrg() {
 		removeOrg: (id: string) => following(requests.deleteOrg(ask, id)),
 		setSeeAll,
 		replaceOrgKey,
+		saveTeam,
+		leaveTeam,
+		removeTeam: (team: string) => following(requests.deleteTeam(ask, team)),
+		vaultsWithTeam,
+		waitingFor,
+		clearExposure: (vault: string, at: number) =>
+			following(requests.clearExposure(ask, vault, at)),
 		replaceTeamKey: (id: string, team: string) =>
 			following(settings.replaceTeamKey(unlocked(), ask, id, team)),
 		audit: (id: string, of?: Parameters<typeof requests.readAudit>[2]) =>

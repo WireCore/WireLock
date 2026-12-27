@@ -4,6 +4,7 @@ import {
 	isKeyRequests,
 	isKnownRequest,
 	isMembers,
+	type KeyRequest,
 	type MemberDto,
 	type OrgDto,
 	type Right,
@@ -174,20 +175,44 @@ export const changeGrant = (
 ) => ask('PATCH', grantPath(vault, to), { right });
 
 // One which is gone already is what was wanted
+function unlessGone(error: unknown) {
+	if (!(error instanceof ApiError && error.code === 'NF')) throw error;
+}
 export const removeGrant = (
 	ask: Ask,
 	vault: string,
 	from: Parameters<typeof grantPath>[1]
-) =>
-	ask('DELETE', grantPath(vault, from)).catch((error: unknown) => {
-		if (!(error instanceof ApiError && error.code === 'NF')) throw error;
-	});
+) => ask('DELETE', grantPath(vault, from)).catch(unlessGone);
+
+// Everything is done which somebody's exit asks for. `exposedAt`: as the user has seen it
+export const clearExposure = (ask: Ask, vault: string, exposedAt: number) =>
+	ask('DELETE', `vaults/${inUrl(vault)}/exposure`, { exposedAt });
+
+const teamPath = (team: string, member?: string) =>
+	`teams/${inUrl(team)}${member ? `/members/${inUrl(member)}` : ''}`;
+
+export const createTeam = (ask: Ask, org: string, team: object) =>
+	ask('POST', `orgs/${inUrl(org)}/teams`, team);
+
+export const renameTeam = (ask: Ask, team: string, name: string) =>
+	ask('PATCH', teamPath(team), { name });
+
+export const deleteTeam = (ask: Ask, team: string) =>
+	ask('DELETE', teamPath(team));
+
+export const addToTeam = (ask: Ask, team: string, member: string) =>
+	ask('POST', teamPath(team, member));
+
+export const removeFromTeam = (ask: Ask, team: string, member: string) =>
+	ask('DELETE', teamPath(team, member)).catch(unlessGone);
 
 const PAGE = 50;
-// The members to whom somebody still has to pass on the org key. Only its holders see
-// that.
-export async function withoutOrgKey(ask: Ask, org: string): Promise<string[]> {
-	const found: string[] = [];
+// Who waits for a key of the organisation. Only the holders of that key see it.
+export async function listRequests(
+	ask: Ask,
+	org: string
+): Promise<KeyRequest[]> {
+	const found: KeyRequest[] = [];
 	for (let after = ''; ;) {
 		const page = await ask(
 			'GET',
@@ -195,15 +220,19 @@ export async function withoutOrgKey(ask: Ask, org: string): Promise<string[]> {
 			undefined,
 			isKeyRequests
 		);
-		for (const request of page)
-			if (isKnownRequest(request) && request.kind === 'org_key')
-				found.push(request.memberId);
+		found.push(...page.filter(isKnownRequest));
 		const last = page.at(-1)?.id;
 		// An answer which repeats itself must not go on for ever
 		if (page.length < PAGE || !last || last === after) return found;
 		after = last;
 	}
 }
+
+// The members to whom somebody still has to pass on the org key
+export const withoutOrgKey = async (ask: Ask, org: string): Promise<string[]> =>
+	(await listRequests(ask, org)).flatMap((request) =>
+		request.kind === 'org_key' ? [request.memberId] : []
+	);
 
 // As the server says it, which proves nothing. Undefined: nobody is known.
 export const memberName = (

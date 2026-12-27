@@ -7,6 +7,7 @@ import {
 	wrapOrgKey,
 	wrapTeamKey,
 	type Grantee,
+	type KeyPair,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import type { OrgWarning } from './orgKeys';
@@ -72,12 +73,29 @@ export async function replaceTeamKey(
 ): Promise<void> {
 	const { org, known } = await openOrg(opened, id);
 	const team = org.teams?.find((one) => one.id === teamId);
-	const me = known.key;
 	const keyId = (team?.key?.keyId ?? 0) + 1;
-	const pair = await createTeamKey();
+	const isIn = !!team?.members.includes(org.memberId);
+	await ask('PUT', `teams/${encodeURIComponent(teamId)}/keys`, {
+		...{ keyId },
+		...(await sealNew({ org, known }, teamId, keyId, isIn)),
+	});
+}
+
+// A new key of a team, for this person if they are in it, and for the organisation if
+// its key may be used. Whoever else is in it gets it from them.
+export async function sealNew(
+	{ org, known }: Pick<Awaited<ReturnType<typeof openOrg>>, 'org' | 'known'>,
+	teamId: string,
+	keyId: number,
+	isIn: boolean,
+	pair?: KeyPair
+): Promise<{ publicKey: string; grants: object[] }> {
+	const { id } = org;
+	const me = known.key;
+	const team = pair ?? (await createTeamKey());
 	const orgKey = orgToSeal(org, known.pins);
 	const recipients: (Grantee & PublicKey)[] = [
-		...(team?.members.includes(org.memberId)
+		...(isIn
 			? [{ type: 'member' as const, id: org.memberId, ...known.own }]
 			: []),
 		...(orgKey ? [{ type: 'org' as const, id, ...orgKey }] : []),
@@ -87,14 +105,12 @@ export async function replaceTeamKey(
 			...{ granteeType: type, granteeId: to, keyId: of },
 			from: me.publicKey,
 			wrap: await wrapTeamKey(
-				...([teamId, keyId, { type, id: to }, pair, me] as const),
+				...([teamId, keyId, { type, id: to }, team, me] as const),
 				publicKey
 			),
 		}))
 	);
-	await ask('PUT', `teams/${encodeURIComponent(teamId)}/keys`, {
-		...{ keyId, publicKey: pair.publicKey, grants },
-	});
+	return { publicKey: team.publicKey, grants };
 }
 
 const FULL = 100;

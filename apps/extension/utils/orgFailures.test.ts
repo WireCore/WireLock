@@ -65,6 +65,25 @@ const ROUTES: {
 		codes: ['T-KE', 'T-VER', 'M-NF', 'M-VER', 'O-VER', 'T-LK', 'NF'],
 	},
 	{
+		...{ route: 'POST /orgs/<id>/teams', form: 'newTeam' },
+		codes: [
+			...['T-FL', 'EX', 'M-NF', 'M-VER', 'O-VER', 'T-LK', 'V-IP'],
+			...['A-NATR', 'NF', 'K-NF', 'K-PR', 'WC-MG'],
+		],
+	},
+	{
+		...{ route: 'PATCH /teams/<id>, POST …/members/<id>', form: 'team' },
+		codes: ['V-IP', 'A-NATR', 'NF', 'WC-MG'],
+	},
+	{
+		route: 'DELETE /teams/<id>, …/members/<id>',
+		codes: ['T-VG', 'T-LK', 'O-LM', 'A-NATR', 'NF', 'WC-MG'],
+	},
+	{
+		route: 'DELETE /vaults/<id>/exposure',
+		codes: ['S-CF', 'A-NATR', 'NF', 'K-NF', 'K-PR'],
+	},
+	{
 		...{ route: 'POST /orgs/<id>/vaults', form: 'create' },
 		codes: [
 			...['S-FL', 'O-LIM', 'M-NF', 'M-VER', 'O-VER', 'R-ORD'],
@@ -110,6 +129,17 @@ it('names what an error is about, and no code of its own for others', () => {
 		text: 'orgError.lastTeamKey',
 		teams: ['t'],
 	});
+	expect(orgFailureOf(new ApiError('T-VG', 409, undefined, ['v']))).toEqual({
+		text: 'orgError.teamHasVaults',
+		vaults: ['v'],
+	});
+	// Of a new team nobody would hold the key; of another one somebody still waits for it
+	expect(orgFailureOf(new ApiError('T-LK', 409), 'newTeam').text).toBe(
+		'orgError.noTeamHolder'
+	);
+	expect(orgFailureOf(new StorageError('changed'), 'team').text).toBe(
+		'orgError.notAdded'
+	);
 	expect(orgFailureOf(new StorageError('changed')).text).toBe('keys.changed');
 	expect(orgFailureOf(new StorageError('changed'), 'share').text).toBe(
 		'orgError.notShared'

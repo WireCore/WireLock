@@ -78,6 +78,7 @@
 				<p v-for="text in texts" :key="text" class="text-pretty">
 					{{ text }}
 				</p>
+				<slot :failure="failure" />
 				<Field v-if="word" :label="t('reset.confirm', { word })">
 					<Input v-model="typed" data-autofocus autocomplete="off" />
 				</Field>

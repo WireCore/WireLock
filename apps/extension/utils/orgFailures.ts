@@ -10,7 +10,7 @@ export interface OrgFailure extends Failure {
 }
 
 // Where a code means something else than in the other forms
-export type Form = 'create' | 'join' | 'share';
+export type Form = 'create' | 'join' | 'share' | 'newTeam' | 'team';
 const IN_FORM = new Map<string, Failure>([
 	// It has only a name
 	['create V-IP', { text: 'orgError.badName' }],
@@ -18,6 +18,11 @@ const IN_FORM = new Map<string, Failure>([
 	// Only a team can have one which is stale
 	['share R-ORD', { text: 'orgError.staleTeam' }],
 	['share changed', { text: 'orgError.notShared' }],
+	['newTeam V-IP', { text: 'orgError.badName' }],
+	['newTeam T-LK', { text: 'orgError.noTeamHolder' }],
+	['newTeam EX', { text: 'orgError.teamTaken' }],
+	['team V-IP', { text: 'orgError.badName' }],
+	['team changed', { text: 'orgError.notAdded' }],
 ]);
 const FAILURES = new Map<string, Failure>([
 	['A-NATR', { text: 'orgError.notAllowed' }],
@@ -28,6 +33,8 @@ const FAILURES = new Map<string, Failure>([
 	['O-LK', { text: 'orgError.lastKey' }],
 	['O-LM', { text: 'orgError.lastManager' }],
 	['T-LK', { text: 'orgError.lastTeamKey' }],
+	['T-VG', { text: 'orgError.teamHasVaults' }],
+	['T-FL', { text: 'orgError.teamsFull' }],
 	['O-MB', { text: 'orgError.isMember', field: 'email' }],
 	['O-MI', { text: 'orgError.tooManyInvites' }],
 	['O-FL', { text: 'orgError.full' }],
@@ -51,6 +58,8 @@ const FAILURES = new Map<string, Failure>([
 	['onlyWay', { text: 'orgError.onlyWay' }],
 	['maybeGone', { text: 'orgError.maybeGone' }],
 	['notGiven', { text: 'orgError.notGiven' }],
+	// Of the list after an exit
+	['S-CF', { text: 'orgError.goneAgain' }],
 	['noVault', { text: 'orgError.gone' }],
 	['K-NF', { text: 'orgError.noKeys' }],
 	['K-PR', { text: 'orgError.noProof' }],
@@ -66,7 +75,7 @@ export function orgFailureOf(error: unknown, form?: Form): OrgFailure {
 	const ids = error instanceof ApiError ? error.ids : undefined;
 	return {
 		...failure,
-		...(code === 'O-LM' && { vaults: ids }),
+		...((code === 'O-LM' || code === 'T-VG') && { vaults: ids }),
 		...(code === 'T-LK' && { teams: ids }),
 	};
 }

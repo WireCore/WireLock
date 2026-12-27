@@ -29,6 +29,7 @@
 	import LogTab from './org/LogTab.vue';
 	import MembersTab from './org/MembersTab.vue';
 	import SettingsTab from './org/SettingsTab.vue';
+	import TeamsTab from './org/TeamsTab.vue';
 	import VaultsTab from './org/VaultsTab.vue';
 	import WithdrawnTeams from './org/WithdrawnTeams.vue';
 	import { useOrg } from '@@/composables/useOrg';
@@ -218,6 +219,9 @@
 					<TabsTrigger value="members">
 						{{ t('member.tab') }}
 					</TabsTrigger>
+					<TabsTrigger value="teams">
+						{{ t('member.teams') }}
+					</TabsTrigger>
 					<TabsTrigger value="vaults">
 						{{ t('orgVault.tab') }}
 					</TabsTrigger>
@@ -233,6 +237,14 @@
 				<TabsContent value="members">
 					<MembersTab
 						ref="list"
+						:org="org"
+						:known="known"
+						:cloud="isCloud"
+						@left="focusHeading"
+					/>
+				</TabsContent>
+				<TabsContent value="teams">
+					<TeamsTab
 						:org="org"
 						:known="known"
 						:cloud="isCloud"
