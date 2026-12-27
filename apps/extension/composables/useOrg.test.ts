@@ -156,6 +156,23 @@ describe('a warning', () => {
 		expect(await warnings(ann)).toHaveLength(1);
 	});
 
+	it('comes for whoever a view has shown before, although no pass has', async () => {
+		org.join('cem');
+		await work(await Person.create('cem', org));
+		const cem = org.memberId('cem');
+		const key = () => org.members.get('cem')!.key!;
+		await onPage(ann, async () => {
+			const own = await view();
+			await own.members(org.id);
+			expect((await own.look(org.id))?.stateOf(cem, key())).toBe('seen');
+			key().publicKey = (await swap('ben')).now;
+			await own.members(org.id);
+			expect(own.warnings.value.map(({ member }) => member)).toContain(
+				cem
+			);
+		});
+	});
+
 	it('is none for a member with a new id, whatever the name says', async () => {
 		org.join('Ben');
 		const fake = await Person.create('Ben', org);

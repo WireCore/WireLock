@@ -23,7 +23,13 @@ import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { currentLogin, ownerOf } from '../utils/server';
 import { createReplicaStore, discardChanges } from '../utils/serverArea';
-import { ORGS, readOrgs, type Ask, type PublicKey } from '../utils/sharedKeys';
+import {
+	ORGS,
+	ORG_KEYS,
+	readOrgs,
+	type Ask,
+	type PublicKey,
+} from '../utils/sharedKeys';
 import { statusItem } from '../utils/syncRunner';
 import { useAuth } from './useAuth';
 import { LossError } from './useServer';
@@ -48,7 +54,8 @@ const _org = computed(
 async function load() {
 	const read = async () => (_orgs.value = (await readOrgs()).orgs);
 	browser.storage.onChanged.addListener((changes, area) => {
-		if (area === 'local' && ORGS in changes) void read().catch(report);
+		if (area === 'local' && (ORGS in changes || ORG_KEYS in changes))
+			void read().catch(report);
 	});
 	await startSync();
 	await read();
@@ -184,7 +191,10 @@ async function members(id: string): Promise<MemberDto[]> {
 			)
 		);
 	};
-	if (!(await hasChanged(list))) return list;
+	if (!(await hasChanged(list))) {
+		await noteMembers(unlocked(), id, list);
+		return list;
+	}
 	// Perhaps they have renewed it, and the pass learns that from them
 	await follow();
 	const now = await requests.listMembers(ask, id);

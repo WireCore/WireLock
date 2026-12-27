@@ -823,17 +823,29 @@ export async function readKnown(
 		: undefined;
 }
 
-// A pass reads the members only if it needs them. If a view has read them and one has
-// another key than the pinned one, that is a warning too; the next pass keeps it.
+// A pass reads the members only if it needs them. If a view has read them, whoever is
+// new is remembered as in a pass, and one with another key than the pinned one is a
+// warning too, which the next pass keeps.
 export const noteMembers = (
 	opened: Opened,
 	id: string,
 	members: MemberDto[]
 ): Promise<void> =>
 	withOrgsLock(async () => {
+		const { orgs } = await readOrgs();
+		const org = orgs.find((other) => other.id === id);
 		const known = await readKnown(opened, id);
 		const last = await orgReportItem.getValue();
-		if (!known || typeof known === 'string' || !last) return;
+		if (!org || !known || typeof known === 'string' || !last) return;
+		const isNew = members.filter(
+			({ id: member, key }) =>
+				key &&
+				member !== org.memberId &&
+				checkPin(known.pins, member, key) === 'new'
+		);
+		for (const { id: member, key } of isNew) look(known, member, key!);
+		// The next pass stores them on the server
+		if (isNew.length > 0) await saveKnown(opened, org, known);
 		const found = changedOf(known, members).map(({ id: member, key }) => ({
 			...{ org: id, member, reason: 'changed' as const, key: key! },
 		}));
@@ -848,12 +860,10 @@ export const noteMembers = (
 			warnings: [...last.warnings.filter((w) => !isNoted(w)), ...found],
 		});
 	});
-export const changedOf = ({ own, pins }: Known, members: MemberDto[]) =>
+// Nobody has a pin for themselves
+export const changedOf = ({ pins }: Known, members: MemberDto[]) =>
 	members.filter(
-		({ id, key }) =>
-			key &&
-			key.publicKey !== own.publicKey &&
-			checkPin(pins, id, key) === 'changed'
+		({ id, key }) => key && checkPin(pins, id, key) === 'changed'
 	);
 
 // The user wants the stale keys of an organisation to be tried again now, whatever
