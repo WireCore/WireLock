@@ -502,7 +502,20 @@ export class OrgServer {
 		if (route === 'POST orgs vaults') {
 			const [own, forOrg] = sent.grants as unknown as Grant[];
 			if (this.vaults.has(sent.id)) return no('EX');
-			if (own.from !== member.key.publicKey || !own.proof)
+			// As strict as the server is
+			const isExact = (one: object, more: string[]) =>
+				Object.keys(one).sort().join() ===
+				[
+					...['from', 'granteeId', 'granteeType', 'keyId'],
+					...['keyVersion', 'wrap', ...more],
+				]
+					.sort()
+					.join();
+			if (
+				own.from !== member.key.publicKey ||
+				!isExact(own, ['proof', 'right']) ||
+				(forOrg && !isExact(forOrg, []))
+			)
 				return no('V-IP', 400);
 			const grantOf = ({ from, wrap, proof }: Grant): Grant => ({
 				...{ from, wrap, right: 'manage', ...(proof && { proof }) },

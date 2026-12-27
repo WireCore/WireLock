@@ -102,7 +102,12 @@ export function startVault(
 			const grants: object[] = [
 				{
 					...{ granteeType: 'member', granteeId: org.memberId },
-					...{ keyId: known.own.keyId, from: publicKey },
+					...{
+						keyId: known.own.keyId,
+						keyVersion: 1,
+						from: publicKey,
+					},
+					right: 'manage',
 					wrap: await wrapFor(publicKey),
 					proof: await proveGrant(vault, 1, key, {
 						...{ ...own, publicKey },
@@ -115,7 +120,7 @@ export function startVault(
 			if (orgKey)
 				grants.push({
 					...{ granteeType: 'org', granteeId: id },
-					...{ keyId: orgKey.keyId, from: publicKey },
+					...{ keyId: orgKey.keyId, keyVersion: 1, from: publicKey },
 					wrap: await wrapFor(orgKey.publicKey),
 				});
 			try {
