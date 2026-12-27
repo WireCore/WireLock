@@ -786,7 +786,12 @@ test.describe('with a vault from the server', () => {
 			wc: {
 				...wc,
 				private_access: true,
-				memberships: [{ ...company, tool_role: 'owner', teams: [] }],
+				memberships: [
+					{
+						...{ ...company, tool_role: 'owner', teams: [] },
+						plan: { key: 'team', limits: { vaults: 1 } },
+					},
+				],
 			},
 		});
 		await asks(false);
@@ -804,6 +809,38 @@ test.describe('with a vault from the server', () => {
 		await expect(button('Mitglied einladen')).toHaveCount(0);
 		await expect(button('Organisation verlassen')).toHaveCount(0);
 		await expect(heading('Offene Einladungen')).toHaveCount(0);
+		await expect(
+			page.getByRole('link', { name: 'In WireCloud öffnen' })
+		).toHaveAttribute('href', /^http/);
+
+		const tab = (name: string) =>
+			page.getByRole('tab', { name, exact: true }).click();
+		await tab('Tresore');
+		await expect(page.getByText('Tresore: 0 von 1')).toBeVisible();
+		await button('Tresor anlegen').click();
+		await page.keyboard.type('Gemeinsam');
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		await expect(page.getByText('Tresore: 1 von 1')).toBeVisible();
+		await button('Tresor anlegen').click();
+		await page.keyboard.type('Zu viel');
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toContainText(
+			'Euer WireCloud-Tarif erlaubt keine weiteren Tresore.'
+		);
+		await inDialog('Abbrechen').click();
+		await expect(page.getByText('Zu viel')).toHaveCount(0);
+
+		await tab('Einstellungen');
+		await expect(
+			button('Ausschalten: Admins sehen alle Tresore')
+		).toBeVisible();
+		await expect(button('Organisation löschen')).toHaveCount(0);
+		await expect(page.getByLabel('Name der Organisation')).toHaveCount(0);
+		await tab('Protokoll');
+		await expect(
+			page.locator('[data-event]').filter({ hasText: 'beigetreten' })
+		).toContainText('Server');
 	});
 
 	test('signs in again after 12 hours, from the popup', async () => {
