@@ -36,14 +36,18 @@ import { report } from '../utils/report';
 import { may, mayMove } from '../utils/rights';
 import {
 	createReplicaStore,
-	discardChanges,
 	isTooLarge,
 	readPending,
 	removeRecords,
 	unsentIn,
 } from '../utils/serverArea';
 import { ORGS, ORG_KEYS, VAULT_KEYS } from '../utils/sharedKeys';
-import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
+import {
+	checkRemovable,
+	deleteThere,
+	statusItem,
+	syncInUse,
+} from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
 import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
@@ -706,42 +710,51 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 // is there: what the others have changed is known then, and nothing unsent goes.
 // One which the server has no more goes also if it does not open here.
 // `LossError`, for one of an organisation: something in it cannot be sent, and is not in
-// `accepted`.
+// `accepted`. That stays until the server has deleted the vault.
 async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
-	if (isOnServer && !(await syncInUse())) throw new StorageError('noServer');
+	const syncFirst = async () => {
+		if (isOnServer && !(await syncInUse()))
+			throw new StorageError('noServer');
+	};
+	await syncFirst();
 	const isLostNow = async () =>
 		isOnServer &&
 		((await statusItem.getValue()).lostVaults ?? []).includes(id);
-	const isOfOrg =
-		!(await isLostNow()) &&
-		(await changeVaults(async (state) => managed(state, id)));
-	if (isOfOrg) {
-		const unsent = await unsentIn({ vault: id });
-		if (unsent.some((key) => !accepted.includes(key)))
-			throw new LossError(new Map([['unsent', unsent]]));
-		await discardChanges(unsent);
-	}
-	return changeVaults(async (state) => {
+	const check = async (state: State) => {
 		const isLost = await isLostNow();
 		const owner = state.records.vaults.get(id)?.account;
 		if (!isLost || owner !== state.opened.accountId) ownVault(state, id);
 		let back = new Set<string>();
+		const unsent =
+			!isLost && managed(state, id) ? await unsentIn({ vault: id }) : [];
 		if (isOnServer) {
-			back = await checkRemovable(id);
+			back = await checkRemovable(id, unsent);
 			// The user has not seen that yet
 			for (const i of entriesOf(state.records, id))
-				if (
-					!accepted.includes(ITEM + i) &&
-					shown.get(i) !== JSON.stringify(state.records.items.get(i))
-				)
+				if (shown.get(i) !== JSON.stringify(state.records.items.get(i)))
 					throw new StorageError('changed');
 		}
 		const own = [...state.vaults.keys()].filter(
 			(other) => !isShared(state.records.vaults.get(other))
 		);
 		if (own.length === 1 && own[0] === id) throw new StorageError('inUse');
+		return { back, unsent };
+	};
+	const given = await changeVaults(async (state) => {
+		const { unsent } = await check(state);
+		if (unsent.some((key) => !accepted.includes(key)))
+			throw new LossError(new Map([['unsent', unsent]]));
+		return unsent.length > 0 ? createReplicaStore().read() : undefined;
+	});
+	if (given) {
+		await deleteThere(id, given);
+		await syncFirst();
+	}
+	return changeVaults(async (state) => {
+		const { back, unsent } = await check(state);
+		if (unsent.length > 0) throw new StorageError('unsent');
 		const gone = [
 			VAULT + id,
 			...entriesOf(state.records, id).map((i) => ITEM + i),

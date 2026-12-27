@@ -169,18 +169,84 @@ describe('deleting', () => {
 		expect(await shown(ben)).toEqual([]);
 	});
 
+	const ENTRY = `wl1:item:${A}`;
+	const isHere = async () =>
+		!!Reflect.get(await stored(), `srv:${ENTRY}`) &&
+		!!Reflect.get(await stored(), `srv:${KEY()}`);
+	// An entry which is too large for the server
+	const addUnsent = async ({ store }: Page) => {
+		await store.save({ ...bookmark(A), vaultId: id });
+		const key = `srv:${ENTRY}`;
+		const record = Reflect.get(await stored(), key) as object;
+		await browser.storage.local.set({
+			[key]: { ...record, d: 'x'.repeat(2_000_000) },
+		});
+	};
+
+	it('keeps all of it if somebody has changed an entry meanwhile', async () => {
+		await onPage(ann, async (page) => {
+			await addUnsent(page);
+			await expect(page.store.deleteVault(id)).rejects.toThrow();
+			const other = idOf('item-Team');
+			const item = org.items.get(other)!;
+			const revision = item.revision + 1;
+			org.items.set(other, { ...item, revision, t: 5, seq: 50 });
+			org.vaults.get(id)!.seq = 60;
+			org.touch();
+			await expect(
+				page.store.deleteVault(id, [ENTRY])
+			).rejects.toMatchObject({ code: 'changed' });
+			expect(await isHere()).toBe(true);
+		});
+	});
+
+	it('keeps all of it while a conflict is open there', async () => {
+		await onPage(ann, async (page) => {
+			await addUnsent(page);
+			await runSync();
+			const other = `wl1:item:${idOf('item-Team')}`;
+			const record = Reflect.get(
+				await stored(),
+				`srv:${other}`
+			) as object;
+			const theirs = { record: { ...record, d: 'theirs' }, revision: 1 };
+			await browser.storage.local.set({
+				[`srv:${other}`]: { ...record, d: 'mine' },
+				[`srv:mark:${other}`]: { revision: 1, base: record, theirs },
+			});
+			await expect(
+				page.store.deleteVault(id, [ENTRY, other])
+			).rejects.toMatchObject({ code: 'unmerged' });
+			expect(await isHere()).toBe(true);
+		});
+	});
+
+	it.each([
+		['refuses it', 'changed', 'S-CF'],
+		['does not answer', 'unreachable', undefined],
+	])('keeps all of it if the server %s', async (_, message, refusal) => {
+		await onPage(ann, async (page) => {
+			await addUnsent(page);
+			const { intercept } = ann.server;
+			ann.server.intercept = (call) => {
+				if (!JSON.stringify(call.body ?? '').includes('deleteVault'))
+					return intercept(call);
+				if (!refusal) throw new TypeError('Failed to fetch');
+				const answer = { id, ok: false, code: refusal };
+				return new Response(JSON.stringify({ results: [answer] }));
+			};
+			await expect(page.store.deleteVault(id, [ENTRY])).rejects.toThrow(
+				message
+			);
+			await runSync().catch(() => {});
+			expect(await isHere()).toBe(true);
+		});
+	});
+
 	it('asks about what the server lacks, and gives up only that', async () => {
 		await onPage(ann, async (page) => {
 			const { store } = page;
-			await store.save({ ...bookmark(A), vaultId: id });
-			// Too large for the server
-			const area = await import('../utils/serverArea');
-			const KEY = `wl1:item:${A}`;
-			const all = await area.serverArea.get(KEY);
-			const record = Reflect.get(all, KEY) as object;
-			await browser.storage.local.set({
-				[`srv:${KEY}`]: { ...record, d: 'x'.repeat(2_000_000) },
-			});
+			await addUnsent(page);
 			const { LossError } = await import('./useServer');
 			const asked = await store.deleteVault(id).then(
 				() => undefined,
@@ -188,9 +254,9 @@ describe('deleting', () => {
 			);
 			expect(asked).toBeInstanceOf(LossError);
 			const { losses } = asked as InstanceType<typeof LossError>;
-			expect([...losses]).toEqual([['unsent', [KEY]]]);
+			expect([...losses]).toEqual([['unsent', [ENTRY]]]);
 			expect(await nameHere(page)).toBe('Team');
-			await store.deleteVault(id, [KEY]);
+			await store.deleteVault(id, [ENTRY]);
 			await runSync();
 			expect(await readPending()).toEqual({});
 			expect(await nameHere(page)).toBeUndefined();

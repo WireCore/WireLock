@@ -7,6 +7,7 @@ import {
 	createApi,
 	syncOnce,
 	type RefusalCode,
+	type Replica,
 	type SyncResult,
 } from '@wirelock/client';
 import { storage } from 'wxt/utils/storage';
@@ -263,8 +264,12 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 // Not while a merge or an answer of the user is open: `StorageError`. Call
 // inside the items lock. Returns the keys of the entries which the server has in
 // another vault, if it has this one no more: they go back there, as sending their
-// removal would delete them for every device.
-export async function checkRemovable(vaultId: string): Promise<Set<string>> {
+// removal would delete them for every device. `accepted`: what the server lacks and may
+// be lost.
+export async function checkRemovable(
+	vaultId: string,
+	accepted: string[] = []
+): Promise<Set<string>> {
 	const { lostVaults = [] } = await statusItem.getValue();
 	const isLost = lostVaults.includes(vaultId);
 	const { records, marks, vaults } = await createReplicaStore().read();
@@ -279,6 +284,8 @@ export async function checkRemovable(vaultId: string): Promise<Set<string>> {
 		)
 			throw new StorageError('unmerged');
 		if (!isLost) {
+			if (accepted.includes(key) && sent === undefined && !theirs)
+				continue;
 			// If the vault comes back, what was not sent from it does not
 			if (
 				key === VAULT + vaultId ||
@@ -297,6 +304,25 @@ export async function checkRemovable(vaultId: string): Promise<Set<string>> {
 		back.add(key);
 	}
 	return back;
+}
+
+// Deletes a vault on the server at once, for what the next sync could not give back if the
+// server refuses. After it the vault is one which the server has no more. `there`: what
+// is known of it, read inside the items lock.
+export async function deleteThere(id: string, there: Replica): Promise<void> {
+	const { origin, token } = await currentLogin();
+	const { epoch, seq } = there.vaults.get(id)!;
+	const revision =
+		there.marks.get(VAULT + id)?.revision ??
+		there.revisions.get(VAULT + id)!;
+	const [result] = await createApi(origin, () =>
+		Promise.resolve(token)
+	).changes({
+		epochs: { [id]: epoch },
+		changes: [{ kind: 'deleteVault', id, revision, seq }],
+	});
+	if (result.ok || result.code === 'NF') return;
+	throw new StorageError(result.code === 'A-NATR' ? 'right' : 'changed');
 }
 
 const START_SYNC = 'startSync';
