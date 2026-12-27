@@ -9,14 +9,16 @@ import { useItems } from './useItems';
 // What importing `nodes` into the chosen vault adds, and the import itself
 export function useImport(nodes: () => ImportNode[]) {
 	const { t } = useI18n();
-	const { items, tags, vaults, load, addAll } = useItems();
+	const { items, tags, ownVaults, load, addAll } = useItems();
 
 	// A vault which is gone is the first one
 	const chosen = ref('');
 	const vaultId = computed({
 		get: () =>
-			(vaults.value.find((v) => v.id === chosen.value) ?? vaults.value[0])
-				?.id ?? '',
+			(
+				ownVaults.value.find((v) => v.id === chosen.value) ??
+				ownVaults.value[0]
+			)?.id ?? '',
 		set: (id: string) => (chosen.value = id),
 	});
 	// Kept while it is written: what it adds would else be planned again

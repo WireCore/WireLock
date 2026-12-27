@@ -1,3 +1,4 @@
+import { computed } from 'vue';
 import {
 	createVault as newVault,
 	randomId,
@@ -569,6 +570,16 @@ function listen() {
 	});
 }
 
+// Without what is only for reading: where something is written, nothing of an
+// organisation is offered
+const ownVaults = computed(() => _vaults.value.filter((v) => !v.shared));
+const ownItems = computed(() => {
+	const shared = _vaults.value.filter((v) => v.shared).map(({ id }) => id);
+	return shared.length > 0
+		? _items.value.filter((i) => !shared.includes(i.vaultId))
+		: _items.value;
+});
+
 export function useItems() {
 	if (!listening) {
 		listen();
@@ -579,6 +590,8 @@ export function useItems() {
 		trash: _trash,
 		tags: _tags,
 		vaults: _vaults,
+		ownVaults,
+		ownItems,
 		load,
 		save,
 		moveItem,

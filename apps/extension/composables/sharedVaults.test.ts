@@ -17,6 +17,8 @@ import {
 } from '../test/pages';
 import { OrgServer, Person, idOf } from '../test/orgServer';
 import { keepNull } from '../test/storage';
+import { placeIn } from '../utils/items';
+import { defaultPlace } from '../utils/quickSave';
 
 const OWN = idOf('own');
 let org: OrgServer;
@@ -174,6 +176,33 @@ describe('a shared vault', () => {
 		await isRefused(store.mergeDuplicates(OWN, [entry.id]));
 		await isRefused(store.keepDuplicates([OWN, entry.id]));
 		expect(await browser.storage.local.get(null)).toEqual(before);
+	});
+
+	it('is offered nowhere where something is written', async () => {
+		const page = await open();
+		await page.add(bookmark(OWN));
+		await vi.waitFor(() =>
+			expect(shared(page)).toMatchObject({ title: 'Title of b1' })
+		);
+		const { store } = page;
+		const [own] = store.vaults.value;
+		expect(store.ownVaults.value).toEqual([own]);
+		expect(store.ownItems.value.map((i) => i.id)).toEqual([OWN]);
+		const folder = { id: 'f', vaultId: id } as never;
+		const first = { vaultId: own.id, parentId: null };
+		const [, theirs] = store.vaults.value;
+		expect(placeIn(store.ownVaults.value, folder, theirs)).toEqual(first);
+		expect(placeIn(store.ownVaults.value, undefined, theirs)).toEqual(
+			first
+		);
+		// A folder of it as the standard one, from before
+		expect(
+			defaultPlace(
+				store.ownVaults.value,
+				[{ ...bookmark('f'), type: 'folder', vaultId: id } as never],
+				{ vaultId: id, parentId: 'f' }
+			)
+		).toEqual(first);
 	});
 
 	it('is neither deleted nor the last own one', async () => {

@@ -16,12 +16,16 @@
 	const place = defineModel<Place>({ required: true });
 
 	const { t } = useI18n();
-	const { items, vaults } = useItems();
+	const { items, vaults, ownVaults } = useItems();
 
 	const vault = computed({
-		get: () => place.value.vaultId || (vaults.value[0]?.id ?? ''),
+		get: () => place.value.vaultId || (ownVaults.value[0]?.id ?? ''),
 		set: (vaultId: string) => (place.value = { vaultId, parentId: null }),
 	});
+	// One which is only for reading shows as long as the entry is in it
+	const choices = computed(() =>
+		vaults.value.filter((v) => !v.shared || v.id === vault.value)
+	);
 	const folders = computed(() => [
 		{ value: '', label: t('entry.noFolder') },
 		...folderOptions(
@@ -48,12 +52,12 @@
 </script>
 
 <template>
-	<div class="grid gap-3" :class="{ 'grid-cols-2': vaults.length > 1 }">
-		<Field v-if="vaults.length > 1" :label="t('vault.vault')">
+	<div class="grid gap-3" :class="{ 'grid-cols-2': choices.length > 1 }">
+		<Field v-if="choices.length > 1" :label="t('vault.vault')">
 			<NativeSelect
 				ref="vaultField"
 				v-model="vault"
-				:items="vaults.map((v) => ({ value: v.id, label: v.name }))"
+				:items="choices.map((v) => ({ value: v.id, label: v.name }))"
 				:data-autofocus="autofocus || undefined"
 			/>
 		</Field>

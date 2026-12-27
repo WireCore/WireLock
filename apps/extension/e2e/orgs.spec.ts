@@ -105,6 +105,34 @@ test('shows shared vaults without a click, also of a team', async () => {
 	await expect(row(three, 'Fürs Team')).toBeVisible();
 	await expect(row(three, 'Für Bob')).toBeHidden();
 
+	// Nowhere to choose where something is written, and no copy for a merge. The one
+	// own vault stays.
+	const nav = three.getByRole('navigation');
+	await three
+		.getByRole('button', { name: 'Neu', exact: true })
+		.first()
+		.click();
+	await expect(three.getByLabel('Ordner', { exact: true })).toBeVisible();
+	await expect(three.getByLabel('Tresor', { exact: true })).toHaveCount(0);
+	await three.keyboard.press('Escape');
+	await three.locator('[data-vault]').first().click();
+	await three.getByRole('button', { name: 'Tresor-Aktionen' }).click();
+	const actions = three.getByRole('dialog');
+	await expect(
+		actions.getByRole('button', { name: 'Umbenennen' })
+	).toBeVisible();
+	await expect(
+		actions.getByRole('button', { name: 'Tresor löschen' })
+	).toHaveCount(0);
+	await three.keyboard.press('Escape');
+	await nav.getByRole('button', { name: 'Einstellungen' }).click();
+	await expect(
+		three
+			.getByLabel('Standardordner beim Speichern', { exact: true })
+			.locator('option')
+	).toHaveText(['Ohne Ordner']);
+	await nav.getByRole('button', { name: /^Alle/ }).click();
+
 	// Only for reading, and gone with the lock
 	await row(three, 'Fürs Team').click();
 	const detail = three.getByRole('complementary', { name: 'Eintrag' });

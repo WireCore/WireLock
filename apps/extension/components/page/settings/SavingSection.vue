@@ -30,7 +30,7 @@
 
 	const { t } = useI18n();
 	const { setSessionTimeout } = useAuth();
-	const { items: stored, vaults } = useItems();
+	const { items: stored, ownVaults } = useItems();
 	const { failed, setting } = useSettings();
 
 	const timeout = setting(
@@ -48,13 +48,13 @@
 	// By the id of the folder, or of the vault for what has no folder
 	const places = computed(() => {
 		const items = readable(stored.value);
-		return vaults.value.flatMap(({ id: vaultId }) =>
+		return ownVaults.value.flatMap(({ id: vaultId }) =>
 			[
 				{ value: '', label: t('entry.noFolder') },
 				...folderOptions(items.filter((i) => i.vaultId === vaultId)),
 			].map(({ value, label }) => ({
 				value: value || vaultId,
-				label: [vaultLabel(vaults.value, vaultId), label]
+				label: [vaultLabel(ownVaults.value, vaultId), label]
 					.filter(Boolean)
 					.join(' / '),
 				place: { vaultId, parentId: value || null },
@@ -64,7 +64,7 @@
 	const chosenPlace = computed({
 		get: () => {
 			const { vaultId, parentId } = defaultPlace(
-				vaults.value,
+				ownVaults.value,
 				readable(stored.value),
 				storedPlace.value
 			);

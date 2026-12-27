@@ -18,14 +18,17 @@
 	import type { Item, Tag } from '@@/types/items';
 
 	const { t } = useI18n();
-	const { items, trash, tags, vaults, load, removeTag } = useItems();
+	const { items, trash, tags, vaults, ownVaults, load, removeTag } =
+		useItems();
 
 	// Where a new one goes; a vault which is gone is the first one
 	const chosen = ref('');
 	const vaultId = computed({
 		get: () =>
-			(vaults.value.find((v) => v.id === chosen.value) ?? vaults.value[0])
-				?.id ?? '',
+			(
+				ownVaults.value.find((v) => v.id === chosen.value) ??
+				ownVaults.value[0]
+			)?.id ?? '',
 		set: (id: string) => (chosen.value = id),
 	});
 
@@ -141,14 +144,17 @@
 			</h2>
 			<TagForm :vault-id="vaultId" layout="row">
 				<Field
-					v-if="vaults.length > 1"
+					v-if="ownVaults.length > 1"
 					:label="t('vault.vault')"
 					class="w-full max-w-[200px]"
 				>
 					<NativeSelect
 						v-model="vaultId"
 						:items="
-							vaults.map((v) => ({ value: v.id, label: v.name }))
+							ownVaults.map((v) => ({
+								value: v.id,
+								label: v.name,
+							}))
 						"
 					/>
 				</Field>

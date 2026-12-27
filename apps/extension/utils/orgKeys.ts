@@ -13,6 +13,7 @@ import {
 	type KeyRequest,
 	type MemberDto,
 	type OrgDto,
+	type VouchDto,
 } from '@wirelock/client';
 import {
 	createMembershipKey,
@@ -26,23 +27,26 @@ import {
 } from '@wirelock/core';
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
-import { ORG, canVouch, checkPin, isSettled } from './pins';
+import { ORG, canVouch, checkPin, isPinned, isSettled } from './pins';
 import { VAULT, StorageError, type AnyVault } from './records';
 import { currentLogin, ownerOf, prove, request } from './server';
 import { createReplicaStore } from './serverArea';
 import {
 	openKeys,
+	keepOpen,
+	newState,
 	openKnown,
-	openOwn,
 	openShared,
 	readOrgs,
 	saveKnown,
+	saveState,
 	trusts,
+	wrapsOf,
 	writeBeside,
 	type Keys,
 	type Known,
+	type NotKnown,
 	type OrgState,
-	type Sent,
 } from './sharedKeys';
 import { statusItem, syncInUse } from './syncRunner';
 
@@ -56,9 +60,11 @@ export interface OrgWarning {
 	// Whose key it is about; missing: that of the organisation, or nobody knows
 	member?: string;
 	// `changed`: another key than the pinned one. `sender`: something is there from
-	// somebody whose key is not pinned. `closed`: the own key does not open.
-	reason: 'changed' | 'sender' | 'closed';
-	// With `changed`: what the server names now, for `acceptPin`
+	// somebody whose key is not pinned. The others are about the own membership key,
+	// and nothing goes on until they are solved: see `NotKnown`.
+	reason: 'changed' | 'sender' | NotKnown;
+	// What the server names now. With `changed` for `acceptPin`, with `own` and
+	// `pins` for `acceptOwn`; missing: it has none.
 	key?: PublicKey;
 }
 
@@ -151,53 +157,43 @@ async function give(pass: Pass, path: string, body: object): Promise<boolean> {
 
 const inUrl = encodeURIComponent;
 
-// All of `org` which somebody has sealed for this person
-const wrapsOf = (org: OrgDto, vaults: Map<string, AnyVault>): Sent[] =>
-	[
-		...(org.teams ?? []).flatMap((team) => [team.own, team.org]),
-		...[...vaults.values()]
-			.filter((vault) => vault.org === org.id)
-			.map(({ from = '', key }) => ({ from, wrap: key })),
-	].filter((sent) => sent !== null);
-
-// What `subject` has sealed with the key it had stays open, as far as it is here
-// already
 function movePin(
-	{ pins, unsent, former, managers }: Known,
+	known: Known,
 	subject: string,
-	key: PublicKey,
+	{ keyId, publicKey }: PublicKey,
 	how: 'moved' | 'accepted',
 	org: OrgDto,
 	vaults: Map<string, AnyVault>
 ): void {
-	const old = Object.hasOwn(pins, subject)
-		? Reflect.get<Record<string, PublicKey>, string>(pins, subject)
-				.publicKey
-		: undefined;
-	const own = managers.includes(subject) ? org.orgKey?.own : null;
-	for (const { from, wrap } of [
-		...wrapsOf(org, vaults),
-		...(own ? [own] : []),
-	])
-		if (from === old) former.push(wrap);
-	Reflect.set(pins, subject, { ...key });
+	const { pins, unsent } = known;
+	const old = new Map(Object.entries(pins)).get(subject);
+	if (old) keepOpen(known, subject, old.publicKey, org, vaults);
+	if (how === 'accepted') {
+		const given = new Set([
+			...known.given,
+			...(old ? [old.publicKey] : []),
+		]);
+		given.delete(publicKey);
+		known.given = [...given];
+	}
+	Reflect.set(pins, subject, { keyId, publicKey });
 	Reflect.set(unsent, subject, how);
 }
 
 // Moves the pins for which somebody may speak, in the order of the server. Returns
-// the ids of the vouches which are done.
+// the ids of the vouches which are done, and those which do not count.
 async function takeVouches(
 	{ ask, vaults }: Pass,
 	org: OrgDto,
 	known: Known,
-	members: MemberDto[],
-	warn: (warning: Omit<OrgWarning, 'org'>) => void
-): Promise<string[]> {
-	if (!org.vouches) return [];
+	members: MemberDto[]
+): Promise<{ done: string[]; refused: VouchDto[] }> {
+	const done: string[] = [];
+	const refused: VouchDto[] = [];
+	if (!org.vouches) return { done, refused };
 	const path = `orgs/${inUrl(org.id)}/vouches`;
 	const vouches = await ask('GET', path, undefined, isVouches);
 	const { pins, managers, key } = known;
-	const done: string[] = [];
 	for (const vouch of vouches) {
 		const { id, subject, keyId, from, wrap } = vouch;
 		const isKnown =
@@ -217,13 +213,9 @@ async function takeVouches(
 			const next = { keyId, publicKey };
 			movePin(known, subject, next, 'moved', org, vaults);
 			done.push(id);
-		} else
-			warn({
-				...(subject !== ORG && { member: subject }),
-				reason: 'sender',
-			});
+		} else refused.push(vouch);
 	}
-	return done;
+	return { done, refused };
 }
 
 // Whether the key is the pinned one. The first one is remembered.
@@ -234,7 +226,7 @@ function look(
 ): boolean {
 	const found = checkPin(pins, subject, { keyId, publicKey });
 	if (found === 'new') {
-		Reflect.set(pins, subject, { keyId, publicKey });
+		Reflect.set(pins, subject, { keyId, publicKey, seen: true });
 		Reflect.set(unsent, subject, 'seen');
 	}
 	return found !== 'changed';
@@ -403,11 +395,15 @@ async function runOrg(
 	}
 
 	if (org.key === undefined) return;
+	const state = before ?? newState(await readUserId());
 	if (org.key === null) {
+		if (state.own && !state.isGone) return warn({ reason: 'own' });
 		const { record } = await createMembershipKey(
-			before?.userId ?? (await readUserId()),
-			...([org.id, opened.userKey, org.nextKeyId] as const)
+			...([state.userId, org.id, opened.userKey, org.nextKeyId] as const)
 		);
+		// Before it is sent: the answer may never come
+		const made = record.publicKey;
+		await saveState(opened, org.id, { ...state, made });
 		const code = await refusalOf(
 			ask('PUT', `${path}/membership-key`, record)
 		);
@@ -415,11 +411,16 @@ async function runOrg(
 		if (!code || ['M-KE', 'M-VER'].includes(code)) pass.hasChanged = true;
 		return;
 	}
-	const userId = before?.userId ?? (await readUserId());
-	const known = await openOwn(org, userId, opened)
-		.then((key) => openKnown(org, userId, key, before))
-		.catch(() => null);
-	if (!known) return warn({ reason: 'closed' });
+	const known = await openKnown(org, state, opened, pass.vaults);
+	if (typeof known === 'string') {
+		const { keyId, publicKey } = org.key;
+		// For the click
+		if (known === 'pins') await saveState(opened, org.id, state);
+		return warn({
+			reason: known,
+			...(known !== 'closed' && { key: { keyId, publicKey } }),
+		});
+	}
 	const { key: me, pins } = known;
 
 	const { orgKey } = org;
@@ -436,7 +437,7 @@ async function runOrg(
 	const wraps = wrapsOf(org, pass.vaults);
 	const isStale = org.key.stale;
 	const members =
-		!before ||
+		known.managers.length === 0 ||
 		wasWarned ||
 		org.vouches ||
 		(org.requests && !isStale) ||
@@ -450,13 +451,29 @@ async function runOrg(
 			.map(({ id }) => id);
 
 	// First, so that a renewed key does not look like a swapped one
-	const done = await takeVouches(pass, org, known, members, warn);
+	const { done, refused } = await takeVouches(pass, org, known, members);
+	const seen = new Set(Object.keys(pins));
 	for (const { id, key } of members)
 		if (key && id !== org.memberId && !look(known, id, key))
 			warn({ member: id, reason: 'changed', key });
+	const isNew = (subject: string) =>
+		!seen.has(subject) && Object.hasOwn(pins, subject);
+	// Whoever is new here may be the one who speaks: the next pass looks again
+	const waits = new Set<string>();
+	for (const { subject, from } of refused)
+		if (
+			isNew(subject) ||
+			isPinned(pins, from, Object.keys(pins).filter(isNew))
+		)
+			waits.add(subject);
+		else
+			warn({
+				...(subject !== ORG && { member: subject }),
+				reason: 'sender',
+			});
 	if (orgKey) {
 		const { keyId, publicKey } = orgKey;
-		if (!look(known, ORG, orgKey))
+		if (!look(known, ORG, orgKey) && !waits.has(ORG))
 			warn({ reason: 'changed', key: { keyId, publicKey } });
 	} else if (Object.hasOwn(pins, ORG)) warn({ reason: 'changed' });
 	else if (orgKey === null && isManager && !isStale) {
@@ -467,7 +484,11 @@ async function runOrg(
 		);
 		const body = { publicKey, from: me.publicKey, wrap };
 		const code = await refusalOf(ask('PUT', `${path}/keys`, body));
-		if (!code) look(known, ORG, { keyId: 1, publicKey });
+		// Not only seen
+		if (!code) {
+			Reflect.set(pins, ORG, { keyId: 1, publicKey });
+			Reflect.set(known.unsent, ORG, 'moved');
+		}
 		// As with the membership key
 		if (!code || ['O-KE', 'O-VER'].includes(code)) pass.hasChanged = true;
 	}
@@ -520,14 +541,17 @@ async function storePins(
 	);
 	known.revision = org.pinsRevision;
 	const state = ({
-		me,
+		own,
 		revision,
 		managers,
 		former,
 	}: Omit<OrgState, 'pins'>) =>
-		JSON.stringify([me, revision, managers, former]);
+		JSON.stringify([own, revision, managers, former]);
 	const isChanged = Object.keys(known.unsent).length > 0;
-	if (!isChanged) {
+	// The server has lost them; a new device of the person would be stopped
+	const isMissing =
+		org.pins === undefined && Object.keys(known.pins).length > 0;
+	if (!isChanged && !isMissing) {
 		if (!before || state(before) !== state(known))
 			await saveKnown(opened, org, known);
 		return true;
@@ -536,7 +560,7 @@ async function storePins(
 	const body = { revision: org.pinsRevision ?? 0, pins };
 	const path = `orgs/${inUrl(org.id)}/membership-key/pins`;
 	const code = await refusalOf(ask('PUT', path, body));
-	if (!code || code === 'S-CF') pass.hasChanged = true;
+	pass.hasChanged ||= isChanged && (!code || code === 'S-CF');
 	if (code) return false;
 	known.unsent = {};
 	await saveKnown(opened, org, known);
@@ -559,8 +583,25 @@ async function runOrgKeys(
 	for (const org of orgs) {
 		if (org.resting) continue;
 		const wasWarned = !!last?.warnings.some((w) => w.org === org.id);
-		// If the server refuses something else, the other organisations go on
-		await refusalOf(runOrg(pass, org, states.get(org.id), wasWarned));
+		// If the server refuses something else, or answers wrongly, the other
+		// organisations go on
+		const run = runOrg(pass, org, states.get(org.id), wasWarned);
+		await refusalOf(run).catch((error: unknown) => {
+			if (!(error instanceof ApiError && error.code === INVALID))
+				throw error;
+			// What was found before still counts
+			const { warnings, waiting } = pass.report;
+			pass.report = {
+				waiting: [
+					...waiting.filter((id) => id !== org.id),
+					...(last?.waiting.filter((id) => id === org.id) ?? []),
+				],
+				warnings: [
+					...warnings.filter((w) => w.org !== org.id),
+					...(last?.warnings.filter((w) => w.org === org.id) ?? []),
+				],
+			};
+		});
 	}
 	return pass;
 }
@@ -620,40 +661,80 @@ export async function syncOrgKeys(
 	return false;
 }
 
-// The user has compared the key which `warning` names, and lets it pass. The next
-// pass tells it to their other devices and goes on with what had to wait:
-// `syncOrgKeys`. `changed`: the server names another one by now.
-export async function acceptPin(
+// What a click on a warning does to an organisation. `change` is given the state here
+// and saves the new one; afterwards the warning is gone, and the pass is not done for
+// this sync any more. `changed`: the server names something else by now.
+const answer = (
 	opened: Opened,
-	{ org: id, member }: Pick<OrgWarning, 'org' | 'member'>,
-	key: PublicKey
-): Promise<void> {
-	await withOrgsLock(async () => {
+	id: string,
+	isAsked: (warning: OrgWarning) => boolean,
+	key: PublicKey | undefined,
+	change: (org: OrgDto, before: OrgState) => Promise<void>
+): Promise<void> =>
+	withOrgsLock(async () => {
 		const { orgs, states } = await readOrgs();
 		const org = orgs.find((other) => other.id === id);
 		const before = states.get(id);
 		const last = await orgReportItem.getValue();
-		const isAsked = (w: OrgWarning) =>
-			w.org === id && w.member === member && w.reason === 'changed';
-		const asked = last?.warnings.find(isAsked)?.key;
+		const isThis = (w: OrgWarning) => w.org === id && isAsked(w);
+		const asked = last?.warnings.find(isThis);
 		if (
 			!org ||
 			!before ||
-			asked?.keyId !== key.keyId ||
-			asked.publicKey !== key.publicKey
+			!asked ||
+			asked.key?.keyId !== key?.keyId ||
+			asked.key?.publicKey !== key?.publicKey
 		)
 			throw new StorageError('changed');
-		const { userId } = before;
-		const own = await openOwn(org, userId, opened);
-		const known = await openKnown(org, userId, own, before);
-		const vaults = await readVaults();
-		movePin(known, member ?? ORG, key, 'accepted', org, vaults);
-		await saveKnown(opened, org, known);
+		await change(org, before);
 		const { waiting, warnings } = last!;
-		// Without `at`: not done for this sync any more
 		await store(opened, {
 			waiting,
-			warnings: warnings.filter((w) => !isAsked(w)),
+			warnings: warnings.filter((w) => !isThis(w)),
 		});
 	});
-}
+
+// The user has compared the key which `warning` names, and lets it pass. The next
+// pass tells it to their other devices and goes on with what had to wait:
+// `syncOrgKeys`.
+export const acceptPin = (
+	opened: Opened,
+	{ org: id, member }: Pick<OrgWarning, 'org' | 'member'>,
+	key: PublicKey
+): Promise<void> =>
+	answer(
+		...([opened, id] as const),
+		(w) => w.reason === 'changed' && w.member === member,
+		key,
+		async (org, before) => {
+			const vaults = await readVaults();
+			const known = await openKnown(org, before, opened, vaults);
+			if (typeof known === 'string') throw new StorageError('locked');
+			movePin(known, member ?? ORG, key, 'accepted', org, vaults);
+			await saveKnown(opened, org, known);
+		}
+	);
+
+// The user goes on with the own membership key which a warning `own` or `pins`
+// names, or with a new one if it names none. The pins of this device stay as far as
+// they open; without any, whatever the server names next is taken as seen first.
+export const acceptOwn = (
+	opened: Opened,
+	{ org: id }: Pick<OrgWarning, 'org'>,
+	key?: PublicKey
+): Promise<void> =>
+	answer(
+		...([opened, id] as const),
+		({ reason }) => reason === 'own' || reason === 'pins',
+		key,
+		async (org, before) => {
+			if (org.key?.publicKey !== key?.publicKey)
+				throw new StorageError('changed');
+			if (!key) return saveState(opened, id, { ...before, isGone: true });
+			const known = await openKnown(
+				...([org, before, opened, await readVaults(), true] as const)
+			);
+			if (typeof known === 'string') throw new StorageError('locked');
+			await saveKnown(opened, org, known);
+		}
+	);

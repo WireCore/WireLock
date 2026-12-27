@@ -29,7 +29,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { vaults, load, save } = useItems();
+	const { ownVaults, load, save } = useItems();
 
 	let id = '';
 	const name = ref('');
@@ -83,10 +83,10 @@
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
-			if (vaults.value.length === 0) {
+			if (ownVaults.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (vaults.value.length > 1) {
+				if (ownVaults.value.length > 1) {
 					await nextTick();
 					return placeFields.value?.focusVault();
 				}

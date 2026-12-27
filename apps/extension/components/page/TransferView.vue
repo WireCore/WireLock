@@ -50,8 +50,10 @@
 	const busy = defineModel<boolean>('busy', { required: true });
 
 	const { t } = useI18n();
-	const { items, vaults } = useItems();
-	const twice = computed(() => duplicateGroups(readable(items.value)).length);
+	const { ownItems, ownVaults } = useItems();
+	const twice = computed(
+		() => duplicateGroups(readable(ownItems.value)).length
+	);
 
 	const file = shallowRef<{ name: string; nodes: ImportNode[] }>();
 	const backup = shallowRef<{ name: string; file: BackupFile }>();
@@ -292,14 +294,17 @@
 				@submit.prevent="importFile"
 			>
 				<Field
-					v-if="vaults.length > 1"
+					v-if="ownVaults.length > 1"
 					:label="t('transfer.vault')"
 					class="w-full max-w-[260px]"
 				>
 					<NativeSelect
 						v-model="vaultId"
 						:items="
-							vaults.map((v) => ({ value: v.id, label: v.name }))
+							ownVaults.map((v) => ({
+								value: v.id,
+								label: v.name,
+							}))
 						"
 						:disabled="busy"
 					/>

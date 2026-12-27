@@ -2,6 +2,7 @@ import type {
 	Folder,
 	Item,
 	Note,
+	Place,
 	ReadableItem,
 	Tag,
 	Vault,
@@ -200,6 +201,20 @@ export const labelsOf = (items: ReadableItem[]) => {
 };
 
 // Shown only where there are several
+// Where a new entry or folder goes when `folder` or `vault` is open: there, or into
+// the first of `vaults` if it is in none of them
+export function placeIn(
+	vaults: Vault[],
+	folder?: Folder,
+	vault?: Vault
+): Place {
+	const isIn = (id?: string) => vaults.some((v) => v.id === id);
+	if (folder && isIn(folder.vaultId))
+		return { vaultId: folder.vaultId, parentId: folder.id };
+	const { id = '' } = (isIn(vault?.id) ? vault : vaults[0]) ?? {};
+	return { vaultId: id, parentId: null };
+}
+
 export const vaultLabel = (vaults: Vault[], id: string) =>
 	vaults.length > 1 ? (vaults.find((v) => v.id === id)?.name ?? '') : '';
 

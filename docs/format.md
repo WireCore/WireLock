@@ -174,7 +174,7 @@ The pins are the public keys a person has seen of the other members and of the
 organisation. The plaintext is JSON, by member ID and `org`:
 
 ```ts
-Record<string, { keyId: number; publicKey: string }>;
+Record<string, { keyId: number; publicKey: string; seen?: true }>;
 ```
 
 IDs must not be empty, and every public key is 32 bytes. Otherwise the whole
@@ -184,6 +184,27 @@ organisations and teams have no fixed form.
 A pin whose public key is 32 zero bytes is **disputed**: two devices of the person have
 seen different keys. No key exchange takes that value, so nothing can be sealed to it or
 come from it, and no vouch moves it. Only the person can replace it.
+
+`seen: true` marks a key that this person has only seen: nobody has vouched for it, and
+they have not accepted it. When two devices of the person have different pins for the same
+subject:
+
+- One with the mark never replaces another key. Two of them, or one with the mark and a
+  higher `keyId` than the other's without it, make a contradiction: a pin with the mark
+  becomes disputed, with the higher `keyId`, and one without it stays.
+- One without the mark replaces another key if its `keyId` is higher. It also ends a
+  dispute, or replaces a pin with the mark, if its `keyId` is the same.
+- A device does not take back a key that the person has given up on it. After a server was
+  restored they may accept a key with a lower `keyId`: that takes one click on each device.
+
+A server can answer with an older state. A device therefore keeps its own membership key
+record and its pins as long as it has a copy, also when the organisation is missing in a
+list. It makes no new membership key when the server has none any more, and opens nothing
+with one whose `keyId` is lower, or the same with another public key, until the person
+agrees. After a higher one it goes on with the pins it had. A new device which finds a
+membership key but no pins, or an empty list, seals nothing until the person agrees; no
+device stores an empty list. **A new device cannot notice an older list that was once
+real**: whoever is missing in it counts as seen for the first time.
 
 **There is no pin for the key of a team.** Something is sealed to a team key only by a
 device that can open that key itself, by its own wrap or by the one for the

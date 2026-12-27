@@ -10,13 +10,15 @@
 	const emit = defineEmits<{ select: [action: string] }>();
 
 	const { t } = useI18n();
-	const { vaults } = useItems();
-	// The last vault stays: the settings can reset everything
+	const { ownVaults } = useItems();
+	// The last own vault stays: the settings can reset everything
 	const actions = computed(() =>
 		[
 			{ action: 'rename', label: t('folder.rename'), icon: Pencil },
 			{ action: 'delete', label: t('vault.delete'), icon: Trash2 },
-		].filter(({ action }) => action !== 'delete' || vaults.value.length > 1)
+		].filter(
+			({ action }) => action !== 'delete' || ownVaults.value.length > 1
+		)
 	);
 </script>
 

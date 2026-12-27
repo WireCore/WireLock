@@ -77,6 +77,7 @@
 		labelsOf,
 		folderPath,
 		folderUrls,
+		placeIn,
 		previewOf,
 		shortUrl,
 		unreadableOf,
@@ -101,7 +102,15 @@
 	const emit = defineEmits<{ lock: [] }>();
 
 	const { t } = useI18n();
-	const { items: stored, trash, tags, vaults, load, restore } = useItems();
+	const {
+		items: stored,
+		trash,
+		tags,
+		vaults,
+		ownVaults,
+		load,
+		restore,
+	} = useItems();
 	const trashed = computed(() => trashRoots(trash.value).length);
 	const items = computed(() => readable(stored.value));
 	const { query, tagKeys, choices, searching, results, clear } = useSearch(
@@ -218,20 +227,15 @@
 			.filter(Boolean)
 			.join(' / ');
 	// Where a new entry or folder goes
-	const newPlace = computed((): Place => ({
-		vaultId:
-			folder.value?.vaultId ??
-			vault.value?.id ??
-			vaults.value[0]?.id ??
-			'',
-		parentId: folderId.value,
-	}));
+	const newPlace = computed(() =>
+		placeIn(ownVaults.value, folder.value, vault.value)
+	);
 	const storedPlace = ref<Place | null>(null);
 	// Where a page goes: what is open in the list, else the default folder
 	const pagePlace = computed(() =>
 		folder.value || vault.value
 			? newPlace.value
-			: defaultPlace(vaults.value, items.value, storedPlace.value)
+			: defaultPlace(ownVaults.value, items.value, storedPlace.value)
 	);
 
 	// Instead of the list, until the user signs in or goes on without

@@ -10,7 +10,7 @@
 	const emit = defineEmits<{ select: [action: string] }>();
 
 	const { t } = useI18n();
-	const { vaults } = useItems();
+	const { ownVaults } = useItems();
 	const actions = computed(() =>
 		[
 			{ action: 'open', label: t('page.openAll'), icon: Copy },
@@ -19,7 +19,7 @@
 			{
 				action: 'move',
 				label:
-					vaults.value.length > 1
+					ownVaults.value.length > 1
 						? t('page.moveFolderVault')
 						: t('page.moveFolder'),
 				icon: FolderInput,

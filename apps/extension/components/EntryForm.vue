@@ -40,7 +40,7 @@
 	const emit = defineEmits<{ saved: [item: ReadableItem]; cancel: [] }>();
 
 	const { t } = useI18n();
-	const { tags, vaults, load, save } = useItems();
+	const { tags, ownVaults, load, save } = useItems();
 	onMounted(() => {
 		// Reads them itself
 		if (props.submitNow) return void submit();
@@ -206,10 +206,10 @@
 		busy.value = true;
 		try {
 			// The first load has failed or is not done
-			if (vaults.value.length === 0) {
+			if (ownVaults.value.length === 0) {
 				await load();
 				// The vault field has only just appeared: seen before saving
-				if (vaults.value.length > 1) {
+				if (ownVaults.value.length > 1) {
 					await nextTick();
 					return placeFields.value?.focusVault();
 				}

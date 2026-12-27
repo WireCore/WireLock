@@ -699,7 +699,10 @@ describe('pins', () => {
 	it('come back as they were, for this membership only', async () => {
 		const pins = {
 			org: { keyId: 2, publicKey: org.publicKey },
-			[MEMBER]: { keyId: 1, publicKey: admin.publicKey },
+			[MEMBER]: {
+				...{ keyId: 1, publicKey: admin.publicKey },
+				seen: true as const,
+			},
 		};
 		const sealed = await sealPins(USER, ORG, pins, me);
 		expect(await openPins(USER, ORG, sealed, me)).toEqual(pins);

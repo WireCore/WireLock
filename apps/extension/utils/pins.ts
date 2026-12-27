@@ -11,10 +11,12 @@ export const ORG = 'org';
 // What two devices have seen differently, until the user decides: a point which no
 // key exchange takes, so nothing can be sealed to it or come from it
 const DISPUTED = 'A'.repeat(43);
-const isDisputed = ({ publicKey }: Pin) => publicKey === DISPUTED;
+export const isDisputed = ({ publicKey }: Pin) => publicKey === DISPUTED;
+// Somebody has vouched for it, or the user has accepted it
+const isDecided = (pin: Pin) => !pin.seen && !isDisputed(pin);
 
-// What this device has changed since the server had the pins last. `seen`: for the
-// first time; `moved`: by a vouch; `accepted`: by the user.
+// Which of its pins this device still has to store on the server. `seen`: for the
+// first time; `moved`: by a vouch or into a dispute; `accepted`: by the user.
 export type Unsent = Record<string, 'seen' | 'moved' | 'accepted'>;
 
 const pinOf = (pins: Pins, subject: string): Pin | undefined =>
@@ -70,12 +72,14 @@ export function isSettled(
 }
 
 // `mine` on this device with what is `unsent` of it, `theirs` on the server, where
-// another own device has written them. The server can also give an older list: a
-// lower `keyId` never wins by itself.
+// another own device has written them. The server can also give an older list, so
+// what was only seen never replaces another key, and a decision only a lower number
+// or an open question. `given`: public keys which the user has given up here.
 export function mergePins(
 	mine: Pins,
 	unsent: Unsent,
-	theirs: Pins
+	theirs: Pins,
+	given: string[] = []
 ): { pins: Pins; unsent: Unsent } {
 	const pins = new Map(Object.entries(theirs));
 	const left = new Map<string, Unsent[string]>();
@@ -87,16 +91,21 @@ export function mergePins(
 			pins.set(subject, pin);
 			if (how) left.set(subject, how);
 		};
+		const isOpen = !!own.seen || isDisputed(own);
 		if (!other || change === 'accepted') keep(own);
-		else if (checkPin(theirs, subject, own) === 'same') continue;
-		// What was decided on the other device counts, unless this one has found
-		// the dispute only now
-		else if (isDisputed(own)) {
-			if (change) keep(own);
-		} else if (isDisputed(other)) continue;
-		else if (change === 'seen' || own.keyId === other.keyId)
-			keep({ keyId: own.keyId, publicKey: DISPUTED }, 'moved');
-		else if (own.keyId > other.keyId) keep(own);
+		else if (checkPin(theirs, subject, own) === 'same') {
+			if (other.seen && !own.seen) keep(own);
+		} else if (
+			isDecided(other) &&
+			!given.includes(other.publicKey) &&
+			(isOpen ? other.keyId >= own.keyId : other.keyId > own.keyId)
+		)
+			continue;
+		else if (!own.seen) keep(own);
+		else if (!isDisputed(other)) {
+			const keyId = Math.max(own.keyId, other.keyId);
+			keep({ keyId, publicKey: DISPUTED }, 'moved');
+		}
 	}
 	return {
 		pins: Object.fromEntries(pins),

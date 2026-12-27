@@ -15,7 +15,14 @@ import {
 	type Pins,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { ORG, checkPin, isPinned, mergePins, type Unsent } from './pins';
+import {
+	ORG,
+	checkPin,
+	isDisputed,
+	isPinned,
+	mergePins,
+	type Unsent,
+} from './pins';
 import { StorageError, type AnyVault } from './records';
 import { copyAccountId } from './serverArea';
 import { withItemsLock } from './vault';
@@ -24,15 +31,31 @@ export const ORGS = 'srv:orgs';
 // By organisation. Nothing in it is readable without the user key, but ids.
 export const ORG_KEYS = 'srv:orgKeys';
 
+// The own membership key as the server has it: `wrap` opens with the user key
+export type OwnRecord = Pick<
+	NonNullable<OrgDto['key']>,
+	'keyId' | 'publicKey' | 'wrap'
+>;
+
+// Stays when the organisation is missing in a list: only `removeCopy` ends it. Else
+// a server could make this device forget its pins.
 export interface OrgState {
 	// Of the login, on the server: the membership key is bound to it
 	userId: string;
-	// The own public key, which `pins` is sealed to
-	me: string;
-	pins: string;
+	// The own key which was in use here last, and the pins sealed to it. Both are
+	// missing before the first one.
+	own?: OwnRecord;
+	pins?: string;
+	// The public key which this device has made since. The server may have it, or may
+	// have taken that of another device.
+	made?: string;
+	// The user knows that `own` is gone from the server
+	isGone?: true;
 	// Of the list on the server which is in `pins`
 	revision?: number;
 	unsent: Unsent;
+	// Public keys which the user has given up by accepting others
+	given: string[];
 	// Members who are owner or admin, as the list said last
 	managers: string[];
 	// Wraps which were here already when their sender got another key: they stay
@@ -40,7 +63,16 @@ export interface OrgState {
 	former: string[];
 }
 
-export interface Known extends Omit<OrgState, 'pins'> {
+export const newState = (userId: string): OrgState => ({
+	userId,
+	...{ unsent: {}, given: [], managers: [], former: [] },
+});
+
+export interface Known extends Omit<
+	OrgState,
+	'pins' | 'own' | 'made' | 'isGone'
+> {
+	own: OwnRecord;
 	key: KeyPair;
 	pins: Pins;
 }
@@ -78,69 +110,126 @@ export const writeBeside = (
 		await local().set(await data());
 	});
 
+export const saveState = (
+	opened: Opened,
+	id: string,
+	state: OrgState
+): Promise<void> =>
+	writeBeside(opened, async () => {
+		const { states } = await readOrgs();
+		states.set(id, state);
+		return { [ORG_KEYS]: Object.fromEntries(states) };
+	});
+
 export async function saveKnown(
 	opened: Opened,
-	org: OrgDto,
+	{ id }: OrgDto,
 	{ key, pins, ...state }: Known
 ): Promise<string> {
-	const sealed = await sealPins(state.userId, org.id, pins, key);
-	await writeBeside(opened, async () => {
-		const { orgs, states } = await readOrgs();
-		states.set(org.id, { ...state, pins: sealed });
-		// Those which the person has left are gone
-		const left = [...states].filter(([id]) =>
-			orgs.some((other) => other.id === id)
-		);
-		return { [ORG_KEYS]: Object.fromEntries(left) };
-	});
+	const sealed = await sealPins(state.userId, id, pins, key);
+	await saveState(opened, id, { ...state, pins: sealed });
 	return sealed;
 }
 
-// The own membership key; throws if it does not open. After a recovery it is sealed
-// otherwise.
-// shortcut: no such key opens here, until recoveries in organisations are built
-export async function openOwn(
-	{ id, key }: OrgDto,
-	userId: string,
-	{ userKey }: Opened
-): Promise<KeyPair> {
-	if (!key || key.userKeyId !== undefined || key.from !== undefined)
-		throw new StorageError('locked');
-	return openMembershipKey(userId, id, key, userKey);
+// All of `org` which somebody has sealed for this person, but the org key
+export const wrapsOf = (org: OrgDto, vaults: Map<string, AnyVault>): Sent[] =>
+	[
+		...(org.teams ?? []).flatMap((team) => [team.own, team.org]),
+		...[...vaults.values()]
+			.filter((vault) => vault.org === org.id)
+			.map(({ from = '', key }) => ({ from, wrap: key })),
+	].filter((sent) => sent !== null);
+
+// What `subject` has sealed with the key `publicKey`, which they had, stays open as
+// far as it is here already
+export function keepOpen(
+	{ former, managers }: Pick<OrgState, 'former' | 'managers'>,
+	subject: string,
+	publicKey: string,
+	org: OrgDto,
+	vaults: Map<string, AnyVault>
+): void {
+	const own = managers.includes(subject) ? org.orgKey?.own : null;
+	for (const { from, wrap } of [
+		...wrapsOf(org, vaults),
+		...(own ? [own] : []),
+	])
+		if (from === publicKey && !former.includes(wrap)) former.push(wrap);
 }
 
+// Opens a membership key of one's own. After a recovery it is sealed otherwise.
+// shortcut: no such key opens here, until recoveries in organisations are built
+async function openOwn(
+	id: string,
+	key: NonNullable<OrgDto['key']>,
+	userId: string,
+	{ userKey }: Opened
+): Promise<KeyPair | null> {
+	if (key.userKeyId !== undefined || key.from !== undefined) return null;
+	return openMembershipKey(userId, id, key, userKey).catch(() => null);
+}
+
+// Why nothing opens. `closed`: the own membership key does not. `own`: it is not
+// the one which was in use here, nor a later one. `pins`: this device is new and
+// the server has no pins, although whoever made the key has stored some.
+export type NotKnown = 'closed' | 'own' | 'pins';
+
 // What this device knows of the organisation, with what others of the person have
-// stored on the server; throws if that does not open
+// stored on the server. `isAccepted`: the user takes the key as it is.
 export async function openKnown(
 	org: OrgDto,
-	userId: string,
-	key: KeyPair,
-	before?: OrgState
-): Promise<Known> {
-	const open = async (pins?: string): Promise<Pins> =>
-		pins === undefined ? {} : openPins(userId, org.id, pins, key);
-	const theirs = await open(org.pins);
-	// Of an earlier membership key: only the server has them sealed to this one
-	const isSame = before?.me === key.publicKey;
-	const mine = isSame ? await open(before.pins) : {};
-	return {
-		userId,
-		key,
-		me: key.publicKey,
-		managers: before?.managers ?? [],
-		former: [...(before?.former ?? [])],
-		...mergePins(mine, isSame ? before.unsent : {}, theirs),
+	before: OrgState,
+	opened: Opened,
+	vaults: Map<string, AnyVault>,
+	isAccepted = false
+): Promise<Known | NotKnown> {
+	const { id, key: record } = org;
+	const { userId, own, pins: sealed, made, managers, given } = before;
+	if (!record) return 'closed';
+	const { keyId, publicKey, wrap } = record;
+	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
+	const isMine = isSame || made === publicKey || isAccepted;
+	if (own && !isMine && keyId <= own.keyId) return 'own';
+	const key = await openOwn(id, record, userId, opened);
+	if (!key) return 'closed';
+	const open = (pins: string, by: KeyPair) =>
+		openPins(userId, id, pins, by).catch(() => null);
+
+	const theirs = org.pins === undefined ? {} : await open(org.pins, key);
+	if (!theirs) return 'closed';
+	let mine: Pins | null = {};
+	if (own && sealed) {
+		const by = isSame
+			? key
+			: await openOwn(id, { ...own, stale: false }, userId, opened);
+		mine = by && (await open(sealed, by));
+		if (!mine && !isAccepted) return 'own';
+	} else if (!isMine && Object.keys(theirs).length === 0) return 'pins';
+
+	const known: Known = {
+		...{ userId, managers, given, key },
+		own: { keyId, publicKey, wrap },
+		former: [...before.former],
+		...mergePins(mine ?? {}, before.unsent, theirs, given),
 	};
+	for (const [subject, pin] of Object.entries(mine ?? {})) {
+		const now = new Map(Object.entries(known.pins)).get(subject)!;
+		if (now.publicKey !== pin.publicKey && !isDisputed(now))
+			keepOpen(known, subject, pin.publicKey, org, vaults);
+	}
+	return known;
 }
 
 // Whether this device takes what `sent` holds from its sender. `subjects`: who may
 // send it, else every member.
 export const trusts = (
-	{ me, pins, former }: Known,
+	{ own, pins, former }: Known,
 	{ from, wrap }: Sent,
 	subjects?: string[]
 ): boolean =>
-	from === me || former.includes(wrap) || isPinned(pins, from, subjects);
+	from === own.publicKey ||
+	former.includes(wrap) ||
+	isPinned(pins, from, subjects);
 
 export interface Keys {
 	org: KeyPair | null;
@@ -241,10 +330,8 @@ export async function openSharedKeys(
 		const before = states.get(org.id);
 		const inside = [...vaults].filter(([, vault]) => vault.org === org.id);
 		if (!before || inside.length === 0) continue;
-		const known = await openOwn(org, before.userId, opened)
-			.then((key) => openKnown(org, before.userId, key, before))
-			.catch(() => null);
-		if (!known) continue;
+		const known = await openKnown(org, before, opened, vaults);
+		if (typeof known === 'string') continue;
 		const keys = await openKeys(org, known);
 		for (const [id, vault] of inside) {
 			const shared = await openShared(id, vault, known, keys);

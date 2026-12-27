@@ -33,8 +33,12 @@ export interface Grantee {
 	id: string;
 }
 
-// The public keys a person has seen, by member id, and `org`
-export type Pins = Record<string, { keyId: number; publicKey: string }>;
+// The public keys a person has seen, by member id, and `org`. `seen`: nobody has
+// vouched for it, and the person has not accepted it.
+export type Pins = Record<
+	string,
+	{ keyId: number; publicKey: string; seen?: true }
+>;
 
 const membershipAad = (userId: string, orgId: string, keyId: number) =>
 	aad(
@@ -358,7 +362,11 @@ function checkPins(value: unknown): Pins {
 		checkRecord(pin, { keyId: isVersion, publicKey: isString });
 		publicKeyBytes(pin.publicKey);
 		if (!id) throw new CoreError('format');
-		return [id, { keyId: pin.keyId, publicKey: pin.publicKey }] as const;
+		const { keyId, publicKey, seen } = pin;
+		return [
+			id,
+			{ keyId, publicKey, ...(seen === true && { seen }) },
+		] as const;
 	});
 	// Without a prototype, so that `constructor` is nobody's id
 	return Object.setPrototypeOf(Object.fromEntries(pins), null) as Pins;

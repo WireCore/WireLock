@@ -49,7 +49,10 @@ export function defaultPlace(
 	stored: Place | null
 ): Place {
 	const folder = items.find(
-		(i) => i.id === stored?.parentId && i.type === 'folder'
+		(i) =>
+			i.id === stored?.parentId &&
+			i.type === 'folder' &&
+			vaults.some((v) => v.id === i.vaultId)
 	);
 	if (folder) return { vaultId: folder.vaultId, parentId: folder.id };
 	const vault = vaults.find((v) => v.id === stored?.vaultId) ?? vaults[0];

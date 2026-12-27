@@ -5,7 +5,6 @@ import type {
 	Folder,
 	Kind,
 	Note,
-	Place,
 	ReadableItem,
 	Tag,
 	Unreadable,
@@ -16,6 +15,7 @@ import {
 	folderPath,
 	folderUrls,
 	labelsOf,
+	placeIn,
 	vaultLabel,
 } from '../utils/items';
 import { useRowLimit } from './useRowLimit';
@@ -151,14 +151,13 @@ export function usePageView(
 			.filter(Boolean)
 			.join(' / ');
 	// Where a new entry or folder goes
-	const newPlace = computed((): Place => ({
-		vaultId:
-			folder.value?.vaultId ??
-			vault.value?.id ??
-			vaults.value[0]?.id ??
-			'',
-		parentId: folder.value?.id ?? null,
-	}));
+	const newPlace = computed(() =>
+		placeIn(
+			vaults.value.filter((v) => !v.shared),
+			folder.value,
+			vault.value
+		)
+	);
 
 	const current = computed(() => {
 		if (section.value === 'settings' || section.value === 'invites')

@@ -21,7 +21,7 @@
 	const busy = defineModel<boolean>('busy', { required: true });
 
 	const { t } = useI18n();
-	const { vaults } = useItems();
+	const { ownVaults } = useItems();
 
 	// What can be ticked in a top folder: its direct subfolders, and the folder
 	// itself for the bookmarks right in it
@@ -147,11 +147,14 @@
 						</Checkbox>
 					</li>
 				</ul>
-				<Field v-if="vaults.length > 1" :label="t('transfer.vault')">
+				<Field v-if="ownVaults.length > 1" :label="t('transfer.vault')">
 					<NativeSelect
 						v-model="vaultId"
 						:items="
-							vaults.map((v) => ({ value: v.id, label: v.name }))
+							ownVaults.map((v) => ({
+								value: v.id,
+								label: v.name,
+							}))
 						"
 						:disabled="importing"
 					/>
