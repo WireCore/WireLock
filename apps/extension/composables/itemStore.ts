@@ -1,8 +1,12 @@
 // The entries of this page, and what every change of them needs
 import { shallowRef, watch } from 'vue';
-import { sealItem } from '@wirelock/core';
 import type { Item, ReadableItem, Tag, Trashed, Vault } from '../types/items';
-import { openItems, openVaults } from '../utils/open';
+import {
+	openItems,
+	openVaults,
+	sealContent,
+	type OpenVaults,
+} from '../utils/open';
 import {
 	StorageError,
 	isShared,
@@ -10,6 +14,8 @@ import {
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
+import { rightsOf, type Rights } from '../utils/rights';
+import { syncedVaults } from '../utils/serverArea';
 import { purgeExpired } from '../utils/trash';
 import {
 	areaOf,
@@ -54,28 +60,37 @@ watch(
 export const entriesOf = ({ items }: Records, vaultId: string) =>
 	[...items].filter(([, item]) => item.v === vaultId).map(([id]) => id);
 
+// Of the vaults of organisations, by id. Call inside the items lock.
+async function rightsIn({ vaults }: Records): Promise<Map<string, Rights>> {
+	const shared = [...vaults].filter(([, vault]) => isShared(vault));
+	if (shared.length === 0) return new Map();
+	const synced = await syncedVaults();
+	return new Map(
+		shared.map(([id, vault]) => [id, rightsOf(vault, synced.has(id))])
+	);
+}
+
 async function read(call: number) {
 	if (!accountId.value || !userKey.value) throw new StorageError('locked');
 	const opened = { accountId: accountId.value, userKey: userKey.value };
 	// Once per unlock
 	await (clearing ??= purgeExpired().catch(report));
-	const records = await withItemsLock(async () =>
-		readRecords(areaOf(await storedMethod()))
-	);
+	const { records, rights } = await withItemsLock(async () => {
+		const records = await readRecords(areaOf(await storedMethod()));
+		return { records, rights: await rightsIn(records) };
+	});
 	const vaults = await openVaults(records, opened);
 	const { items, trash, tags } = await openItems(records, vaults, opened);
 	// A newer call has read newer data, and a locked page shows nothing
 	if (call !== generation || accountId.value !== opened.accountId) return;
-	const inShared = (id: string) => isShared(records.vaults.get(id));
 	_items.value = items;
-	// Nothing of an organisation can be restored or deleted here
-	_trash.value = trash.filter((i) => !inShared(i.vaultId));
+	_trash.value = trash;
 	_tags.value = tags;
 	_vaults.value = [...vaults]
 		.map(([id, { name }]): Vault => ({
 			id,
 			name,
-			...(inShared(id) && { shared: true }),
+			...(rights.has(id) && { shared: true, ...rights.get(id) }),
 			size:
 				entriesOf(records, id).length -
 				tags.filter((tag) => tag.vaultId === id).length,
@@ -107,23 +122,22 @@ export async function current() {
 	if (!opened) throw new StorageError('locked');
 	const records = await readRecords(areaOf(method));
 	const vaults = await openVaults(records, opened);
-	return { method, opened, records, vaults };
+	const rights = await rightsIn(records);
+	return { method, opened, records, vaults, rights };
 }
 
 // `before`: fields of a later version, which stay
 export const sealTag = (
-	key: CryptoKey,
 	{ id, vaultId, name, color, createdAt }: Tag,
+	vaults: OpenVaults,
 	before?: object
 ) =>
-	sealItem(vaultId, key, id, {
-		...before,
-		type: 'tag',
-		parentId: null,
-		name,
-		color,
-		createdAt,
-	});
+	sealContent(
+		id,
+		vaultId,
+		{ ...before, type: 'tag', parentId: null, name, color, createdAt },
+		vaults
+	);
 
 // Shows what was written, unless the page has been locked meanwhile
 export function show(account: string, { items, tags }: Written) {

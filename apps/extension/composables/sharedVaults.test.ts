@@ -105,8 +105,9 @@ describe('a shared vault', () => {
 			expect(shared(page)).toMatchObject({ title: 'Title of b1' })
 		);
 		expect(page.store.vaults.value).toMatchObject([{}, { shared: true }]);
-		expect(page.store.trash.value).toEqual([]);
+		expect(page.store.trash.value).toMatchObject([{ id: idOf('gone') }]);
 		await page.auth.lock();
+		expect(page.store.trash.value).toEqual([]);
 		expect(page.store.vaults.value).toEqual([]);
 		expect(page.store.items.value).toEqual([]);
 		const calls = org.writes.length;
@@ -140,41 +141,12 @@ describe('a shared vault', () => {
 		expect(bodies).not.toContain(id);
 	});
 
-	it('takes no change', async () => {
+	it('is not renamed here', async () => {
 		const page = await open();
-		await vi.waitFor(() =>
-			expect(shared(page)).toMatchObject({ title: 'Title of b1' })
-		);
-		const { store } = page;
-		await page.add(bookmark(OWN));
-		const own = store.vaults.value[0].id;
-		const entry = shared(page) as ReturnType<typeof bookmark> & {
-			vaultId: string;
-		};
 		const before = await browser.storage.local.get(null);
-		const isRefused = async (task: Promise<unknown>) =>
-			expect(task).rejects.toMatchObject({ code: 'shared' });
-		await isRefused(store.save({ ...entry, title: 'x' } as never));
-		await isRefused(store.save({ ...bookmark('new'), vaultId: id }));
-		await isRefused(store.save({ ...entry, vaultId: own }));
-		await isRefused(
-			store.moveItem(entry.id, { vaultId: own, parentId: null })
+		await expect(page.store.renameVault(id, 'Other')).rejects.toMatchObject(
+			{ code: 'shared' }
 		);
-		await isRefused(store.moveItem(OWN, { vaultId: id, parentId: null }));
-		await isRefused(store.moveToTrash(entry.id));
-		await isRefused(store.remove(entry.id));
-		await isRefused(store.restore(idOf('gone')));
-		await isRefused(store.emptyTrash([idOf('gone')]));
-		await isRefused(store.removeTag(idOf('tag')));
-		await isRefused(
-			store.saveTag({ vaultId: id, name: 'New', color: 'red' })
-		);
-		await isRefused(store.renameVault(id, 'Other'));
-		await isRefused(
-			store.addAll([{ ...bookmark('new'), vaultId: id }], [])
-		);
-		await isRefused(store.mergeDuplicates(OWN, [entry.id]));
-		await isRefused(store.keepDuplicates([OWN, entry.id]));
 		expect(await browser.storage.local.get(null)).toEqual(before);
 	});
 

@@ -1,22 +1,21 @@
 // Many entries at once: imports, backups and restoring them
 import {
 	createVault as newVault,
-	sealItem,
 	type BackupContent,
 	type BackupItem,
 } from '@wirelock/core';
 import type { ReadableItem, Tag } from '../types/items';
 import { readable } from '../utils/items';
-import { openContent, openItems } from '../utils/open';
 import {
-	ITEM,
-	VAULT,
-	StorageError,
-	isShared,
-	writeRecords,
-} from '../utils/records';
+	openContent,
+	openItems,
+	sealContent,
+	type OpenVaults,
+} from '../utils/open';
+import { ITEM, VAULT, isShared, writeRecords } from '../utils/records';
 import { planRestore, type OnDuplicate } from '../utils/transfer';
 import { backupTime, isTrashed } from '../utils/trash';
+import { keptVaults } from '../utils/serverArea';
 import { withItemsLock } from '../utils/vault';
 import { changeVaults, current, sealTag, show } from './itemStore';
 
@@ -24,11 +23,6 @@ import { changeVaults, current, sealTag, show } from './itemStore';
 async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
 	const [items, account] = await withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
-		const keyOf = (vaultId: string) => {
-			const vault = vaults.get(vaultId);
-			if (!vault) throw new StorageError('noVault');
-			return vault.key;
-		};
 		const own = new Set(entries.map((i) => i.id));
 		// Another page may have deleted or moved a folder
 		const isThere = ({ vaultId, parentId }: ReadableItem) => {
@@ -42,16 +36,18 @@ async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
 		const sealed = await Promise.all([
 			...placed.map(async ({ id, vaultId, ...content }) => [
 				ITEM + id,
-				await sealItem(vaultId, keyOf(vaultId), id, content),
+				await sealContent(id, vaultId, content, vaults),
 			]),
 			...newTags.map(async (tag) => [
 				ITEM + tag.id,
-				await sealTag(keyOf(tag.vaultId), tag),
+				await sealTag(tag, vaults),
 			]),
 		]);
 		await writeRecords(
 			method,
-			Object.fromEntries(sealed) as Record<string, unknown>
+			Object.fromEntries(sealed) as Record<string, unknown>,
+			[],
+			vaults
 		);
 		return [placed, opened.accountId] as const;
 	});
@@ -116,18 +112,20 @@ function restoreBackup(content: BackupContent, mode: OnDuplicate) {
 					...records.items.keys(),
 					// Vaults which may still arrive through sync
 					...[...records.items.values()].map(({ v }) => v),
+					// Of organisations, which may come back with their entries
+					...(await keptVaults()),
 				]),
 			},
 			mode,
 			// The server counts the 30 days from when it hears of the entry
 			method === 'server' ? undefined : Date.now()
 		);
-		const keys = new Map([...vaults].map(([id, { key }]) => [id, key]));
+		const open: OpenVaults = new Map(vaults);
 		const made = await Promise.all(
 			plan.vaults.map(async ({ id, name }) => {
 				const { accountId, userKey } = opened;
 				const vault = await newVault(accountId, userKey, name, id);
-				keys.set(id, vault.key);
+				open.set(id, { name, key: vault.key });
 				return [VAULT + id, vault.record] as const;
 			})
 		);
@@ -137,22 +135,16 @@ function restoreBackup(content: BackupContent, mode: OnDuplicate) {
 					deletedAt: undefined,
 					...item,
 				};
-				const record = await sealItem(
-					vaultId,
-					keys.get(vaultId)!,
-					id,
-					content
-				);
+				const record = await sealContent(id, vaultId, content, open);
 				return [ITEM + id, { ...record, t: deletedAt }] as const;
 			}),
 			...plan.tags.map(async (tag) => {
 				const stored = records.items.get(tag.id);
 				const before =
 					stored && (await openContent(tag.id, stored, vaults));
-				const key = keys.get(tag.vaultId)!;
 				return [
 					ITEM + tag.id,
-					await sealTag(key, tag, before ?? undefined),
+					await sealTag(tag, open, before ?? undefined),
 				] as const;
 			}),
 		]);

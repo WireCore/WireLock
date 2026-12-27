@@ -1,4 +1,5 @@
 import type { ItemContent } from '@wirelock/core';
+import type { Rights } from '../utils/rights';
 
 export type SavingMethod = 'browsercloud' | 'local' | 'server';
 
@@ -38,12 +39,13 @@ export interface Tag {
 }
 export type NewTag = Pick<Tag, 'name' | 'color'>;
 
-export interface Vault {
+// With what the person may do in it: `utils/rights.ts`
+export interface Vault extends Rights {
 	id: string;
 	name: string;
 	// All entries which name it, also those which no list shows, but no tags
 	size: number;
-	// Of an organisation: only for reading
+	// Of an organisation
 	shared?: true;
 }
 

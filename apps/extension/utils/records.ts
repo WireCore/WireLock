@@ -2,7 +2,8 @@
 import type { StoredRecord } from '@wirelock/client';
 import type { AccountRecord, ItemRecord, VaultRecord } from '@wirelock/core';
 import type { SavingMethod } from '../types/items';
-import { isTooLarge } from './serverArea';
+import type { OpenVaults } from './open';
+import { isTooLarge, writeCopy } from './serverArea';
 import { areaOf, type StorageArea } from './vault';
 
 export const ACCOUNT = 'wl1:account:';
@@ -48,8 +49,14 @@ type StorageErrorCode =
 	| 'moving'
 	// The password was changed on another device, and has not opened here yet
 	| 'notOpened'
-	// Of a vault of an organisation: here it is only for reading
-	| 'shared';
+	// Of a vault of an organisation: it is renamed and deleted elsewhere
+	| 'shared'
+	// Of one, too: the person may not do that there, or not any more
+	| 'right'
+	// The person has no access to it any more, or its key is not accepted
+	| 'noAccess'
+	// The entry is on its way into another vault
+	| 'onTheWay';
 
 export class StorageError extends Error {
 	readonly code: StorageErrorCode;
@@ -190,7 +197,7 @@ async function checkQuota(set: Record<string, unknown>): Promise<void> {
 		throw new StorageError('full', used + growth - limit);
 }
 
-function translate(method: SavingMethod, error: unknown): unknown {
+export function translate(method: SavingMethod, error: unknown): unknown {
 	if (method !== 'browsercloud')
 		return /quota/i.test(String(error))
 			? new StorageError('deviceFull')
@@ -202,11 +209,12 @@ function translate(method: SavingMethod, error: unknown): unknown {
 }
 
 // Call inside the items lock. Writes all of `set` or nothing, and only then
-// removes
+// removes. `vaults`: with whose keys the entries were sealed
 export async function writeRecords(
 	method: SavingMethod,
 	set: Record<string, unknown>,
-	remove: string[] = []
+	remove: string[] = [],
+	vaults: OpenVaults = new Map()
 ): Promise<void> {
 	const area = areaOf(method);
 	const refused = (error: unknown) => {
@@ -216,7 +224,9 @@ export async function writeRecords(
 		if (method === 'browsercloud') await checkQuota(set);
 		if (method === 'server' && Object.values(set).some(isTooLarge))
 			throw new StorageError('tooLarge');
-		await area.set(set).catch(refused);
+		await (
+			method === 'server' ? writeCopy(set, vaults) : area.set(set)
+		).catch(refused);
 	}
 	// The server area keeps what is removed until the sync, which takes room
 	if (remove.length > 0) await area.remove(remove).catch(refused);

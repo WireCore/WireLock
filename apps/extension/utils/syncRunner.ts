@@ -20,6 +20,7 @@ import {
 	readPending,
 	removeCopy,
 	serverArea,
+	syncedVaults,
 } from './serverArea';
 import { endSession } from './session';
 import {
@@ -47,6 +48,12 @@ export interface SyncStatus {
 	lostVaults?: string[];
 	// Until the user has answered
 	toConfirm?: string[];
+	// As long as the user has not seen them. Vaults of organisations without access any
+	// more; moves which have left the entry; removals for good which were undone, by
+	// `wl1:` key.
+	lost?: string[];
+	unmoved?: SyncResult['unmoved'];
+	undone?: string[];
 	// The account was deleted on another device, and so the copy here
 	reset?: true;
 	// The same, but the copy has something which was never sent. It stays, and
@@ -125,11 +132,23 @@ async function saveFailure(error: unknown): Promise<void> {
 		await browser.alarms.create(RETRY, { when: Date.now() + left });
 }
 
+const union = (before: string[] = [], more: string[]) => [
+	...new Set([...before, ...more]),
+];
+
 async function saveResult(owner: string, result: SyncResult): Promise<void> {
 	const { keys, refused, lostVaults } = result;
 	const { toConfirm: before = [] } = await statusItem.getValue();
 	const asked = [...new Set([...before, ...result.toConfirm])];
 	const there = await serverArea.get(asked.map((id) => VAULT + id));
+	const pending = await readPending([...refused.keys()]);
+	const undone = [...refused].flatMap(([key, code]) =>
+		(code === 'A-NATR' && !Object.hasOwn(pending, key)) ||
+		(code === 'S-CF' && key.startsWith(VAULT))
+			? [key]
+			: []
+	);
+	const synced = await syncedVaults();
 	await updateStatus((now) => ({
 		owner: keys === 'missing' || keys === 'other' ? now.owner : owner,
 		syncedAt: Date.now(),
@@ -137,6 +156,13 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 		refused: Object.fromEntries(refused),
 		lostVaults,
 		toConfirm: asked.filter((id) => VAULT + id in there),
+		// One can come back
+		lost: union(
+			now.lost,
+			result.lost.map(({ vault }) => vault)
+		).filter((id) => !synced.has(id)),
+		unmoved: [...(now.unmoved ?? []), ...result.unmoved],
+		undone: union(now.undone, undone),
 		...(now.reset && keys === 'missing' && { reset: now.reset }),
 	}));
 	await browser.alarms.clear(RETRY);

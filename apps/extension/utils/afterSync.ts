@@ -1,6 +1,7 @@
 // What a sync leaves to a page which is unlocked: it needs the keys
 import {
 	compareEntries,
+	isHidden,
 	mergeEntry,
 	same,
 	writeMerge,
@@ -27,8 +28,17 @@ import {
 	type VaultRecord,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { ACCOUNT, ITEM, VAULT, isShared } from './records';
+import { openVaults, type OpenVaults } from './open';
+import {
+	ACCOUNT,
+	ITEM,
+	VAULT,
+	StorageError,
+	isShared,
+	type AnyVault,
+} from './records';
 import { report } from './report';
+import { may, rightsOf } from './rights';
 import { createKeys, loginItem, ownerOf } from './server';
 import { conflictKey, createReplicaStore, readPending } from './serverArea';
 import { statusItem, syncInUse, type SyncStatus } from './syncRunner';
@@ -53,20 +63,50 @@ export type OpenMerge = { key: string; seen: Seen } & (
 // `both`: as two entries
 export type Decision = Side | 'both' | Entry;
 
-type Vaults = (id?: string) => Promise<CryptoKey | null>;
+type OpenVault = Omit<
+	OpenVaults extends Map<string, infer Vault> ? Vault : never,
+	'name'
+>;
+type Vaults = (id?: string) => Promise<OpenVault | null>;
 
-// Also of a vault which was removed here
-const vaultKeys =
-	({ records, marks }: Replica, { userKey }: Opened): Vaults =>
-	async (id = '') => {
+// Also of a vault which was removed here. Those of organisations by the way of
+// `openVaults` alone, which gives out only the keys this device has accepted.
+function vaultKeys({ records, marks }: Replica, opened: Opened): Vaults {
+	let shared: Promise<OpenVaults> | undefined;
+	const openAllShared = () =>
+		openVaults(
+			{
+				vaults: new Map(
+					[...records].flatMap(([key, record]) =>
+						key.startsWith(VAULT) && isShared(record)
+							? [[key.slice(VAULT.length), record as AnyVault]]
+							: []
+					)
+				),
+			},
+			opened
+		);
+	return async (id = '') => {
 		const mark = marks.get(VAULT + id);
 		const record = records.get(VAULT + id) ?? mark?.base;
 		if (!record) return null;
-		return openVault(id, record as VaultRecord, userKey).then(
-			({ key }) => key,
+		if (isShared(record))
+			return (await (shared ??= openAllShared())).get(id) ?? null;
+		return openVault(id, record as VaultRecord, opened.userKey).catch(
 			() => null
 		);
 	};
+}
+
+const sealEntry = async (
+	{ v, t, content }: Entry,
+	id: string,
+	{ key, version }: OpenVault
+): Promise<StoredRecord> => ({
+	...(await sealItem(v, key, id, content, version)),
+	...(version !== undefined && { kv: version }),
+	...(Number.isFinite(t) && { t: t! }),
+});
 
 async function openEntry(
 	key: string,
@@ -76,7 +116,8 @@ async function openEntry(
 	const vault = await vaults(record?.v);
 	if (!record || !vault) return null;
 	const id = key.slice(ITEM.length);
-	return openItem(id, record as ItemRecord, vault).then(
+	const { key: vaultKey, version } = vault;
+	return openItem(id, record as ItemRecord, vaultKey, version).then(
 		(content) => ({ v: record.v!, t: record.t, content }),
 		() => null
 	);
@@ -141,7 +182,9 @@ export async function openMerge(
 export async function sortMerges(now: Replica, opened: Opened) {
 	const [open, closed]: string[][] = [[], []];
 	for (const [key, { theirs }] of now.marks) {
-		if (!theirs?.record || !now.records.get(key)) continue;
+		const record = now.records.get(key);
+		if (!theirs?.record || !record) continue;
+		if (key.startsWith(ITEM) && isHidden(now, record.v!)) continue;
 		((await openMerge(now, key, opened)) ? open : closed).push(key);
 	}
 	return { open, closed };
@@ -186,18 +229,21 @@ export async function resolve(
 	added: Map<string, StoredRecord>;
 	vaultKey: string | undefined;
 } | null> {
-	const vaultKeyIn = (v?: string) => now.records.get(VAULT + v)?.key;
+	const vaults = vaultKeys(now, opened);
+	// Of an organisation: the one it was opened with, not the one which is there
+	const vaultKeyIn = async (v?: string) =>
+		(await vaults(v))?.wrap ?? now.records.get(VAULT + v)?.key;
 	const added = new Map<string, StoredRecord>();
 	const theirs = seen.mark.theirs!.record!;
-	const seal = async ({ v, t, content }: Entry, id: string) => {
-		const vault = await vaultKeys(now, opened)(v);
-		return (
-			vault && {
-				...(await sealItem(v, vault, id, content)),
-				...(Number.isFinite(t) && { t: t! }),
-			}
-		);
+	const seal = async (entry: Entry, id: string) => {
+		const vault = await vaults(entry.v);
+		return vault && sealEntry(entry, id, vault);
 	};
+	const vaultId = ('merged' in merge && merge.mine?.v) || seen.record.v;
+	const vault = now.records.get(VAULT + vaultId) as AnyVault | undefined;
+	const rights = rightsOf(vault, now.vaults.has(vaultId ?? ''));
+	// The server would refuse anything but its own version
+	if (choice !== 'theirs' && !may(rights)) throw new StorageError('right');
 	const id = key.slice(ITEM.length);
 	if (choice === 'both') {
 		// The version of the server keeps the id, as other devices know it. Here
@@ -215,7 +261,7 @@ export async function resolve(
 		const copy = await seal(entry, next);
 		if (!copy) return null;
 		added.set(ITEM + next, copy);
-		return { record: theirs, added, vaultKey: vaultKeyIn(entry.v) };
+		return { record: theirs, added, vaultKey: await vaultKeyIn(entry.v) };
 	}
 	if (typeof choice === 'string') {
 		const { t, ...rest } = choice === 'mine' ? seen.record : theirs;
@@ -228,11 +274,11 @@ export async function resolve(
 		return {
 			record: { ...rest, ...(Number.isFinite(time) && { t: time }) },
 			added,
-			vaultKey: vaultKeyIn(rest.v),
+			vaultKey: await vaultKeyIn(rest.v),
 		};
 	}
 	const record = await seal(choice, id);
-	return record && { record, added, vaultKey: vaultKeyIn(choice.v) };
+	return record && { record, added, vaultKey: await vaultKeyIn(choice.v) };
 }
 
 // Writes what `resolve` returns. False: it has changed meanwhile, or the vault is
@@ -276,7 +322,13 @@ async function mergeOne(
 		if (choice === undefined) {
 			return setSign(key);
 		}
-		if (await closeMerge(store, merge, choice, opened)) return;
+		try {
+			if (await closeMerge(store, merge, choice, opened)) return;
+		} catch (error) {
+			if (error instanceof StorageError && error.code === 'right')
+				return setSign(key);
+			throw error;
+		}
 	}
 }
 
@@ -350,8 +402,8 @@ async function renameItems(
 ): Promise<ReplicaPatch | null> {
 	const { records, marks } = now;
 	const vaults = vaultKeys(now, opened);
-	const open = new Map<string, { entry: Entry; key: CryptoKey }>();
-	const cached = new Map<string, CryptoKey | null>();
+	const open = new Map<string, { entry: Entry; key: OpenVault }>();
+	const cached = new Map<string, OpenVault | null>();
 	const keyOf = async (id: string) => {
 		if (!cached.has(id)) cached.set(id, await vaults(id));
 		return cached.get(id) ?? null;
@@ -397,10 +449,10 @@ async function renameItems(
 			const next = ids.get(id) ?? id;
 			if (next === id && !isChanged) return;
 			from.set(ITEM + next, key);
-			sealed.set(ITEM + next, {
-				...(await sealItem(entry.v, vault, next, content)),
-				...(Number.isFinite(entry.t) && { t: entry.t! }),
-			});
+			sealed.set(
+				ITEM + next,
+				await sealEntry({ ...entry, content }, next, vault)
+			);
 		})
 	);
 	const next = {
@@ -444,13 +496,10 @@ async function resealFor(
 		[...records].map(async ([name, record]) => {
 			if (!name.startsWith(ITEM) || record?.v !== id) return;
 			// What does not open with it came with the other key
-			const entry = await openEntry(name, record, async () => key);
+			const entry = await openEntry(name, record, async () => ({ key }));
 			if (!entry) return;
 			const item = name.slice(ITEM.length);
-			sealed.set(name, {
-				...(await sealItem(to.id, to.key, item, entry.content)),
-				...(Number.isFinite(entry.t) && { t: entry.t! }),
-			});
+			sealed.set(name, await sealEntry({ ...entry, v: to.id }, item, to));
 		})
 	);
 	return sealed;

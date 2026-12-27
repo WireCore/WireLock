@@ -15,7 +15,59 @@ import { acceptPin, orgReportItem, syncOrgKeys } from '../utils/orgKeys';
 import { readRecords } from '../utils/records';
 import { serverArea } from '../utils/serverArea';
 import { runSync } from '../utils/syncRunner';
-import { Person, idOf, type OrgServer } from './orgServer';
+import { Person, idOf, OrgServer } from './orgServer';
+import { PASSWORD, closePages, openPage, state, type Page } from './pages';
+import { expect } from 'vitest';
+
+// Ann owns the organisation, and Ben may write in its vault, which has one entry
+export async function team() {
+	const org = new OrgServer();
+	const ann = await Person.create('ann', org, PASSWORD);
+	const ben = await Person.create('ben', org, PASSWORD);
+	org.join('ann', 'owner');
+	org.join('ben');
+	await work(ann);
+	await work(ben);
+	await work(ann);
+	const id = await share('Team', ann, {
+		'member:ann': 'manage',
+		'member:ben': 'write',
+	});
+	await work(ann);
+	await confirm(ann);
+	await work(ben);
+	expect(await shown(ben)).toEqual([['Team', 'In Team']]);
+	return { org, ann, ben, id };
+}
+
+// `undefined`: no access any more
+export function setRight(
+	org: OrgServer,
+	vault: string,
+	who: string,
+	right?: Right
+) {
+	const { grants } = org.vaults.get(vault)!;
+	const grant = grants.get(`member:${who}`)!;
+	if (right) grants.set(`member:${who}`, { ...grant, right });
+	else grants.delete(`member:${who}`);
+	org.touch();
+}
+
+// An unlocked page on the device of `person`
+export const onPage = <T>(person: Person, task: (page: Page) => Promise<T>) =>
+	person.on(async () => {
+		const page = await openPage();
+		expect(await page.auth.unlock(PASSWORD)).toBe(true);
+		await state(page, 'open');
+		await page.store.load();
+		try {
+			return await task(page);
+		} finally {
+			await page.auth.lock();
+			closePages();
+		}
+	});
 
 // As an open page does: until a pass changes nothing
 export async function work(person: Person): Promise<void> {

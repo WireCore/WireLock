@@ -21,6 +21,7 @@
 //   srv:moved          what it has taken from the other place
 import {
 	MAX_CONTENT,
+	isStorable,
 	type Kept,
 	type Mark,
 	type OrgDto,
@@ -33,8 +34,10 @@ import {
 	type VaultState,
 } from '@wirelock/client';
 import { randomId, type AccountRecord } from '@wirelock/core';
-import { StorageError, isShared } from './records';
+import type { OpenVaults } from './open';
+import { StorageError, isShared, type AnyVault } from './records';
 import { report } from './report';
+import { may, rightsOf } from './rights';
 import {
 	withAnchorsLock,
 	withItemsLock,
@@ -45,6 +48,7 @@ import {
 const COPY = 'srv:';
 const RECORD = 'srv:wl1:';
 const VAULT = 'srv:wl1:vault:';
+const VAULT_KEY = VAULT.slice(COPY.length);
 const ACCOUNT = 'wl1:account:';
 const REVISION = 'srv:rev:';
 const VAULTS = 'srv:vaults';
@@ -76,10 +80,12 @@ const local = () => browser.storage.local;
 
 // Call inside the items lock, as every write of the queue. Records and marks go
 // in one write, so none is ever without the other. `null` removes. Those of
-// `back` are as they were synced last instead.
+// `back` are as they were synced last instead. `vaults`: with whose keys the entries
+// were sealed.
 async function change(
 	data: Map<string, unknown>,
-	back = new Set<string>()
+	back = new Set<string>(),
+	vaults: OpenVaults = new Map()
 ): Promise<void> {
 	// They have no place in the queue: `storeAccount`
 	if ([...data.keys()].some((key) => key.startsWith(ACCOUNT)))
@@ -95,7 +101,7 @@ async function change(
 			)
 		)
 	);
-	await refuseShared(data, stored);
+	await checkShared(data, stored, vaults);
 	const written = new Map<string, unknown>();
 	const gone: string[] = [];
 	for (const [key, value] of data) {
@@ -133,27 +139,83 @@ async function change(
 	if (gone.length > 0) await local().remove(gone).catch(report);
 }
 
-// Every change by the user comes through here: none touches a vault of an
-// organisation, or puts something into one.
-// shortcut: these vaults are only for reading, until the forms know their rights and
-// seal with the version of their key
-async function refuseShared(
+// Every change by the user of what is stored already comes through here. In a vault of an
+// organisation it has to be allowed, and sealed with the key which this device has
+// accepted, both as they are now. Only a move crosses its border: `writeMove`.
+async function checkShared(
 	data: Map<string, unknown>,
-	stored: Map<string, unknown>
+	stored: Map<string, unknown>,
+	opened: OpenVaults
 ): Promise<void> {
-	const records = [...data].flatMap(([key, value]) => [
-		value,
-		stored.get(COPY + key),
-	]);
-	const places = records.flatMap((record) => {
-		const { v } = (record ?? {}) as StoredRecord;
-		return v === undefined ? [] : [VAULT + v];
-	});
-	const vaults = await local().get<Record<string, unknown>>([
-		...new Set(places),
-	]);
-	if ([...records, ...Object.values(vaults)].some(isShared))
-		throw new StorageError('shared');
+	type Stored = StoredRecord | null | undefined;
+	const changes = [...data].map(([key, value]) => ({
+		key,
+		value: value as Stored,
+		before: stored.get(COPY + key) as Stored,
+	}));
+	const places = changes.flatMap(({ value, before }) =>
+		[value?.v, before?.v].flatMap((v) =>
+			v === undefined ? [] : [VAULT + v]
+		)
+	);
+	const names = [...new Set(places)];
+	const { now } = parse(
+		await local().get([
+			...[...names, ...changes.map(({ key }) => COPY + key)],
+			...names.map((name) => markKey(name.slice(COPY.length))),
+			...[VAULTS, KEPT],
+		])
+	);
+	const vaultOf = (v = '') =>
+		(now.records.get(VAULT_KEY + v) ?? undefined) as AnyVault | undefined;
+	for (const { key, value, before } of changes) {
+		if (key.startsWith(VAULT_KEY)) {
+			const isThere = now.vaults.has(key.slice(VAULT_KEY.length));
+			// One which the server has no more may go
+			if ((value || isThere) && [value, before].some(isShared))
+				throw new StorageError('shared');
+			continue;
+		}
+		const isOrg = (record: Stored) =>
+			isShared(record) || isShared(vaultOf(record?.v));
+		if (!isOrg(value) && !isOrg(before)) continue;
+		if (value && before && value.v !== before.v)
+			throw new Error('A move is a copy');
+		const v = (value ?? before)!.v!;
+		const vault = vaultOf(v);
+		if (!vault) throw new StorageError('noVault');
+		const rights = rightsOf(vault, now.vaults.has(v));
+		// With its vault, which nobody has any more
+		if (!value && rights.gone && data.get(VAULT_KEY + v) === null) continue;
+		if (!may(rights, value ? 'write' : 'manage'))
+			throw new StorageError('right');
+		// Only its time is another one: it opens as before
+		const isAsBefore =
+			!!before &&
+			value?.k === before.k &&
+			value?.d === before.d &&
+			value?.kv === before.kv;
+		if (
+			value &&
+			!isAsBefore &&
+			!isStorable(now, value, opened.get(v)?.wrap)
+		)
+			throw new StorageError('changed');
+	}
+}
+
+// The ids of the vaults which the server has
+export async function syncedVaults(): Promise<Set<string>> {
+	const stored = await local().get<Record<string, object>>(VAULTS);
+	// eslint-disable-next-line security/detect-object-injection -- a constant key
+	return new Set(Object.keys(stored[VAULTS] ?? {}));
+}
+
+// Of organisations: those whose grant or lost access is remembered
+export async function keptVaults(): Promise<string[]> {
+	const stored = await local().get<Record<string, object>>(KEPT);
+	// eslint-disable-next-line security/detect-object-injection -- a constant key
+	return Object.keys(stored[KEPT] ?? {});
 }
 
 export const serverArea: StorageArea = {
@@ -172,6 +234,12 @@ export const serverArea: StorageArea = {
 	set: (data) => change(new Map(Object.entries(data))),
 	remove: (keys) => change(new Map(keys.map((key) => [key, null]))),
 };
+
+// As `serverArea.set`, with entries of vaults of organisations
+export const writeCopy = (
+	data: Record<string, unknown>,
+	vaults: OpenVaults
+): Promise<void> => change(new Map(Object.entries(data)), undefined, vaults);
 
 // With a vault which the server has no more. `back`: from `checkRemovable`. Call
 // inside the items lock.

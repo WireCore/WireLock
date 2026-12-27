@@ -2,24 +2,27 @@
 import {
 	openItem,
 	openVault,
+	sealItem,
 	type ItemContent,
 	type ItemRecord,
 } from '@wirelock/core';
+import type { StoredRecord } from '@wirelock/client';
 import type { Opened } from '../composables/useAuth';
 import type { Item, Tag, Trashed } from '../types/items';
-import { isShared, type AnyVault, type Records } from './records';
+import { StorageError, isShared, type AnyVault, type Records } from './records';
 import { openSharedKeys } from './sharedKeys';
 import { isTrashed } from './trash';
 
-// `version`: of the key, only of a vault of an organisation
+// Only of a vault of an organisation: `version` of the key, and `wrap`, the `key` of the
+// record it was opened from
 export type OpenVaults = Map<
 	string,
-	{ name: string; key: CryptoKey; version?: number }
+	{ name: string; key: CryptoKey; version?: number; wrap?: string }
 >;
 
 // The vaults of the account, without those which do not open
 export async function openVaults(
-	{ vaults }: Records,
+	{ vaults }: Pick<Records, 'vaults'>,
 	opened: Opened
 ): Promise<OpenVaults> {
 	const open: OpenVaults = new Map();
@@ -36,8 +39,22 @@ export async function openVaults(
 		);
 	}
 	for (const [id, vault] of await openSharedKeys(shared, opened))
-		open.set(id, vault);
+		open.set(id, { ...vault, wrap: shared.get(id)!.key });
 	return open;
+}
+
+// For the vault it goes into, with the key which that has now
+export async function sealContent(
+	id: string,
+	vaultId: string,
+	content: ItemContent,
+	vaults: OpenVaults
+): Promise<ItemRecord & Pick<StoredRecord, 'kv'>> {
+	const vault = vaults.get(vaultId);
+	if (!vault) throw new StorageError('noVault');
+	const { key, version } = vault;
+	const record = await sealItem(vaultId, key, id, content, version);
+	return version === undefined ? record : { ...record, kv: version };
 }
 
 export async function openContent(
@@ -74,6 +91,8 @@ export async function openItems(
 			const account = records.vaults.get(record.v)?.account;
 			if (account !== undefined && account !== opened.accountId)
 				return null;
+			// Its vault is out of reach, and only a change of it waits: `isHidden`
+			if (account === undefined && isShared(record)) return null;
 			const content = await openContent(id, record, vaults);
 			const stored = { id, vaultId: record.v };
 			if (content?.type === 'tag') {

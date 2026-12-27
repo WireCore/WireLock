@@ -1,8 +1,10 @@
 import { computed } from 'vue';
+import { writeMove, type Move, type StoredRecord } from '@wirelock/client';
 import {
+	copyId,
 	createVault as newVault,
+	movedId,
 	randomId,
-	sealItem,
 	withVaultName,
 } from '@wirelock/core';
 import type { NewTag, Place, ReadableItem, Tag, Vault } from '../types/items';
@@ -13,18 +15,30 @@ import {
 	readable,
 } from '../utils/items';
 import { onlyChanged } from '../utils/changes';
-import { isElsewhere, openContent, openItems } from '../utils/open';
+import {
+	isElsewhere,
+	openContent,
+	openItems,
+	sealContent,
+} from '../utils/open';
 import {
 	ITEM,
 	VAULT,
 	StorageError,
 	isShared,
 	readRecords,
+	translate,
 	writeRecords,
 	type Records,
 } from '../utils/records';
 import { report } from '../utils/report';
-import { removeRecords } from '../utils/serverArea';
+import { may, mayMove } from '../utils/rights';
+import {
+	createReplicaStore,
+	isTooLarge,
+	readPending,
+	removeRecords,
+} from '../utils/serverArea';
 import { ORGS, ORG_KEYS, VAULT_KEYS } from '../utils/sharedKeys';
 import { checkRemovable, statusItem, syncInUse } from '../utils/syncRunner';
 import { MAX_TAG_NAME, tagFinder, tagKey } from '../utils/tags';
@@ -61,13 +75,14 @@ const isGone = (records: Records, id: string, vaultId: string) =>
 // opens inside it, and one in the trash brings back what was deleted along with
 // it, also both at once. Tags follow into another vault by name; missing ones
 // and `newTags` of `item` are created, those named in `removedTags` leave it.
-// All in one write: a refused one changes nothing.
+// All in one write: a refused one changes nothing. Across the border of an
+// organisation nothing is written yet: `writing` does it with `crossing`.
 async function write(
-	{ method, opened, records, vaults }: State,
+	{ method, opened, records, vaults, rights }: State,
 	item: ReadableItem,
 	newTags: NewTag[] = [],
 	removedTags: string[] = []
-): Promise<Written> {
+): Promise<Written & { crossing?: Crossing }> {
 	const { vaultId } = item;
 	const vault = vaults.get(vaultId);
 	if (!vault) throw new StorageError('noVault');
@@ -76,6 +91,9 @@ async function write(
 	const from = stored?.v;
 	const back = isTrashed(stored?.t);
 	const moved = !!from && from !== vaultId;
+	const crosses = moved && (rights.has(from) || rights.has(vaultId));
+	if (crosses && !mayMove(rights.get(from), rights.get(vaultId)))
+		throw new StorageError('right');
 	const takesAlong = item.type === 'folder' && (back || moved);
 	let created: Tag[] = [];
 	if (
@@ -129,24 +147,115 @@ async function write(
 		});
 		created = finder.created;
 	}
+	if (crosses) {
+		const copies = await copiesOf(records, written, vaultId);
+		const moves = copies.map(async ({ entry, copy }): Promise<Move> => {
+			const { id, vaultId, ...content } = copy;
+			const record = await sealContent(id, vaultId, content, vaults);
+			const target = { key: ITEM + id, record };
+			return { entry, target, opened: vault.wrap };
+		});
+		const added = created.map(
+			async (tag) => [ITEM + tag.id, await sealTag(tag, vaults)] as const
+		);
+		const crossing = {
+			moves: await Promise.all(moves),
+			added: new Map<string, StoredRecord>(await Promise.all(added)),
+		};
+		return { items: copies.map((i) => i.copy), tags: created, crossing };
+	}
 	const sealed = await Promise.all([
 		...written.map(async ({ id, vaultId, ...content }) => [
 			ITEM + id,
 			// What comes back within its vault stays as it is
 			id !== item.id && vaultId === from
 				? { ...records.items.get(id), t: undefined }
-				: await sealItem(vaultId, vault.key, id, content),
+				: await sealContent(id, vaultId, content, vaults),
 		]),
 		...created.map(async (tag) => [
 			ITEM + tag.id,
-			await sealTag(vault.key, tag),
+			await sealTag(tag, vaults),
 		]),
 	]);
 	await writeRecords(
 		method,
-		Object.fromEntries(sealed) as Record<string, unknown>
+		Object.fromEntries(sealed) as Record<string, unknown>,
+		[],
+		vaults
 	);
 	return { items: written, tags: created };
+}
+
+interface Crossing {
+	moves: Move[];
+	added: Map<string, StoredRecord>;
+}
+
+// With their ids in the vault of an organisation, or out of one: an entry never changes
+// its vault across that border
+async function copiesOf(
+	records: Records,
+	items: ReadableItem[],
+	vaultId: string
+): Promise<{ entry: Move['entry']; copy: ReadableItem }[]> {
+	const pending = await readPending();
+	const isTaken = (id: string) =>
+		records.items.has(id) || Object.hasOwn(pending, ITEM + id);
+	const ids = new Map(
+		await Promise.all(
+			items.map(async ({ id }) => {
+				const first = await movedId(id, vaultId);
+				let copy = first;
+				for (let n = 1; isTaken(copy); n++) copy = copyId(first, n);
+				return [id, copy] as const;
+			})
+		)
+	);
+	return items.map((i) => ({
+		entry: { key: ITEM + i.id, record: records.items.get(i.id)! },
+		copy: {
+			...i,
+			id: ids.get(i.id)!,
+			parentId: ids.get(i.parentId ?? '') ?? i.parentId,
+		},
+	}));
+}
+
+// What stands in the way of a move, for the user. Anything else has changed meanwhile.
+const REFUSED = new Map([
+	['A-NATR', 'right'],
+	['moving', 'onTheWay'],
+	['conflict', 'unmerged'],
+] as const);
+
+// Runs `task` inside the items lock, and shows what it wrote. A move across the border
+// of an organisation is written after it, as `writeMove` takes the locks itself. What
+// has changed in between is prepared anew.
+async function writing(
+	task: () => Promise<readonly [Awaited<ReturnType<typeof write>>, string]>
+): Promise<Written> {
+	for (let tries = 1; ; tries++) {
+		const [{ crossing, ...written }, account] = await withItemsLock(task);
+		if (crossing) {
+			const { moves, added } = crossing;
+			if (moves.some(({ target }) => isTooLarge(target.record)))
+				throw new StorageError('tooLarge');
+			const problem = await writeMove(
+				createReplicaStore(),
+				moves,
+				added
+			).catch((error: unknown) => {
+				throw translate('server', error);
+			});
+			if (problem) {
+				const code = REFUSED.get(problem.reason as 'moving');
+				if (!code && tries < 3) continue;
+				throw new StorageError(code ?? 'changed');
+			}
+		}
+		show(account, written);
+		return written;
+	}
 }
 
 const tagIds = (item: ReadableItem) =>
@@ -162,11 +271,20 @@ async function save(
 	removedTags?: string[],
 	known?: ReadableItem
 ): Promise<ReadableItem> {
-	const { id, ...fields } = item;
-	let { vaultId } = item;
-	const [written, account] = await withItemsLock(async () => {
+	const written = await writing(async () => {
+		const { id: shown, ...fields } = item;
+		let { vaultId } = item;
 		const state = await current();
-		const { opened, records, vaults } = state;
+		const { method, opened, records, vaults, rights } = state;
+		// Gone from the vault of an organisation, or that is out of reach: the id is
+		// still the one it has there
+		const there = records.items.get(shown);
+		const from = there?.v ?? known?.vaultId ?? vaultId;
+		const isLost =
+			method === 'server' &&
+			from !== vaultId &&
+			(!records.vaults.has(from) || (!there && rights.has(from)));
+		const id = isLost ? await movedId(shown, vaultId) : shown;
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
 		if (known && before?.type === fields.type)
@@ -236,14 +354,14 @@ async function save(
 			opened.accountId,
 		] as const;
 	});
-	show(account, written);
 	return written.items[0];
 }
 
-// Within its vault or into another one, folders with everything inside
-async function moveItem(id: string, to: Place): Promise<void> {
+// Within its vault or into another one, folders with everything inside. Returns the id
+// it has then.
+async function moveItem(id: string, to: Place): Promise<string> {
 	const nothing: Written = { items: [], tags: [] };
-	const [written, account] = await withItemsLock(async () => {
+	const { items } = await writing(async () => {
 		const state = await current();
 		const { opened, records, vaults } = state;
 		const { vaultId, parentId } = to;
@@ -272,7 +390,7 @@ async function moveItem(id: string, to: Place): Promise<void> {
 			opened.accountId,
 		] as const;
 	});
-	show(account, written);
+	return items[0]?.id ?? id;
 }
 
 // With everything inside, and tells whether it moved anything. The records stay
@@ -286,7 +404,9 @@ async function moveToTrash(id: string): Promise<boolean> {
 		if (!stored || isTrashed(stored.t)) return false;
 		const { items } = await openItems(records, vaults, opened);
 		const all = readable(items);
-		if (!all.some((i) => i.id === id)) throw new Error('No such entry');
+		// What does not open goes alone, and only here: the others may still open it
+		if (!all.some((i) => i.id === id) && !isShared(stored))
+			throw new Error('No such entry');
 		const t = Date.now();
 		await writeRecords(
 			method,
@@ -319,7 +439,6 @@ async function restore(id: string): Promise<boolean> {
 			])
 		);
 		// What does not open keeps its folder: only the time is dropped
-		const vault = vaults.get(stored.v);
 		const content = await openContent(id, stored, vaults);
 		const parentId =
 			content && content.type !== 'tag' ? content.parentId : null;
@@ -329,24 +448,26 @@ async function restore(id: string): Promise<boolean> {
 				isGone(records, parentId, stored.v) ||
 				// Another device may have moved it into this one
 				!canMove(readable([...items, ...group]), id, parentId));
-		if (content && vault && dropped)
+		if (content && dropped)
 			restored.set(
 				ITEM + id,
-				await sealItem(stored.v, vault.key, id, {
-					...content,
-					parentId: null,
-				})
+				await sealContent(
+					id,
+					stored.v,
+					{ ...content, parentId: null },
+					vaults
+				)
 			);
-		await writeRecords(method, Object.fromEntries(restored));
+		await writeRecords(method, Object.fromEntries(restored), [], vaults);
 		return dropped;
 	});
 }
 
 // For good: the given ones with what was deleted along with them, or all of
-// the account, also what does not open
+// the account, also what does not open, but nothing which others have to delete
 async function emptyTrash(ids?: string[]): Promise<void> {
 	await withItemsLock(async () => {
-		const { method, opened, records, vaults } = await current();
+		const { method, opened, records, vaults, rights } = await current();
 		let gone: string[];
 		if (ids) {
 			const { trash } = await openItems(records, vaults, opened);
@@ -356,7 +477,7 @@ async function emptyTrash(ids?: string[]): Promise<void> {
 				.filter(
 					([, { v, t }]) =>
 						isTrashed(t) &&
-						!isShared(records.vaults.get(v)) &&
+						may(rights.get(v), 'manage') &&
 						records.vaults.get(v)?.account === opened.accountId
 				)
 				.map(([id]) => id);
@@ -400,8 +521,6 @@ async function saveTag(
 	const [tag, account] = await withItemsLock(async () => {
 		const { method, opened, records, vaults } = await current();
 		const { vaultId } = input;
-		const vault = vaults.get(vaultId);
-		if (!vault) throw new StorageError('noVault');
 		const id = input.id ?? randomId();
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
@@ -425,9 +544,8 @@ async function saveTag(
 		}
 		const createdAt = before?.createdAt ?? Date.now();
 		const tag: Tag = { id, vaultId, name, color, createdAt };
-		await writeRecords(method, {
-			[ITEM + id]: await sealTag(vault.key, tag, before ?? undefined),
-		});
+		const record = await sealTag(tag, vaults, before ?? undefined);
+		await writeRecords(method, { [ITEM + id]: record }, [], vaults);
 		return [tag, opened.accountId] as const;
 	});
 	show(account, { items: [], tags: [tag] });

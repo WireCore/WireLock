@@ -3,6 +3,7 @@
 import { onScopeDispose, getCurrentScope, shallowRef } from 'vue';
 import {
 	chooseSide,
+	isHidden,
 	type Choice,
 	type Replica,
 	writeMerge,
@@ -208,6 +209,11 @@ export function useConflicts(source = serverSource()) {
 		const now = await source.read();
 		const open = [...now.marks]
 			.filter(([key, { theirs }]) => theirs && now.records.get(key))
+			.filter(
+				([key]) =>
+					key.startsWith(VAULT) ||
+					!isHidden(now, now.records.get(key)!.v!)
+			)
 			.map(([key]) => key);
 		const found = await Promise.all(
 			open.map((key) => openMerge(now, key, keys, source.isCopy))

@@ -1,6 +1,11 @@
-import { sealItem } from '@wirelock/core';
-import { openContent, openItems } from '../utils/open';
-import { ITEM, StorageError, writeRecords } from '../utils/records';
+import { openContent, openItems, sealContent } from '../utils/open';
+import {
+	ITEM,
+	StorageError,
+	isShared,
+	writeRecords,
+	type Records,
+} from '../utils/records';
 import { tagFinder, tagKey } from '../utils/tags';
 import { isTrashed } from '../utils/trash';
 import { urlKey } from '../utils/url';
@@ -23,6 +28,11 @@ async function bookmarksOf({ records, vaults }: State, ids: string[]) {
 	return all.flat();
 }
 
+// Each shared vault is a place of its own: what is merged would else reach other people,
+// or be lost for them
+const isTorn = ({ vaults }: Records, places: string[]) =>
+	new Set(places).size > 1 && places.some((id) => isShared(vaults.get(id)));
+
 // The chosen entry gets the notes and tags of the others, which go to the
 // trash. The list follows as after `moveToTrash`.
 async function mergeDuplicates(
@@ -41,6 +51,13 @@ async function mergeDuplicates(
 		if (others.length === 0) throw new StorageError('changed');
 		const { v: vaultId } = chosen.record;
 		const all = [chosen, ...others];
+		if (
+			isTorn(
+				records,
+				all.map(({ record }) => record.v)
+			)
+		)
+			throw new StorageError('changed');
 
 		const notes = new Set(
 			all.map(({ content }) => content.note?.trim()).filter(Boolean)
@@ -61,25 +78,30 @@ async function mergeDuplicates(
 				return !seen.has(name) && seen.add(name);
 			});
 
-		const { key } = vaults.get(vaultId)!;
 		const t = Date.now();
 		const sealed = await Promise.all(
 			finder.created.map(async (tag) => [
 				ITEM + tag.id,
-				await sealTag(key, tag),
+				await sealTag(tag, vaults),
 			])
 		);
-		await writeRecords(method, {
+		const written = {
 			...(Object.fromEntries(sealed) as Record<string, unknown>),
 			...Object.fromEntries(
 				others.map(({ id, record }) => [ITEM + id, { ...record, t }])
 			),
-			[ITEM + keepId]: await sealItem(vaultId, key, keepId, {
-				...chosen.content,
-				...(notes.size > 0 && { note: [...notes].join('\n\n') }),
-				...(ids.length > 0 && { tags: ids }),
-			}),
-		});
+			[ITEM + keepId]: await sealContent(
+				keepId,
+				vaultId,
+				{
+					...chosen.content,
+					...(notes.size > 0 && { note: [...notes].join('\n\n') }),
+					...(ids.length > 0 && { tags: ids }),
+				},
+				vaults
+			),
+		};
+		await writeRecords(method, written, [], vaults);
 	});
 }
 
@@ -88,25 +110,30 @@ async function mergeDuplicates(
 async function keepDuplicates(ids: string[]): Promise<void> {
 	await withItemsLock(async () => {
 		const state = await current();
-		const { method, vaults } = state;
+		const { method, records, vaults } = state;
 		const found = await bookmarksOf(state, ids);
 		const addresses = new Set(found.map((i) => urlKey(i.content.url)));
-		if (found.length < 2 || addresses.size > 1)
+		const places = found.map(({ record }) => record.v);
+		if (found.length < 2 || addresses.size > 1 || isTorn(records, places))
 			throw new StorageError('changed');
 		const sealed = await Promise.all(
 			found
 				.filter(({ content }) => !content.keep)
 				.map(async ({ id, record: { v }, content }) => [
 					ITEM + id,
-					await sealItem(v, vaults.get(v)!.key, id, {
-						...content,
-						keep: true,
-					}),
+					await sealContent(
+						id,
+						v,
+						{ ...content, keep: true },
+						vaults
+					),
 				])
 		);
 		await writeRecords(
 			method,
-			Object.fromEntries(sealed) as Record<string, unknown>
+			Object.fromEntries(sealed) as Record<string, unknown>,
+			[],
+			vaults
 		);
 	});
 }
