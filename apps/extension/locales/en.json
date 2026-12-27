@@ -1063,9 +1063,9 @@
 		"check": "Check",
 		"inOrg": "Something in “{org}” needs a check: {n} key | Something in “{org}” needs a check: {n} keys",
 		"notice": "Something is wrong with a key. | Something is wrong with {n} keys.",
-		"noticeText": "Until you have checked that, a part of your organisation stays closed.",
+		"noticeText": "A part of your organisation may stay closed because of that. “Check” tells you what you can do.",
 		"ask": "A key waits for you to compare it. | {n} keys wait for you to compare them.",
-		"askText": "Until then WireLock passes nothing on there.",
+		"askText": "What is meant for this key waits until then.",
 		"known": "Until now",
 		"shown": "The server names now",
 		"only": "Fingerprint",
@@ -1078,7 +1078,10 @@
 		"changed": "Meanwhile the server names something else. Nothing was accepted.",
 		"showNew": "Show what it names now",
 		"member": "A member",
-		"vault": "Vault {id}, key number {version}"
+		"vaultLast": "This is about the vault last seen here as “{name}”",
+		"vaultUnknown": "WireLock does not know on this device what this vault is called. Its id begins with {id}.",
+		"vaultWaiting": "{n} change to this vault still waits to be sent here. | {n} changes to this vault still wait to be sent here.",
+		"actionOf": "{action}: {whose}"
 	},
 	"warning": {
 		"changedMember": {
@@ -1088,9 +1091,9 @@
 			"result": "Accept it only if it matches “The server names now”. WireLock trusts this key then: what is meant for the person is encrypted with it, and what they pass on is opened."
 		},
 		"twoKeys": {
-			"title": "The server names two keys for {name}",
+			"title": "The server names two keys: {name}",
 			"text": "The list of members and a request do not match. Perhaps the person has just renewed the key. Perhaps somebody at the server tries to slip in a foreign key.",
-			"todo": "Until then WireLock passes nothing on to this person. If this note is still here tomorrow, ask the person and whoever runs the server."
+			"todo": "WireLock encrypts nothing for this person with any other key than the one until now. If this note is still here tomorrow, ask the person and whoever runs the server."
 		},
 		"changedOrg": {
 			"title": "The organisation has another key than before",
@@ -1101,7 +1104,7 @@
 		"orgGone": {
 			"title": "The key of the organisation does not match any more",
 			"text": "The server names none any more, or two different ones. That can happen after a restored backup. It can also be that somebody has changed something at the server.",
-			"todo": "There is nothing to accept here. WireLock passes nothing on for the organisation. Ask whoever runs the server whether something was restored there."
+			"todo": "There is nothing to accept here. WireLock encrypts nothing for the organisation with any other key than the one until now. Ask whoever runs the server whether something was restored there."
 		},
 		"confirmMember": {
 			"title": "Compare the key: {name}",
@@ -1145,14 +1148,14 @@
 		},
 		"vaultKey": {
 			"title": "A vault has another key",
-			"text": "WireLock cannot verify where it comes from and keeps the vault closed here. Perhaps somebody has renewed it while this device was off. Perhaps somebody at the server wants you to write with a key which they know.",
-			"todo": "Ask by phone or in person whether somebody has renewed the key.",
+			"text": "WireLock cannot verify where it comes from and keeps the vault closed here. That happens if you have restored your access, if the server has restored a backup, or if this device has missed very many renewals. But perhaps somebody at the server wants you to write with a key which they know.",
+			"todo": "Ask somebody who manages this vault, by phone or in person, whether its key was renewed. If they know nothing of it and none of this is true for you, do not accept it.",
 			"result": "If you accept it, the vault opens, and everything that still waits to be sent here is encrypted with it."
 		},
 		"vaultOlder": {
 			"title": "A vault has an older key again",
 			"text": "The server has an older state of this vault, for example after a restored backup. Whoever had access before and was removed may still know this key. Somebody at the server can make use of that too.",
-			"todo": "Ask by phone or in person whether that was intended.",
+			"todo": "Ask somebody who manages this vault, by phone or in person, whether the server was put back to an older state and that was intended.",
 			"result": "If you accept it, the vault opens, and everything that still waits to be sent here is encrypted with its key."
 		}
 	},
@@ -1190,9 +1193,10 @@
 		"saved": "Role changed",
 		"confirmNow": "The role is changed. Only the comparison is missing, then the person gets the key of the organisation.",
 		"confirmLater": "The role is changed. This person has to open WireLock first. After that WireLock asks for the comparison.",
-		"confirmOther": "The role is changed. Somebody who has the key of the organisation passes it on as soon as they open WireLock.",
+		"confirmOther": "The role is changed. Somebody who has the key of the organisation passes it on once they have opened WireLock and compared the fingerprint.",
 		"remove": "Remove from the organisation",
-		"removeText": "This person loses the access to all vaults of the organisation."
+		"removeText": "This person loses the access to all vaults of the organisation.",
+		"stateNew": "WireLock sees this fingerprint for the first time. It comes from the server. To be sure, have it read out to you by phone or in person."
 	},
 	"leaving": {
 		"removeTitle": "Remove {name}?",
@@ -1274,7 +1278,7 @@
 		"tooMany": "You already own 20 organisations. That is the limit.",
 		"lastOwner": "There has to be an owner. Make another person the owner first.",
 		"lastKey": "Otherwise nobody would have the key of the organisation any more. First make another person an admin and compare their key.",
-		"lastManager": "After that nobody could manage some vaults any more. First give another person the right to do so there, or delete them.",
+		"lastManager": "After that nobody could manage some vaults any more. First give another person the right to do so there, or delete these vaults.",
 		"lastTeamKey": "After that nobody would have the key of some teams any more. Wait until another person of the team or an admin has opened WireLock.",
 		"isMember": "This person is in the organisation already.",
 		"tooManyInvites": "There are 500 open invitations already. Withdraw some first.",
@@ -1282,6 +1286,8 @@
 		"badCode": "The code is wrong, expired or already used, or it is for another email address.",
 		"noKeys": "Your keys are missing on the server. Sync first.",
 		"noProof": "The server could not verify your account. Try again.",
-		"noNames": "Affected: {names}"
+		"noNames": "Affected: {names}",
+		"badName": "The server does not take this name. Try a shorter one.",
+		"youAreIn": "You are in this organisation already."
 	}
 }

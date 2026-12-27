@@ -37,7 +37,7 @@
 			emit('created');
 		} catch (error) {
 			report(error);
-			failure.value = orgFailureOf(error);
+			failure.value = orgFailureOf(error, 'create');
 		} finally {
 			busy.value = false;
 		}

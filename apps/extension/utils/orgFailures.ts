@@ -9,6 +9,13 @@ export interface OrgFailure extends Failure {
 	teams?: string[];
 }
 
+// Where a code means something else than in the other forms
+export type Form = 'create' | 'join';
+const IN_FORM = new Map<string, Failure>([
+	// It has only a name
+	['create V-IP', { text: 'orgError.badName' }],
+	['join O-MB', { text: 'orgError.youAreIn' }],
+]);
 const FAILURES = new Map<string, Failure>([
 	['A-NATR', { text: 'orgError.notAllowed' }],
 	['WC-MG', { text: 'org.cloudText' }],
@@ -26,11 +33,13 @@ const FAILURES = new Map<string, Failure>([
 	['K-PR', { text: 'orgError.noProof' }],
 ]);
 
-export function orgFailureOf(error: unknown): OrgFailure {
+export function orgFailureOf(error: unknown, form?: Form): OrgFailure {
 	if (error instanceof StorageError && error.code === 'changed')
 		return { text: 'keys.changed' };
 	const failure =
-		error instanceof ApiError ? FAILURES.get(error.code) : undefined;
+		error instanceof ApiError
+			? (IN_FORM.get(`${form} ${error.code}`) ?? FAILURES.get(error.code))
+			: undefined;
 	if (!failure) return failureOf(error);
 	const { code, ids } = error as ApiError;
 	return {

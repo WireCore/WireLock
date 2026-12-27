@@ -21,7 +21,7 @@ import * as requests from '../utils/orgs';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
-import { currentLogin, ownerOf } from '../utils/server';
+import { currentLogin, loginItem, ownerOf } from '../utils/server';
 import { createReplicaStore, discardChanges } from '../utils/serverArea';
 import {
 	ORGS,
@@ -36,12 +36,19 @@ import { LossError } from './useServer';
 import { useSync } from './useSync';
 
 const { userKey, accountId } = useAuth();
-const { start: startSync, warnings, waitingOrgs, refresh } = useSync();
+const {
+	start: startSync,
+	warnings,
+	waitingOrgs,
+	refresh,
+	refreshKeys,
+} = useSync();
 
 // Singletons per page
 // The code which was typed at the sign-up. Never stored: a closed window has forgotten
 // it. `isOfOrg` false: the server has asked for it, so it can be one of its own.
-const _code = shallowRef<{ code: string; isOfOrg: boolean }>();
+// `origin`: of that server, and no other one gets it.
+const _code = shallowRef<{ code: string; isOfOrg: boolean; origin: string }>();
 const _orgs = shallowRef<OrgDto[]>([]);
 const _chosen = ref<string>();
 let started: Promise<void> | undefined;
@@ -83,14 +90,19 @@ const follow = () => refresh().catch(report);
 
 // The one to go on with now that the page is open, only once
 async function takeCode(): Promise<string | undefined> {
-	const { code, isOfOrg } = _code.value ?? {};
+	const typed = _code.value;
 	_code.value = undefined;
-	if (!code || isOfOrg) return code;
+	if (!typed || (await loginItem.getValue())?.origin !== typed.origin)
+		return undefined;
+	const { code, isOfOrg } = typed;
+	if (isOfOrg) return code;
 	return requests.readOffer(ask, code).then(
 		() => code,
 		(error: unknown) => {
 			if (error instanceof ApiError && error.code === 'I-IV')
 				return undefined;
+			// For another try
+			_code.value = typed;
 			throw error;
 		}
 	);
@@ -114,7 +126,7 @@ async function accept(shown: OrgWarning): Promise<void> {
 	else if (reason === 'own' || reason === 'pins')
 		await acceptOwn(opened, shown, key);
 	else await acceptPin(opened, shown, key!);
-	await follow();
+	void follow();
 }
 
 // The fingerprints for a warning, made here from the keys: `known` is what counted until
@@ -160,46 +172,50 @@ async function look(id: string) {
 	const org = new Map(Object.entries(pins)).get(ORG);
 	return {
 		own: await fingerprint(own.publicKey),
-		org:
-			org && stateOf(ORG, org) !== 'changed'
-				? {
-						print: await fingerprint(trustedKey(org)),
-						isCompared: isConfirmed(pins, ORG),
-					}
-				: undefined,
+		org: org && {
+			print: await fingerprint(trustedKey(org)),
+			isCompared: isConfirmed(pins, ORG),
+		},
 		stateOf,
 	};
 }
 
-// One request, however many there are. If one has another key than before, a warning is
-// there afterwards.
+// What the views have read and the pins do not know yet, by organisation: the newest
+// list of each
+const _read = new Map<string, MemberDto[]>();
+// By member and key: a sync was made, as they may have renewed it
+const _asked = new Set<string>();
+let noting: Promise<void> | undefined;
+
+async function noteAll() {
+	for (;;) {
+		const [next] = _read;
+		if (!next) return;
+		const [id, list] = next;
+		_read.delete(id);
+		const known = await readKnown(unlocked(), id);
+		if (!known || typeof known === 'string') continue;
+		const changed = changedOf(known, list)
+			.map(({ id: member, key }) => `${member} ${key!.publicKey}`)
+			.filter((one) => !_asked.has(one));
+		for (const one of changed) _asked.add(one);
+		// The pass learns from them whether they have
+		if (changed.length > 0) await refreshKeys().catch(report);
+		await noteMembers(unlocked(), id, list, () =>
+			requests.listMembers(ask, id)
+		);
+	}
+}
+
+// One request, however many there are. Whoever is new is remembered afterwards, and if
+// one has another key than before, a warning comes: both can take as long as a pass.
 async function members(id: string): Promise<MemberDto[]> {
 	const list = await requests.listMembers(ask, id);
-	const hasChanged = async (all: MemberDto[]) => {
-		const known = await readKnown(unlocked(), id);
-		return (
-			!!known &&
-			typeof known !== 'string' &&
-			changedOf(known, all).some(
-				({ id: member, key }) =>
-					!warnings.value.some(
-						(w) =>
-							w.org === id &&
-							w.member === member &&
-							w.key?.publicKey === key!.publicKey
-					)
-			)
-		);
-	};
-	if (!(await hasChanged(list))) {
-		await noteMembers(unlocked(), id, list);
-		return list;
-	}
-	// Perhaps they have renewed it, and the pass learns that from them
-	await follow();
-	const now = await requests.listMembers(ask, id);
-	await noteMembers(unlocked(), id, now);
-	return now;
+	_read.set(id, list);
+	noting ??= noteAll()
+		.catch(report)
+		.finally(() => (noting = undefined));
+	return list;
 }
 
 const vaultsHere = async (id: string): Promise<string[]> =>
@@ -207,6 +223,7 @@ const vaultsHere = async (id: string): Promise<string[]> =>
 		org === id ? [vault] : []
 	);
 
+const AT_ONCE = 5;
 // The vaults of the organisation on this device which the member reaches. `isAll`:
 // the server has told it for each of them.
 async function vaultsOf(
@@ -218,12 +235,16 @@ async function vaultsOf(
 		!!teams.find((one) => one.id === team)?.members.includes(member);
 	const all = await vaultsHere(id);
 	let isAll = true;
+	// The server wants no more requests for now
+	let isOver = false;
 	const reaches = async (vault: string) => {
+		if (isOver) return false;
 		const grants = await requests
 			.listGrants(ask, vault)
 			.catch((error: unknown) => {
 				report(error);
 				isAll = false;
+				isOver ||= error instanceof ApiError && error.code === 'RL';
 				return [];
 			});
 		return grants.some(({ granteeType, granteeId }) =>
@@ -235,12 +256,28 @@ async function vaultsOf(
 		);
 	};
 	// The first one alone: it may need a new proof, which is enough for the others
-	const [first, ...others] = all;
-	const found = first === undefined ? [] : [await reaches(first)];
-	found.push(...(await Promise.all(others.map(reaches))));
+	const found: boolean[] = [];
+	for (let n = 0; n < all.length;) {
+		const some = all.slice(n, n + (n === 0 ? 1 : AT_ONCE));
+		found.push(...(await Promise.all(some.map(reaches))));
+		n += some.length;
+	}
 	return {
 		ids: all.filter((_, i) => found.at(i)),
 		isAll,
+	};
+}
+
+// For a warning about a vault: its name as this device has last read it, with a key which
+// it had accepted, and how many changes wait here for it
+async function vaultOf({ org, vault }: OrgWarning) {
+	if (!vault) return undefined;
+	const known = await readKnown(unlocked(), org);
+	const anchors =
+		known && typeof known !== 'string' ? known.anchors.now : undefined;
+	return {
+		name: anchors?.get(vault.id)?.name || undefined,
+		waiting: (await unsentIn(org, vault.id)).length,
 	};
 }
 
@@ -254,12 +291,16 @@ async function remove(id: string, member: string) {
 	await follow();
 }
 
-// `wl1:` keys of what waits here in the vaults of the organisation
-async function unsentIn(id: string): Promise<string[]> {
+// `wl1:` keys of what waits here in the vaults of the organisation, or in one vault
+async function unsentIn(id: string, vault?: string): Promise<string[]> {
 	const { records, marks } = await createReplicaStore().read();
 	const isInside = (record?: StoredRecord | null) =>
-		!!record && (record.org ?? records.get(VAULT + record.v)?.org) === id;
+		!!record &&
+		(vault
+			? record.v === vault
+			: (record.org ?? records.get(VAULT + record.v)?.org) === id);
 	return [...marks].flatMap(([key, { base, sent, theirs }]) =>
+		key === VAULT + vault ||
 		[records.get(key), base, sent, theirs?.record].some(isInside)
 			? [key]
 			: []
@@ -336,6 +377,7 @@ export function useOrg() {
 		warnings,
 		waitingOrgs,
 		keysOf,
+		vaultOf,
 		accept,
 		look,
 		members,
@@ -350,7 +392,7 @@ export function useOrg() {
 		typedCode: _code,
 		takeCode,
 		readOffer: (code: string) => requests.readOffer(ask, code),
-		invites: (id: string) => requests.listInvites(ask, id),
+		invites: (id: string) => requests.listOrgInvites(ask, id),
 		invite: (id: string, body: Parameters<typeof requests.invite>[2]) =>
 			requests.invite(ask, id, body),
 		withdraw: (id: string, invite: string) =>

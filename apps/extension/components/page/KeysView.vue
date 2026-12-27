@@ -15,10 +15,12 @@
 	import type { MemberDto } from '@wirelock/client';
 	import KeyWarning from './org/KeyWarning.vue';
 	import { useOrg } from '@@/composables/useOrg';
-	import { nameOf } from '@@/utils/orgs';
+	import { useServer } from '@@/composables/useServer';
+	import { memberName, waitsForOrgKey } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
 
 	const { t } = useI18n();
+	const { status } = useServer();
 	const { start, orgs, warnings, waitingOrgs, members } = useOrg();
 
 	const isReady = ref(false);
@@ -29,7 +31,8 @@
 
 	// The same one keeps its view while the server names another key for it
 	const groups = computed(() =>
-		orgs.value.flatMap(({ id, name }) => {
+		orgs.value.flatMap((org) => {
+			const { id, name } = org;
 			const seen = new Map<string, number>();
 			const list = warnings.value
 				.filter(({ org }) => org === id)
@@ -40,24 +43,33 @@
 					seen.set(about, n + 1);
 					return { id: `${about} ${n}`, warning };
 				});
-			const isWaiting = waitingOrgs.value.includes(id);
-			return list.length > 0 || isWaiting
-				? [{ id, name, list, isWaiting }]
-				: [];
+			const waits = waitingOrgs.value.includes(id)
+				? waitsForOrgKey(org)
+					? 'keys.waitingAdmin'
+					: 'keys.waiting'
+				: undefined;
+			return list.length > 0 || waits ? [{ id, name, list, waits }] : [];
 		})
 	);
 
 	// By organisation, only for the names
 	const people = shallowRef(new Map<string, MemberDto[]>());
+	const nameless = computed(() =>
+		groups.value
+			.filter(({ id, list }) =>
+				list.some(
+					({ warning: { member } }) =>
+						member &&
+						!people.value.get(id)?.some((one) => one.id === member)
+				)
+			)
+			.map(({ id }) => id)
+	);
+	// Again after each sync, as long as somebody is not in it
 	watch(
-		() =>
-			groups.value
-				.filter(({ list }) => list.some((w) => w.warning.member))
-				.map(({ id }) => id)
-				.join('\n'),
-		async (ids) => {
-			for (const id of ids.split('\n').filter(Boolean)) {
-				if (people.value.has(id)) continue;
+		[() => nameless.value.join('\n'), () => status.value.syncedAt],
+		async () => {
+			for (const id of nameless.value) {
 				const list = await members(id).catch(report);
 				if (list) people.value = new Map(people.value).set(id, list);
 			}
@@ -65,7 +77,7 @@
 		{ immediate: true }
 	);
 	const nameIn = (org: string, member?: string) =>
-		nameOf(people.value.get(org)?.find(({ id }) => id === member));
+		memberName(people.value.get(org)?.find(({ id }) => id === member));
 
 	// The view with the button is gone
 	const heading = useTemplateRef<HTMLElement>('heading');
@@ -99,7 +111,7 @@
 			{{ t('keys.nothing') }}
 		</p>
 		<section
-			v-for="{ id, name, list, isWaiting } in groups"
+			v-for="{ id, name, list, waits } in groups"
 			:key="id"
 			:aria-label="name"
 			class="flex flex-col gap-4"
@@ -114,8 +126,8 @@
 				:name="nameIn(id, warning.member)"
 				@accepted="keepFocus"
 			/>
-			<Alert v-if="isWaiting" status="info" :title="t('org.waiting')">
-				{{ t('keys.waiting') }}
+			<Alert v-if="waits" status="info" :title="t('org.waiting')">
+				{{ t(waits) }}
 			</Alert>
 		</section>
 	</section>

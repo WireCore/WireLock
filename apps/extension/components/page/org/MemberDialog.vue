@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref, shallowRef, watch } from 'vue';
+	import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { MemberDto, OrgDto } from '@wirelock/client';
 	import { fingerprint } from '@wirelock/core';
@@ -20,7 +20,7 @@
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
-	import { nameOf, type Role } from '@@/utils/orgs';
+	import { memberName, type Role } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 
@@ -36,7 +36,7 @@
 	const { t } = useI18n();
 	const { warnings, changeRole } = useOrg();
 
-	const name = computed(() => nameOf(props.member) ?? '');
+	const name = computed(() => memberName(props.member) ?? '');
 	const mayEdit = computed(
 		() =>
 			!props.cloud &&
@@ -83,8 +83,10 @@
 				return t('member.stateCompared');
 			case 'changed':
 				return t('member.stateChanged');
-			default:
+			case 'seen':
 				return t('member.stateSeen');
+			default:
+				return t('member.stateNew');
 		}
 	});
 
@@ -119,12 +121,17 @@
 	const waitingText = computed(() =>
 		!props.member.key
 			? t('member.confirmLater')
-			: about.value.some(({ reason }) => reason === 'confirm')
+			: // The question comes with the pass
+				props.org.orgKey?.own ||
+				  about.value.some(({ reason }) => reason === 'confirm')
 				? t('member.confirmNow')
 				: t('member.confirmOther')
 	);
+	const form = useTemplateRef<HTMLElement>('form');
 	function accepted() {
 		isWaiting.value = false;
+		// The warning with the button goes, and this one stays
+		form.value?.querySelector<HTMLElement>('[data-close]')?.focus();
 		emit('changed', false);
 	}
 
@@ -146,7 +153,7 @@
 			size="lg"
 			title-position="header"
 		>
-			<form class="flex flex-col gap-5" @submit.prevent="save">
+			<form ref="form" class="flex flex-col gap-5" @submit.prevent="save">
 				<p v-if="member.name" class="text-muted wrap-anywhere">
 					{{ member.email }}
 				</p>
@@ -237,7 +244,7 @@
 					</Button>
 				</div>
 				<div class="flex flex-wrap justify-end gap-2">
-					<Button variant="text" @click="open = false">
+					<Button variant="text" data-close @click="open = false">
 						{{ t(isChanged ? 'common.cancel' : 'common.close') }}
 					</Button>
 					<Button

@@ -17,6 +17,7 @@ import {
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { OrgWarning } from '../utils/orgKeys';
+import { loginItem } from '../utils/server';
 import { readPending } from '../utils/serverArea';
 import { runSync } from '../utils/syncRunner';
 
@@ -29,7 +30,9 @@ beforeEach(async () => {
 	keepNull();
 	({ org, ann, ben, id } = await team());
 });
+let letGo = () => {};
 afterEach(() => {
+	letGo();
 	closePages();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -64,6 +67,88 @@ const swapped = async () => {
 	await work(cem);
 	return keys;
 };
+
+// Holds the answers to requests which `isHeld` names
+function hold(person: Person, isHeld: (path: string) => boolean) {
+	const { promise, resolve: release } = Promise.withResolvers<void>();
+	letGo = release;
+	const held: string[] = [];
+	person.server.after = async ({ method, path }) => {
+		if (method === 'GET' || !isHeld(path)) return;
+		held.push(path);
+		await promise;
+	};
+	const begun = () => vi.waitFor(() => expect(held).not.toEqual([]));
+	return { release, begun };
+}
+const isRenewal = (path: string) => path.endsWith('/renew');
+
+describe('a renewal which takes long', () => {
+	it('holds up neither removing somebody nor the members', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			const { release, begun } = hold(ann, isRenewal);
+			await own.remove(org.id, org.memberId('ben'));
+			await begun();
+			expect(await own.members(org.id)).toHaveLength(1);
+			release();
+			await vi.waitFor(() => expect(org.vaults.get(id)!.version).toBe(2));
+		});
+	});
+
+	it('holds up no accepted key', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			await own.changeRole(org.id, org.memberId('ben'), 'admin');
+			await vi.waitFor(() => expect(own.warnings.value).toHaveLength(1));
+			const isGiven = (path: string) => path.endsWith('/fulfill');
+			const { release, begun } = hold(ann, isGiven);
+			await own.accept(own.warnings.value[0]);
+			await begun();
+			const known = await own.look(org.id);
+			const { key } = org.members.get('ben')!;
+			expect(known?.stateOf(org.memberId('ben'), key!)).toBe('compared');
+			release();
+		});
+	});
+
+	it('of another window shows nobody as known who is not', async () => {
+		org.join('cem');
+		await work(await Person.create('cem', org));
+		const { key } = org.members.get('cem')!;
+		await onPage(ann, async () => {
+			const own = await view();
+			const { promise, resolve } = Promise.withResolvers<void>();
+			letGo = resolve;
+			const other = navigator.locks.request(
+				'wirelock-orgs',
+				() => promise
+			);
+			const state = async () =>
+				(await own.look(org.id))?.stateOf(org.memberId('cem'), key!);
+			expect(await own.members(org.id)).toHaveLength(3);
+			expect(await state()).toBe('new');
+			resolve();
+			await other;
+			await vi.waitFor(async () => expect(await state()).toBe('seen'));
+		});
+	});
+
+	it('is told as before if it fails', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			const { intercept } = ann.server;
+			ann.server.intercept = (call) =>
+				isRenewal(call.path)
+					? new Response(null, { status: 500 })
+					: intercept(call);
+			await own.remove(org.id, org.memberId('ben'));
+			const { stale } = (await import('./useSync')).useSync();
+			await vi.waitFor(() => expect(stale.value).toMatchObject([{ id }]));
+			expect(org.vaults.get(id)!.version).toBe(1);
+		});
+	});
+});
 
 describe('a warning', () => {
 	it('shows the known key and the new one, and lets pass what was shown', async () => {
@@ -147,9 +232,11 @@ describe('a warning', () => {
 		await onPage(ann, async () => {
 			const own = await view();
 			await own.members(org.id);
-			expect(own.warnings.value).toMatchObject([
-				{ reason: 'changed', key: { keyId: 1, publicKey: now } },
-			]);
+			await vi.waitFor(() =>
+				expect(own.warnings.value).toMatchObject([
+					{ reason: 'changed', key: { keyId: 1, publicKey: now } },
+				])
+			);
 		});
 		// And stays with the next passes
 		await work(ann);
@@ -164,11 +251,17 @@ describe('a warning', () => {
 		await onPage(ann, async () => {
 			const own = await view();
 			await own.members(org.id);
-			expect((await own.look(org.id))?.stateOf(cem, key())).toBe('seen');
+			await vi.waitFor(async () =>
+				expect((await own.look(org.id))?.stateOf(cem, key())).toBe(
+					'seen'
+				)
+			);
 			key().publicKey = (await swap('ben')).now;
 			await own.members(org.id);
-			expect(own.warnings.value.map(({ member }) => member)).toContain(
-				cem
+			await vi.waitFor(() =>
+				expect(
+					own.warnings.value.map(({ member }) => member)
+				).toContain(cem)
 			);
 		});
 	});
@@ -184,6 +277,43 @@ describe('a warning', () => {
 			const known = await own.look(org.id);
 			expect(known?.stateOf(other.id, other.key!)).not.toBe('compared');
 		});
+	});
+
+	it('about a vault names it as last read here, and lets its key pass', async () => {
+		// The server puts back the first key, as from a backup
+		const vault = org.vaults.get(id)!;
+		const { name, grants } = vault;
+		const first = { name, version: 1, grants: new Map(grants) };
+		Object.assign(vault, { stale: true });
+		org.touch();
+		await work(ann);
+		expect(vault.version).toBe(2);
+		Object.assign(vault, { ...first, seq: vault.seq + 1 });
+		vault.revision++;
+		org.touch();
+		await work(ann);
+		await onPage(ann, async () => {
+			const own = await view();
+			const [warning] = own.warnings.value;
+			expect(warning).toMatchObject({ reason: 'vaultOlder' });
+			expect(await own.vaultOf(warning)).toEqual({
+				name: 'Team',
+				waiting: 0,
+			});
+			await own.accept(warning);
+			await vi.waitFor(() => expect(own.warnings.value).toEqual([]));
+		});
+	});
+
+	it('asks a reader about the org key only with recovery', async () => {
+		setRight(org, id, 'ben', 'read');
+		await pass(ben);
+		expect(await warnings(ben)).toEqual([]);
+		org.recovery = true;
+		org.touch();
+		await pass(ben);
+		expect(await warnings(ben)).toMatchObject([{ reason: 'confirm' }]);
+		expect((await warnings(ben))[0]).not.toHaveProperty('member');
 	});
 
 	it('never asks who only reads or writes about others', async () => {
@@ -254,6 +384,82 @@ describe('the members', () => {
 			expect(more.ids).toContain(other);
 			await own.remove(org.id, member.id);
 			expect(org.members.has('ben')).toBe(false);
+		});
+	});
+});
+
+describe('the vaults which a member reaches', () => {
+	it('are asked for a few at a time, and no more once it is too much', async () => {
+		for (let n = 0; n < 20; n++)
+			await share(`V${n}`, ann, { 'member:ann': 'manage' });
+		await work(ann);
+		await onPage(ann, async () => {
+			const own = await view();
+			const { intercept } = ann.server;
+			let [asked, now, most] = [0, 0, 0];
+			let isOver = false;
+			ann.server.intercept = (call) => {
+				if (!call.path.endsWith('/grants')) return intercept(call);
+				asked++;
+				most = Math.max(most, ++now);
+				return isOver
+					? Response.json({ code: 'RL' }, { status: 429 })
+					: intercept(call);
+			};
+			ann.server.after = async ({ path }) => {
+				if (!path.endsWith('/grants')) return;
+				await new Promise((done) => setTimeout(done));
+				now--;
+			};
+			const member = { id: org.memberId('ben'), role: 'member' as const };
+			expect(await own.vaultsOf(org.id, member)).toEqual({
+				ids: [id],
+				isAll: true,
+			});
+			expect([asked, most]).toEqual([21, 5]);
+			isOver = true;
+			asked = 0;
+			expect((await own.vaultsOf(org.id, member)).isAll).toBe(false);
+			expect(asked).toBeLessThan(7);
+		});
+	});
+});
+
+describe('the code of a sign-up', () => {
+	const typed = async () => {
+		const { origin } = (await loginItem.getValue())!;
+		return { code: 'ABCD', isOfOrg: false, origin };
+	};
+	it('goes to no other server', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			const other = 'https://other.example';
+			for (const isOfOrg of [true, false]) {
+				own.typedCode.value = {
+					...(await typed()),
+					...{ isOfOrg, origin: other },
+				};
+				const before = ann.server.calls.length;
+				expect(await own.takeCode()).toBeUndefined();
+				expect(ann.server.calls.length).toBe(before);
+				expect(own.typedCode.value).toBeUndefined();
+			}
+		});
+	});
+
+	it('stays for another try if the server does not answer', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			own.typedCode.value = await typed();
+			let isDown = true;
+			ann.server.intercept = () =>
+				isDown
+					? new Response(null, { status: 503 })
+					: Response.json({ orgName: 'Org', role: 'member' });
+			await expect(own.takeCode()).rejects.toThrow();
+			isDown = false;
+			expect(await own.takeCode()).toBe('ABCD');
+			expect(await own.takeCode()).toBeUndefined();
 		});
 	});
 });

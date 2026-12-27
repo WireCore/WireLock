@@ -214,7 +214,12 @@
 		focus
 	);
 
-	const { state: serverState, login, start: startServer } = useServer();
+	const {
+		state: serverState,
+		status,
+		login,
+		start: startServer,
+	} = useServer();
 	const signInOpen = ref(false);
 	// From the notice, whose button is gone afterwards, or from the popup
 	async function askToSignIn() {
@@ -253,8 +258,13 @@
 	const joinCode = ref<string>();
 	onMounted(async () => {
 		await startOrgs().catch(report);
-		joinCode.value = (await takeCode().catch(report)) ?? undefined;
+		await offerCode();
 	});
+	const offerCode = async () => {
+		joinCode.value ??= (await takeCode().catch(report)) ?? undefined;
+	};
+	// If the server did not answer before
+	watch(() => status.value.syncedAt, offerCode);
 
 	function leave(next: () => void) {
 		if (busy.value) return;

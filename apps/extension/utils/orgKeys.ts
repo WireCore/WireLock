@@ -31,7 +31,7 @@ import {
 } from '@wirelock/core';
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
-import { moveAnchor, type ShownKey } from './anchors';
+import { moveAnchor, nameAnchor, type ShownKey } from './anchors';
 import { ORG, canVouch, checkPin, isConfirmed, isSettled } from './pins';
 import {
 	askForKey,
@@ -804,7 +804,10 @@ export const acceptVaultKey = (
 			);
 			if (typeof known === 'string') throw new StorageError('locked');
 			// The rest of its lineage comes with the key
-			moveAnchor(known.anchors, vault, { version, hash, lineage: {} });
+			const { anchors } = known;
+			const name = anchors.now.get(vault)?.name;
+			moveAnchor(anchors, vault, { version, hash, lineage: {} });
+			if (name !== undefined) nameAnchor(anchors, vault, name);
 			if (!(await saveAnchors(opened, id, known)))
 				throw new StorageError('changed');
 		}
@@ -825,11 +828,13 @@ export async function readKnown(
 
 // A pass reads the members only if it needs them. If a view has read them, whoever is
 // new is remembered as in a pass, and one with another key than the pinned one is a
-// warning too, which the next pass keeps.
+// warning too, which the next pass keeps. `read` asks for them again: this may have
+// waited long, and the key can be the one from before by now.
 export const noteMembers = (
 	opened: Opened,
 	id: string,
-	members: MemberDto[]
+	members: MemberDto[],
+	read: () => Promise<MemberDto[]>
 ): Promise<void> =>
 	withOrgsLock(async () => {
 		const { orgs } = await readOrgs();
@@ -846,9 +851,12 @@ export const noteMembers = (
 		for (const { id: member, key } of isNew) look(known, member, key!);
 		// The next pass stores them on the server
 		if (isNew.length > 0) await saveKnown(opened, org, known);
-		const found = changedOf(known, members).map(({ id: member, key }) => ({
-			...{ org: id, member, reason: 'changed' as const, key: key! },
-		}));
+		if (changedOf(known, members).length === 0) return;
+		const found = changedOf(known, await read()).map(
+			({ id: member, key }) => ({
+				...{ org: id, member, reason: 'changed' as const, key: key! },
+			})
+		);
 		if (found.length === 0) return;
 		const isNoted = (w: OrgWarning) =>
 			w.org === id &&

@@ -468,7 +468,11 @@
 			// WireLock is open
 			const isNeeded = registration.value === 'invite';
 			typedCode.value = inviteCode
-				? { code: inviteCode, isOfOrg: !isNeeded }
+				? {
+						code: inviteCode,
+						isOfOrg: !isNeeded,
+						origin: sent.origin,
+					}
 				: undefined;
 			try {
 				const result = await signUp(
@@ -480,6 +484,7 @@
 				if (result === 'verify') show('emailCode');
 				else emit('signedIn', sent.password);
 			} catch (error) {
+				typedCode.value = undefined;
 				// Somebody else was first, or the server has changed
 				if (error instanceof ApiError && error.code === 'I-RQ')
 					instance.value = {

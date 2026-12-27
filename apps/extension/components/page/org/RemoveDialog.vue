@@ -14,11 +14,12 @@
 	import { useOrg } from '@@/composables/useOrg';
 	import { useRowLimit } from '@@/composables/useRowLimit';
 	import { readable, titleOf } from '@@/utils/items';
+	import { vFocus } from '@@/utils/focus';
 	import {
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
-	import { nameOf } from '@@/utils/orgs';
+	import { memberName } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 
@@ -31,7 +32,7 @@
 	const { vaultsOf, remove } = useOrg();
 	// Who it was, also once they are gone from the list
 	const { id, role } = props.member;
-	const name = nameOf(props.member) ?? '';
+	const name = memberName(props.member) ?? '';
 
 	const found = shallowRef<{ ids: string[]; isAll: boolean }>();
 	onMounted(async () => {
@@ -102,7 +103,7 @@
 			size="md"
 		>
 			<div v-if="isDone" class="flex flex-col gap-4">
-				<p class="text-pretty">
+				<p v-focus tabindex="-1" class="text-pretty focus:outline-none">
 					{{
 						t(
 							entries.length > 0

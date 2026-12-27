@@ -28,6 +28,7 @@
 	import MembersTab from './org/MembersTab.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useServer } from '@@/composables/useServer';
+	import { waitsForOrgKey } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
 
 	const { t } = useI18n();
@@ -139,7 +140,13 @@
 				</template>
 			</Alert>
 			<Alert v-if="isWaiting" status="info" :title="t('org.waiting')">
-				{{ t(isManager ? 'keys.waitingAdmin' : 'keys.waiting') }}
+				{{
+					t(
+						waitsForOrgKey(org)
+							? 'keys.waitingAdmin'
+							: 'keys.waiting'
+					)
+				}}
 			</Alert>
 			<p
 				v-else-if="!hasVaults && !isManager && !org.resting"

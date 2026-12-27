@@ -162,6 +162,8 @@ const passKeys = inTurn((opened) => {
 	}).finally(() => (_renewing.value = undefined));
 });
 const goOn = () => finish().then(passKeys);
+// A sync with what follows from it, but not the pass over the keys
+const syncAll = () => syncInUse().then(finish);
 
 // The server has no keys, and the user wants this account to get the vaults
 async function uploadVaults(): Promise<void> {
@@ -176,13 +178,17 @@ async function renewNow(org: string): Promise<void> {
 	if (!userKey.value || !accountId.value) throw new StorageError('locked');
 	const opened = { userKey: userKey.value, accountId: accountId.value };
 	await retryRenewal(opened, org);
-	await refresh();
+	await refreshKeys();
 }
-// What follows from a change in an organisation comes with a sync
+// What follows from a change in an organisation comes with a sync. The pass over the
+// keys goes on by itself, and what it finds comes with its report.
 async function refresh(): Promise<void> {
-	await syncInUse();
-	await goOn();
+	await syncAll();
+	void passKeys();
 }
+// Ends with the pass, which can take minutes: nothing may wait for this which the
+// user cannot leave
+const refreshKeys = () => syncAll().then(passKeys);
 
 // Writes them into what is known: with thousands of them, a sync changes only a
 // few at a time
@@ -288,6 +294,7 @@ export function useSync() {
 		warnings: _warnings,
 		waitingOrgs: _waiting,
 		refresh,
+		refreshKeys,
 		renewing: _renewing as Readonly<typeof _renewing>,
 		renewNow,
 		// Throws what `runSync` throws; `null` as in `syncInUse`

@@ -83,7 +83,7 @@ export const changeRole = (ask: Ask, org: string, member: string, role: Role) =>
 export const removeMember = (ask: Ask, org: string, member: string) =>
 	ask('DELETE', memberPath(org, member));
 
-export const listInvites = (ask: Ask, org: string) =>
+export const listOrgInvites = (ask: Ask, org: string) =>
 	ask('GET', `orgs/${inUrl(org)}/invites`, undefined, listOf(isInvite));
 
 export const invite = (
@@ -127,6 +127,10 @@ export async function withoutOrgKey(ask: Ask, org: string): Promise<string[]> {
 }
 
 // As the server says it, which proves nothing. Undefined: nobody is known.
-export const nameOf = (
+export const memberName = (
 	member: Pick<MemberDto, 'name' | 'email'> | undefined
 ): string | undefined => member && (member.name || member.email);
+
+// A manager without the org key. Whoever else waits needs that of a team.
+export const waitsForOrgKey = ({ role, orgKey }: OrgDto): boolean =>
+	role !== 'member' && !!orgKey && !orgKey.own;

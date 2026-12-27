@@ -1063,9 +1063,9 @@
 		"check": "Prüfen",
 		"inOrg": "In „{org}“ gibt es etwas zu prüfen: {n} Schlüssel | In „{org}“ gibt es etwas zu prüfen: {n} Schlüssel",
 		"notice": "Bei einem Schlüssel stimmt etwas nicht. | Bei {n} Schlüsseln stimmt etwas nicht.",
-		"noticeText": "Bis du das geprüft hast, bleibt ein Teil deiner Organisation zu.",
+		"noticeText": "Deshalb bleibt vielleicht ein Teil deiner Organisation zu. Unter „Prüfen“ steht, was du tun kannst.",
 		"ask": "Ein Schlüssel wartet auf deinen Vergleich. | {n} Schlüssel warten auf deinen Vergleich.",
-		"askText": "Bis dahin gibt WireLock dort nichts weiter.",
+		"askText": "Was für diesen Schlüssel bestimmt ist, wartet bis dahin.",
 		"known": "Bisher",
 		"shown": "Jetzt nennt der Server",
 		"only": "Fingerabdruck",
@@ -1078,7 +1078,10 @@
 		"changed": "Inzwischen nennt der Server etwas anderes. Es wurde nichts angenommen.",
 		"showNew": "Neuen Stand zeigen",
 		"member": "Ein Mitglied",
-		"vault": "Tresor {id}, Schlüssel Nummer {version}"
+		"vaultLast": "Um diesen Tresor geht es, zuletzt hier: „{name}“",
+		"vaultUnknown": "Wie dieser Tresor heißt, weiß WireLock auf diesem Gerät nicht. Seine Kennung beginnt mit {id}.",
+		"vaultWaiting": "{n} Änderung an diesem Tresor wartet hier noch auf das Senden. | {n} Änderungen an diesem Tresor warten hier noch auf das Senden.",
+		"actionOf": "{action}: {whose}"
 	},
 	"warning": {
 		"changedMember": {
@@ -1088,9 +1091,9 @@
 			"result": "Nur wenn er mit „Jetzt nennt der Server“ übereinstimmt, nimm ihn an. Danach vertraut WireLock diesem Schlüssel: Was für die Person bestimmt ist, wird damit verschlüsselt, und was sie weitergibt, wird geöffnet."
 		},
 		"twoKeys": {
-			"title": "Für {name} nennt der Server zwei Schlüssel",
+			"title": "Der Server nennt zwei Schlüssel: {name}",
 			"text": "Die Liste der Mitglieder und eine Anfrage passen nicht zusammen. Vielleicht hat die Person den Schlüssel gerade erneuert. Vielleicht versucht jemand am Server, einen fremden Schlüssel unterzuschieben.",
-			"todo": "WireLock gibt bis dahin nichts an diese Person weiter. Bleibt der Hinweis bis morgen, frage bei der Person und bei der Person nach, die den Server betreibt."
+			"todo": "WireLock verschlüsselt für diese Person nichts mit einem anderen Schlüssel als dem bisherigen. Bleibt der Hinweis bis morgen, frage bei der Person und bei der Person nach, die den Server betreibt."
 		},
 		"changedOrg": {
 			"title": "Die Organisation hat einen anderen Schlüssel als bisher",
@@ -1101,7 +1104,7 @@
 		"orgGone": {
 			"title": "Der Schlüssel der Organisation passt nicht mehr",
 			"text": "Der Server nennt keinen mehr oder zwei verschiedene. Das kann nach einem zurückgespielten Backup so sein. Es kann auch sein, dass jemand am Server etwas verändert hat.",
-			"todo": "Hier gibt es nichts anzunehmen. WireLock gibt für die Organisation nichts weiter. Frage nach, wer den Server betreibt und ob dort etwas zurückgespielt wurde."
+			"todo": "Hier gibt es nichts anzunehmen. WireLock verschlüsselt für die Organisation nichts mit einem anderen Schlüssel als dem bisherigen. Frage nach, wer den Server betreibt und ob dort etwas zurückgespielt wurde."
 		},
 		"confirmMember": {
 			"title": "Vergleiche den Schlüssel: {name}",
@@ -1145,14 +1148,14 @@
 		},
 		"vaultKey": {
 			"title": "Ein Tresor hat einen anderen Schlüssel",
-			"text": "WireLock kann nicht prüfen, woher er kommt, und hält den Tresor hier geschlossen. Vielleicht hat ihn jemand erneuert, während dieses Gerät aus war. Vielleicht will jemand am Server, dass du mit einem Schlüssel schreibst, den er kennt.",
-			"todo": "Frage am Telefon oder persönlich nach, ob jemand den Schlüssel erneuert hat.",
+			"text": "WireLock kann nicht prüfen, woher er kommt, und hält den Tresor hier geschlossen. Das kommt vor, wenn du deinen Zugang wiederhergestellt hast, der Server ein Backup zurückgespielt hat oder dieses Gerät sehr viele Erneuerungen verpasst hat. Vielleicht will aber jemand am Server, dass du mit einem Schlüssel schreibst, den er kennt.",
+			"todo": "Frage am Telefon oder persönlich jemanden, der diesen Tresor verwaltet, ob sein Schlüssel erneuert wurde. Weiß die Person nichts davon und trifft nichts davon auf dich zu, nimm ihn nicht an.",
 			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und alles, was hier noch auf das Senden wartet, wird damit verschlüsselt."
 		},
 		"vaultOlder": {
 			"title": "Ein Tresor hat wieder einen älteren Schlüssel",
 			"text": "Der Server hat für diesen Tresor einen älteren Stand, zum Beispiel nach einem zurückgespielten Backup. Wer früher Zugriff hatte und entfernt wurde, kennt diesen Schlüssel vielleicht noch. Auch das kann jemand am Server ausnutzen.",
-			"todo": "Frage am Telefon oder persönlich nach, ob das so gewollt ist.",
+			"todo": "Frage am Telefon oder persönlich jemanden, der diesen Tresor verwaltet, ob der Server auf einen älteren Stand gebracht wurde und das so gewollt ist.",
 			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und alles, was hier noch auf das Senden wartet, wird damit verschlüsselt."
 		}
 	},
@@ -1190,9 +1193,10 @@
 		"saved": "Rolle geändert",
 		"confirmNow": "Die Rolle ist geändert. Es fehlt noch der Vergleich, dann bekommt die Person den Schlüssel der Organisation.",
 		"confirmLater": "Die Rolle ist geändert. Diese Person muss WireLock erst einmal öffnen. Danach fragt WireLock nach dem Vergleich.",
-		"confirmOther": "Die Rolle ist geändert. Den Schlüssel der Organisation gibt jemand weiter, der ihn hat, sobald diese Person WireLock öffnet.",
+		"confirmOther": "Die Rolle ist geändert. Wer den Schlüssel der Organisation hat, gibt ihn weiter, sobald dort WireLock offen und der Fingerabdruck verglichen ist.",
 		"remove": "Aus der Organisation entfernen",
-		"removeText": "Diese Person verliert den Zugriff auf alle Tresore der Organisation."
+		"removeText": "Diese Person verliert den Zugriff auf alle Tresore der Organisation.",
+		"stateNew": "WireLock sieht diesen Fingerabdruck zum ersten Mal. Er kommt vom Server. Um sicher zu sein, lass ihn dir am Telefon oder persönlich vorlesen."
 	},
 	"leaving": {
 		"removeTitle": "{name} entfernen?",
@@ -1274,7 +1278,7 @@
 		"tooMany": "Du bist schon Inhaber von 20 Organisationen. Mehr geht nicht.",
 		"lastOwner": "Es muss einen Inhaber geben. Mache zuerst eine andere Person zum Inhaber.",
 		"lastKey": "Sonst hätte niemand mehr den Schlüssel der Organisation. Mache zuerst eine andere Person zum Admin und vergleiche ihren Schlüssel.",
-		"lastManager": "Einige Tresore könnte danach niemand mehr verwalten. Gib vorher einer anderen Person dort das Recht dazu, oder lösche sie.",
+		"lastManager": "Einige Tresore könnte danach niemand mehr verwalten. Gib dort zuerst einer anderen Person das Recht dazu, oder lösche die Tresore.",
 		"lastTeamKey": "Den Schlüssel einiger Teams hätte danach niemand mehr. Warte, bis eine andere Person aus dem Team oder ein Admin WireLock geöffnet hat.",
 		"isMember": "Diese Person ist schon in der Organisation.",
 		"tooManyInvites": "Es sind schon 500 Einladungen offen. Ziehe erst einige zurück.",
@@ -1282,6 +1286,8 @@
 		"badCode": "Der Code ist falsch, abgelaufen oder schon benutzt, oder er gilt für eine andere E-Mail-Adresse.",
 		"noKeys": "Auf dem Server fehlen deine Schlüssel. Gleiche zuerst ab.",
 		"noProof": "Der Server konnte dein Konto nicht prüfen. Versuche es noch einmal.",
-		"noNames": "Betroffen: {names}"
+		"noNames": "Betroffen: {names}",
+		"badName": "Diesen Namen nimmt der Server nicht. Versuche einen kürzeren.",
+		"youAreIn": "Du bist schon in dieser Organisation."
 	}
 }

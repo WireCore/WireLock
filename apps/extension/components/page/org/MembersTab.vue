@@ -19,7 +19,7 @@
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
-	import { nameOf, type OrgInvite } from '@@/utils/orgs';
+	import { memberName, type OrgInvite } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 
@@ -212,7 +212,7 @@
 						>
 							<td :class="cell">
 								<div class="font-semibold">
-									{{ nameOf(person) }}
+									{{ memberName(person) }}
 								</div>
 								<div
 									v-if="person.name"
@@ -252,7 +252,7 @@
 											isManager && !cloud
 												? 'member.manageOf'
 												: 'member.viewOf',
-											{ name: nameOf(person) }
+											{ name: memberName(person) }
 										)
 									"
 									@click="chosen = person"

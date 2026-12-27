@@ -88,7 +88,12 @@
 </script>
 
 <template>
-	<Dialog v-model:open="open" :close-on-interact-outside="false">
+	<!-- Not while it is made: its code would never have been shown -->
+	<Dialog
+		v-model:open="open"
+		:close-on-escape="!busy"
+		:close-on-interact-outside="false"
+	>
 		<DialogContent
 			:title="
 				made
@@ -96,6 +101,7 @@
 					: t('orgInvite.new')
 			"
 			:close-label="t('common.close')"
+			:closable="!busy"
 			size="md"
 		>
 			<div v-if="made" class="flex flex-col gap-4">
@@ -154,7 +160,11 @@
 					:failure="failure"
 				/>
 				<div class="flex flex-wrap justify-end gap-2">
-					<Button variant="text" @click="open = false">
+					<Button
+						variant="text"
+						:disabled="busy"
+						@click="open = false"
+					>
 						{{ t('common.cancel') }}
 					</Button>
 					<Button type="submit" :loading="busy" :disabled="!valid">

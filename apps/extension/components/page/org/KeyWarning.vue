@@ -5,6 +5,7 @@
 	import FingerprintLine from './FingerprintLine.vue';
 	import OrgFailure from './OrgFailure.vue';
 	import { canAccept, useOrg } from '@@/composables/useOrg';
+	import { useSync } from '@@/composables/useSync';
 	import {
 		orgFailureOf,
 		type OrgFailure as Failure,
@@ -24,7 +25,8 @@
 	}>();
 
 	const { t } = useI18n();
-	const { accept, keysOf } = useOrg();
+	const { orgs, accept, keysOf, vaultOf } = useOrg();
+	const { pendingCount } = useSync();
 
 	const shown = shallowRef(props.warning);
 	const textOf = (warning: OrgWarning) =>
@@ -44,6 +46,16 @@
 				return undefined;
 			});
 			if (now === shown.value) prints.value = found;
+		},
+		{ immediate: true }
+	);
+
+	const vault = shallowRef<Awaited<ReturnType<typeof vaultOf>>>();
+	watch(
+		[shown, pendingCount],
+		async ([now]) => {
+			const found = await vaultOf(now).catch(report);
+			if (now === shown.value) vault.value = found ?? undefined;
 		},
 		{ immediate: true }
 	);
@@ -85,6 +97,22 @@
 				? t('keys.accept')
 				: t('keys.makeNew')
 	);
+
+	// Several can have the same button
+	const whose = computed(() => {
+		const { reason, member, vault: about, org } = shown.value;
+		const key = about
+			? (vault.value?.name ?? about.id.slice(0, 8))
+			: member
+				? who.value
+				: t(
+						reason === 'own' || reason === 'pins'
+							? 'keys.own'
+							: 'keys.org'
+					);
+		const name = orgs.value.find(({ id }) => id === org)?.name ?? '';
+		return `${key}, ${name}`;
+	});
 
 	const busy = ref(false);
 	async function submit() {
@@ -136,14 +164,26 @@
 					:value="prints.shown"
 				/>
 			</template>
-			<p v-if="shown.vault" class="font-mono text-[13px]">
-				{{
-					t('keys.vault', {
-						id: shown.vault.id.slice(0, 8),
-						version: shown.vault.version,
-					})
-				}}
-			</p>
+			<template v-if="shown.vault && vault">
+				<p class="wrap-anywhere">
+					{{
+						vault.name
+							? t('keys.vaultLast', { name: vault.name })
+							: t('keys.vaultUnknown', {
+									id: shown.vault.id.slice(0, 8),
+								})
+					}}
+				</p>
+				<p v-if="vault.waiting > 0">
+					{{
+						t(
+							'keys.vaultWaiting',
+							{ n: vault.waiting },
+							vault.waiting
+						)
+					}}
+				</p>
+			</template>
 			<p v-if="shown.member" class="text-muted text-[13px]">
 				{{ t('keys.proof') }}
 			</p>
@@ -167,6 +207,7 @@
 				variant="outline"
 				class="self-start"
 				:loading="busy"
+				:aria-label="t('keys.actionOf', { action, whose })"
 				@click="submit"
 			>
 				{{ action }}

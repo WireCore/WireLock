@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, inject, onMounted, ref, shallowRef } from 'vue';
+	import { computed, inject, onMounted, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Button,
@@ -25,7 +25,7 @@
 	const emit = defineEmits<{ joined: [] }>();
 
 	const { t } = useI18n();
-	const { readOffer, join, look, warnings, waitingOrgs } = useOrg();
+	const { readOffer, join, look, orgs, warnings } = useOrg();
 	const toPage = inject<((view: 'keys') => void) | null>('toPage', null);
 
 	const code = ref(props.code ?? '');
@@ -41,7 +41,7 @@
 			await task();
 		} catch (error) {
 			report(error);
-			failure.value = orgFailureOf(error);
+			failure.value = orgFailureOf(error, 'join');
 		} finally {
 			busy.value = false;
 		}
@@ -54,17 +54,20 @@
 		if (code.value) void read();
 	});
 
-	// To read out, for whoever compares it
-	const own = ref<string>();
 	const submit = () =>
 		run(async () => {
 			joined.value = await join(code.value);
 			code.value = '';
-			own.value = (await look(joined.value).catch(report))?.own;
 		});
+	// To read out, for whoever compares it. The key is made after the sync.
+	const own = ref<string>();
+	watch([joined, orgs], async ([id]) => {
+		if (id) own.value ??= (await look(id).catch(report))?.own;
+	});
 
+	// The offer says it, also if no sync has come since
 	const isWaiting = computed(
-		() => !!joined.value && waitingOrgs.value.includes(joined.value)
+		() => offer.value?.role === 'admin' || !!offer.value?.teamName
 	);
 	const hasWarning = computed(() =>
 		warnings.value.some(({ org }) => org === joined.value)
