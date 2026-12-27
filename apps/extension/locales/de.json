@@ -1005,7 +1005,8 @@
 		"order": "Vorher braucht etwas anderes in der Organisation einen neuen Schlüssel.",
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
 		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
-		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt."
+		"refused": "Der Server hat den neuen Schlüssel nicht angenommen, oder seine Angaben passen nicht zu dem, was dieses Gerät kennt.",
+		"withdrawn": "Der Server nennt wieder jemanden, dem du den Zugriff auf diesen Tresor entzogen hast. Einen neuen Schlüssel gibt es erst, wenn das geklärt ist: Entziehe den Zugriff noch einmal oder teile den Tresor neu."
 	},
 	"place": {
 		"reachTitle": "Andere Personen bekommen Zugriff",

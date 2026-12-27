@@ -298,8 +298,15 @@ What a proof does not tell:
   server they can bring in anybody, as they could pass on the key itself.
 - Who is in a team is not proven: see above.
 - A server can keep on naming somebody who was removed. Their old grant has a proof that opens, so
-  they get each new key, **for good**: a renewal does not end that. What tells is a device that
-  remembers the withdrawal.
+  they would get each new key, **for good**: a renewal does not end that. What tells is a device
+  that remembers the withdrawal.
+
+**A device remembers from whom it has taken a vault away**, a member or a team: beside the
+[anchor](#lineage-of-a-vault-key) of the vault, and before the request goes out. If the server
+names one of them for a new key of that vault, the device does not renew it and says why. This ends
+when the person shares the vault with them again, or takes it away once more and the server
+follows. It is only known to the device that did it: another one, also of the same person, renews
+as the server says. Somebody who is taken out of the organisation or out of a team is not in it.
 
 ### Lineage of a vault key
 
@@ -336,6 +343,10 @@ Beside it is, as `name`, what the vault was called when the device last read its
 accepted key. It is optional: a list without it is valid. It only tells the person which vault a
 question is about, as what this device has last read and not as what the server says now. It has no
 part in the decision below, and a key that is refused never changes it.
+
+Also beside it is, as `withdrawn`, from whom this device has taken the vault away: a list of
+`member:<id>` and `team:<id>`. It is optional too, stays with every new key, and only a renewal
+asks for it: see [proofs of grants](#proofs-of-grants).
 
 A device uses a vault key, to read or to seal, only if
 

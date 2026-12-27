@@ -84,9 +84,13 @@ type Body = Record<string, never> & {
 	version: number;
 	epoch: string;
 	seq: number;
+	id: string;
 	name: string;
 	lineage: string;
 	proof: string;
+	right: Right;
+	granteeType: string;
+	granteeId: string;
 	pinsRevision: number;
 	org?: Sent & { keyId: number };
 	grants: (Sent & GranteeKey & { memberId: string })[];
@@ -140,6 +144,8 @@ export class OrgServer {
 	recovery = false;
 	// Before the others in the list
 	readonly more: KeyRequest[] = [];
+	adminsSeeAll = true;
+	readonly log: object[] = [];
 	// Every request which carries an envelope or a public key, by person
 	readonly writes: { person: string; path: string; body: Body }[] = [];
 	// Changes an answer, as a server could which lies
@@ -159,6 +165,18 @@ export class OrgServer {
 		[...this.members].find(([, member]) => member.id === id)?.[0];
 	private isManager = (person: string) =>
 		this.members.get(person)!.role !== 'member';
+
+	private isManaged = (grants: Vault['grants']) =>
+		[...grants].some(
+			([name, { right }]) =>
+				right === 'manage' &&
+				(!name.startsWith('team:') ||
+					this.teams.get(name.slice(5))!.wraps.size > 0)
+		);
+	private reachedBy = (grantee: string) =>
+		grantee.startsWith('team:')
+			? [...this.teams.get(grantee.slice(5))!.members]
+			: [grantee.slice(7)];
 
 	way(person: string, vault: Vault) {
 		const member = this.members.get(person);
@@ -230,7 +248,7 @@ export class OrgServer {
 				stale: this.orgKey.stale,
 				own: this.orgKey.wraps.get(person) ?? null,
 			},
-			adminsSeeAll: true,
+			adminsSeeAll: this.adminsSeeAll,
 			...(this.recovery && {
 				recovery: true,
 				recoverable:
@@ -280,6 +298,7 @@ export class OrgServer {
 		for (const { id: vaultId, version, grants } of this.vaults.values())
 			if (
 				forOrg &&
+				this.adminsSeeAll &&
 				!grants.has('org') &&
 				this.way(person, this.vaults.get(vaultId)!)?.right === 'manage'
 			)
@@ -352,6 +371,24 @@ export class OrgServer {
 			this.leave(this.personOf(rest[1])!);
 			return say(204);
 		}
+		if (route === 'GET orgs audit') return say(200, this.log);
+		if (route === 'PATCH orgs policy') {
+			const { adminsSeeAll } = body as { adminsSeeAll: boolean };
+			const vaults = [...this.vaults.values()];
+			const vaultIds = vaults
+				.filter(({ grants }) => {
+					const others = [...grants].filter(([to]) => to !== 'org');
+					return !this.isManaged(new Map(others));
+				})
+				.map((vault) => vault.id);
+			if (!adminsSeeAll && vaultIds.length > 0)
+				return say(409, { code: 'O-LM', vaultIds });
+			this.adminsSeeAll = adminsSeeAll;
+			if (!adminsSeeAll)
+				for (const { grants } of vaults) grants.delete('org');
+			this.touch();
+			return say(204);
+		}
 		if (!this.proven.has(token)) return no('K-PR', 403);
 		if (route === 'GET vaults grants')
 			return say(
@@ -370,6 +407,27 @@ export class OrgServer {
 		const sent = body as Body;
 		if (method === 'PUT' || method === 'POST')
 			this.writes.push({ person, path, body: sent });
+		if (/^(PATCH|DELETE) vaults grants\/./.test(route)) {
+			const { grants } = this.vaults.get(id)!;
+			const name =
+				rest[1] === 'teams'
+					? `team:${rest[2]}`
+					: `member:${this.personOf(rest[1])}`;
+			const grant = grants.get(name);
+			if (!grant) return no('NF', 404);
+			const reached = this.reachedBy(name);
+			if (method === 'DELETE') grants.delete(name);
+			else grants.set(name, { ...grant, right: sent.right });
+			if (!this.isManaged(grants)) {
+				grants.set(name, grant);
+				return say(409, { code: 'O-LM', vaultIds: [id] });
+			}
+			// Whoever has another way to it loses nothing
+			const vault = this.vaults.get(id)!;
+			vault.stale ||= reached.some((one) => !this.way(one, vault));
+			this.touch();
+			return say(204);
+		}
 		if (route === 'GET orgs vouches') return say(200, member.vouches);
 		if (route.startsWith('DELETE orgs vouches/')) {
 			const left = member.vouches.filter((v) => v.id !== rest[1]);
@@ -412,15 +470,57 @@ export class OrgServer {
 				if (!(error instanceof Refusal)) throw error;
 				return no(error.code, error.status);
 			}
+		if (route === 'POST orgs vaults') {
+			const [own, forOrg] = sent.grants as unknown as Grant[];
+			if (this.vaults.has(sent.id)) return no('EX');
+			if (own.from !== member.key.publicKey || !own.proof)
+				return no('V-IP', 400);
+			const grantOf = ({ from, wrap, proof }: Grant): Grant => ({
+				...{ from, wrap, right: 'manage', ...(proof && { proof }) },
+			});
+			const epoch = idOf(`epoch-${this.vaults.size}`);
+			this.vaults.set(sent.id, {
+				...{ id: sent.id, org: this.id, name: sent.name, revision: 1 },
+				...{ seq: 1, epoch, version: 1, stale: false },
+				grants: new Map([
+					[`member:${person}`, grantOf(own)],
+					...(forOrg ? [['org', grantOf(forOrg)] as const] : []),
+				]),
+			});
+			return say(200, { revision: 1, epoch });
+		}
 		if (sent.from !== member.key.publicKey) return no('V-IP', 400);
 		const { from, wrap } = sent;
 		if (route === 'PUT orgs keys') {
 			if (!this.isManager(person)) return no('A-NATR', 403);
-			if (this.orgKey) return no('O-KE');
+			if (this.orgKey?.wraps.size) return no('O-KE');
+			const keyId = (this.orgKey?.keyId ?? 0) + 1;
+			if ((sent.keyId ?? 1) !== keyId) return no('O-VER');
 			this.orgKey = {
-				...{ keyId: 1, publicKey: sent.publicKey, stale: false },
+				...{ keyId, publicKey: sent.publicKey, stale: false },
 				wraps: new Map([[person, { from, wrap }]]),
 			};
+			for (const { grants } of this.vaults.values()) grants.delete('org');
+			return say(204);
+		}
+		if (route === 'POST vaults grants') {
+			const vault = this.vaults.get(id)!;
+			if (this.way(person, vault)?.right !== 'manage')
+				return no('A-NATR', 403);
+			const { granteeType, granteeId, keyId, keyVersion, right, proof } =
+				sent;
+			const isMember = granteeType === 'member';
+			const who = isMember ? this.personOf(granteeId) : granteeId;
+			const to = isMember ? this.members.get(who!) : this.teams.get(who!);
+			if (!to) return no('NF', 404);
+			if (to.key?.keyId !== keyId)
+				return no(isMember ? 'M-VER' : 'T-VER');
+			if (vault.version !== keyVersion) return no('V-VER');
+			const name = `${granteeType}:${who}`;
+			if (vault.grants.has(name)) return no('G-EX');
+			if (!proof) return no('V-IP', 400);
+			vault.grants.set(name, { from, wrap, right, proof });
+			this.touch();
 			return say(204);
 		}
 		if (route === 'PUT orgs keys/mine') {

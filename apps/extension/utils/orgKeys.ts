@@ -759,6 +759,30 @@ export const acceptPin = (
 		}
 	);
 
+// The user has shared a vault with a member whose key they saw. `isCompared`: they say
+// that it is the one of this person. Can wait for a pass, so nothing waits for this.
+export const noteShared = (
+	opened: Opened,
+	id: string,
+	member: string,
+	key: PublicKey,
+	isCompared: boolean
+): Promise<void> =>
+	withOrgsLock(async () => {
+		const org = (await readOrgs()).orgs.find((other) => other.id === id);
+		const known = await readKnown(opened, id);
+		if (!org || !known || typeof known === 'string') return;
+		if (member === org.memberId) return;
+		// By now it may be another one, and this must not take that back
+		if (!look(known, member, key)) return;
+		if (isCompared) {
+			const vaults = await readVaults();
+			movePin(known, member, key, 'accepted', org, vaults);
+		}
+		if (Object.keys(known.unsent).length > 0)
+			await saveKnown(opened, org, known);
+	});
+
 // The user goes on with the own membership key which a warning `own` or `pins`
 // names, or with a new one if it names none. With a new one the pins of this device
 // stay. With the named one those of the server count, and of the ones here only what
@@ -805,8 +829,11 @@ export const acceptVaultKey = (
 			if (typeof known === 'string') throw new StorageError('locked');
 			// The rest of its lineage comes with the key
 			const { anchors } = known;
-			const name = anchors.now.get(vault)?.name;
-			moveAnchor(anchors, vault, { version, hash, lineage: {} });
+			const { name, withdrawn } = anchors.now.get(vault) ?? {};
+			moveAnchor(anchors, vault, {
+				...{ version, hash, lineage: {} },
+				...(withdrawn && { withdrawn }),
+			});
 			if (name !== undefined) nameAnchor(anchors, vault, name);
 			if (!(await saveAnchors(opened, id, known)))
 				throw new StorageError('changed');

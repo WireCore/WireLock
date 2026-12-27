@@ -1,10 +1,12 @@
 // What people do in an organisation, at the server: docs/protocol.md, "Organisations"
 import {
+	ApiError,
 	isKeyRequests,
 	isKnownRequest,
 	isMembers,
 	type MemberDto,
 	type OrgDto,
+	type Right,
 } from '@wirelock/client';
 import type { Ask } from './sharedKeys';
 
@@ -35,9 +37,10 @@ interface Joined {
 	memberId: string;
 }
 
-interface Grant {
+export interface Grant {
 	granteeType: 'member' | 'team' | 'org';
 	granteeId: string;
+	right: Right;
 }
 
 // Whether the fields named are texts, and those of `more` too if they are there
@@ -64,7 +67,7 @@ const isOffer = withRole(has<Offer>(['orgName', 'role'], ['teamName']));
 const isInvite = withRole(
 	has<OrgInvite>(['id', 'code', 'email', 'role', 'expiresAt'], ['teamId'])
 );
-const isGrant = has<Grant>(['granteeType', 'granteeId']);
+const isGrant = has<Grant>(['granteeType', 'granteeId', 'right']);
 
 const inUrl = encodeURIComponent;
 const memberPath = (org: string, member: string) =>
@@ -103,6 +106,35 @@ export const join = (ask: Ask, code: string) =>
 
 export const listGrants = (ask: Ask, vault: string) =>
 	ask('GET', `vaults/${inUrl(vault)}/grants`, undefined, listOf(isGrant));
+
+const grantPath = (
+	vault: string,
+	{ type, id }: { type: 'member' | 'team'; id: string }
+) =>
+	`vaults/${inUrl(vault)}/grants/${type === 'team' ? 'teams/' : ''}${inUrl(id)}`;
+
+export const createVault = (ask: Ask, org: string, vault: object) =>
+	ask('POST', `orgs/${inUrl(org)}/vaults`, vault);
+
+export const addGrant = (ask: Ask, vault: string, grant: object) =>
+	ask('POST', `vaults/${inUrl(vault)}/grants`, grant);
+
+export const changeGrant = (
+	ask: Ask,
+	vault: string,
+	to: Parameters<typeof grantPath>[1],
+	right: Right
+) => ask('PATCH', grantPath(vault, to), { right });
+
+// One which is gone already is what was wanted
+export const removeGrant = (
+	ask: Ask,
+	vault: string,
+	from: Parameters<typeof grantPath>[1]
+) =>
+	ask('DELETE', grantPath(vault, from)).catch((error: unknown) => {
+		if (!(error instanceof ApiError && error.code === 'NF')) throw error;
+	});
 
 const PAGE = 50;
 // The members to whom somebody still has to pass on the org key. Only its holders see

@@ -1005,7 +1005,8 @@
 		"order": "Something else in the organisation needs a new key first.",
 		"limit": "The server has had too many requests just now. WireLock tries again later.",
 		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
-		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows."
+		"refused": "The server has not accepted the new key, or what it says does not fit what this device knows.",
+		"withdrawn": "The server names somebody again from whom you have taken this vault away. There is no new key until that is settled: take the access away once more, or share the vault with them again."
 	},
 	"place": {
 		"reachTitle": "Other people get access",

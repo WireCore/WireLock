@@ -3,6 +3,7 @@ import {
 	ApiError,
 	type MemberDto,
 	type OrgDto,
+	type Right,
 	type StoredRecord,
 } from '@wirelock/client';
 import { fingerprint } from '@wirelock/core';
@@ -13,11 +14,13 @@ import {
 	asking,
 	changedOf,
 	noteMembers,
+	noteShared,
 	readKnown,
 	readVaults,
 	type OrgWarning,
 } from '../utils/orgKeys';
 import * as requests from '../utils/orgs';
+import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { VAULT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
@@ -27,11 +30,13 @@ import {
 	ORGS,
 	ORG_KEYS,
 	readOrgs,
+	withdrawnFrom,
 	type Ask,
 	type PublicKey,
 } from '../utils/sharedKeys';
 import { statusItem } from '../utils/syncRunner';
 import { useAuth } from './useAuth';
+import { useItems } from './useItems';
 import { LossError } from './useServer';
 import { useSync } from './useSync';
 
@@ -238,33 +243,42 @@ async function vaultsOf(
 	const teams = _orgs.value.find((org) => org.id === id)?.teams ?? [];
 	const isIn = (team: string) =>
 		!!teams.find((one) => one.id === team)?.members.includes(member);
-	const all = await vaultsHere(id);
-	let isAll = true;
-	// The server wants no more requests for now
-	let isOver = false;
-	const reaches = async (vault: string) => {
-		if (isOver) return false;
-		const grants = await requests
-			.listGrants(ask, vault)
-			.catch((error: unknown) => {
-				report(error);
-				isAll = false;
-				isOver ||= error instanceof ApiError && error.code === 'RL';
-				return [];
-			});
-		return grants.some(({ granteeType, granteeId }) =>
+	return vaultsWith(await vaultsHere(id), (grants) =>
+		grants.some(({ granteeType, granteeId }) =>
 			granteeType === 'member'
 				? granteeId === member
 				: granteeType === 'team'
 					? isIn(granteeId)
 					: role !== 'member'
+		)
+	);
+}
+
+// Those of `all` with such grants. `isAll`: the server has told it for each of them.
+async function vaultsWith(
+	all: string[],
+	isOne: (grants: requests.Grant[], vault: string) => boolean
+): Promise<{ ids: string[]; isAll: boolean }> {
+	let isAll = true;
+	// The server wants no more requests for now
+	let isOver = false;
+	const look = async (vault: string) => {
+		if (isOver) return false;
+		return requests.listGrants(ask, vault).then(
+			(grants) => isOne(grants, vault),
+			(error: unknown) => {
+				report(error);
+				isAll = false;
+				isOver ||= error instanceof ApiError && error.code === 'RL';
+				return false;
+			}
 		);
 	};
 	// The first one alone: it may need a new proof, which is enough for the others
 	const found: boolean[] = [];
 	for (let n = 0; n < all.length;) {
 		const some = all.slice(n, n + (n === 0 ? 1 : AT_ONCE));
-		found.push(...(await Promise.all(some.map(reaches))));
+		found.push(...(await Promise.all(some.map(look))));
 		n += some.length;
 	}
 	return {
@@ -326,6 +340,21 @@ async function leave(id: string, accepted: string[] = []): Promise<void> {
 	await discardChanges(unsent);
 }
 
+// The others in an organisation, and those of them who have its key as far as this
+// person can see it: only its holders are told who still waits for it
+async function othersIn({ id, memberId, orgKey }: OrgDto) {
+	const others = (await requests.listMembers(ask, id)).filter(
+		(member) => member.id !== memberId && !member.ending
+	);
+	const managers = others.filter(({ role, key }) => role !== 'member' && key);
+	const waiting =
+		orgKey?.own && managers.length > 0
+			? await requests.withoutOrgKey(ask, id)
+			: [];
+	const holders = managers.filter((one) => !waiting.includes(one.id));
+	return { others, holders };
+}
+
 // The organisations whose org key nobody but this person holds, although others are in
 // them. `isSure` false: it could not be found out.
 // `only`: of this one.
@@ -335,20 +364,11 @@ async function lonely(
 	const { orgs } = await readOrgs();
 	const found = orgs
 		.filter(({ id, orgKey }) => orgKey?.own && (!only || id === only))
-		.map(async ({ id, name, memberId }) => {
+		.map(async (org) => {
+			const { name } = org;
 			try {
-				const others = (await requests.listMembers(ask, id)).filter(
-					(member) => member.id !== memberId && !member.ending
-				);
-				if (others.length === 0) return [];
-				const managers = others.filter(
-					({ role, key }) => role !== 'member' && key
-				);
-				const waiting =
-					managers.length > 0
-						? await requests.withoutOrgKey(ask, id)
-						: [];
-				return managers.every((one) => waiting.includes(one.id))
+				const { others, holders } = await othersIn(org);
+				return others.length > 0 && holders.length === 0
 					? [{ name, isSure: true }]
 					: [];
 			} catch (error) {
@@ -357,6 +377,95 @@ async function lonely(
 			}
 		});
 	return (await Promise.all(found)).flat();
+}
+
+// The shared vaults which nobody but this person can manage: with their keys nobody can
+// share or renew them any more
+async function onlyMine(): Promise<{ ids: string[]; isAll: boolean }> {
+	const { orgs } = await readOrgs();
+	const all = [...(await readVaults())];
+	const found = { ids: [] as string[], isAll: true };
+	for (const org of orgs) {
+		const mine = all.flatMap(([id, vault]) =>
+			vault.org === org.id && vault.right === 'manage' ? [id] : []
+		);
+		if (mine.length === 0) continue;
+		const { others, holders } = await othersIn(org).catch(
+			(error: unknown) => {
+				report(error);
+				found.isAll = false;
+				return { others: [], holders: [] };
+			}
+		);
+		const isOther = (id: string) => others.some((one) => one.id === id);
+		const { ids, isAll } = await vaultsWith(
+			mine,
+			(grants) =>
+				!grants.some(
+					({ right, granteeType, granteeId }) =>
+						right === 'manage' &&
+						(granteeType === 'member'
+							? isOther(granteeId)
+							: granteeType === 'org'
+								? holders.length > 0
+								: org.teams
+										?.find(({ id }) => id === granteeId)
+										?.members.some(isOther))
+				)
+		);
+		found.ids.push(...ids);
+		found.isAll &&= isAll;
+	}
+	return found;
+}
+
+// Whatever came of it: the next click needs what the server has now
+const following = <T>(task: Promise<T>): Promise<T> => task.finally(follow);
+
+// For one form: called again after a failure, it goes on with the same vault
+function startVault(org: string): (name: string) => Promise<string> {
+	const make = sharing.startVault(unlocked(), ask, org);
+	let first: string | undefined;
+	return async (name) => {
+		first ??= name;
+		const id = await following(make(name));
+		// The one from before a lost answer
+		if (name !== first)
+			await useItems().renameVault(id, name).catch(report);
+		return id;
+	};
+}
+
+// `key`: exactly the one which was shown. `isCompared`: the user says that it is the one
+// of this person.
+async function share(
+	vault: string,
+	to: sharing.Grantee,
+	right: Right,
+	key: PublicKey,
+	{ isCompared = false } = {}
+): Promise<void> {
+	const opened = unlocked();
+	const org = (await readVaults()).get(vault)?.org;
+	await following(sharing.share(opened, ask, vault, to, right, key));
+	if (to.type === 'member')
+		void noteShared(opened, org!, to.id, key, isCompared).catch(report);
+}
+
+// The teams whose key this device can open: only with them it can share something
+const openTeams = async (org: string): Promise<string[]> => {
+	const { keys } = await sharing.openOrg(unlocked(), org);
+	return [...new Set([...keys.teams.keys(), ...keys.forOrg.keys()])];
+};
+
+// From whom this device has taken the vault away: see `granteeName`
+async function withdrawnOf(vault: string): Promise<string[]> {
+	const opened = unlocked();
+	const org = (await readVaults()).get(vault)?.org ?? '';
+	const known = await readKnown(opened, org);
+	return known && typeof known !== 'string'
+		? withdrawnFrom(opened, org, known, vault)
+		: [];
 }
 
 async function create(name: string): Promise<void> {
@@ -392,6 +501,16 @@ export function useOrg() {
 		remove,
 		leave,
 		lonely,
+		onlyMine,
+		startVault,
+		share,
+		openTeams,
+		withdrawnFrom: withdrawnOf,
+		grants: (vault: string) => requests.listGrants(ask, vault),
+		changeRight: (vault: string, to: sharing.Grantee, right: Right) =>
+			following(sharing.changeRight(unlocked(), ask, vault, to, right)),
+		takeAway: (vault: string, from: sharing.Grantee) =>
+			following(sharing.takeAway(unlocked(), ask, vault, from)),
 		create,
 		join,
 		typedCode: _code,

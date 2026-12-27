@@ -55,6 +55,7 @@ import {
 	openShared,
 	openWrap,
 	saveAnchors,
+	withdrawnFrom,
 	type Ask,
 	type Keys,
 	type Known,
@@ -65,13 +66,22 @@ import {
 // `asks`. `items`: the entries in `ids` do not open. `closed`: a wrap for this person
 // does not, or is from nobody known. `right`: this person may not renew it, or lacks
 // a key for it. `unproven`: only the server says that a vault is shared with a team; in
-// `ids` the teams, for the key of a team the vaults. `order`: another key comes first.
+// `ids` the teams, for the key of a team the vaults. `withdrawn`: the server names those in
+// `ids` again, from whom this device has taken the vault away. `order`: another key first.
 // `limit`: too many requests for now. `failed`: the request did not go through, though the
 // server was there. `refused`: the server does not take it, or what it says does not fit
 // each time.
 export type WaitReason =
 	| ('confirm' | 'changed' | 'items' | 'closed')
-	| ('right' | 'unproven' | 'order' | 'limit' | 'failed' | 'refused');
+	| (
+			| 'right'
+			| 'unproven'
+			| 'withdrawn'
+			| 'order'
+			| 'limit'
+			| 'failed'
+			| 'refused'
+	  );
 
 export interface StaleKey {
 	org: string;
@@ -591,6 +601,15 @@ async function renewVault(place: Place, id: string): Promise<void> {
 	const path = `vaults/${inUrl(id)}/renew`;
 	const { version, grants } = await ask('GET', path, undefined, isVaultSet);
 	if (version !== old.version + 1) throw new Stop('behind');
+	// The user can take the vault away from somebody while this is under way
+	const checkWithdrawn = async () => {
+		const gone = await withdrawnFrom(pass.opened, org.id, known, id);
+		const ids = grants
+			.map(({ granteeType, granteeId }) => `${granteeType}:${granteeId}`)
+			.filter((grantee) => gone.includes(grantee));
+		if (ids.length > 0) throw new Stop('withdrawn', { ids });
+	};
+	await checkWithdrawn();
 	const recipients: Recipient[] = [];
 	const unproven: string[] = [];
 	for (const one of grants) {
@@ -669,6 +688,7 @@ async function renewVault(place: Place, id: string): Promise<void> {
 			)
 		),
 	};
+	await checkWithdrawn();
 	await send(pass, path, body, VAULT_TIMEOUT);
 }
 
@@ -709,7 +729,8 @@ function stateOf(
 		...[pinsRevision, teamsRevision],
 		...vaults.map((one) => {
 			const { seq, epoch } = pass.replica.vaults.get(one) ?? {};
-			return [seq, epoch, known.anchors.now.get(one)?.hash];
+			const { hash, withdrawn } = known.anchors.now.get(one) ?? {};
+			return [seq, epoch, hash, withdrawn];
 		}),
 		Math.floor(Date.now() / DAY),
 	]);

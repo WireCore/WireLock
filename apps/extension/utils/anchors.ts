@@ -31,10 +31,10 @@ const hashAt = (lineage: Lineage | undefined, version: number) =>
 		? Reflect.get<Lineage, string>(lineage, String(version))
 		: undefined;
 
-// Whether they are about the same key. The name does not count.
+// Whether they say the same about the key and who may have it. The name does not count.
 export const isSameAnchor = (a?: Anchor | null, b?: Anchor | null): boolean => {
 	const keyOf = (one?: Anchor | null) =>
-		one && [one.version, one.hash, one.lineage];
+		one && [one.version, one.hash, one.lineage, one.withdrawn];
 	return JSON.stringify(keyOf(a)) === JSON.stringify(keyOf(b));
 };
 
@@ -85,6 +85,7 @@ export async function admit(
 		...{ version, hash },
 		lineage: { ...lineage, ...(isSame && anchor.lineage) },
 		...(anchor?.name !== undefined && { name: anchor.name }),
+		...(anchor?.withdrawn && { withdrawn: anchor.withdrawn }),
 	};
 	if (!isSameAnchor(anchor, next)) moveAnchor(anchors, vault, next);
 	return true;

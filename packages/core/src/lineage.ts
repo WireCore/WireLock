@@ -31,6 +31,8 @@ export interface Anchor {
 	lineage: Lineage;
 	// Of the vault, as last read. Only to show it: it decides nothing.
 	name?: string;
+	// From whom this device has taken the vault away, as `member:<id>` or `team:<id>`
+	withdrawn?: string[];
 }
 // By vault
 export type Anchors = Record<string, Anchor>;
@@ -114,12 +116,20 @@ function checkAnchors(value: Anchors): Anchors {
 	if (!isObject(value)) throw new CoreError('format');
 	const anchors = Object.entries(value).map(([id, anchor]) => {
 		checkRecord(anchor, { version: isVersion, hash: isHash });
-		const { version, hash, name } = anchor;
+		const { version, hash, name, withdrawn } = anchor;
 		if (name !== undefined && !isString(name))
 			throw new CoreError('format');
+		if (
+			withdrawn !== undefined &&
+			!(Array.isArray(withdrawn) && withdrawn.every(isString))
+		)
+			throw new CoreError('format');
 		const lineage = checkLineage(anchor.lineage, version);
-		const named = name !== undefined && { name };
-		return [id, { version, hash, lineage, ...named }] as const;
+		const more = {
+			...(name !== undefined && { name }),
+			...(withdrawn && { withdrawn }),
+		};
+		return [id, { version, hash, lineage, ...more }] as const;
 	});
 	// As with the pins
 	return Object.setPrototypeOf(Object.fromEntries(anchors), null) as Anchors;

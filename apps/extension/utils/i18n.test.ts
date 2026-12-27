@@ -70,7 +70,8 @@ const templates: Record<string, string[]> = {
 		),
 	renewal: [
 		...['confirm', 'changed', 'items', 'closed'],
-		...['right', 'unproven', 'order', 'limit', 'failed', 'refused'],
+		...['right', 'unproven', 'withdrawn', 'order', 'limit', 'failed'],
+		'refused',
 	],
 	settings: ['system', 'light', 'dark'],
 	tagColor: TAG_COLORS.map(({ name }) => name),

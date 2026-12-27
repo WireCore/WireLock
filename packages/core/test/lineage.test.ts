@@ -129,6 +129,13 @@ describe('the anchors', () => {
 		expect(await openAnchors('user', 'org', sealed, me)).toEqual(named);
 	});
 
+	it('keep who has lost the access, if there is somebody', async () => {
+		const withdrawn = ['member:a', 'team:b'];
+		const list = { [VAULT]: { ...anchors[VAULT]!, withdrawn } };
+		const sealed = await sealAnchors('user', 'org', list, me);
+		expect(await openAnchors('user', 'org', sealed, me)).toEqual(list);
+	});
+
 	it('are refused in another form', async () => {
 		const good = anchors[VAULT]!;
 		for (const value of [
@@ -136,6 +143,8 @@ describe('the anchors', () => {
 			{ [VAULT]: { ...good, version: 0 } },
 			{ [VAULT]: { ...good, hash: 'x' } },
 			{ [VAULT]: { ...good, name: 1 } },
+			{ [VAULT]: { ...good, withdrawn: 'member:a' } },
+			{ [VAULT]: { ...good, withdrawn: [1] } },
 			{ [VAULT]: { ...good, lineage: { 2: HASH } } },
 		]) {
 			const sealed = await sealTo(
