@@ -681,6 +681,76 @@ describe('a confirmation', () => {
 		expect(org.orgKey!.wraps.has('bob')).toBe(false);
 	});
 
+	it('for the org is asked once, before anything else is sealed to it', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		const bob = await join('bob');
+		await work(bob);
+		for (const name of ['One', 'Two', 'Three'])
+			await share(name, bob, { 'member:bob': 'manage' });
+		await pass(bob);
+		await bob.on(async () => {
+			await runSync();
+			const seal = vi.spyOn(crypto.subtle, 'encrypt');
+			await syncOrgKeys(bob.opened, () => true);
+			// Only for the first of them
+			expect(seal).toHaveBeenCalledTimes(1);
+		});
+		expect(await warnings(bob)).toEqual([ask(org.orgKey!)]);
+		await confirm(bob);
+		expect(envelopes()).toHaveLength(3);
+	});
+
+	it('is found beside another warning about the same member', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		const cem = await join('cem', 'admin');
+		await work(cem);
+		await addTeam('team', ann, [cem]);
+		const { publicKey } = await createOrgKey();
+		org.lie = (path, answer) =>
+			path.endsWith('/key-requests')
+				? (answer as { kind: string }[]).map((r) =>
+						r.kind === 'team_key' ? { ...r, publicKey } : r
+					)
+				: answer;
+		org.more.push({
+			...{ id: 'a', kind: 'team_key', teamId: 'team', teamKeyId: 1 },
+			...{ memberId: org.memberId('cem'), keyId: 1, publicKey },
+		});
+		await work(ann);
+		const found = await warnings(ann);
+		expect(found.map(({ reason, key }) => [reason, !!key])).toEqual([
+			['changed', false],
+			['confirm', true],
+		]);
+		await ann.on(() => acceptPin(ann.opened, found[1], found[1].key!));
+		expect(await warnings(ann)).toEqual([found[0]]);
+	});
+
+	it('does not take back a pin which has moved on', async () => {
+		const ann = await join('ann', 'owner');
+		await work(ann);
+		const cem = await join('cem', 'admin');
+		await work(cem);
+		await work(ann);
+		const [old] = await warnings(ann);
+		expect(old).toMatchObject({ reason: 'confirm' });
+		const other = ann.otherDevice();
+		await work(other);
+		await renew('cem', await keyOf(cem), ann);
+		await work(other);
+		await ann.on(async () => {
+			await runSync();
+			await expect(
+				acceptPin(ann.opened, old, old.key!)
+			).rejects.toMatchObject({ code: 'changed' });
+		});
+		await work(ann);
+		const { key } = org.members.get('cem')!;
+		expect(await warnings(ann)).toEqual([ask(key!, org.memberId('cem'))]);
+	});
+
 	it('does not make old what the same key has sealed', async () => {
 		const ann = await join('ann', 'owner');
 		await work(ann);

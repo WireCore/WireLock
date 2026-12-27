@@ -370,6 +370,15 @@ async function fulfil(
 				continue;
 			}
 			if (id === undefined && org.orgKey?.stale) continue;
+			// Asked already: one answer is for all of them
+			if (
+				id === undefined &&
+				pass.report.warnings.some(
+					(w) =>
+						w.org === org.id && !w.member && w.reason === 'confirm'
+				)
+			)
+				continue;
 			// Anybody can have a public key which takes nothing
 			const body = await sealFor(
 				...([request, pass, org, known, keys, member] as const)
@@ -692,24 +701,22 @@ const answer = (
 	id: string,
 	isAsked: (warning: OrgWarning) => boolean,
 	key: PublicKey | undefined,
-	change: (org: OrgDto, before: OrgState) => Promise<void>
+	change: (org: OrgDto, before: OrgState, asked: OrgWarning) => Promise<void>
 ): Promise<void> =>
 	withOrgsLock(async () => {
 		const { orgs, states } = await readOrgs();
 		const org = orgs.find((other) => other.id === id);
 		const before = states.get(id);
 		const last = await orgReportItem.getValue();
-		const isThis = (w: OrgWarning) => w.org === id && isAsked(w);
+		// There can be two about the same subject, one of them without a key
+		const isThis = (w: OrgWarning) =>
+			w.org === id &&
+			isAsked(w) &&
+			w.key?.keyId === key?.keyId &&
+			w.key?.publicKey === key?.publicKey;
 		const asked = last?.warnings.find(isThis);
-		if (
-			!org ||
-			!before ||
-			!asked ||
-			asked.key?.keyId !== key?.keyId ||
-			asked.key?.publicKey !== key?.publicKey
-		)
-			throw new StorageError('changed');
-		await change(org, before);
+		if (!org || !before || !asked) throw new StorageError('changed');
+		await change(org, before, asked);
 		const { waiting, warnings } = last!;
 		await store(opened, {
 			waiting,
@@ -731,10 +738,16 @@ export const acceptPin = (
 			(w.reason === 'changed' || w.reason === 'confirm') &&
 			w.member === member,
 		key,
-		async (org, before) => {
+		async (org, before, { reason }) => {
 			const vaults = await readVaults();
 			const known = await openKnown(org, before, opened, vaults);
 			if (typeof known === 'string') throw new StorageError('locked');
+			// The pin has moved on since: the click must not take it back
+			if (
+				reason === 'confirm' &&
+				checkPin(known.pins, member ?? ORG, key) !== 'same'
+			)
+				throw new StorageError('changed');
 			movePin(known, member ?? ORG, key, 'accepted', org, vaults);
 			await saveKnown(opened, org, known);
 		}

@@ -208,6 +208,10 @@ admin, or show a new member an org key of its own:
 - Something is sealed to the org key, a recovery wrap or the key of a vault or a team, only if
   the pin of `org` is confirmed. Who makes an org key has it confirmed at once.
 
+The mark speaks for the key, not for the role. A server can call a confirmed person an admin
+who is none, and that person gets the org key, also after having left. It takes the server and
+that person together to do so.
+
 A vouched successor keeps the mark, and so does a merge if either side has it and one key is
 the other or came from it. A disputed pin has none. Accepting another key sets it. An older
 list from the server can only be without it.
