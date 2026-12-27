@@ -18,11 +18,12 @@
 	import type { SavingMethod, Vault } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
-	// `settings`, `choosing`: these, or the conflicts, show
+	// `settings`, `choosing`, `checking`: these, the conflicts or the keys show
 	const props = defineProps<{
 		savingMethod: SavingMethod;
 		settings?: boolean;
 		choosing?: boolean;
+		checking?: boolean;
 	}>();
 	const drawer = defineModel<boolean>('drawer', { required: true });
 	const emit = defineEmits<{
@@ -31,6 +32,7 @@
 		signIn: [];
 		settings: [];
 		conflicts: [];
+		keys: [];
 		deleteVault: [vault: Vault];
 		left: [];
 	}>();
@@ -60,6 +62,9 @@
 			// The sync itself works
 			case 'conflict':
 				return { color: 'bg-warn', text: t('conflict.heading') };
+			case 'keys':
+			case 'compare':
+				return { color: 'bg-warn', text: t('keys.title') };
 			default:
 				return { color: 'bg-warn', text: t('sync.problem') };
 		}
@@ -159,9 +164,11 @@
 			<SyncBanner
 				:settings="settings"
 				:choosing="choosing"
+				:checking="checking"
 				@sign-in="emit('signIn')"
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"
+				@keys="emit('keys')"
 				@delete-vault="emit('deleteVault', $event)"
 				@keep="keeping = true"
 				@drop="askToDrop().catch(report)"

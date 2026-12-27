@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import {
 		Bookmark,
+		Building2,
 		FileText,
 		Folder as FolderIcon,
 		FolderPlus,
@@ -13,7 +14,7 @@
 		SlidersHorizontal,
 		Trash2,
 	} from '@lucide/vue';
-	import { Button, IconButton } from '@wirecore/wirelayer-vue';
+	import { Badge, Button, IconButton } from '@wirecore/wirelayer-vue';
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import TagToggles from '@@/components/TagToggles.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
@@ -31,10 +32,13 @@
 		// How much lies in the trash, a folder with its content as one
 		trashed: number;
 		tags: { key: string; name: string; color: string }[];
-		// The kind, `trash`, `tags`, `transfer`, the vault id or the folder id shown;
+		// The kind, `trash`, `tags`, `transfer`, `org`, the vault id or the folder id shown;
 		// null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
+		// Without one there is no way to them. `toCheck`: warnings about keys
+		hasOrg: boolean;
+		toCheck: number;
 		// The filter would leave a view which must stay
 		busy: boolean;
 	}>();
@@ -48,6 +52,7 @@
 		trash: [];
 		tags: [];
 		transfer: [];
+		org: [];
 	}>();
 
 	// Of the tags the filter is set to
@@ -272,6 +277,20 @@
 		>
 			<Import class="size-4" aria-hidden="true" />
 			{{ t('transfer.title') }}
+		</button>
+		<button
+			v-if="hasOrg"
+			type="button"
+			:class="[entry, chosen('org')]"
+			:aria-current="current === 'org' || undefined"
+			@click="emit('org')"
+		>
+			<Building2 class="size-4" aria-hidden="true" />
+			<span class="min-w-0 flex-1">{{ t('org.title') }}</span>
+			<Badge v-if="toCheck > 0" variant="warn">
+				{{ toCheck }}
+				<span class="sr-only">{{ t('keys.title') }}</span>
+			</Badge>
 		</button>
 		<button
 			type="button"

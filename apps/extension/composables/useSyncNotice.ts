@@ -31,9 +31,13 @@ export type Notice =
 	// What was removed for good is back, or a move has left the entry
 	| 'undone'
 	| 'unmoved'
+	// A key of an organisation is not the known one, or does not open
+	| 'keys'
 	// The user has to choose between two versions
 	| 'conflict'
 	| 'refused'
+	// Something waits until the user has compared a key
+	| 'compare'
 	// To or from the server, not finished
 	| 'move';
 
@@ -57,6 +61,7 @@ function create() {
 		refused: withoutRight,
 		dismiss,
 		discard,
+		warnings,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
 
@@ -120,6 +125,17 @@ function create() {
 	const later = shallowRef(new Set<string>());
 	const isNew = (keys: string[]) => keys.some((key) => !later.value.has(key));
 
+	// Each names its key, so another one for the same person is new
+	const toCheck = computed(() => {
+		const isNewOne = (warning: object) =>
+			!later.value.has(JSON.stringify(warning));
+		const open = warnings.value.filter(isNewOne);
+		return {
+			keys: open.filter(({ reason }) => reason !== 'confirm'),
+			compare: open.filter(({ reason }) => reason === 'confirm'),
+		};
+	});
+
 	// The one which matters most: first what keeps everything from getting
 	// through, then a whole vault, then single entries. A conflict comes before a refused
 	// one, as it can be solved at once.
@@ -142,6 +158,7 @@ function create() {
 		if (keys === 'older') return 'older';
 		if (toConfirm.value.length > 0) return 'returned';
 		if (lostVaults.value.length > 0) return 'lostVault';
+		if (toCheck.value.keys.length > 0) return 'keys';
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
 		if (lost.length > 0 || isNew(hidden.value)) return 'lostAccess';
@@ -149,6 +166,7 @@ function create() {
 		if (codes.includes('S-SL')) return 'oldKey';
 		if (undone.length > 0) return 'undone';
 		if (unmoved.length > 0) return 'unmoved';
+		if (toCheck.value.compare.length > 0) return 'compare';
 		return undefined;
 	});
 
@@ -175,7 +193,14 @@ function create() {
 	};
 	async function seen() {
 		const { value } = notice;
-		later.value = new Set([...later.value, ...waiting.value]);
+		const { keys, compare } = toCheck.value;
+		const checks =
+			value === 'keys' ? keys : value === 'compare' ? compare : [];
+		later.value = new Set([
+			...later.value,
+			...waiting.value,
+			...checks.map((warning) => JSON.stringify(warning)),
+		]);
 		if (value === 'lostAccess') await dismiss('lost');
 		else if (value === 'undone' || value === 'unmoved')
 			await dismiss(value);
@@ -215,6 +240,7 @@ function create() {
 
 	return {
 		notice,
+		toCheck,
 		vault,
 		dismissReturned,
 		uploadVaults,

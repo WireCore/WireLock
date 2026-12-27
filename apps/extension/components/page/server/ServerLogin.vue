@@ -32,6 +32,7 @@
 	} from '@@/composables/useServer';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useOrg } from '@@/composables/useOrg';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { vFocus } from '@@/utils/focus';
 	import { StorageError } from '@@/utils/records';
@@ -94,6 +95,7 @@
 		requestReset,
 		resetPassword,
 	} = useServer();
+	const { typedCode } = useOrg();
 
 	// None while the server is asked who may sign up
 	const view = ref<View>();
@@ -462,12 +464,18 @@
 
 	const submitSignUp = (inviteCode?: string) =>
 		runWithPassword(async (sent) => {
+			// One for the account, or only for an organisation: that comes once
+			// WireLock is open
+			const isNeeded = registration.value === 'invite';
+			typedCode.value = inviteCode
+				? { code: inviteCode, isOfOrg: !isNeeded }
+				: undefined;
 			try {
 				const result = await signUp(
 					sent.origin,
 					sent.email,
 					sent.password,
-					inviteCode
+					isNeeded ? inviteCode : undefined
 				);
 				if (result === 'verify') show('emailCode');
 				else emit('signedIn', sent.password);

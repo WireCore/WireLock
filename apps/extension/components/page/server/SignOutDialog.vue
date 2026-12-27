@@ -15,6 +15,7 @@
 		Dialog,
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
+	import LonelyHint from '@@/components/page/org/LonelyHint.vue';
 	import {
 		LossError,
 		knownLosses,
@@ -186,6 +187,7 @@
 				>
 					{{ t('signOut.cannotTell') }}
 				</Alert>
+				<LonelyHint v-if="!losses && !isStopped" />
 				<p v-if="isStopped" class="text-pretty">
 					{{ t('stopped.deleteText') }}
 				</p>

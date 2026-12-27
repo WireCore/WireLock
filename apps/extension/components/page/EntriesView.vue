@@ -29,11 +29,15 @@
 	import TransferView from '@@/components/page/TransferView.vue';
 	import TrashView from '@@/components/page/TrashView.vue';
 	import InvitesView from '@@/components/page/InvitesView.vue';
+	import KeysView from '@@/components/page/KeysView.vue';
+	import OrgView from '@@/components/page/OrgView.vue';
+	import JoinDialog from '@@/components/page/org/JoinDialog.vue';
 	import SignInDialog from '@@/components/page/server/SignInDialog.vue';
 	import Sidebar from '@@/components/page/Sidebar.vue';
 	import { useChosenEntry } from '@@/composables/useChosenEntry';
 	import { useDragMove } from '@@/composables/useDragMove';
 	import { useItems } from '@@/composables/useItems';
+	import { useOrg } from '@@/composables/useOrg';
 	import { usePageDialogs } from '@@/composables/usePageDialogs';
 	import { usePageNavigation } from '@@/composables/usePageNavigation';
 	import {
@@ -238,10 +242,19 @@
 			if (now === 'invites' && (cloud || method !== 'server'))
 				setView('settings', false);
 			if (method === 'server') return;
-			if (now === 'conflicts') setView(null, false);
+			if (now === 'conflicts' || now === 'org' || now === 'keys')
+				setView(null, false);
 		},
 		{ immediate: true }
 	);
+
+	const { orgs, warnings, start: startOrgs, takeCode } = useOrg();
+	// Typed at the sign-up, before there was a vault
+	const joinCode = ref<string>();
+	onMounted(async () => {
+		await startOrgs().catch(report);
+		joinCode.value = (await takeCode().catch(report)) ?? undefined;
+	});
 
 	function leave(next: () => void) {
 		if (busy.value) return;
@@ -535,11 +548,13 @@
 			:saving-method="savingMethod"
 			:settings="section === 'settings'"
 			:choosing="section === 'conflicts'"
+			:checking="section === 'keys'"
 			@lock="emit('lock')"
 			@new="startNew"
 			@sign-in="askToSignIn"
 			@settings="openSection('settings')"
 			@conflicts="openSection('conflicts')"
+			@keys="openSection('keys')"
 			@delete-vault="dialogs.askDeleteVault"
 			@left="focus('h1')"
 		>
@@ -565,6 +580,11 @@
 					:trashed="trashed"
 					:tags="choices"
 					:drag="drag"
+					:has-org="
+						savingMethod === 'server' &&
+						(orgs.length > 0 || warnings.length > 0)
+					"
+					:to-check="warnings.length"
 					@kind="showKind"
 					@vault="showVault"
 					@folder="showFolder"
@@ -574,6 +594,7 @@
 					@trash="show(() => {}, 'trash')"
 					@tags="show(() => {}, 'tags')"
 					@transfer="showTransfer()"
+					@org="show(() => {}, 'org')"
 				/>
 				<!-- The drawer is modal: the one of the header is not heard -->
 				<p v-if="drawer" role="status" class="sr-only">{{ counted }}</p>
@@ -592,6 +613,7 @@
 				"
 				@sign-in="askToSignIn"
 				@invites="openSection('invites')"
+				@org="openSection('org')"
 			/>
 			<InvitesView
 				v-else-if="section === 'invites'"
@@ -601,6 +623,8 @@
 				v-else-if="section === 'conflicts'"
 				@leave="openSection(null)"
 			/>
+			<OrgView v-else-if="section === 'org'" />
+			<KeysView v-else-if="section === 'keys'" />
 			<TrashView v-else-if="section === 'trash' && loaded" />
 			<TagsView v-else-if="section === 'tags' && loaded" />
 			<TransferView
@@ -707,6 +731,13 @@
 			@confirm="open(links)"
 		/>
 		<SignInDialog v-if="signInOpen" v-model:open="signInOpen" />
+		<JoinDialog
+			v-if="joinCode"
+			:code="joinCode"
+			open
+			@update:open="!$event && (joinCode = undefined)"
+			@joined="openSection('org')"
+		/>
 		<DiscardDialog v-model:open="asking" @discard="discard" />
 		<Toaster :toaster="toaster" :close-label="t('common.close')" />
 	</div>

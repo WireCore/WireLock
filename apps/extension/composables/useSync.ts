@@ -5,9 +5,13 @@ import {
 	sendMissingKeys,
 	sortMerges,
 } from '../utils/afterSync';
-import { orgReportItem, retryRenewal, syncOrgKeys } from '../utils/orgKeys';
+import {
+	orgReportItem,
+	retryRenewal,
+	syncOrgKeys,
+	type OrgKeyReport,
+} from '../utils/orgKeys';
 import { VAULT, StorageError } from '../utils/records';
-import type { StaleKey } from '../utils/renew';
 import { report } from '../utils/report';
 import {
 	changedMarks,
@@ -32,7 +36,10 @@ const { status, start: startServer } = useServer();
 // Singletons per page
 const _pending = shallowRef<Pending>({});
 const _conflicts = shallowRef<string[]>([]);
-const _stale = shallowRef<StaleKey[]>([]);
+const _report = shallowRef<OrgKeyReport | null>(null);
+const _stale = computed(() => _report.value?.stale ?? []);
+const _warnings = computed(() => _report.value?.warnings ?? []);
+const _waiting = computed(() => _report.value?.waiting ?? []);
 // By this page, right now
 const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
@@ -169,6 +176,10 @@ async function renewNow(org: string): Promise<void> {
 	if (!userKey.value || !accountId.value) throw new StorageError('locked');
 	const opened = { userKey: userKey.value, accountId: accountId.value };
 	await retryRenewal(opened, org);
+	await refresh();
+}
+// What follows from a change in an organisation comes with a sync
+async function refresh(): Promise<void> {
 	await syncInUse();
 	await goOn();
 }
@@ -206,8 +217,8 @@ async function load() {
 		if (changedRecords(changes).some((key) => key.startsWith(VAULT)))
 			void readVaults().catch(report);
 	});
-	orgReportItem.watch((now) => (_stale.value = now?.stale ?? []));
-	_stale.value = (await orgReportItem.getValue())?.stale ?? [];
+	orgReportItem.watch((now) => (_report.value = now));
+	_report.value = await orgReportItem.getValue();
 	watch([status, userKey], () => void goOn());
 	watch(status, () => void readVaults().catch(report));
 	// Not with each change of the queue: only a sync takes a vault away
@@ -271,7 +282,12 @@ export function useSync() {
 		finish,
 		uploadVaults,
 		// Keys of organisations which are not renewed yet: `hintOf`
-		stale: _stale as Readonly<typeof _stale>,
+		stale: _stale,
+		// What the user has to look at, and the ids of the organisations where somebody
+		// else has to pass on a key
+		warnings: _warnings,
+		waitingOrgs: _waiting,
+		refresh,
 		renewing: _renewing as Readonly<typeof _renewing>,
 		renewNow,
 		// Throws what `runSync` throws; `null` as in `syncInUse`

@@ -1,0 +1,387 @@
+// Creating an organisation, inviting, joining, the members, and the warnings about
+// changed keys: with two or three people, each in a browser of their own
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	launchExtension,
+	openApp,
+	openPopup,
+	readRecoveryKey,
+} from './helpers';
+import { LOGIN_PASSWORD, Line, ServerAccount, ServerOrg } from './server';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+// Several browsers each
+test.describe.configure({ mode: 'default' });
+
+type Device = { context: { close(): Promise<void> }; userDataDir: string };
+let devices: Device[];
+let lines: Line[];
+test.beforeEach(() => {
+	devices = [];
+	lines = [];
+});
+test.afterEach(async () => {
+	for (const { context, userDataDir } of devices) {
+		await context.close();
+		await rm(userDataDir, { recursive: true, force: true });
+	}
+	for (const line of lines) line.close();
+});
+
+async function launch(): Promise<Page> {
+	const userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const { context, extensionId } = await launchExtension(
+		...([userDataDir, 'de-DE', true] as const)
+	);
+	devices.push({ context, userDataDir });
+	const page = await openApp(context, extensionId);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	return page;
+}
+// Somebody with an account, in an unlocked browser
+async function person(): Promise<{ who: ServerAccount; page: Page }> {
+	const who = await ServerAccount.create();
+	lines.push(who.line);
+	const page = await launch();
+	await who.connect(page);
+	return { who, page };
+}
+
+const button = (at: Page | Locator, name: string | RegExp) =>
+	at.getByRole('button', { name, exact: typeof name === 'string' });
+const heading = (at: Page | Locator, name: string) =>
+	at.getByRole('heading', { name, exact: true });
+const field = (at: Page | Locator, name: string) =>
+	at.getByLabel(name, { exact: true });
+const dialogOf = (page: Page) =>
+	page.getByRole('dialog').or(page.getByRole('alertdialog'));
+const inMenu = (page: Page, name: string | RegExp) =>
+	page.getByRole('navigation').getByRole('button', { name }).click();
+const row = (page: Page, title: string) =>
+	page
+		.getByRole('region', { name: 'Liste' })
+		.locator('li button[data-row]')
+		.filter({ has: page.getByText(title, { exact: true }) });
+const memberRow = (page: Page, text: string) =>
+	page.getByRole('row').filter({ hasText: text });
+const print = /^[0-9A-F ]{39}$/;
+// As shown beside this label
+const printOf = (at: Page | Locator, label: string) =>
+	at.locator(`[data-print="${label}"] code`);
+const askForSync = (page: Page) =>
+	page.evaluate(() =>
+		chrome.runtime
+			.sendMessage({ type: 'startSync', force: true })
+			.catch(() => {})
+	);
+const everything = (page: Page) =>
+	page.evaluate(async () =>
+		JSON.stringify([
+			location.href,
+			await chrome.storage.local.get(null),
+			await chrome.storage.session.get(null),
+		])
+	);
+
+async function create(page: Page, name = 'Firma') {
+	await inMenu(page, 'Einstellungen');
+	await button(page, 'Organisation anlegen').click();
+	const dialog = dialogOf(page);
+	await expect(field(dialog, 'Name')).toBeFocused();
+	await page.keyboard.type(name);
+	await page.keyboard.press('Enter');
+	await expect(heading(page, name)).toBeFocused();
+}
+async function enter(page: Page, code: string) {
+	await inMenu(page, 'Einstellungen');
+	await button(page, 'Einladungscode eingeben').click();
+	const dialog = dialogOf(page);
+	await field(dialog, 'Einladungscode').fill(code.toLowerCase());
+	await button(dialog, 'Weiter').click();
+	return dialog;
+}
+// Ann has made an organisation, and Bob is in it. Both have their keys.
+async function pair() {
+	const ann = await person();
+	const bob = await person();
+	await create(ann.page);
+	const org = await ServerOrg.of(ann.who);
+	await org.add(bob.who);
+	await askForSync(bob.page);
+	const hasKeys = async () =>
+		(await org.members()).filter(({ key }) => key).length === 2 &&
+		!!(await ann.who.org(org.id)).orgKey?.own;
+	await expect.poll(hasKeys, { timeout: 15_000 }).toBe(true);
+	await askForSync(ann.page);
+	return { ann, bob, org };
+}
+
+test('goes from a new organisation to an entry which the invited person sees', async () => {
+	const ann = await person();
+	const bob = await person();
+	await create(ann.page);
+	await button(ann.page, 'Mitglied einladen').click();
+	let dialog = dialogOf(ann.page);
+	await field(dialog, 'E-Mail').fill(bob.who.email);
+	// There is none yet
+	await expect(field(dialog, 'Team')).toHaveCount(0);
+	await button(dialog, 'Code erzeugen').click();
+	await expect(heading(dialog, `Code für ${bob.who.email}`)).toBeVisible();
+	const code = await dialog.locator('[data-code]').innerText();
+	expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+	await expect(button(dialog, 'Code und Adresse kopieren')).toBeVisible();
+	expect(await everything(ann.page)).not.toContain(code);
+	await button(dialog, 'Fertig').click();
+	await expect(memberRow(ann.page, bob.who.email)).toBeVisible();
+	await expect(ann.page.getByText(code)).toHaveCount(0);
+
+	// Declining costs nothing
+	dialog = await enter(bob.page, code);
+	await expect(heading(dialog, 'Firma lädt dich ein')).toBeVisible();
+	await expect(dialog).toContainText('Du kommst als Mitglied dazu.');
+	await expect(dialog).toContainText('Admins können deinen Zugang nicht');
+	await expect(dialog).toContainText('Der Code gilt weiter');
+	expect(await everything(bob.page)).not.toContain(code);
+	await button(dialog, 'Ablehnen').click();
+	await expect(dialog).toBeHidden();
+	dialog = await enter(bob.page, code);
+	await button(dialog, 'Beitreten').click();
+	await expect(heading(dialog, 'Du bist dabei')).toBeVisible();
+	await button(dialog, 'WireLock öffnen').click();
+	await expect(heading(bob.page, 'Firma')).toBeVisible();
+	// Used up
+	dialog = await enter(bob.page, code);
+	await expect(dialog).toContainText('Der Code ist falsch, abgelaufen');
+	await bob.page.keyboard.press('Escape');
+
+	const org = await ServerOrg.of(ann.who);
+	const hasKey = async () =>
+		(await org.members()).every(({ key }) => key) &&
+		!!(await ann.who.org(org.id)).orgKey?.own;
+	await expect.poll(hasKey, { timeout: 15_000 }).toBe(true);
+	await org.share('Gemeinsam', 'Erste', bob.who, 'write');
+	await askForSync(bob.page);
+	await inMenu(bob.page, /^Alle Einträge/);
+	await expect(row(bob.page, 'Erste')).toBeVisible();
+});
+
+test('confirms an admin with the fingerprint, and removes them later', async () => {
+	const { ann, bob, org } = await pair();
+	await org.share('Gemeinsam', 'Erste', bob.who, 'write');
+	await askForSync(ann.page);
+	await inMenu(bob.page, 'Organisation');
+	const told = await printOf(bob.page, 'Dein Schlüssel').innerText();
+	expect(told).toMatch(print);
+
+	await inMenu(ann.page, 'Organisation');
+	const mine = memberRow(ann.page, bob.who.email);
+	await expect(mine).toContainText('nicht verglichen');
+	await button(mine, /verwalten$/).click();
+	const dialog = dialogOf(ann.page);
+	await expect(printOf(dialog, 'Fingerabdruck')).toHaveText(told);
+	await expect(dialog).toContainText('beweisen nichts');
+	await field(dialog, 'Rolle').selectOption('admin');
+	await expect(dialog).toContainText('erst, wenn ihn jemand mit diesem');
+	await button(dialog, 'Speichern').click();
+	await expect(dialog).toContainText('Es fehlt noch der Vergleich');
+	const accept = button(dialog, 'Verglichen, annehmen');
+	await expect(accept).toBeVisible();
+	await expect(accept).not.toBeFocused();
+	await expect(printOf(dialog, 'Fingerabdruck').first()).toHaveText(told);
+	const holds = async () => !!(await bob.who.org(org.id)).orgKey?.own;
+	expect(await holds()).toBe(false);
+	await accept.click();
+	await expect.poll(holds, { timeout: 15_000 }).toBe(true);
+	await expect(accept).toBeHidden();
+	await ann.page.keyboard.press('Escape');
+	await expect(memberRow(ann.page, bob.who.email)).toContainText('Admin');
+	await expect(memberRow(ann.page, bob.who.email)).not.toContainText(
+		'nicht verglichen'
+	);
+
+	await button(memberRow(ann.page, bob.who.email), /verwalten$/).click();
+	await button(dialog, 'Aus der Organisation entfernen').click();
+	const removal = dialogOf(ann.page).filter({ hasText: 'entfernen?' });
+	await expect(removal).toContainText('Gemeinsam');
+	await expect(removal).toContainText('Alle offenen Einladungen');
+	await expect(removal).toContainText('Es kann weitere geben');
+	await expect(button(removal, 'Abbrechen')).toBeFocused();
+	await field(
+		...([removal, 'Danach die Einträge zeigen, die diese Person'] as const)
+	)
+		.or(removal.getByRole('checkbox'))
+		.first()
+		.check({ force: true });
+	await button(removal, 'Entfernen').click();
+	const entries = dialogOf(ann.page);
+	await expect(entries.getByRole('listitem')).toHaveText(['Erste']);
+	await button(entries, 'Schließen').first().click();
+	await expect(memberRow(ann.page, bob.who.email)).toHaveCount(0);
+	await expect(heading(ann.page, 'Firma')).toBeFocused();
+});
+
+test('warns of a changed key everywhere, and takes only the one it has shown', async () => {
+	const { ann, bob, org } = await pair();
+	await inMenu(bob.page, 'Organisation');
+	const before = await printOf(bob.page, 'Dein Schlüssel').innerText();
+	await inMenu(ann.page, 'Organisation');
+	await expect(memberRow(ann.page, bob.who.email)).toBeVisible();
+	await inMenu(ann.page, /^Alle Einträge/);
+	const first = await org.swapKey(bob.who);
+	await inMenu(ann.page, 'Organisation');
+	await expect(memberRow(ann.page, bob.who.email)).toContainText('geändert', {
+		timeout: 15_000,
+	});
+
+	// In the member's view, with both
+	await button(memberRow(ann.page, bob.who.email), /verwalten$/).click();
+	const dialog = dialogOf(ann.page);
+	await expect(printOf(dialog, 'Bisher')).toHaveText(before);
+	await expect(printOf(dialog, 'Jetzt nennt der Server')).toHaveText(first);
+	await expect(button(dialog, 'Verglichen, annehmen')).not.toBeFocused();
+	await ann.page.keyboard.press('Escape');
+
+	// From the popup, too
+	const popup = await openPopup(
+		ann.page.context(),
+		new URL(ann.page.url()).host
+	);
+	await field(popup, 'Master-Passwort')
+		.fill(PASSWORD, { timeout: 1_000 })
+		.then(() => button(popup, 'Entsperren').click())
+		.catch(() => {});
+	await expect(popup.getByText('Bei einem Schlüssel stimmt')).toBeVisible();
+	await button(popup, 'Prüfen').click();
+	await expect(heading(ann.page, 'Schlüssel prüfen')).toBeFocused();
+	const main = ann.page.getByRole('main');
+	await expect(printOf(main, 'Bisher')).toHaveText(before);
+	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(first);
+
+	// The server names a third one while the first is compared
+	const second = await org.swapKey(bob.who);
+	await askForSync(ann.page);
+	await expect(main).toContainText('Inzwischen nennt der Server etwas', {
+		timeout: 15_000,
+	});
+	await expect(button(main, 'Verglichen, annehmen')).toHaveCount(0);
+	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(first);
+	await button(main, 'Neuen Stand zeigen').click();
+	await expect(printOf(main, 'Jetzt nennt der Server')).toHaveText(second);
+	await expect(button(main, 'Verglichen, annehmen')).not.toBeFocused();
+
+	// By keyboard
+	await button(main, 'Verglichen, annehmen').focus();
+	await ann.page.keyboard.press('Enter');
+	await expect(main).toContainText('Im Moment fragt WireLock hier nichts.');
+	await expect(heading(ann.page, 'Schlüssel prüfen')).toBeFocused();
+	await inMenu(ann.page, 'Organisation');
+	await expect(memberRow(ann.page, bob.who.email)).not.toContainText(
+		'geändert'
+	);
+});
+
+test('leaves only after a question about what was never sent', async () => {
+	const { ann, bob, org } = await pair();
+	const id = await org.share('Gemeinsam', 'Erste', bob.who, 'write');
+	await askForSync(bob.page);
+	await expect(row(bob.page, 'Erste')).toBeVisible();
+	await org.setRight(id, bob.who, 'read');
+	await bob.page.locator('[data-vault]').last().click();
+	await bob.page.locator('[data-new]').click();
+	const form = dialogOf(bob.page);
+	await form.getByText('Notiz', { exact: true }).click();
+	await field(form, 'Titel').fill('Nur hier');
+	await button(form, 'Speichern').click();
+	await expect(row(bob.page, 'Nur hier')).toBeVisible();
+
+	await inMenu(bob.page, 'Organisation');
+	await button(bob.page, 'Organisation verlassen').click();
+	const dialog = dialogOf(bob.page);
+	await expect(button(dialog, 'Abbrechen')).toBeFocused();
+	await expect(dialog).toContainText('Gemeinsam');
+	await button(dialog, 'Verlassen').click();
+	await expect(dialog).toContainText('1 Änderung in diesen Tresoren ist');
+	await expect(button(dialog, 'Abbrechen')).toBeFocused();
+	expect(await org.members()).toHaveLength(2);
+	await button(dialog, 'Trotzdem verlassen').click();
+	await expect(dialog).toBeHidden({ timeout: 15_000 });
+	expect(await org.members()).toHaveLength(1);
+	await inMenu(bob.page, /^Alle Einträge/);
+	await expect(row(bob.page, 'Nur hier')).toHaveCount(0);
+	await expect(row(bob.page, 'Erste')).toHaveCount(0);
+
+	// The last owner cannot
+	await inMenu(ann.page, 'Organisation');
+	await button(ann.page, 'Organisation verlassen').click();
+	await button(dialogOf(ann.page), 'Verlassen').click();
+	await expect(dialogOf(ann.page)).toContainText(
+		'Mache zuerst eine andere Person zum Inhaber.'
+	);
+});
+
+test('offers the code of the first start once WireLock is open', async () => {
+	const ann = await person();
+	await create(ann.page);
+	const org = await ServerOrg.of(ann.who);
+	const has = async () => !!(await ann.who.org(org.id)).orgKey?.own;
+	await expect.poll(has, { timeout: 15_000 }).toBe(true);
+	const team = await org.addTeam('Technik');
+	const email = `${crypto.randomUUID()}@example.com`;
+	const code = await org.invite(email, team.id);
+
+	const line = await Line.open();
+	lines.push(line);
+	const page = await launch();
+	await page
+		.getByRole('radio', { name: 'WireLock-Server' })
+		.check({ force: true });
+	await button(page, 'Weiter').click();
+	await field(page, 'Server-Adresse').fill(line.origin);
+	await button(page, 'Weiter').click();
+	await button(page, 'Konto anlegen').click();
+	await field(page, 'E-Mail').fill(email);
+	await field(page, 'Login-Passwort').fill(LOGIN_PASSWORD);
+	await field(page, 'Einladungscode (falls du einen hast)').fill(code);
+	await button(page, 'Konto anlegen').click();
+	await field(page, 'Master-Passwort').fill(PASSWORD);
+	await field(page, 'Wiederholen').fill(PASSWORD);
+	await button(page, 'Weiter').click();
+	await readRecoveryKey(page);
+	await page
+		.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
+		.click();
+	await button(page, 'WireLock öffnen').click();
+	const dialog = dialogOf(page);
+	await expect(heading(dialog, 'Firma lädt dich ein')).toBeVisible();
+	await expect(dialog).toContainText('Du kommst ins Team „Technik“');
+	expect(await everything(page)).not.toContain(code);
+	// Ann's browser is open, so nobody has to wait for long
+	await button(dialog, 'Beitreten').click();
+	await expect(heading(dialog, 'Gleich hast du Zugriff')).toBeVisible();
+	await expect(dialog).toContainText('Deine privaten Tresore');
+	await button(dialog, 'WireLock öffnen').click();
+	await expect(heading(page, 'Firma')).toBeVisible();
+});
+
+test('finds one of 500 members', async () => {
+	const ann = await person();
+	await create(ann.page);
+	const org = await ServerOrg.of(ann.who);
+	await org.fill(500);
+	await inMenu(ann.page, /^Alle Einträge/);
+	const { paths } = ann.who.line;
+	paths.length = 0;
+	await inMenu(ann.page, 'Organisation');
+	await expect(ann.page.getByText('501 Mitglieder')).toBeVisible();
+	expect(await ann.page.getByRole('row').count()).toBeLessThan(110);
+	expect(paths.filter((path) => path.includes('members'))).toHaveLength(1);
+	await field(ann.page, 'Mitglieder durchsuchen').fill('Person 437');
+	await expect(memberRow(ann.page, 'Person 437')).toBeVisible();
+	await expect(memberRow(ann.page, 'Person')).toHaveCount(1 + 0);
+});

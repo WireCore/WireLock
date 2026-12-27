@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+	import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button, Progress } from '@wirecore/wirelayer-vue';
 	import { useSync } from '@@/composables/useSync';
@@ -16,7 +16,8 @@
 	const emit = defineEmits<{ left: [] }>();
 
 	const { t, locale } = useI18n();
-	const { stale, renewing, renewNow } = useSync();
+	const { stale, renewing, renewNow, warnings } = useSync();
+	const toPage = inject<((view: 'keys') => void) | null>('toPage', null);
 
 	const running = computed(() =>
 		renewing.value?.vault === props.vault.id ? renewing.value : undefined
@@ -29,6 +30,13 @@
 			!['right', 'confirm', 'changed', 'unproven'].includes(
 				hint.value.reason
 			)
+	);
+
+	// What it waits for, if this person can settle that
+	const canCheck = computed(
+		() =>
+			['confirm', 'changed'].includes(hint.value?.reason ?? '') &&
+			warnings.value.some(({ org }) => org === hint.value!.org)
 	);
 
 	// Those to which it cannot be verified that the vault is shared
@@ -110,6 +118,15 @@
 			@click="retry(hint.org)"
 		>
 			{{ t('renewal.retry') }}
+		</Button>
+		<Button
+			v-if="canCheck && toPage"
+			size="sm"
+			variant="soft"
+			class="mt-2"
+			@click="toPage('keys')"
+		>
+			{{ t('keys.check') }}
 		</Button>
 	</Alert>
 </template>

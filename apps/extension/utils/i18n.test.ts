@@ -56,6 +56,18 @@ const sources = import.meta.glob<string>(
 // Keys built in the code, e.g. t(`openMenu.${value}`), with every value
 const templates: Record<string, string[]> = {
 	openMenu: ['tab', 'window', 'private'],
+	org: ['owner', 'admin', 'member'],
+	warning: [
+		...['changedMember', 'changedOrg', 'confirmMember', 'confirmOrg'],
+		...['own', 'ownGone', 'pins', 'vaultKey', 'vaultOlder'],
+	]
+		.flatMap((name) => [name, `${name}.result`])
+		.concat('twoKeys', 'orgGone', 'sender', 'closed')
+		.flatMap((name) =>
+			name.endsWith('.result')
+				? [name]
+				: ['title', 'text', 'todo'].map((part) => `${name}.${part}`)
+		),
 	renewal: [
 		...['confirm', 'changed', 'items', 'closed'],
 		...['right', 'unproven', 'order', 'limit', 'failed', 'refused'],

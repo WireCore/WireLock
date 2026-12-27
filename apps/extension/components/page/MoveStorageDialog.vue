@@ -13,6 +13,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import FreshFields from '@@/components/FreshFields.vue';
 	import ConflictView from './ConflictView.vue';
+	import LonelyHint from '@@/components/page/org/LonelyHint.vue';
 	import MoveToServer from './server/MoveToServer.vue';
 	import { nameOf, useConflicts } from '@@/composables/useConflicts';
 	import { useFresh } from '@@/composables/useFresh';
@@ -480,6 +481,7 @@
 							{{ t('serverMove.onlyHere') }}
 						</template>
 					</Alert>
+					<LonelyHint forever />
 					<FreshFields :fresh="fresh" />
 				</template>
 				<Alert

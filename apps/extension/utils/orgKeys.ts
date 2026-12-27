@@ -118,7 +118,11 @@ const withOrgsLock = <T>(task: () => Promise<T>): Promise<T> =>
 	navigator.locks.request('wirelock-orgs', task);
 
 // Requests with the login whose copy is here, and only while the page is open
-function asking({ userKey }: Opened, owner: string, isOpen: () => boolean) {
+export function asking(
+	{ userKey }: Opened,
+	owner: string,
+	isOpen: () => boolean
+) {
 	async function login() {
 		const now = await currentLogin();
 		if (!isOpen()) throw new StorageError('locked');
@@ -650,7 +654,8 @@ const vaultsIn = (replica: Replica): Map<string, AnyVault> =>
 				(onServer(replica, key) ?? record) as AnyVault,
 			])
 	);
-const readVaults = async () => vaultsIn(await createReplicaStore().read());
+export const readVaults = async () =>
+	vaultsIn(await createReplicaStore().read());
 
 const store = (opened: Opened, report: OrgKeyReport & { at?: number }) =>
 	writeBeside(opened, async () => ({ 'srv:orgReport': report }));
@@ -803,6 +808,52 @@ export const acceptVaultKey = (
 			if (!(await saveAnchors(opened, id, known)))
 				throw new StorageError('changed');
 		}
+	);
+
+// What this device knows of an organisation now. Changes nothing.
+export async function readKnown(
+	opened: Opened,
+	id: string
+): Promise<Known | NotKnown | undefined> {
+	const { orgs, states } = await readOrgs();
+	const org = orgs.find((other) => other.id === id);
+	const before = states.get(id);
+	return org && before
+		? openKnown(org, before, opened, await readVaults())
+		: undefined;
+}
+
+// A pass reads the members only if it needs them. If a view has read them and one has
+// another key than the pinned one, that is a warning too; the next pass keeps it.
+export const noteMembers = (
+	opened: Opened,
+	id: string,
+	members: MemberDto[]
+): Promise<void> =>
+	withOrgsLock(async () => {
+		const known = await readKnown(opened, id);
+		const last = await orgReportItem.getValue();
+		if (!known || typeof known === 'string' || !last) return;
+		const found = changedOf(known, members).map(({ id: member, key }) => ({
+			...{ org: id, member, reason: 'changed' as const, key: key! },
+		}));
+		if (found.length === 0) return;
+		const isNoted = (w: OrgWarning) =>
+			w.org === id &&
+			w.reason === 'changed' &&
+			!!w.key &&
+			found.some(({ member }) => member === w.member);
+		await store(opened, {
+			...last,
+			warnings: [...last.warnings.filter((w) => !isNoted(w)), ...found],
+		});
+	});
+export const changedOf = ({ own, pins }: Known, members: MemberDto[]) =>
+	members.filter(
+		({ id, key }) =>
+			key &&
+			key.publicKey !== own.publicKey &&
+			checkPin(pins, id, key) === 'changed'
 	);
 
 // The user wants the stale keys of an organisation to be tried again now, whatever

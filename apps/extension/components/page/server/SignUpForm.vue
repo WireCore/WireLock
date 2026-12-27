@@ -27,6 +27,7 @@
 	const repeat = ref('');
 	const isFirst = computed(() => props.registration === 'setup');
 	const isInvited = computed(() => props.registration === 'invite');
+	const isOpen = computed(() => props.registration === 'open');
 	const isDifferent = computed(
 		() => isFirst.value && !!repeat.value && repeat.value !== password.value
 	);
@@ -39,11 +40,7 @@
 	);
 
 	function submit() {
-		if (valid.value)
-			emit(
-				'submit',
-				isInvited.value ? inviteCode.value.trim() : undefined
-			);
+		if (valid.value) emit('submit', inviteCode.value.trim() || undefined);
 	}
 </script>
 
@@ -76,6 +73,15 @@
 			:error="errors.password"
 		>
 			<PasswordInput v-model="password" autocomplete="new-password" />
+		</Field>
+		<!-- Of an organisation. The server does not need one for the account. -->
+		<Field v-if="isOpen && !again" :label="t('joining.optional')">
+			<Input
+				v-model="inviteCode"
+				class="font-mono"
+				autocomplete="off"
+				spellcheck="false"
+			/>
 		</Field>
 		<Field
 			v-if="isFirst"

@@ -1,0 +1,132 @@
+// What people do in an organisation, at the server: docs/protocol.md, "Organisations"
+import {
+	isKeyRequests,
+	isKnownRequest,
+	isMembers,
+	type MemberDto,
+	type OrgDto,
+} from '@wirelock/client';
+import type { Ask } from './sharedKeys';
+
+export type Role = OrgDto['role'];
+
+export interface OrgInvite {
+	id: string;
+	code: string;
+	email: string;
+	role: Role;
+	teamId?: string;
+	expiresAt: string;
+	usedAt: string | null;
+}
+
+// What a code leads into
+export interface Offer {
+	orgName: string;
+	role: Role;
+	teamName?: string;
+	// Its admins can restore the access of members
+	recovery?: true;
+}
+
+interface Joined {
+	id: string;
+	name: string;
+	memberId: string;
+}
+
+interface Grant {
+	granteeType: 'member' | 'team' | 'org';
+	granteeId: string;
+}
+
+// Whether the fields named are texts, and those of `more` too if they are there
+const has =
+	<T>(names: string[], more: string[] = []) =>
+	(value: unknown): value is T =>
+		typeof value === 'object' &&
+		value !== null &&
+		names.every((name) => typeof Reflect.get(value, name) === 'string') &&
+		more.every((name) =>
+			['string', 'undefined'].includes(typeof Reflect.get(value, name))
+		);
+const listOf =
+	<T>(check: (value: unknown) => value is T) =>
+	(value: unknown): value is T[] =>
+		Array.isArray(value) && value.every(check);
+
+const isJoined = has<Joined>(['id', 'name', 'memberId']);
+const withRole =
+	<T extends { role: Role }>(check: (value: unknown) => value is T) =>
+	(value: unknown): value is T =>
+		check(value) && ['owner', 'admin', 'member'].includes(value.role);
+const isOffer = withRole(has<Offer>(['orgName', 'role'], ['teamName']));
+const isInvite = withRole(
+	has<OrgInvite>(['id', 'code', 'email', 'role', 'expiresAt'], ['teamId'])
+);
+const isGrant = has<Grant>(['granteeType', 'granteeId']);
+
+const inUrl = encodeURIComponent;
+const memberPath = (org: string, member: string) =>
+	`orgs/${inUrl(org)}/members/${inUrl(member)}`;
+const codePath = (code: string) => `org-invites/${inUrl(code.trim())}`;
+
+export const createOrg = (ask: Ask, name: string) =>
+	ask('POST', 'orgs', { name }, isJoined);
+
+export const listMembers = (ask: Ask, org: string): Promise<MemberDto[]> =>
+	ask('GET', `orgs/${inUrl(org)}/members`, undefined, isMembers);
+
+export const changeRole = (ask: Ask, org: string, member: string, role: Role) =>
+	ask('PATCH', memberPath(org, member), { role });
+
+export const removeMember = (ask: Ask, org: string, member: string) =>
+	ask('DELETE', memberPath(org, member));
+
+export const listInvites = (ask: Ask, org: string) =>
+	ask('GET', `orgs/${inUrl(org)}/invites`, undefined, listOf(isInvite));
+
+export const invite = (
+	ask: Ask,
+	org: string,
+	body: { email: string; role: Role; teamId?: string }
+) => ask('POST', `orgs/${inUrl(org)}/invites`, body, isInvite);
+
+export const withdraw = (ask: Ask, org: string, id: string) =>
+	ask('DELETE', `orgs/${inUrl(org)}/invites/${inUrl(id)}`);
+
+export const readOffer = (ask: Ask, code: string) =>
+	ask('GET', codePath(code), undefined, isOffer);
+
+export const join = (ask: Ask, code: string) =>
+	ask('POST', `${codePath(code)}/accept`, undefined, isJoined);
+
+export const listGrants = (ask: Ask, vault: string) =>
+	ask('GET', `vaults/${inUrl(vault)}/grants`, undefined, listOf(isGrant));
+
+const PAGE = 50;
+// The members to whom somebody still has to pass on the org key. Only its holders see
+// that.
+export async function withoutOrgKey(ask: Ask, org: string): Promise<string[]> {
+	const found: string[] = [];
+	for (let after = ''; ;) {
+		const page = await ask(
+			'GET',
+			`orgs/${inUrl(org)}/key-requests${after && `?after=${inUrl(after)}`}`,
+			undefined,
+			isKeyRequests
+		);
+		for (const request of page)
+			if (isKnownRequest(request) && request.kind === 'org_key')
+				found.push(request.memberId);
+		const last = page.at(-1)?.id;
+		// An answer which repeats itself must not go on for ever
+		if (page.length < PAGE || !last || last === after) return found;
+		after = last;
+	}
+}
+
+// As the server says it, which proves nothing. Undefined: nobody is known.
+export const nameOf = (
+	member: Pick<MemberDto, 'name' | 'email'> | undefined
+): string | undefined => member && (member.name || member.email);

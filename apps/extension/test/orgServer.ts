@@ -342,7 +342,31 @@ export class OrgServer {
 					key: key && { keyId: key.keyId, publicKey: key.publicKey },
 				}))
 			);
+		if (route.startsWith('PATCH orgs members/')) {
+			if (!this.isManager(person)) return no('A-NATR', 403);
+			const { role } = body as { role: Role };
+			this.members.get(this.personOf(rest[1])!)!.role = role;
+			return say(204);
+		}
+		if (route.startsWith('DELETE orgs members/')) {
+			this.leave(this.personOf(rest[1])!);
+			return say(204);
+		}
 		if (!this.proven.has(token)) return no('K-PR', 403);
+		if (route === 'GET vaults grants')
+			return say(
+				200,
+				[...this.vaults.get(id)!.grants].map(([grantee, { right }]) => {
+					const [type, to] = grantee.split(':');
+					const granteeId =
+						type === 'member'
+							? this.memberId(to)
+							: type === 'team'
+								? to
+								: this.id;
+					return { granteeType: type, granteeId, right };
+				})
+			);
 		const sent = body as Body;
 		if (method === 'PUT' || method === 'POST')
 			this.writes.push({ person, path, body: sent });

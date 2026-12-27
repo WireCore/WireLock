@@ -9,6 +9,7 @@ export async function openPage(
 		| 'recover'
 		| 'signin'
 		| 'conflicts'
+		| 'keys'
 ): Promise<void> {
 	const page = browser.runtime.getURL('/app.html');
 	const url = view ? `${page}#${view}` : page;

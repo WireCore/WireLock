@@ -18,16 +18,18 @@
 	import type { Vault } from '@@/types/items';
 
 	// `popup`: little room, and being signed out has a view of its own there.
-	// `settings`, `choosing`: this is the way there, not shown in them.
+	// `settings`, `choosing`, `checking`: this is the way there, not shown in them.
 	const props = defineProps<{
 		popup?: boolean;
 		settings?: boolean;
 		choosing?: boolean;
+		checking?: boolean;
 	}>();
 	const emit = defineEmits<{
 		signIn: [];
 		settings: [];
 		conflicts: [];
+		keys: [];
 		page: [];
 		deleteVault: [vault: Vault];
 		// What was deleted on the server: keep it in this browser, or not
@@ -40,6 +42,7 @@
 	const { t } = useI18n();
 	const {
 		notice,
+		toCheck,
 		vault,
 		dismissReturned,
 		uploadVaults,
@@ -229,6 +232,20 @@
 							title: conflictTitle.value,
 							text: t('conflict.noticeText'),
 						};
+			case 'keys':
+			case 'compare': {
+				if (props.checking) return undefined;
+				const { length } = toCheck.value[notice.value];
+				const isAsk = notice.value === 'compare';
+				return {
+					title: t(
+						isAsk ? 'keys.ask' : 'keys.notice',
+						{ n: length },
+						length
+					),
+					text: t(isAsk ? 'keys.askText' : 'keys.noticeText'),
+				};
+			}
 			// The settings show it themselves
 			case 'move':
 				return props.settings
@@ -256,6 +273,9 @@
 		['lostAccess', 'noRight', 'undone', 'unmoved'].includes(
 			notice.value ?? ''
 		)
+	);
+	const isCheck = computed(
+		() => notice.value === 'keys' || notice.value === 'compare'
 	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
@@ -298,6 +318,7 @@
 				notice === 'noVaults' ||
 				isVault ||
 				isTold ||
+				isCheck ||
 				(!isPlain && !settings)
 			"
 			#actions
@@ -374,6 +395,14 @@
 					@click="seen().catch(report)"
 				>
 					{{ t(waiting.length > 0 ? 'sync.later' : 'sync.seen') }}
+				</Button>
+			</template>
+			<template v-else-if="isCheck">
+				<Button size="sm" variant="soft" @click="emit('keys')">
+					{{ t('keys.check') }}
+				</Button>
+				<Button size="sm" variant="text" @click="seen().catch(report)">
+					{{ t('sync.later') }}
 				</Button>
 			</template>
 			<template v-else-if="isVault">

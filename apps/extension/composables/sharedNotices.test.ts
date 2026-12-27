@@ -318,3 +318,38 @@ it('tells of an undone deletion although the sync fails afterwards', async () =>
 		expect((await statusItem.getValue()).undone).toEqual([`wl1:item:${N}`]);
 	});
 });
+
+it('tells of a changed key before a conflict, and until the user has seen it', async () => {
+	const { orgReportItem } = await import('../utils/orgKeys');
+	const key = { keyId: 1, publicKey: 'k' };
+	const about = (reason: 'changed' | 'confirm', publicKey = 'k') => ({
+		...{ org: org.id, member: org.memberId('ben'), reason },
+		key: { ...key, publicKey },
+	});
+	const set = async (...warnings: ReturnType<typeof about>[]) =>
+		orgReportItem.setValue({
+			...(await orgReportItem.getValue())!,
+			warnings,
+		});
+	await onPage(ann, async () => {
+		const { notice, toCheck, seen } = await notices();
+		expect(notice.value).toBeUndefined();
+		await set(about('confirm'));
+		await vi.waitFor(() => expect(notice.value).toBe('compare'));
+		await set(about('confirm'), about('changed'));
+		await vi.waitFor(() => expect(notice.value).toBe('keys'));
+		expect(toCheck.value.keys).toHaveLength(1);
+		await seen();
+		expect(notice.value).toBe('compare');
+		await seen();
+		expect(notice.value).toBeUndefined();
+		// Another key for the same person is another warning
+		await set(about('confirm'), about('changed', 'other'));
+		await vi.waitFor(() => expect(notice.value).toBe('keys'));
+	});
+	// And the next page asks again
+	await onPage(ann, async () => {
+		const { notice } = await notices();
+		await vi.waitFor(() => expect(notice.value).toBe('keys'));
+	});
+});

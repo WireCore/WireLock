@@ -17,6 +17,7 @@ import {
 	createSharedVault,
 	createTeamKey,
 	createVault,
+	fingerprint,
 	openMembershipKey,
 	openPins,
 	openVaultKey,
@@ -285,8 +286,8 @@ export class ServerAccount {
 	}
 }
 
-// What the owner of an organisation does there without a view for it yet. The keys
-// come from their browser: open it first.
+// What the owner of an organisation does there as another device. The keys come from
+// their browser: open it first.
 export class ServerOrg {
 	private constructor(
 		private readonly owner: ServerAccount,
@@ -300,13 +301,50 @@ export class ServerOrg {
 		return new ServerOrg(owner, id, memberId);
 	}
 
-	async add(person: ServerAccount): Promise<void> {
-		const body = { email: person.email, role: 'member' };
+	// The one which `owner` has made in their browser
+	static async of(owner: ServerAccount): Promise<ServerOrg> {
+		const { accountId } = owner;
+		const known = { accountId, keys: 0, vaults: {} };
+		const { id, memberId } = (await owner.api().sync(known)).orgs![0];
+		return new ServerOrg(owner, id, memberId);
+	}
+
+	async invite(email: string, teamId?: string): Promise<string> {
+		const body = { email, role: 'member', teamId };
 		const path = `orgs/${this.id}/invites`;
 		const invite = await this.owner.ask('POST', path, body);
-		const { code } = invite as { code: string };
+		return (invite as { code: string }).code;
+	}
+	async add(person: ServerAccount): Promise<void> {
+		const code = await this.invite(person.email);
 		await person.ask('POST', `org-invites/${code}/accept`);
 	}
+
+	// The server names another public key for this person from now on
+	async swapKey(person: ServerAccount): Promise<string> {
+		const { id } = await this.memberOf(person);
+		const { publicKey } = await createTeamKey();
+		await sql(
+			`UPDATE MembershipKey SET publicKey = '${publicKey}' WHERE memberId = '${id}'`
+		);
+		return fingerprint(publicKey);
+	}
+
+	// People who have never opened WireLock
+	fill = async (count: number): Promise<void> => {
+		const digits = Array.from({ length: 10 }, (_, n) => `SELECT ${n} n`);
+		const all = `(SELECT a.n + 10 * b.n + 100 * c.n n FROM ${['a', 'b', 'c']
+			.map((name) => `(${digits.join(' UNION ')}) ${name}`)
+			.join(', ')}) t WHERE n < ${count}`;
+		const email = `CONCAT('p', LPAD(n, 3, '0'), '-${this.id}@example.com')`;
+		const name = `CONCAT('Person ', LPAD(n, 3, '0'))`;
+		await sql(
+			`INSERT INTO User (id, name, email, emailVerified, updatedAt) SELECT UUID(), ${name}, ${email}, 1, NOW() FROM ${all}`
+		);
+		await sql(
+			`INSERT INTO Member (id, organizationId, userId, role) SELECT LEFT(REPLACE(UUID(), '-', ''), 22), '${this.id}', id, 'member' FROM User WHERE email LIKE 'p___-${this.id}@%'`
+		);
+	};
 
 	members = () =>
 		this.owner.ask('GET', `orgs/${this.id}/members`) as Promise<

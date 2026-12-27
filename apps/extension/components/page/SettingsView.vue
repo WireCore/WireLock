@@ -4,6 +4,7 @@
 	import { Button } from '@wirecore/wirelayer-vue';
 	import ResetDialog from '@@/components/ResetDialog.vue';
 	import AccountSection from '@@/components/page/server/AccountSection.vue';
+	import OrgSection from '@@/components/page/settings/OrgSection.vue';
 	import DisplaySection from '@@/components/page/settings/DisplaySection.vue';
 	import SavingSection from '@@/components/page/settings/SavingSection.vue';
 	import StorageSection from '@@/components/page/settings/StorageSection.vue';
@@ -14,7 +15,7 @@
 		savingMethod: SavingMethod;
 		entries: number;
 	}>();
-	const emit = defineEmits<{ signIn: []; invites: [] }>();
+	const emit = defineEmits<{ signIn: []; invites: []; org: [] }>();
 
 	const { t } = useI18n();
 	const local = computed(() => props.savingMethod === 'local');
@@ -49,6 +50,7 @@
 			v-if="savingMethod === 'server'"
 			@invites="emit('invites')"
 		/>
+		<OrgSection v-if="savingMethod === 'server'" @org="emit('org')" />
 		<UnlockSection :saving-method="savingMethod" />
 		<SavingSection />
 		<DisplaySection />

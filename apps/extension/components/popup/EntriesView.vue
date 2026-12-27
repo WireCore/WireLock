@@ -731,6 +731,7 @@
 				popup
 				@settings="openPage('settings')"
 				@conflicts="openPage('conflicts')"
+				@keys="openPage('keys')"
 				@page="openPage()"
 			/>
 			<SignedOutView v-if="isSignedOut" />
