@@ -808,6 +808,10 @@ export async function renewStale(
 				wait('limit');
 				pass.isOver = true;
 				return;
+			} else if (error instanceof Unreachable) {
+				// To the `GET`. The pass only ends if the server is gone.
+				await pass.ask('GET', 'instance');
+				fail();
 			} else if (
 				error instanceof ApiError &&
 				(error.status >= 500 || error.code === INVALID)

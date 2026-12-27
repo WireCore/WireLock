@@ -14,7 +14,7 @@ import {
 	wrapVaultKey,
 	type Lineage,
 } from '@wirelock/core';
-import { closePages } from '../test/pages';
+import { closePages, settable } from '../test/pages';
 import { OrgServer, Person, idOf } from '../test/orgServer';
 import {
 	confirm,
@@ -594,5 +594,64 @@ it('two pages do not accept two keys', async () => {
 		// Told so, it refuses its own
 		expect(await take(two, 1)).toBe(false);
 		expect(await take(two, 0)).toBe(true);
+	});
+});
+
+it('stores what was accepted while another one is being stored', async () => {
+	await ann.on(async () => {
+		const { orgs, states } = await readOrgs();
+		const read = async () => {
+			const known = await openKnown(
+				...([orgs[0], states.get(org.id)!, ann.opened] as const),
+				new Map()
+			);
+			if (typeof known === 'string') throw new Error(known);
+			return known;
+		};
+		const known = await read();
+		const { admit } = await import('./anchors');
+		const take = async (name: string) =>
+			admit(known.anchors, idOf(name), {
+				...(await createSharedVault('x', idOf(name))),
+				version: 1,
+			});
+		await take('one');
+		const local = settable('local');
+		const set = local.set.bind(local);
+		vi.spyOn(local, 'set').mockImplementationOnce(async (data) => {
+			await take('two');
+			await set(data);
+		});
+		expect(await saveAnchors(ann.opened, org.id, known)).toBe(true);
+		expect(await saveAnchors(ann.opened, org.id, known)).toBe(true);
+		const { now } = (await read()).anchors;
+		expect([...now.keys()]).toEqual(
+			expect.arrayContaining([idOf('one'), idOf('two')])
+		);
+	});
+});
+
+describe('a name which does not open', () => {
+	it('does not hide a planted key', async () => {
+		await plant(2, { name: vault().name });
+		await work(ann);
+		expect(await reasons(ann)).toEqual(['vaultKey']);
+		expect(await shown(ann)).toEqual([]);
+	});
+
+	// As long as the end of a membership can be taken back, its grant stays behind
+	it('is no question with a grant that a renewal has left out', async () => {
+		const { grants, version } = vault();
+		const before = new Map(grants);
+		const known = ann.otherDevice();
+		await work(known);
+		await renew(1);
+		Object.assign(vault(), { grants: before, version });
+		org.touch();
+		for (const device of [known, ann.otherDevice()]) {
+			await work(device);
+			expect(await shown(device)).toEqual([]);
+			expect(await reasons(device)).toEqual([]);
+		}
 	});
 });

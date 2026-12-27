@@ -297,14 +297,20 @@ export const saveAnchors = async (
 		if ((await copyAccountId()) !== opened.accountId)
 			throw new StorageError('locked');
 		const { all, now } = await readAnchors(id, known, opened);
+		// Others can be accepted while this is under way
+		const moving = new Map(
+			[...anchors.moved.keys()].map((vault) => [
+				vault,
+				anchors.now.get(vault)!,
+			])
+		);
 		const behind = [...anchors.moved].filter(
 			([vault, before]) =>
 				!isSameAnchor(now.get(vault), before) &&
 				!isSameAnchor(now.get(vault), anchors.now.get(vault))
 		);
 		if (behind.length === 0) {
-			for (const vault of anchors.moved.keys())
-				now.set(vault, anchors.now.get(vault)!);
+			for (const [vault, anchor] of moving) now.set(vault, anchor);
 			const list = [...now].flatMap(([vault, anchor]) =>
 				anchor ? [[vault, anchor] as const] : []
 			);
@@ -314,8 +320,15 @@ export const saveAnchors = async (
 			const store = { own, ids: [...now.keys()], sealed };
 			await local().set({ [VAULT_KEYS]: { ...all, [id]: store } });
 		}
-		anchors.now = now;
-		anchors.moved.clear();
+		for (const [vault, anchor] of moving) {
+			const isDone =
+				behind.length > 0 ||
+				isSameAnchor(anchors.now.get(vault), anchor);
+			if (isDone) anchors.moved.delete(vault);
+			else anchors.moved.set(vault, anchor);
+		}
+		for (const [vault, anchor] of now)
+			if (!anchors.moved.has(vault)) anchors.now.set(vault, anchor);
 		return behind.length === 0;
 	});
 };
@@ -489,12 +502,12 @@ export async function openWrap(
 	if (!trusts(known, sent)) return null;
 	try {
 		const vault = await openVaultKey(id, { from, key, version }, recipient);
-		const opened =
-			name === undefined
-				? ''
-				: await openVaultName(id, version, vault.key, name);
-		const found = { ...vault, name: opened, version };
-		return (await admit(known.anchors, id, found, lineage)) ? found : null;
+		const found = { ...vault, name: '', version };
+		// First: a name which does not open must not hide a key that is refused
+		if (!(await admit(known.anchors, id, found, lineage))) return null;
+		if (name !== undefined)
+			found.name = await openVaultName(id, version, vault.key, name);
+		return found;
 	} catch {
 		return null;
 	}

@@ -393,14 +393,38 @@ describe('a stale key', () => {
 		expect(await stale(ann)).toEqual([]);
 	});
 
+	it('whose question gets no answer holds up nothing while the server is there', async () => {
+		const { ann, id } = await begin();
+		const small = await share('Small', ann, { 'member:ann': 'manage' });
+		await work(ann);
+		[id, small].forEach(markStale);
+		const { fetch } = ann.server;
+		let isDown = false;
+		ann.server.fetch = async (url, init) =>
+			url.endsWith(`${id}/renew`) ||
+			(isDown && !url.endsWith('/api/v1/sync'))
+				? new Response('', { status: 503 })
+				: fetch(url, init);
+		await work(ann);
+		expect(vaultOf(small).version).toBe(2);
+		expect(await stale(ann)).toEqual([
+			expect.objectContaining({ id, reason: 'failed', fails: 1 }),
+		]);
+		// Without the server it says nothing about this vault
+		isDown = true;
+		await ann.on(() => retryRenewal(ann.opened, org.id));
+		await work(ann);
+		expect((await stale(ann))[0].fails).toBe(1);
+	});
+
 	it('is known although the pass ends with an error', async () => {
 		const { ann, id } = await begin();
 		markStale(id);
 		const { fetch } = ann.server;
 		ann.server.fetch = (url, init) =>
-			url.endsWith('/renew')
-				? Promise.reject(new TypeError('Failed'))
-				: fetch(url, init);
+			url.endsWith('/sync')
+				? fetch(url, init)
+				: Promise.reject(new TypeError('Failed'));
 		expect(await quiet(ann)).toEqual(['POST sync']);
 		const [found] = await stale(ann);
 		expect(found).toMatchObject({ kind: 'vault', id });

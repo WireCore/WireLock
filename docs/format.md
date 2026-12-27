@@ -351,6 +351,8 @@ What this does not tell:
   person. It does not ask the others.
 - **Whoever has had a vault key knows its hash.** Together with the server they can make a lineage
   for a key of their own, also after they were removed.
+- **A server can bring about that a device forgets its anchors.** They go with the copy, and an
+  answer with `reset` removes that if nothing in it is unsent. Then the next key is the first one.
 - A device that has missed more than 64 versions asks.
 
 ### The key of a shared vault
