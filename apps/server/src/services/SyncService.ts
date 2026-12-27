@@ -17,6 +17,7 @@ import {
 	withVaults,
 	type ItemDto,
 } from './ChangeService.js';
+import { planVaults } from './GrantService.js';
 import { openRequests } from './KeyRequestService.js';
 import * as keyService from './KeyService.js';
 import { openRecoveries, recoveryOf } from './RecoveryService.js';
@@ -84,6 +85,8 @@ export interface OrgDto {
 	requests?: number;
 	/// How many vouches wait for the person; missing: none
 	vouches?: number;
+	/// What the plan of the company allows, only for managers; missing: no limit
+	vaultPlan?: { used: number; limit: number };
 }
 
 export interface SyncAnswer {
@@ -310,6 +313,12 @@ async function orgsOf(
 	const known = new Map(Object.entries(pins));
 	const knownTeams = new Map(Object.entries(seen));
 	const orgs: OrgDto[] = [];
+	const vaultPlanOf = async (organizationId: string) => {
+		const limit = Math.floor(await planVaults(tx, organizationId));
+		if (!Number.isSafeInteger(limit)) return undefined;
+		const where = { organizationId, name: { not: null } };
+		return { used: await tx.vault.count({ where }), limit };
+	};
 	for (const member of members) {
 		const { id: memberId, role, organization, membershipKey } = member;
 		const { id, name, orgKey } = organization;
@@ -327,6 +336,7 @@ async function orgsOf(
 		const { vouches } = member._count;
 		const userKeyId = membershipKey?.userKeyId;
 		const recoveries = (await openRecoveries(tx, member)).length;
+		const vaultPlan = role === 'member' ? undefined : await vaultPlanOf(id);
 		orgs.push({
 			...basis,
 			key: membershipKey && {
@@ -360,6 +370,7 @@ async function orgsOf(
 				knownTeams.get(id) !== teamsRevision && { teams }),
 			requests: (await openRequests(tx, member, access)).length,
 			...(vouches && { vouches }),
+			...(vaultPlan && { vaultPlan }),
 		});
 	}
 	return orgs;

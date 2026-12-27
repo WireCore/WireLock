@@ -109,10 +109,10 @@ export async function requireSender(
 }
 
 /// Checks the wraps of a new key that the caller sends along: `own`, if there has to be
-/// one, for their membership key, `forOrg` exactly while managers see all vaults and the
-/// org key is not stale, for the org key. 409 `O-VER` if that is missing or not wanted:
-/// the caller does not know the current org key or policy. Without `forOrg` call
-/// `askForOrg` afterwards.
+/// one, for their membership key, `forOrg` only while managers see all vaults and the org
+/// key is not stale, for the org key. 409 `O-VER` if that is not wanted: the caller does
+/// not know the current org key or policy. It can be missing, as a device seals nothing to
+/// an org key which its user has not compared. Then call `askForOrg` afterwards.
 export async function requireWraps(
 	tx: Tx,
 	member: MemberWithKeys,
@@ -128,7 +128,7 @@ export async function requireWraps(
 	const { orgKey } = organization;
 	const wanted =
 		orgKey?.adminsSeeAll && !orgKey.stale ? orgKey.keyId : undefined;
-	if (forOrg?.keyId !== wanted) throw new ApiError(409, 'O-VER');
+	if (forOrg && forOrg.keyId !== wanted) throw new ApiError(409, 'O-VER');
 	if (forOrg && forOrg.granteeId !== organizationId)
 		throw new ApiError(400, 'V-IP');
 }

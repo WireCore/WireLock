@@ -80,6 +80,8 @@ export interface OrgDto {
 	teams?: TeamDto[];
 	requests?: number;
 	vouches?: number;
+	// Only for managers, and only with such a limit
+	vaultPlan?: { used: number; limit: number };
 }
 
 export interface MemberDto {

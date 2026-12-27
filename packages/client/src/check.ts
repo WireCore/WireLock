@@ -241,6 +241,7 @@ const isOrg = has({
 	teams: optional(list(isTeam)),
 	requests: optional(isCount),
 	vouches: optional(isCount),
+	vaultPlan: optional(has({ used: isCount, limit: isCount })),
 } satisfies Record<keyof OrgDto, Check>);
 
 export const isMembers = list(

@@ -465,7 +465,6 @@ describe('creating a team', () => {
 		).toEqual({ code: 'T-LK', teamIds: [id('t')] });
 		expect(await post(own, forOrg)).toBe('409 O-VER');
 		await addOrgKey(olga);
-		expect(await post(own)).toBe('409 O-VER');
 		expect(await post({ ...forOrg, keyId: 2 })).toBe('409 O-VER');
 		expect(await post({ ...forOrg, granteeId: 'x' })).toBe(bad);
 		expect(await post({ ...forOrg, from: mia.key })).toBe(bad);
@@ -478,6 +477,14 @@ describe('creating a team', () => {
 		expect(await postTeam(olga, 'u', [own, forOrg])).toBe(204);
 		await prisma.membershipKey.deleteMany();
 		expect(await postTeam(olga, 'x')).toBe('409 M-NF');
+	});
+
+	it('asks for the wrap of the org if it does not come along', async () => {
+		await addOrgKey(olga);
+		expect(await postTeam(olga, 't', [teamGrant(olga, olga)])).toBe(204);
+		expect(await prisma.keyRequest.findMany()).toMatchObject([
+			{ kind: 'team_org', teamId: id('t') },
+		]);
 	});
 
 	it('stops at 200, also of two at once', async () => {

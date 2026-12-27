@@ -50,8 +50,8 @@ interface Grantee {
 }
 
 /// A new vault of the organisation, which the caller manages; while managers see all
-/// vaults, with a grant for the org, or a request for it while the org key is stale. 409
-/// `O-VER` as in `requireWraps`.
+/// vaults, with a grant for the org or a request for it. 409 `O-VER` as in
+/// `requireWraps`.
 export const create = (
 	caller: Caller,
 	organizationId: string,
@@ -88,7 +88,10 @@ export const create = (
 
 /// How many vaults the plan of the company allows. Anything but a number from 0 on is no
 /// limit. Vaults that are there already stay as they are.
-async function planVaults(tx: Tx, organizationId: string): Promise<number> {
+export async function planVaults(
+	tx: Tx,
+	organizationId: string
+): Promise<number> {
 	if (env.AUTH_MODE !== 'wirecloud') return Infinity;
 	const ownerKey = `o:${organizationId}`;
 	const plan = await tx.planLimit.findUnique({ where: { ownerKey } });

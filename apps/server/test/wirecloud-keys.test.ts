@@ -1589,6 +1589,16 @@ describe('the plan of a company', () => {
 		expect(await make(olga, 'c')).toBe(201);
 	});
 
+	it('tells managers how much of it is used', async () => {
+		await newVault(olga, 'a');
+		const seen = async (person: Member) =>
+			(await syncOf(person)).orgs[0]?.vaultPlan;
+		expect(await seen(olga)).toBeUndefined();
+		await plan({ vaults: 2.5 });
+		expect(await seen(olga)).toEqual({ used: 1, limit: 2 });
+		expect(await seen(mia)).toBeUndefined();
+	});
+
 	it.each<[string, unknown, string | number]>([
 		['0', { vaults: 0 }, '409 O-LIM'],
 		['a fraction below 1', { vaults: 0.5 }, '409 O-LIM'],

@@ -283,12 +283,11 @@ describe('creating a vault', () => {
 		expect(await result(postVault(mia, 'olga'))).toBe('409 EX');
 	});
 
-	it('needs the grant of the org while managers see all vaults', async () => {
+	it('takes a grant for the org only while managers see all vaults', async () => {
 		const own = memberGrant(olga, olga, 'manage');
 		const both = [own, orgGrant(olga)];
 		expect(await result(postVault(olga, 'v', both))).toBe('409 O-VER');
 		await addOrgKey(olga);
-		expect(await result(postVault(olga, 'v'))).toBe('409 O-VER');
 		const bad = (over: object) =>
 			result(postVault(olga, 'v', [own, { ...orgGrant(olga), ...over }]));
 		expect(await bad({ keyId: 2 })).toBe('409 O-VER');
@@ -301,6 +300,15 @@ describe('creating a vault', () => {
 		expect(await setPolicy(olga, false)).toBe(204);
 		expect(await result(postVault(olga, 'w', both))).toBe('409 O-VER');
 		expect(await result(postVault(olga, 'w'))).toBe(201);
+	});
+
+	it('asks for the grant of the org if it does not come along', async () => {
+		await addOrgKey(olga);
+		expect(await result(postVault(olga, 'v'))).toBe(201);
+		expect(await grantsOf('v')).toEqual(['olga manage']);
+		expect(await prisma.keyRequest.findMany()).toMatchObject([
+			{ kind: 'vault_org', vaultId: id('v') },
+		]);
 	});
 
 	it('does not regard a plan, which only WireCloud has', async () => {

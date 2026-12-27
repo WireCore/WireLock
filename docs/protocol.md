@@ -1065,10 +1065,10 @@ interface NewTeamKey {
 [keys of an organisation](#keys-of-an-organisation).
 
 - **Creating.** The client makes the `id`, because the wraps are bound to it. Whoever sends a
-  wrap for themselves is in the team, whoever sends none is not. The wrap for the org has to be
-  there exactly while there is an org key and `adminsSeeAll` is on, else `O-VER`. The first key
-  has `keyId` 1. Everybody else is added by the route for members. While the org key is stale the
-  wrap for the org must be absent, and a request takes its place.
+  wrap for themselves is in the team, whoever sends none is not. The wrap for the org is only
+  taken while there is an org key that is not stale and `adminsSeeAll` is on, else `O-VER`.
+  Without it a request takes its place, as with a vault. The first key has `keyId` 1. Everybody
+  else is added by the route for members.
 - **Somebody always holds the key**: a member of the team with a wrap of the current key, also a
   resting one, or the org by its wrap, while somebody holds the org key. A new key that nobody
   would hold is `T-LK`. So is what would take the last holder while others stay in the team:
@@ -1162,10 +1162,11 @@ interface OrgGrant {
   [format.md](format.md#proofs-of-grants). It is there exactly for members and teams, else `V-IP`.
   The server cannot check it, and gives it only to who [renews](#renewing-keys) a key.
 - **Creating.** `grants` is `[own]` or `[own, org]`: first the `MemberGrant` of the caller, with
-  `manage`, then the `OrgGrant`. The second one has to be there exactly while there is an org
-  key that is not stale and `adminsSeeAll` is on, else `O-VER`: sync and try again. While the org
-  key is stale a request takes its place. `keyVersion` is 1. After a
-  lost answer the vault can be there: `EX`, and the next sync has it.
+  `manage`, then the `OrgGrant`. The second one is only taken while there is an org key that is
+  not stale and `adminsSeeAll` is on, else `O-VER`: sync and try again. Without it a request
+  takes its place while `adminsSeeAll` is on: a device leaves it out as long as its user has not
+  confirmed the org key. `keyVersion` is 1. After a lost answer the vault can be there: `EX`, and
+  the next sync has it.
 - **The plan of a company** (mode `wirecloud`) can have the limit `vaults`, a number from 0 on:
   a new vault above it is `O-LIM`. Deleted vaults do not count. Without a plan, without the key
   or with another value there is no such limit. If it gets smaller, the vaults that are there go
@@ -1496,6 +1497,9 @@ interface OrgDto {
 	teams?: TeamDto[]; // all of them, only if the request did not name this revision
 	requests?: number; // how many key requests the person can fulfil
 	vouches?: number; // how many vouches wait for the person; missing: none
+	// how many vaults the plan of the company allows, and how many there are; only for managers,
+	// missing without such a limit
+	vaultPlan?: { used: number; limit: number };
 }
 ```
 
