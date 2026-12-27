@@ -215,9 +215,13 @@ A server can answer with an older state. A device therefore keeps its own member
 record and its pins as long as it has a copy, also when the organisation is missing in a
 list. It makes no new membership key when the server has none any more, and opens nothing
 with one whose `keyId` is lower, or the same with another public key, until the person
-agrees. After a higher one it goes on with the pins it had. A new device which finds a
-membership key but no pins, or an empty list, seals nothing until the person agrees; no
-device stores an empty list. **A new device cannot notice an older list that was once
+agrees. After a higher one it goes on with the pins it had. A device which finds a membership
+key that it does not know, but no pins or an empty list, seals nothing until the person
+agrees, whatever it had before: it may have made a key of its own only because the server hid
+the real one. No device stores an empty list, and a renewal always carries the pins. When the
+person agrees to go on with such a key, only the list of the server counts, and of the pins
+here those that came from a key in it. Whoever is missing in it, or everybody without a list,
+counts as seen for the first time. **A new device cannot notice an older list that was once
 real**: whoever is missing in it counts as seen for the first time.
 
 **There is no pin for the key of a team.** Something is sealed to a team key only by a

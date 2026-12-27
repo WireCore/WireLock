@@ -105,6 +105,19 @@ function choose(own: Pin, other: Pin, isAccepted: boolean): Pin | undefined {
 	return isAfter ? own : undefined;
 }
 
+// Those of `mine` whose key came from the one in `theirs`
+export const laterPins = (mine: Pins, theirs: Pins): Pins =>
+	Object.fromEntries(
+		Object.entries(mine).filter(([subject, own]) => {
+			const other = pinOf(theirs, subject);
+			return (
+				!!other &&
+				!isDisputed(own) &&
+				!!own.was?.includes(trustedKey(other))
+			);
+		})
+	);
+
 // `mine` on this device with what is `unsent` of it, `theirs` on the server, where
 // another own device has written them
 export function mergePins(

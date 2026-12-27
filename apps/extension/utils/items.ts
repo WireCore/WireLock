@@ -200,7 +200,6 @@ export const labelsOf = (items: ReadableItem[]) => {
 	);
 };
 
-// Shown only where there are several
 // Where a new entry or folder goes when `folder` or `vault` is open: there, or into
 // the first of `vaults` if it is in none of them
 export function placeIn(
@@ -215,6 +214,7 @@ export function placeIn(
 	return { vaultId: id, parentId: null };
 }
 
+// Shown only where there are several
 export const vaultLabel = (vaults: Vault[], id: string) =>
 	vaults.length > 1 ? (vaults.find((v) => v.id === id)?.name ?? '') : '';
 

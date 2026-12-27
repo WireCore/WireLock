@@ -20,6 +20,7 @@ import {
 	checkPin,
 	isDisputed,
 	isPinned,
+	laterPins,
 	mergePins,
 	trustedKey,
 	type Sides,
@@ -171,8 +172,8 @@ async function openOwn(
 }
 
 // Why nothing opens. `closed`: the own membership key does not. `own`: it is not
-// the one which was in use here, nor a later one. `pins`: this device is new and
-// the server has no pins, although whoever made the key has stored some.
+// the one which was in use here, nor a later one. `pins`: this device does not know
+// the key and the server has no pins, although whoever made it has stored some.
 export type NotKnown = 'closed' | 'own' | 'pins';
 
 // What this device knows of the organisation, with what others of the person have
@@ -189,7 +190,8 @@ export async function openKnown(
 	if (!record) return 'closed';
 	const { keyId, publicKey, wrap } = record;
 	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
-	const isMine = isSame || made === publicKey || isAccepted;
+	const isKnown = isSame || made === publicKey;
+	const isMine = isKnown || isAccepted;
 	if (own && !isMine && keyId <= own.keyId) return 'own';
 	const key = await openOwn(id, record, userId, opened);
 	if (!key) return 'closed';
@@ -198,6 +200,9 @@ export async function openKnown(
 
 	const theirs = org.pins === undefined ? {} : await open(org.pins, key);
 	if (!theirs) return 'closed';
+	// Whoever makes or renews a key stores pins with it. Those here may be of a key
+	// which this device made only because the server hid the real one.
+	if (!isMine && Object.keys(theirs).length === 0) return 'pins';
 	let mine: Pins | null = {};
 	if (own && sealed) {
 		const by = isSame
@@ -205,12 +210,14 @@ export async function openKnown(
 			: await openOwn(id, { ...own, stale: false }, userId, opened);
 		mine = by && (await open(sealed, by));
 		if (!mine && !isAccepted) return 'own';
-	} else if (!isMine && Object.keys(theirs).length === 0) return 'pins';
+	}
+	// The same after a click: only what the list leads to goes along
+	if (!isKnown && isAccepted) mine = laterPins(mine ?? {}, theirs);
 
 	const known: Known = {
 		...{ userId, managers, key },
 		own: { keyId, publicKey, wrap },
-		former: [...before.former],
+		former: isKnown || !isAccepted ? [...before.former] : [],
 		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
 	};
 	for (const [subject, pin] of Object.entries(mine ?? {})) {

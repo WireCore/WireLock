@@ -711,8 +711,9 @@ export const acceptPin = (
 	);
 
 // The user goes on with the own membership key which a warning `own` or `pins`
-// names, or with a new one if it names none. The pins of this device stay as far as
-// they open; without any, whatever the server names next is taken as seen first.
+// names, or with a new one if it names none. With a new one the pins of this device
+// stay. With the named one those of the server count, and of the ones here only what
+// came from them: whoever is in neither is seen for the first time.
 export const acceptOwn = (
 	opened: Opened,
 	{ org: id }: Pick<OrgWarning, 'org'>,

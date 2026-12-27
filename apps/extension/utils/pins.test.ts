@@ -5,6 +5,7 @@ import {
 	checkPin,
 	isPinned,
 	isSettled,
+	laterPins,
 	mergePins,
 	movedPin,
 } from './pins';
@@ -86,6 +87,18 @@ const from = (letter: string, keyId: number, was: string) => ({
 	was: [...was].map(key),
 });
 const disputed = (was: string, keyId = 1) => from('A', keyId, was);
+
+it('laterPins are those which came from the others', () => {
+	const mine = {
+		...{ ann: from('b', 2, 'a'), bob: pin('b'), cem: pin('x') },
+		...{ dan: from('x', 2, 'y'), eva: disputed('a') },
+	};
+	const theirs = {
+		...{ ann: pin('a'), bob: pin('b'), dan: pin('a'), eva: pin('a') },
+	};
+	expect(laterPins(mine, theirs)).toEqual({ ann: mine.ann });
+	expect(laterPins(mine, {})).toEqual({});
+});
 
 describe('mergePins', () => {
 	const merged = (
