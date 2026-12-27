@@ -1,6 +1,6 @@
 // Moves into, out of and between vaults of organisations: a copy with a new id, and
 // the deletion of the entry once the server has it (`Draft.set`)
-import { Draft } from './draft.ts';
+import { Draft, VAULT } from './draft.ts';
 import { same } from './settle.ts';
 import { allows, isStorable, sharedVault } from './shared.ts';
 import type {
@@ -21,8 +21,9 @@ export interface Move {
 	// that moving again cannot make another copy: `exists`. If the entry was changed
 	// since, and the user wants that one too, `copyId` of it gives the next.
 	target: Named;
-	// The `key` of the target vault as the page has opened it
-	opened: string;
+	// The `key` of the target vault as the page has opened it, if it is of an
+	// organisation
+	opened: string | undefined;
 }
 
 // `create` is stored now; `remove` goes as soon as the server has the copy, if it is
@@ -35,24 +36,49 @@ export function moveAcross(
 	return { create: { ...target, mark }, remove: entry };
 }
 
-// All of them or none. Returns what stands in the way.
+// All of them or none, into one vault. Returns what stands in the way. `added`: new
+// records which the copies name, such as tags, in the same write.
 export async function writeMove(
 	store: ReplicaStore,
-	moves: Move[]
+	moves: Move[],
+	added: Map<string, StoredRecord> = new Map()
 ): Promise<Unmoved | undefined> {
 	let problem: Unmoved | undefined;
 	await store.apply((now) => {
+		problem = undefined;
 		const draft = new Draft(now);
-		for (const move of moves) {
-			const reason = refusal(now, draft, move);
-			if (!reason) continue;
-			problem = { key: move.entry.key, reason };
+		const moving = new Set(
+			[...now.marks.values()].flatMap(({ moved }) =>
+				moved ? [moved.key] : []
+			)
+		);
+		const problems = [
+			...moves.map((move) => ({
+				key: move.entry.key,
+				reason: () => refusal(now, draft, move, moving),
+			})),
+			...[...added].map(([key, record]) => ({
+				key,
+				reason: () =>
+					refusalOf(now, draft, { key, record }, moves[0]?.opened),
+			})),
+		];
+		for (const { key, reason } of problems) {
+			const found = reason();
+			if (!found) continue;
+			problem = { key, reason: found };
 			return {};
 		}
 		for (const { entry, target } of moves) {
 			const { key, ...copy } = moveAcross(entry, target).create;
 			draft.set(key, { ...copy, revision: 0 });
 		}
+		for (const [key, record] of added)
+			draft.set(key, {
+				record,
+				mark: { revision: 0, base: null },
+				revision: 0,
+			});
 		return draft.patch;
 	});
 	return problem;
@@ -61,22 +87,37 @@ export async function writeMove(
 function refusal(
 	now: Replica,
 	draft: Draft,
-	{ entry, target, opened }: Move
+	{ entry, target, opened }: Move,
+	moving: Set<string>
 ): Unmoved['reason'] | undefined {
 	const { record, mark } = draft.local(entry.key);
 	// What is rescued from a deleted vault leaves nothing to delete
 	const isThere = now.vaults.has(record?.v ?? '');
 	// A copy that waits in one cannot arrive, so it can only go on: `finishMove`
-	if (
-		(mark?.moved && isThere) ||
-		[...now.marks.values()].some(({ moved }) => moved?.key === entry.key)
-	)
-		return 'moving';
-	const there = draft.local(target.key);
-	if (there.record || there.mark) return 'exists';
+	if ((mark?.moved && isThere) || moving.has(entry.key)) return 'moving';
+	const problem = refusalOf(now, draft, target, opened);
+	if (problem) return problem;
 	if (mark?.theirs) return 'conflict';
 	if (!same(record, entry.record)) return 'changed';
 	const vault = sharedVault(draft, record?.v);
 	if (vault && isThere && !allows(vault, 'manage')) return 'A-NATR';
-	return isStorable(now, target.record, opened) ? undefined : 'key';
+	return undefined;
+}
+
+// Of a new record in the target vault
+function refusalOf(
+	now: Replica,
+	draft: Draft,
+	{ key, record }: Named,
+	opened: string | undefined
+): Unmoved['reason'] | undefined {
+	const there = draft.local(key);
+	if (there.record || there.mark) return 'exists';
+	const vault = sharedVault(draft, record.v);
+	// Nobody has a deleted one any more, and nothing arrives in it
+	const isThere = vault
+		? now.vaults.has(record.v!)
+		: !!draft.local(VAULT + record.v).record;
+	if (!isThere || !isStorable(now, record, opened)) return 'key';
+	return vault && !allows(vault, 'write') ? 'A-NATR' : undefined;
 }

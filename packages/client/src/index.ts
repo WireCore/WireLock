@@ -25,6 +25,7 @@ export {
 export { moveAcross, writeMove, type Move, type Named } from './moves.ts';
 export { same } from './settle.ts';
 export {
+	allows,
 	entriesOf,
 	isHidden,
 	isStorable,

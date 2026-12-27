@@ -1514,6 +1514,63 @@ describe('moving across', () => {
 		});
 	});
 
+	it('does not begin where nothing may be written, or into no vault', async () => {
+		const own = id('own');
+		ben.write(own, 'own', P);
+		await ben.sync();
+		right('ben', 'read');
+		await ben.sync();
+		expect(await move(ben, own, V)).toEqual({
+			...{ key: ITEM + own, reason: 'A-NATR' },
+		});
+		const record = ben.seal(N, P, { title: 'x' } as BookmarkContent);
+		ben.records.delete(VAULT + P);
+		const entry = { key: ITEM + own, record: ben.records.get(ITEM + own)! };
+		const target = { key: ITEM + N, record };
+		expect(
+			await client.writeMove(ben, [{ entry, target, opened: undefined }])
+		).toEqual({ key: ITEM + own, reason: 'key' });
+		expect(ben.marks.size).toBe(0);
+	});
+
+	it('takes along what the copies name, or stores nothing', async () => {
+		const { key } = ann.vault(V)!;
+		const own = id('own');
+		ann.write(own, 'own', P);
+		await ann.sync();
+		const T = id('tag');
+		const moves = [
+			{
+				entry: {
+					key: ITEM + own,
+					record: ann.records.get(ITEM + own)!,
+				},
+				target: {
+					key: ITEM + N,
+					record: ann.seal(N, V, { title: 'own' } as BookmarkContent),
+				},
+				opened: key,
+			},
+		];
+		const tag = ann.seal(T, V, { title: 'tag' } as BookmarkContent);
+		const wrong = { ...tag, kv: 7 };
+		for (const [name, record, reason] of [
+			[T, wrong, 'key'],
+			[X, tag, 'exists'],
+		] as const)
+			expect(
+				await client.writeMove(
+					ann,
+					moves,
+					new Map([[ITEM + name, record]])
+				)
+			).toEqual({ key: ITEM + name, reason });
+		expect(ann.marks.size).toBe(0);
+		await client.writeMove(ann, moves, new Map([[ITEM + T, tag]]));
+		await ann.sync();
+		expect([titleThere(T), titleThere(N)]).toEqual(['tag', 'own']);
+	});
+
 	it('does not move a copy on that is on its way', async () => {
 		const W = id('other');
 		org.add(W, { 'member:ann': 'manage' }, newEpoch());
