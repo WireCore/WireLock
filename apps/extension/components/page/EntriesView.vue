@@ -199,6 +199,7 @@
 		vaultDialog,
 		editVault,
 		askDeleteVault,
+		shareVault,
 		moveDialog,
 		askMove,
 		deleteDialog,
@@ -469,6 +470,7 @@
 
 	function vaultAction(action: string) {
 		if (action === 'rename') return void editVault(vault.value);
+		if (action === 'share') return shareVault(vault.value);
 		askDeleteVault(vault.value);
 	}
 

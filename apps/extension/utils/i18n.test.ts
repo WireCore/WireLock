@@ -4,6 +4,7 @@ import de from '../locales/de.json';
 import en from '../locales/en.json';
 import messagesDe from '../public/_locales/de/messages.json';
 import messagesEn from '../public/_locales/en/messages.json';
+import { GROUPS, LOGGED } from './orgLog';
 import { TAG_COLORS } from './tags';
 
 // Every text with its key path, e.g. `description.message`
@@ -57,6 +58,10 @@ const sources = import.meta.glob<string>(
 const templates: Record<string, string[]> = {
 	openMenu: ['tab', 'window', 'private'],
 	org: ['owner', 'admin', 'member'],
+	right: ['read', 'write', 'manage'],
+	share: ['read', 'write', 'manage'],
+	log: [...LOGGED.keys()],
+	logGroup: GROUPS,
 	warning: [
 		...['changedMember', 'changedOrg', 'confirmMember', 'confirmOrg'],
 		...['own', 'ownGone', 'pins', 'vaultKey', 'vaultOlder'],

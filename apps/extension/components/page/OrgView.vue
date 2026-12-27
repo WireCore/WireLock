@@ -22,14 +22,20 @@
 		TabsList,
 		TabsTrigger,
 	} from '@wirecore/wirelayer-vue';
+	import ConfirmDialog from './org/ConfirmDialog.vue';
 	import FingerprintLine from './org/FingerprintLine.vue';
 	import InviteDialog from './org/InviteDialog.vue';
 	import LeaveDialog from './org/LeaveDialog.vue';
+	import LogTab from './org/LogTab.vue';
 	import MembersTab from './org/MembersTab.vue';
+	import SettingsTab from './org/SettingsTab.vue';
+	import VaultsTab from './org/VaultsTab.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useServer } from '@@/composables/useServer';
 	import { waitsForOrgKey } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
+	import { notify } from '@@/utils/toast';
+	import { readInstance } from '@@/utils/server';
 
 	const { t } = useI18n();
 	const { login } = useServer();
@@ -42,6 +48,7 @@
 		waitingOrgs,
 		look,
 		vaultsHere,
+		removeOrg,
 	} = useOrg();
 	const toPage = inject<((view: 'keys') => void) | null>('toPage', null);
 
@@ -60,6 +67,19 @@
 	});
 	// Members come from WireCloud then
 	const isCloud = computed(() => !!login.value?.cloud);
+	// Only if the server names it
+	const cloudUrl = ref<string>();
+	watch(
+		login,
+		async (now) => {
+			cloudUrl.value = undefined;
+			if (!now?.cloud) return;
+			const found = await readInstance(now.origin).catch(() => undefined);
+			if (login.value?.origin === now.origin)
+				cloudUrl.value = found?.wirecloudUrl;
+		},
+		{ immediate: true }
+	);
 	const isManager = computed(
 		() => !!org.value && org.value.role !== 'member'
 	);
@@ -91,10 +111,15 @@
 	const inviting = ref(false);
 	// Stays when the organisation is gone from the list
 	const leaving = shallowRef<OrgDto>();
+	const deleting = shallowRef<OrgDto>();
 	const heading = useTemplateRef<HTMLElement>('heading');
 	async function focusHeading() {
 		await nextTick();
 		heading.value?.focus();
+	}
+	async function deleted() {
+		notify({ title: t('orgSettings.deleted'), type: 'success' });
+		await focusHeading();
 	}
 	const list = useTemplateRef<{ readInvites(): Promise<void> }>('list');
 </script>
@@ -156,6 +181,17 @@
 			</p>
 			<Alert v-if="isCloud" status="info" :title="t('org.cloudTitle')">
 				{{ t('org.cloudText') }}
+				<template v-if="cloudUrl" #actions>
+					<Button as-child size="sm" variant="soft">
+						<a
+							:href="cloudUrl"
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							{{ t('org.toCloud') }}
+						</a>
+					</Button>
+				</template>
 			</Alert>
 			<Alert
 				v-if="org.resting"
@@ -164,11 +200,28 @@
 			>
 				{{ t('org.restingText') }}
 			</Alert>
-			<Tabs v-else :key="org.id" default-value="members">
+			<Tabs
+				v-else
+				:key="org.id"
+				default-value="members"
+				lazy-mount
+				unmount-on-exit
+			>
 				<TabsList :aria-label="org.name">
 					<TabsTrigger value="members">
 						{{ t('member.tab') }}
 					</TabsTrigger>
+					<TabsTrigger value="vaults">
+						{{ t('orgVault.tab') }}
+					</TabsTrigger>
+					<template v-if="isManager">
+						<TabsTrigger value="log">
+							{{ t('audit.tab') }}
+						</TabsTrigger>
+						<TabsTrigger value="settings">
+							{{ t('orgSettings.tab') }}
+						</TabsTrigger>
+					</template>
 				</TabsList>
 				<TabsContent value="members">
 					<MembersTab
@@ -179,6 +232,21 @@
 						@left="focusHeading"
 					/>
 				</TabsContent>
+				<TabsContent value="vaults">
+					<VaultsTab :org="org" @left="focusHeading" />
+				</TabsContent>
+				<template v-if="isManager">
+					<TabsContent value="log">
+						<LogTab :org="org" />
+					</TabsContent>
+					<TabsContent value="settings">
+						<SettingsTab
+							:org="org"
+							:cloud="isCloud"
+							@delete="deleting = org"
+						/>
+					</TabsContent>
+				</template>
 			</Tabs>
 			<section
 				v-if="known"
@@ -217,6 +285,18 @@
 				@invited="list?.readInvites()"
 			/>
 		</template>
+		<ConfirmDialog
+			v-if="deleting"
+			open
+			:title="t('orgSettings.deleteTitle', { name: deleting.name })"
+			:texts="[t('orgSettings.deleteText'), t('orgSettings.deleteLog')]"
+			:submit="t('orgSettings.delete')"
+			danger
+			:word="deleting.name"
+			:task="() => removeOrg(deleting!.id)"
+			@update:open="!$event && (deleting = undefined)"
+			@done="deleted"
+		/>
 		<LeaveDialog
 			v-if="leaving"
 			:org="leaving"

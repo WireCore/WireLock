@@ -196,6 +196,15 @@ export function hintOf(
 	now = Date.now()
 ): (StaleKey & { reason: WaitReason }) | undefined {
 	const own = stale.find(({ kind, id }) => kind === 'vault' && id === vault);
+	// The key of a team waits because of this vault: its grant settles that
+	const team = stale.find(
+		(one) =>
+			one.kind === 'team' &&
+			one.reason === 'unproven' &&
+			one.ids?.includes(vault)
+	);
+	if (team && (!own || own.reason === 'order'))
+		return { ...team, reason: 'unproven' };
 	if (!own) return undefined;
 	const isUrgent = ({ reason, fails = 0 }: StaleKey) =>
 		reason === 'failed'

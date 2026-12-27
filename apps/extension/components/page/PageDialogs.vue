@@ -4,6 +4,7 @@
 	import DeleteVaultDialog from '@@/components/page/DeleteVaultDialog.vue';
 	import MoveDialog from '@@/components/page/MoveDialog.vue';
 	import NewEntryDialog from '@@/components/page/NewEntryDialog.vue';
+	import ShareDialog from '@@/components/page/org/ShareDialog.vue';
 	import VaultDialog from '@@/components/page/VaultDialog.vue';
 	import type { usePageDialogs } from '@@/composables/usePageDialogs';
 	import type { Place, ReadableItem } from '@@/types/items';
@@ -33,6 +34,7 @@
 		editedFolder,
 		vaultDialog,
 		deleteVaultDialog,
+		shareDialog,
 		editedVault,
 		moveDialog,
 		moving,
@@ -69,6 +71,11 @@
 		v-model:open="deleteVaultDialog"
 		:vault="editedVault"
 		@deleted="emit('deleted')"
+	/>
+	<ShareDialog
+		v-if="editedVault && shareDialog"
+		v-model:open="shareDialog"
+		:vault="editedVault"
 	/>
 	<MoveDialog
 		v-if="moving && moveDialog"

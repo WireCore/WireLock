@@ -1296,6 +1296,17 @@ describe('the hint about a vault', () => {
 		expect(hintOf([vault], 'v', 1)).toEqual(vault);
 	});
 
+	it('names the team whose key waits because of the vault', () => {
+		const team = one({
+			...{ kind: 'team', id: 't', reason: 'unproven', ids: ['v'] },
+		});
+		expect(hintOf([team], 'v', 1)).toEqual(team);
+		expect(hintOf([team, one({ reason: 'order' })], 'v', 1)).toEqual(team);
+		expect(hintOf([team], 'other', 1)).toBeUndefined();
+		const items = one({ reason: 'items', ids: ['a'] });
+		expect(hintOf([team, items], 'v', 1)).toEqual(items);
+	});
+
 	it('names what the vault waits for', () => {
 		const own = one({ kind: 'own', id: 'org-1', reason: 'changed' });
 		const vault = one({ reason: 'order' });

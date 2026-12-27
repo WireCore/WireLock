@@ -26,6 +26,7 @@ export function usePageDialogs(
 
 	const vaultDialog = ref(false);
 	const deleteVaultDialog = ref(false);
+	const shareDialog = ref(false);
 	const editedVault = ref<Vault>();
 	async function editVault(target?: Vault) {
 		editedVault.value = target;
@@ -35,6 +36,11 @@ export function usePageDialogs(
 	function askDeleteVault(target?: Vault) {
 		editedVault.value = target;
 		deleteVaultDialog.value = true;
+	}
+
+	function shareVault(target?: Vault) {
+		editedVault.value = target;
+		shareDialog.value = true;
 	}
 
 	const moveDialog = ref(false);
@@ -58,9 +64,11 @@ export function usePageDialogs(
 		editFolder,
 		vaultDialog,
 		deleteVaultDialog,
+		shareDialog,
 		editedVault,
 		editVault,
 		askDeleteVault,
+		shareVault,
 		moveDialog,
 		moving,
 		movingTo,

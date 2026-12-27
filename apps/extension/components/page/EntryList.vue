@@ -1,11 +1,11 @@
 <script lang="ts" setup>
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Eye } from '@lucide/vue';
 	import { Alert, Button, EmptyState } from '@wirecore/wirelayer-vue';
 	import ActiveTags from '@@/components/ActiveTags.vue';
 	import EntryRow from '@@/components/EntryRow.vue';
 	import NothingFound from '@@/components/NothingFound.vue';
+	import ReadOnlyHint from '@@/components/page/ReadOnlyHint.vue';
 	import RenewalHint from '@@/components/page/RenewalHint.vue';
 	import FolderActions from '@@/components/page/FolderActions.vue';
 	import VaultActions from '@@/components/page/VaultActions.vue';
@@ -86,7 +86,7 @@
 				@select="emit('folderAction', $event)"
 			/>
 			<VaultActions
-				v-else-if="vault && (!vault.shared || vault.gone)"
+				v-else-if="vault"
 				:key="vault.id"
 				class="shrink-0"
 				:vault="vault"
@@ -94,25 +94,14 @@
 			/>
 		</div>
 
-		<p
-			v-if="isReadOnly"
-			class="text-muted flex gap-2 px-6 pb-3 text-[13px]"
-		>
-			<Eye class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-			<span>
-				<span class="text-fg font-semibold">
-					{{ t('rights.readOnly') }}
-				</span>
-				{{ ' ' }}
-				{{ t('rights.readOnlyText') }}
-			</span>
-		</p>
+		<ReadOnlyHint v-if="isReadOnly && shownVault" :vault="shownVault" />
 
 		<RenewalHint
 			v-if="vault"
 			:key="vault.id"
 			:vault="vault"
 			@left="emit('focusHeading')"
+			@share="emit('vaultAction', 'share')"
 		/>
 
 		<ActiveTags

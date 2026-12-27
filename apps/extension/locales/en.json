@@ -1000,8 +1000,8 @@
 		"items": "One entry cannot be opened. It is called “Unreadable entry” in the list or in the trash. Delete it for good, then this goes on. | {n} entries cannot be opened. They are called “Unreadable entry” in the list or in the trash. Delete them for good, then this goes on.",
 		"closed": "A key which is needed for this cannot be opened on this device.",
 		"right": "Only somebody who may manage the vault and has the keys for it can do this. It happens by itself as soon as they open WireLock.",
-		"unproven": "It cannot be verified that a team really has access to a vault. Somebody who may manage the vault has to remove the team and share it again.",
-		"unprovenTeams": "It cannot be verified that this team really has access to the vault: {names}. Somebody who may manage the vault has to remove the team and share it again. | It cannot be verified that these teams really have access to the vault: {names}. Somebody who may manage the vault has to remove the teams and share it with them again.",
+		"unproven": "It cannot be verified that a team really has access to a vault. Whoever may manage the vault has to share it with the team again, or take the access away.",
+		"unprovenTeams": "It cannot be verified that this team really has access to the vault: {names}. Whoever may manage the vault has to share it with the team again, or take the access away. | It cannot be verified that these teams really have access to the vault: {names}. Whoever may manage the vault has to share it with the teams again, or take the access away.",
 		"order": "Something else in the organisation needs a new key first.",
 		"limit": "The server has had too many requests just now. WireLock tries again later.",
 		"failed": "Several attempts have failed, although the server could be reached. WireLock goes on trying by itself.",
@@ -1018,7 +1018,11 @@
 	},
 	"rights": {
 		"readOnly": "You can only read here",
-		"readOnlyText": "Others from the organisation may edit."
+		"readOnlyText": "Others from the organisation may edit.",
+		"write": "Edit: {names}.",
+		"manage": "Manage: {names}.",
+		"team": "team “{name}”",
+		"more": "{n} more"
 	},
 	"org": {
 		"title": "Organisation",
@@ -1046,7 +1050,8 @@
 		"enter": "Enter",
 		"leave": "Leave organisation",
 		"waiting": "The key is being passed on",
-		"noVaults": "No vault is shared with you yet. As soon as somebody does that, it appears in the list on the left."
+		"noVaults": "No vault is shared with you yet. As soon as somebody does that, it appears in the list on the left.",
+		"toCloud": "Open in WireCloud"
 	},
 	"keys": {
 		"mine": "Your fingerprints",
@@ -1106,7 +1111,7 @@
 		"orgGone": {
 			"title": "The key of the organisation does not match any more",
 			"text": "The server names none any more, or two different ones. That can happen after a restored backup. It can also be that somebody has changed something at the server.",
-			"todo": "There is nothing to accept here. WireLock encrypts nothing for the organisation with any other key than the one until now. Ask whoever runs the server whether something was restored there."
+			"todo": "There is nothing to accept here. WireLock encrypts nothing for the organisation with any other key than the one until now. Ask who runs the server and whether something was restored there. If really nobody has the key any more, an owner or admin can replace it in the settings of the organisation."
 		},
 		"confirmMember": {
 			"title": "Compare the key: {name}",
@@ -1290,6 +1295,233 @@
 		"noProof": "The server could not verify your account. Try again.",
 		"noNames": "Affected: {names}",
 		"badName": "The server does not take this name. Try a shorter one.",
-		"youAreIn": "You are in this organisation already."
+		"youAreIn": "You are in this organisation already.",
+		"planFull": "Your WireCloud plan allows no more vaults. Delete one, or change the plan in WireCloud.",
+		"vaultsFull": "The organisation has 200 vaults already. Delete one first.",
+		"hasVaults": "The organisation still has vaults. Delete them first, also those which you do not see here.",
+		"hasHolder": "Somebody still has this key. It can only be replaced when nobody has it any more. As soon as this person opens WireLock, it goes on by itself.",
+		"noOrgKey": "The organisation has no key yet. It is made as soon as an owner or admin opens WireLock.",
+		"order": "Another key has to be renewed first. WireLock does that by itself. Try again afterwards.",
+		"outdated": "Something has changed meanwhile. Nothing was saved. Look at the new state and try again.",
+		"closed": "A key which is needed for this does not open on this device.",
+		"notShared": "The server names another key by now than the one you have seen. Nothing was shared.",
+		"closedOnes": "A vault whose name this device does not know is affected, too. Its id begins with: {ids} | {n} vaults whose names this device does not know are affected, too. Their ids begin with: {ids}"
+	},
+	"right": {
+		"read": "Read",
+		"write": "Edit",
+		"manage": "Manage"
+	},
+	"orgVault": {
+		"text": "Vaults of the organisation which you can access.",
+		"used": "Vaults: {used} of {limit}",
+		"none": "There is no vault here yet. Create one, or wait until somebody shares one with you.",
+		"right": "Your access",
+		"current": "current",
+		"stale": "being renewed",
+		"closed": "A vault does not open here. Its id begins with {id}.",
+		"new": "New vault in “{org}”",
+		"created": "Vault created",
+		"withAdmins": "You manage it and share it with others afterwards. Owners and admins see all vaults of this organisation, this one too.",
+		"alone": "You manage it. Nobody else sees it until you share it.",
+		"actionsOf": "Vault actions: “{name}”",
+		"share": "Sharing",
+		"deletePeople": "Nobody but you has access. | One other person loses it. | {n} other people lose it.",
+		"deleteOthers": "Everybody it is shared with loses it.",
+		"unsent": "{n} change in this vault is not on the server yet | {n} changes in this vault are not on the server yet",
+		"unsentText": "If you delete it now, it is gone. | If you delete it now, they are gone.",
+		"deleteAnyway": "Delete anyway",
+		"mayNot": "Only somebody who manages the vault may delete it.",
+		"tab": "Vaults",
+		"look": "View sharing"
+	},
+	"share": {
+		"title": "Share “{name}”",
+		"text": "Whoever gets access sees all entries of this vault. The key is encrypted on your device for each person separately.",
+		"who": "Person or team",
+		"nobody": "Nobody found",
+		"people": "People",
+		"waits": "{name} – still waits for a key",
+		"right": "Access",
+		"add": "Share",
+		"done": "Vault shared",
+		"read": "Read: only look at it.",
+		"write": "Edit: also create and change entries and move them to the trash.",
+		"manage": "Manage: also delete for good, rename the vault and share it with others.",
+		"notCompared": "WireLock knows this fingerprint only from the server. You can share anyway. To be sure, have it read out to you on the phone or in person first.",
+		"compared": "I have compared the fingerprint with this person",
+		"teamText": "Everybody in the team gets access, also whoever joins later.",
+		"teamClosed": "Your device cannot open the key of this team, so you cannot share anything with it. Somebody from the team or an admin can.",
+		"byOthers": "Only somebody who manages the vault can change this: {names}",
+		"list": "Who has access",
+		"unknown": "Unknown person",
+		"unknownTeam": "Unknown team",
+		"teamOf": "Team with {n} member | Team with {n} members",
+		"admins": "Owners and admins",
+		"adminsText": "Because admins see all vaults of the organisation",
+		"rightOf": "Access of {name}",
+		"saveOf": "Save the access of {name}",
+		"changed": "Access changed",
+		"changeText": "Counts at once. What somebody has read already stays known to them.",
+		"take": "Take away",
+		"takeOf": "Take the access away from {name}",
+		"takeTitle": "Take access away: {name}",
+		"takeMember": "{name} loses their own access to “{vault}” at once.",
+		"takeTeam": "The team “{name}” loses the access to “{vault}” at once. Whoever has access of their own keeps it.",
+		"stillReaches": "This person still has access afterwards: {ways}",
+		"asAdmin": "as an owner or admin",
+		"overTeam": "through the team “{team}”",
+		"renewed": "The vault then gets a new key by itself, as soon as somebody who manages it has WireLock open. With that, nothing new can be read any more.",
+		"staysKnown": "What has been read already stays known. Change passwords and logins which are in the vault.",
+		"taken": "Access taken away",
+		"named": "You have taken this access away, but the server names it again. Perhaps somebody else has given it anew. As long as that is so, the vault gets no new key from this device. Take the access away once more, or share again.",
+		"unproven": "It cannot be verified that somebody has really shared the vault with this team. So it gets no new key. If the team belongs here, share the vault with it again. Otherwise take the access away.",
+		"again": "Share again"
+	},
+	"onlyMine": {
+		"title": "Only you manage these vaults",
+		"maybe": "There may be vaults which only you manage",
+		"text": "Afterwards nobody can rename them, share them or give them a new key. Give somebody else the right “Manage” there first."
+	},
+	"orgSettings": {
+		"tab": "Settings",
+		"name": "Name of the organisation",
+		"renamed": "Organisation renamed",
+		"saved": "Setting saved",
+		"seeAll": "Admins see all vaults of the organisation",
+		"seeAllText": "Private vaults are not among them.",
+		"isOn": "on",
+		"isOff": "off",
+		"on": "Switch on",
+		"off": "Switch off",
+		"onLabel": "Switch on: admins see all vaults",
+		"offLabel": "Switch off: admins see all vaults",
+		"onTitle": "Should admins see all vaults?",
+		"onText": "Owners and admins can then read, change and manage all vaults of the organisation, also those which are there already. Each vault follows as soon as somebody who manages it has WireLock open. Private vaults are not among them.",
+		"offTitle": "Should admins no longer see all vaults?",
+		"offText": "Owners and admins lose the access at once to all vaults which are not shared with themselves or one of their teams, you too. What they have read already stays known to them.",
+		"offManager": "Each vault still needs somebody who manages it afterwards. If one has nobody, nothing changes and WireLock names the vaults.",
+		"offRecovery": "With that, admins can no longer restore access either.",
+		"orgKeyLost": "Perhaps nobody has the key of the organisation any more",
+		"teamKeyLost": "Perhaps nobody has the key of the team “{name}” any more",
+		"keyLostText": "It should have had a successor long ago, or the server names none any more. If somebody still has it, it is enough that this person opens WireLock.",
+		"replace": "Replace",
+		"replaceOf": "Replace: key of the team “{name}”",
+		"orgKeyTitle": "Replace the key of the organisation?",
+		"orgKeyText": "What only opens with the old key stays closed for owners and admins until somebody who can still open it opens WireLock. Vaults which nobody else can open are lost.",
+		"keyAsks": "WireLock then tells everybody else that the key of the organisation has changed. That is as it should be: they should compare the new fingerprint with you.",
+		"keySure": "The server refuses if somebody still has the key.",
+		"teamKeyTitle": "Replace the key of the team “{name}”?",
+		"teamKeyText": "The team loses all vaults which are shared with it. Afterwards somebody who manages them has to share them with the team again. Vaults which nobody else can open are lost.",
+		"replaced": "Key replaced",
+		"deleteName": "Delete the organisation",
+		"deleteAbout": "This only works once it has no vaults any more.",
+		"delete": "Delete",
+		"deleteTitle": "Delete the organisation “{name}”?",
+		"deleteText": "All memberships, teams and invitations end at once. Nobody can undo that. Private vaults and the accounts of the members stay.",
+		"deleteLog": "Nobody can read the log afterwards.",
+		"deleted": "Organisation deleted"
+	},
+	"audit": {
+		"tab": "Log",
+		"text": "What the server has written down in the last 90 days. Entries appear without a title, because the server does not know it.",
+		"event": "Event",
+		"time": "Period",
+		"everyone": "Everybody",
+		"everything": "All",
+		"server": "Server",
+		"days": "Last 24 hours | Last {n} days",
+		"none": "The log has nothing about that.",
+		"notYet": "There is nothing of that among the newest events. There may be something further back.",
+		"more": "Load more",
+		"former": "(former member)",
+		"unknownTeam": "(unknown team)",
+		"vault": "vault “{name}”",
+		"unknownVault": "(unknown vault)",
+		"unknownValue": "(unknown)",
+		"unknownTime": "Unknown time",
+		"unknown": "An event which this version of WireLock does not know",
+		"recoveryOn": "admins can restore access",
+		"recoveryOff": "admins can no longer restore access",
+		"seeAllOn": "admins see all vaults",
+		"seeAllOff": "admins no longer see all vaults"
+	},
+	"logGroup": {
+		"org": "Organisation",
+		"invite": "Invitations",
+		"member": "Members",
+		"key": "Keys",
+		"team": "Teams",
+		"vault": "Vaults",
+		"grant": "Sharing",
+		"entry": "Entries"
+	},
+	"log": {
+		"org": {
+			"create": "Organisation created",
+			"rename": "Organisation renamed",
+			"delete": "Organisation deleted",
+			"suspend": "Organisation suspended by WireCloud",
+			"resume": "Suspension by WireCloud ended"
+		},
+		"policy": {
+			"change": "Setting changed: {what}"
+		},
+		"invite": {
+			"create": "Invitation as {role} created",
+			"delete": "Invitation withdrawn"
+		},
+		"member": {
+			"join": "{who} joined as {role}",
+			"role": "Role of {who} changed: {from} → {to}",
+			"leave": "{who} left",
+			"remove": "{who} removed from the organisation",
+			"key": "Own key made",
+			"renew": "Own key renewed"
+		},
+		"orgkey": {
+			"create": "Key of the organisation made",
+			"renew": "Key of the organisation renewed",
+			"give": "{who} got the key of the organisation",
+			"lose": "{who} no longer has the key of the organisation"
+		},
+		"recovery": {
+			"request": "{who} asked for recovery",
+			"withdraw": "{who} withdrew the request for recovery",
+			"deny": "Recovery for {who} denied",
+			"approve": "Recovery for {who} approved"
+		},
+		"team": {
+			"create": "Team {team} created",
+			"rename": "Team {team} renamed",
+			"delete": "Team deleted: {team}",
+			"add": "{who} added to the team {team}",
+			"remove": "{who} taken out of the team {team}"
+		},
+		"teamkey": {
+			"create": "Key for the team {team} made",
+			"renew": "Key of the team {team} renewed",
+			"give": "{who}: got the key of the team {team}",
+			"lose": "{who}: no longer has the key of the team {team}"
+		},
+		"vault": {
+			"create": "Created: {vault}",
+			"rename": "Renamed: {vault}",
+			"renew": "New key: {vault}",
+			"cleared": "Checked after somebody left: {vault}",
+			"delete": "Deleted: {vault}"
+		},
+		"grant": {
+			"give": "Access for {who} to {vault}: {right}",
+			"change": "Access of {who} to {vault} changed: {from} → {to}",
+			"withdraw": "Access to {vault} taken away: {who}"
+		},
+		"entry": {
+			"create": "New entry: {vault}",
+			"change": "Entry changed: {vault}",
+			"trash": "Entry moved to the trash: {vault}",
+			"restore": "Entry restored: {vault}",
+			"delete": "Entry deleted for good: {vault}"
+		}
 	}
 }

@@ -11,6 +11,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import FreshFields from './FreshFields.vue';
 	import LonelyHint from './page/org/LonelyHint.vue';
+	import OnlyMineHint from './page/org/OnlyMineHint.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useApp } from '@@/composables/useApp';
 	import { useFresh } from '@@/composables/useFresh';
@@ -105,6 +106,7 @@
 					{{ t('reset.elsewhere') }}
 				</p>
 				<LonelyHint v-if="isServer" forever />
+				<OnlyMineHint v-if="isServer" />
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">
 					<Input v-model="typed" autocomplete="off" />
 				</Field>

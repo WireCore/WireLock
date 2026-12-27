@@ -10,11 +10,12 @@ export interface OrgFailure extends Failure {
 }
 
 // Where a code means something else than in the other forms
-export type Form = 'create' | 'join';
+export type Form = 'create' | 'join' | 'share';
 const IN_FORM = new Map<string, Failure>([
 	// It has only a name
 	['create V-IP', { text: 'orgError.badName' }],
 	['join O-MB', { text: 'orgError.youAreIn' }],
+	['share changed', { text: 'orgError.notShared' }],
 ]);
 const FAILURES = new Map<string, Failure>([
 	['A-NATR', { text: 'orgError.notAllowed' }],
@@ -29,19 +30,35 @@ const FAILURES = new Map<string, Failure>([
 	['O-MI', { text: 'orgError.tooManyInvites' }],
 	['O-FL', { text: 'orgError.full' }],
 	['I-IV', { text: 'orgError.badCode', field: 'invite' }],
+	['O-LIM', { text: 'orgError.planFull' }],
+	['S-FL', { text: 'orgError.vaultsFull' }],
+	['O-VE', { text: 'orgError.hasVaults' }],
+	['O-KE', { text: 'orgError.hasHolder' }],
+	['T-KE', { text: 'orgError.hasHolder' }],
+	['O-NK', { text: 'orgError.noOrgKey' }],
+	['M-NF', { text: 'orgError.closed' }],
+	['R-ORD', { text: 'orgError.order' }],
+	// Something has changed since the last sync, and one is made after each failure
+	...['O-VER', 'T-VER', 'M-VER', 'V-VER', 'G-EX', 'RC-D36'].map(
+		(code): [string, Failure] => [code, { text: 'orgError.outdated' }]
+	),
+	// Of `StorageError`
+	['changed', { text: 'keys.changed' }],
+	['closed', { text: 'orgError.closed' }],
+	['right', { text: 'orgError.notAllowed' }],
+	['noVault', { text: 'orgError.gone' }],
 	['K-NF', { text: 'orgError.noKeys' }],
 	['K-PR', { text: 'orgError.noProof' }],
 ]);
 
 export function orgFailureOf(error: unknown, form?: Form): OrgFailure {
-	if (error instanceof StorageError && error.code === 'changed')
-		return { text: 'keys.changed' };
-	const failure =
-		error instanceof ApiError
-			? (IN_FORM.get(`${form} ${error.code}`) ?? FAILURES.get(error.code))
-			: undefined;
-	if (!failure) return failureOf(error);
-	const { code, ids } = error as ApiError;
+	const isKnown = error instanceof ApiError || error instanceof StorageError;
+	const failure = isKnown
+		? (IN_FORM.get(`${form} ${error.code}`) ?? FAILURES.get(error.code))
+		: undefined;
+	if (!isKnown || !failure) return failureOf(error);
+	const { code } = error;
+	const ids = error instanceof ApiError ? error.ids : undefined;
 	return {
 		...failure,
 		...(code === 'O-LM' && { vaults: ids }),

@@ -229,6 +229,29 @@ async function members(id: string): Promise<MemberDto[]> {
 	return list;
 }
 
+// Whether a grant is a way to the vault for this member
+export const wayOf =
+	(org: OrgDto | undefined, { id, role }: Pick<MemberDto, 'id' | 'role'>) =>
+	({ granteeType, granteeId }: requests.Grant): boolean =>
+		granteeType === 'member'
+			? granteeId === id
+			: granteeType === 'team'
+				? !!org?.teams
+						?.find((team) => team.id === granteeId)
+						?.members.includes(id)
+				: role !== 'member';
+
+// Who has access to a vault, as the server says it
+async function sharedWith(vault: string) {
+	const id = (await readVaults()).get(vault)?.org;
+	const org = (await readOrgs()).orgs.find((one) => one.id === id);
+	if (!org) throw new StorageError('noVault');
+	// One after the other: the first may need a new proof
+	const grants = await requests.listGrants(ask, vault);
+	return { org, grants, people: await members(org.id) };
+}
+export type SharedWith = Awaited<ReturnType<typeof sharedWith>>;
+
 const vaultsHere = async (id: string): Promise<string[]> =>
 	[...(await readVaults())].flatMap(([vault, { org }]) =>
 		org === id ? [vault] : []
@@ -241,18 +264,9 @@ async function vaultsOf(
 	id: string,
 	{ id: member, role }: Pick<MemberDto, 'id' | 'role'>
 ): Promise<{ ids: string[]; isAll: boolean }> {
-	const teams = _orgs.value.find((org) => org.id === id)?.teams ?? [];
-	const isIn = (team: string) =>
-		!!teams.find((one) => one.id === team)?.members.includes(member);
-	return vaultsWith(await vaultsHere(id), (grants) =>
-		grants.some(({ granteeType, granteeId }) =>
-			granteeType === 'member'
-				? granteeId === member
-				: granteeType === 'team'
-					? isIn(granteeId)
-					: role !== 'member'
-		)
-	);
+	const org = _orgs.value.find((one) => one.id === id);
+	const isWay = wayOf(org, { id: member, role });
+	return vaultsWith(await vaultsHere(id), (grants) => grants.some(isWay));
 }
 
 // Those of `all` with such grants. `isAll`: the server has told it for each of them.
@@ -508,7 +522,7 @@ export function useOrg() {
 		share,
 		openTeams,
 		withdrawnFrom: withdrawnOf,
-		grants: (vault: string) => requests.listGrants(ask, vault),
+		sharedWith,
 		changeRight: (vault: string, to: sharing.Grantee, right: Right) =>
 			following(sharing.changeRight(unlocked(), ask, vault, to, right)),
 		takeAway: (vault: string, from: sharing.Grantee) =>

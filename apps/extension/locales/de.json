@@ -1000,8 +1000,8 @@
 		"items": "Ein Eintrag lässt sich nicht öffnen. Er heißt in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Sie heißen in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche sie endgültig, dann geht es weiter.",
 		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
 		"right": "Das kann nur jemand, der den Tresor verwalten darf und die Schlüssel dafür hat. Es geht von selbst, sobald diese Person WireLock öffnet.",
-		"unproven": "Es lässt sich nicht prüfen, ob ein Team wirklich Zugriff auf einen Tresor hat. Wer den Tresor verwalten darf, muss das Team entfernen und den Tresor neu mit ihm teilen.",
-		"unprovenTeams": "Es lässt sich nicht prüfen, ob dieses Team wirklich Zugriff auf den Tresor hat: {names}. Wer den Tresor verwalten darf, muss das Team entfernen und den Tresor neu mit ihm teilen. | Es lässt sich nicht prüfen, ob diese Teams wirklich Zugriff auf den Tresor haben: {names}. Wer den Tresor verwalten darf, muss die Teams entfernen und den Tresor neu mit ihnen teilen.",
+		"unproven": "Es lässt sich nicht prüfen, ob ein Team wirklich Zugriff auf einen Tresor hat. Wer den Tresor verwalten darf, muss ihn neu mit dem Team teilen oder ihm den Zugriff entziehen.",
+		"unprovenTeams": "Es lässt sich nicht prüfen, ob dieses Team wirklich Zugriff auf den Tresor hat: {names}. Wer den Tresor verwalten darf, muss ihn neu mit dem Team teilen oder ihm den Zugriff entziehen. | Es lässt sich nicht prüfen, ob diese Teams wirklich Zugriff auf den Tresor haben: {names}. Wer den Tresor verwalten darf, muss ihn neu mit den Teams teilen oder ihnen den Zugriff entziehen.",
 		"order": "Vorher braucht etwas anderes in der Organisation einen neuen Schlüssel.",
 		"limit": "Der Server hat gerade zu viele Anfragen bekommen. WireLock versucht es später noch einmal.",
 		"failed": "Mehrere Versuche sind fehlgeschlagen, obwohl der Server erreichbar war. WireLock versucht es von selbst weiter.",
@@ -1018,7 +1018,11 @@
 	},
 	"rights": {
 		"readOnly": "Du kannst hier nur lesen",
-		"readOnlyText": "Bearbeiten dürfen andere aus der Organisation."
+		"readOnlyText": "Bearbeiten dürfen andere aus der Organisation.",
+		"write": "Bearbeiten: {names}.",
+		"manage": "Verwalten: {names}.",
+		"team": "Team „{name}“",
+		"more": "{n} weitere"
 	},
 	"org": {
 		"title": "Organisation",
@@ -1046,7 +1050,8 @@
 		"enter": "Eingeben",
 		"leave": "Organisation verlassen",
 		"waiting": "Schlüssel wird verteilt",
-		"noVaults": "Noch ist kein Tresor mit dir geteilt. Sobald das jemand tut, steht er links in der Liste."
+		"noVaults": "Noch ist kein Tresor mit dir geteilt. Sobald das jemand tut, steht er links in der Liste.",
+		"toCloud": "In WireCloud öffnen"
 	},
 	"keys": {
 		"mine": "Deine Fingerabdrücke",
@@ -1106,7 +1111,7 @@
 		"orgGone": {
 			"title": "Der Schlüssel der Organisation passt nicht mehr",
 			"text": "Der Server nennt keinen mehr oder zwei verschiedene. Das kann nach einem zurückgespielten Backup so sein. Es kann auch sein, dass jemand am Server etwas verändert hat.",
-			"todo": "Hier gibt es nichts anzunehmen. WireLock verschlüsselt für die Organisation nichts mit einem anderen Schlüssel als dem bisherigen. Frage nach, wer den Server betreibt und ob dort etwas zurückgespielt wurde."
+			"todo": "Hier gibt es nichts anzunehmen. WireLock verschlüsselt für die Organisation nichts mit einem anderen Schlüssel als dem bisherigen. Frage nach, wer den Server betreibt und ob dort etwas zurückgespielt wurde. Hat den Schlüssel wirklich niemand mehr, kann ein Inhaber oder Admin ihn in den Einstellungen der Organisation ersetzen."
 		},
 		"confirmMember": {
 			"title": "Vergleiche den Schlüssel: {name}",
@@ -1290,6 +1295,233 @@
 		"noProof": "Der Server konnte dein Konto nicht prüfen. Versuche es noch einmal.",
 		"noNames": "Betroffen: {names}",
 		"badName": "Diesen Namen nimmt der Server nicht. Versuche einen kürzeren.",
-		"youAreIn": "Du bist schon in dieser Organisation."
+		"youAreIn": "Du bist schon in dieser Organisation.",
+		"planFull": "Euer WireCloud-Tarif erlaubt keine weiteren Tresore. Lösche einen, oder ändert den Tarif in WireCloud.",
+		"vaultsFull": "Die Organisation hat schon 200 Tresore. Lösche zuerst einen.",
+		"hasVaults": "Die Organisation hat noch Tresore. Lösche sie zuerst, auch die, die du hier nicht siehst.",
+		"hasHolder": "Jemand hat diesen Schlüssel noch. Er lässt sich nur ersetzen, wenn ihn niemand mehr hat. Sobald diese Person WireLock öffnet, geht es von selbst weiter.",
+		"noOrgKey": "Die Organisation hat noch keinen Schlüssel. Er entsteht, sobald ein Inhaber oder Admin WireLock öffnet.",
+		"order": "Vorher braucht ein anderer Schlüssel einen neuen. Das macht WireLock von selbst. Versuche es danach noch einmal.",
+		"outdated": "Inzwischen hat sich etwas geändert. Es wurde nichts gespeichert. Sieh dir den neuen Stand an und versuche es noch einmal.",
+		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
+		"notShared": "Der Server nennt inzwischen einen anderen Schlüssel als den, den du gesehen hast. Es wurde nichts geteilt.",
+		"closedOnes": "Betroffen ist auch ein Tresor, dessen Namen dieses Gerät nicht kennt. Seine Kennung beginnt mit: {ids} | Betroffen sind auch {n} Tresore, deren Namen dieses Gerät nicht kennt. Ihre Kennungen beginnen mit: {ids}"
+	},
+	"right": {
+		"read": "Lesen",
+		"write": "Bearbeiten",
+		"manage": "Verwalten"
+	},
+	"orgVault": {
+		"text": "Tresore der Organisation, auf die du Zugriff hast.",
+		"used": "Tresore: {used} von {limit}",
+		"none": "Hier ist noch kein Tresor. Lege einen an oder warte, bis jemand einen mit dir teilt.",
+		"right": "Dein Zugriff",
+		"current": "aktuell",
+		"stale": "wird erneuert",
+		"closed": "Ein Tresor lässt sich hier nicht öffnen. Seine Kennung beginnt mit {id}.",
+		"new": "Neuer Tresor in „{org}“",
+		"created": "Tresor angelegt",
+		"withAdmins": "Du verwaltest ihn und teilst ihn danach mit anderen. Inhaber und Admins sehen alle Tresore dieser Organisation, auch diesen.",
+		"alone": "Du verwaltest ihn. Solange du ihn nicht teilst, sieht ihn niemand sonst.",
+		"actionsOf": "Tresor-Aktionen: „{name}“",
+		"share": "Freigaben",
+		"deletePeople": "Außer dir hat niemand Zugriff. | Außer dir verliert ihn eine Person. | Außer dir verlieren ihn {n} Personen.",
+		"deleteOthers": "Alle, mit denen er geteilt ist, verlieren ihn.",
+		"unsent": "{n} Änderung in diesem Tresor ist noch nicht auf dem Server | {n} Änderungen in diesem Tresor sind noch nicht auf dem Server",
+		"unsentText": "Wenn du ihn jetzt löschst, ist sie weg. | Wenn du ihn jetzt löschst, sind sie weg.",
+		"deleteAnyway": "Trotzdem löschen",
+		"mayNot": "Löschen darf nur, wer den Tresor verwaltet.",
+		"tab": "Tresore",
+		"look": "Freigaben ansehen"
+	},
+	"share": {
+		"title": "„{name}“ teilen",
+		"text": "Wer Zugriff bekommt, sieht alle Einträge dieses Tresors. Der Schlüssel wird auf deinem Gerät für jede Person einzeln verschlüsselt.",
+		"who": "Person oder Team",
+		"nobody": "Niemand gefunden",
+		"people": "Personen",
+		"waits": "{name} – wartet noch auf einen Schlüssel",
+		"right": "Zugriff",
+		"add": "Teilen",
+		"done": "Tresor geteilt",
+		"read": "Lesen: nur ansehen.",
+		"write": "Bearbeiten: auch Einträge anlegen, ändern und in den Papierkorb legen.",
+		"manage": "Verwalten: auch endgültig löschen, den Tresor umbenennen und mit anderen teilen.",
+		"notCompared": "Diesen Fingerabdruck kennt WireLock nur vom Server. Du kannst trotzdem teilen. Willst du sichergehen, lass ihn dir vorher am Telefon oder persönlich vorlesen.",
+		"compared": "Ich habe den Fingerabdruck mit der Person verglichen",
+		"teamText": "Alle im Team bekommen Zugriff, auch wer später dazukommt.",
+		"teamClosed": "Den Schlüssel dieses Teams kann dein Gerät nicht öffnen, deshalb kannst du nichts mit ihm teilen. Das kann jemand aus dem Team oder ein Admin.",
+		"byOthers": "Freigaben ändern kann nur, wer den Tresor verwaltet: {names}",
+		"list": "Wer Zugriff hat",
+		"unknown": "Unbekannte Person",
+		"unknownTeam": "Unbekanntes Team",
+		"teamOf": "Team mit {n} Mitglied | Team mit {n} Mitgliedern",
+		"admins": "Inhaber und Admins",
+		"adminsText": "Weil Admins alle Tresore der Organisation sehen",
+		"rightOf": "Zugriff von {name}",
+		"saveOf": "Zugriff von {name} speichern",
+		"changed": "Zugriff geändert",
+		"changeText": "Gilt sofort. Was jemand schon gelesen hat, bleibt dieser Person bekannt.",
+		"take": "Entziehen",
+		"takeOf": "{name} den Zugriff entziehen",
+		"takeTitle": "Zugriff entziehen: {name}",
+		"takeMember": "{name} verliert die eigene Freigabe für „{vault}“ sofort.",
+		"takeTeam": "Das Team „{name}“ verliert den Zugriff auf „{vault}“ sofort. Wer noch eine eigene Freigabe hat, behält sie.",
+		"stillReaches": "Diese Person hat danach trotzdem Zugriff: {ways}",
+		"asAdmin": "als Inhaber oder Admin",
+		"overTeam": "über das Team „{team}“",
+		"renewed": "Der Tresor bekommt danach von selbst einen neuen Schlüssel, sobald jemand, der ihn verwaltet, WireLock offen hat. Neues ist damit nicht mehr lesbar.",
+		"staysKnown": "Was schon gelesen wurde, bleibt bekannt. Ändere Passwörter und Zugänge, die in dem Tresor stehen.",
+		"taken": "Zugriff entzogen",
+		"named": "Du hast hier den Zugriff entzogen, aber der Server nennt ihn wieder. Vielleicht hat ihn jemand anderes neu gegeben. Solange das so ist, bekommt der Tresor von diesem Gerät keinen neuen Schlüssel. Entziehe den Zugriff noch einmal oder teile neu.",
+		"unproven": "Es lässt sich nicht prüfen, ob jemand den Tresor wirklich mit diesem Team geteilt hat. Deshalb bekommt es keinen neuen Schlüssel. Gehört das Team hierher, teile den Tresor neu mit ihm. Sonst entziehe den Zugriff.",
+		"again": "Neu teilen"
+	},
+	"onlyMine": {
+		"title": "Diese Tresore verwaltest nur du",
+		"maybe": "Vielleicht gibt es Tresore, die nur du verwaltest",
+		"text": "Danach kann sie niemand mehr umbenennen, teilen oder mit einem neuen Schlüssel versehen. Gib dort vorher einer anderen Person das Recht „Verwalten“."
+	},
+	"orgSettings": {
+		"tab": "Einstellungen",
+		"name": "Name der Organisation",
+		"renamed": "Organisation umbenannt",
+		"saved": "Einstellung gespeichert",
+		"seeAll": "Admins sehen alle Tresore der Organisation",
+		"seeAllText": "Private Tresore gehören nicht dazu.",
+		"isOn": "an",
+		"isOff": "aus",
+		"on": "Einschalten",
+		"off": "Ausschalten",
+		"onLabel": "Einschalten: Admins sehen alle Tresore",
+		"offLabel": "Ausschalten: Admins sehen alle Tresore",
+		"onTitle": "Sollen Admins alle Tresore sehen?",
+		"onText": "Inhaber und Admins können dann alle Tresore der Organisation lesen, ändern und verwalten, auch die, die schon da sind. Jeder Tresor kommt dazu, sobald jemand, der ihn verwaltet, WireLock offen hat. Private Tresore gehören nicht dazu.",
+		"offTitle": "Sollen Admins nicht mehr alle Tresore sehen?",
+		"offText": "Inhaber und Admins verlieren sofort den Zugriff auf alle Tresore, die nicht mit ihnen selbst oder einem ihrer Teams geteilt sind, auch du. Was sie schon gelesen haben, bleibt ihnen bekannt.",
+		"offManager": "Jeder Tresor braucht danach noch jemanden, der ihn verwaltet. Fehlt das irgendwo, ändert sich nichts, und WireLock nennt dir die Tresore.",
+		"offRecovery": "Damit endet auch, dass Admins Zugänge wiederherstellen können.",
+		"orgKeyLost": "Den Schlüssel der Organisation hat vielleicht niemand mehr",
+		"teamKeyLost": "Den Schlüssel des Teams „{name}“ hat vielleicht niemand mehr",
+		"keyLostText": "Er bräuchte längst einen Nachfolger, oder der Server nennt keinen mehr. Hat ihn doch noch jemand, genügt es, wenn diese Person WireLock öffnet.",
+		"replace": "Ersetzen",
+		"replaceOf": "Ersetzen: Schlüssel des Teams „{name}“",
+		"orgKeyTitle": "Schlüssel der Organisation ersetzen?",
+		"orgKeyText": "Was nur mit dem alten Schlüssel aufgeht, bleibt für Inhaber und Admins zu, bis jemand, der es noch öffnen kann, WireLock öffnet. Tresore, die sonst niemand öffnen kann, sind verloren.",
+		"keyAsks": "Bei allen anderen meldet WireLock danach, dass sich der Schlüssel der Organisation geändert hat. Das ist richtig so: Sie sollen den neuen Fingerabdruck mit dir vergleichen.",
+		"keySure": "Der Server lehnt es ab, wenn jemand den Schlüssel noch hat.",
+		"teamKeyTitle": "Schlüssel des Teams „{name}“ ersetzen?",
+		"teamKeyText": "Das Team verliert alle Tresore, die mit ihm geteilt sind. Danach muss sie jemand, der sie verwaltet, neu mit dem Team teilen. Tresore, die sonst niemand öffnen kann, sind verloren.",
+		"replaced": "Schlüssel ersetzt",
+		"deleteName": "Organisation löschen",
+		"deleteAbout": "Das geht erst, wenn sie keine Tresore mehr hat.",
+		"delete": "Löschen",
+		"deleteTitle": "Organisation „{name}“ löschen?",
+		"deleteText": "Alle Mitgliedschaften, Teams und Einladungen enden sofort. Niemand kann das rückgängig machen. Private Tresore und die Konten der Mitglieder bleiben.",
+		"deleteLog": "Das Protokoll kann danach niemand mehr lesen.",
+		"deleted": "Organisation gelöscht"
+	},
+	"audit": {
+		"tab": "Protokoll",
+		"text": "Was der Server in den letzten 90 Tagen aufgeschrieben hat. Einträge erscheinen ohne Titel, weil der Server sie nicht kennt.",
+		"event": "Ereignis",
+		"time": "Zeitraum",
+		"everyone": "Alle",
+		"everything": "Alle",
+		"server": "Server",
+		"days": "Letzte 24 Stunden | Letzte {n} Tage",
+		"none": "Dazu steht nichts im Protokoll.",
+		"notYet": "In den neuesten Ereignissen ist nichts davon. Weiter zurück kann etwas stehen.",
+		"more": "Weitere laden",
+		"former": "(ehemaliges Mitglied)",
+		"unknownTeam": "(unbekanntes Team)",
+		"vault": "Tresor „{name}“",
+		"unknownVault": "(unbekannter Tresor)",
+		"unknownValue": "(unbekannt)",
+		"unknownTime": "Unbekannte Zeit",
+		"unknown": "Ein Ereignis, das diese Version von WireLock nicht kennt",
+		"recoveryOn": "Admins können Zugänge wiederherstellen",
+		"recoveryOff": "Admins können keine Zugänge mehr wiederherstellen",
+		"seeAllOn": "Admins sehen alle Tresore",
+		"seeAllOff": "Admins sehen nicht mehr alle Tresore"
+	},
+	"logGroup": {
+		"org": "Organisation",
+		"invite": "Einladungen",
+		"member": "Mitglieder",
+		"key": "Schlüssel",
+		"team": "Teams",
+		"vault": "Tresore",
+		"grant": "Freigaben",
+		"entry": "Einträge"
+	},
+	"log": {
+		"org": {
+			"create": "Organisation angelegt",
+			"rename": "Organisation umbenannt",
+			"delete": "Organisation gelöscht",
+			"suspend": "Organisation von WireCloud gesperrt",
+			"resume": "Sperre durch WireCloud aufgehoben"
+		},
+		"policy": {
+			"change": "Einstellung geändert: {what}"
+		},
+		"invite": {
+			"create": "Einladung als {role} erstellt",
+			"delete": "Einladung zurückgezogen"
+		},
+		"member": {
+			"join": "{who} ist als {role} beigetreten",
+			"role": "Rolle von {who} geändert: {from} → {to}",
+			"leave": "{who} ist ausgetreten",
+			"remove": "{who} aus der Organisation entfernt",
+			"key": "Eigenen Schlüssel erstellt",
+			"renew": "Eigenen Schlüssel erneuert"
+		},
+		"orgkey": {
+			"create": "Schlüssel der Organisation erstellt",
+			"renew": "Schlüssel der Organisation erneuert",
+			"give": "{who} hat den Schlüssel der Organisation bekommen",
+			"lose": "{who} hat den Schlüssel der Organisation nicht mehr"
+		},
+		"recovery": {
+			"request": "{who} hat um Wiederherstellung gebeten",
+			"withdraw": "{who} hat die Bitte um Wiederherstellung zurückgezogen",
+			"deny": "Wiederherstellung für {who} abgelehnt",
+			"approve": "Wiederherstellung für {who} freigegeben"
+		},
+		"team": {
+			"create": "Team {team} angelegt",
+			"rename": "Team {team} umbenannt",
+			"delete": "Team gelöscht: {team}",
+			"add": "{who} ins Team {team} aufgenommen",
+			"remove": "{who} aus dem Team {team} genommen"
+		},
+		"teamkey": {
+			"create": "Schlüssel für das Team {team} erstellt",
+			"renew": "Schlüssel des Teams {team} erneuert",
+			"give": "{who}: Schlüssel des Teams {team} bekommen",
+			"lose": "{who}: Schlüssel des Teams {team} nicht mehr verfügbar"
+		},
+		"vault": {
+			"create": "Angelegt: {vault}",
+			"rename": "Umbenannt: {vault}",
+			"renew": "Neuer Schlüssel: {vault}",
+			"cleared": "Nach einem Austritt durchgesehen: {vault}",
+			"delete": "Gelöscht: {vault}"
+		},
+		"grant": {
+			"give": "Zugriff für {who} auf {vault}: {right}",
+			"change": "Zugriff von {who} auf {vault} geändert: {from} → {to}",
+			"withdraw": "Zugriff auf {vault} entzogen: {who}"
+		},
+		"entry": {
+			"create": "Neuer Eintrag: {vault}",
+			"change": "Eintrag geändert: {vault}",
+			"trash": "Eintrag in den Papierkorb gelegt: {vault}",
+			"restore": "Eintrag wiederhergestellt: {vault}",
+			"delete": "Eintrag endgültig gelöscht: {vault}"
+		}
 	}
 }

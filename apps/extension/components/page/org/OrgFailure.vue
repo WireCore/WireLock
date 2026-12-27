@@ -13,20 +13,41 @@
 	const { vaults } = useItems();
 	const { orgs } = useOrg();
 
-	const names = computed(() => {
-		const known = [
-			...vaults.value,
-			...orgs.value.flatMap(({ teams = [] }) => teams),
-		];
-		const found = [
+	const listed = (names: string[]) =>
+		new Intl.ListFormat(locale.value).format(names);
+	const about = computed(() => {
+		const known = new Map(
+			[
+				...vaults.value,
+				...orgs.value.flatMap(({ teams = [] }) => teams),
+			].map(({ id, name }) => [id, name])
+		);
+		const ids = [
 			...(props.failure.vaults ?? []),
 			...(props.failure.teams ?? []),
-		].flatMap((id) => known.find((one) => one.id === id)?.name ?? []);
-		return new Intl.ListFormat(locale.value).format(found);
+		];
+		return {
+			names: listed(ids.flatMap((id) => known.get(id) ?? [])),
+			// Not open here: somebody else has to say what they are called
+			closed: ids
+				.filter((id) => !known.has(id))
+				.map((id) => id.slice(0, 8)),
+		};
 	});
 </script>
 
 <template>
 	<ServerFailure :failure="failure" />
-	<p v-if="names">{{ t('orgError.noNames', { names }) }}</p>
+	<p v-if="about.names">
+		{{ t('orgError.noNames', { names: about.names }) }}
+	</p>
+	<p v-if="about.closed.length > 0">
+		{{
+			t(
+				'orgError.closedOnes',
+				{ ids: listed(about.closed) },
+				about.closed.length
+			)
+		}}
+	</p>
 </template>

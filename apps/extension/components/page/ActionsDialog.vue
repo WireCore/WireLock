@@ -6,6 +6,8 @@
 	// The button and the list of what can be done with a folder or a vault
 	defineProps<{
 		label: string;
+		// What a screen reader says instead, with the label in it
+		about?: string;
 		title: string;
 		actions: { action: string; label: string; icon: Component }[];
 	}>();
@@ -30,6 +32,7 @@
 			variant="outline"
 			size="sm"
 			aria-haspopup="dialog"
+			:aria-label="about"
 			@click="open = true"
 		>
 			{{ label }}

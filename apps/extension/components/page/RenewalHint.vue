@@ -13,7 +13,7 @@
 	// it is, and what keeps it from going on
 	const props = defineProps<{ vault: Vault }>();
 	// The button is gone, and the focus with it
-	const emit = defineEmits<{ left: [] }>();
+	const emit = defineEmits<{ left: []; share: [] }>();
 
 	const { t, locale } = useI18n();
 	const { stale, renewing, renewNow, warnings } = useSync();
@@ -27,9 +27,10 @@
 	const canRetry = computed(
 		() =>
 			!!hint.value &&
-			!['right', 'confirm', 'changed', 'unproven'].includes(
-				hint.value.reason
-			)
+			![
+				...['right', 'confirm', 'changed'],
+				...['unproven', 'withdrawn'],
+			].includes(hint.value.reason)
 	);
 
 	// What it waits for, if this person can settle that
@@ -37,6 +38,11 @@
 		() =>
 			['confirm', 'changed'].includes(hint.value?.reason ?? '') &&
 			warnings.value.some(({ org }) => org === hint.value!.org)
+	);
+
+	// Settled where the vault is shared
+	const isAtGrants = computed(() =>
+		['unproven', 'withdrawn'].includes(hint.value?.reason ?? '')
 	);
 
 	// Those to which it cannot be verified that the vault is shared
@@ -48,7 +54,11 @@
 			const org = orgs.find(({ id }) => id === now?.org);
 			if (now !== hint.value) return;
 			teams.value = (org?.teams ?? [])
-				.filter(({ id }) => now?.ids?.includes(id))
+				.filter(({ id }) =>
+					now?.kind === 'team'
+						? id === now.id
+						: now?.ids?.includes(id)
+				)
 				.map(({ name }) => name);
 		},
 		{ immediate: true }
@@ -127,6 +137,15 @@
 			@click="toPage('keys')"
 		>
 			{{ t('keys.check') }}
+		</Button>
+		<Button
+			v-if="isAtGrants"
+			size="sm"
+			variant="soft"
+			class="mt-2"
+			@click="emit('share')"
+		>
+			{{ t('orgVault.look') }}
 		</Button>
 	</Alert>
 </template>

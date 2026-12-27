@@ -47,6 +47,41 @@ const ROUTES: {
 		...{ route: '/org-invites/<code>', form: 'join', fields: ['invite'] },
 		codes: ['I-IV', 'O-MB', 'O-FL', 'RL'],
 	},
+	{
+		...{ route: 'PATCH /orgs/<id>', form: 'create' },
+		codes: ['NF', 'V-IP', 'A-NATR', 'WC-MG'],
+	},
+	{ route: 'DELETE /orgs/<id>', codes: ['NF', 'O-VE', 'A-NATR'] },
+	{
+		route: 'PATCH /orgs/<id>/policy',
+		codes: ['NF', 'O-NK', 'RC-D36', 'T-LK', 'O-LM', 'A-NATR'],
+	},
+	{
+		route: 'PUT /orgs/<id>/keys',
+		codes: ['O-KE', 'O-VER', 'M-NF', 'R-ORD', 'A-NATR', 'K-PR'],
+	},
+	{
+		route: 'PUT /teams/<id>/keys',
+		codes: ['T-KE', 'T-VER', 'M-NF', 'M-VER', 'O-VER', 'T-LK', 'NF'],
+	},
+	{
+		...{ route: 'POST /orgs/<id>/vaults', form: 'create' },
+		codes: [
+			...['S-FL', 'O-LIM', 'M-NF', 'M-VER', 'O-VER', 'R-ORD'],
+			...['V-IP', 'K-NF', 'K-PR', 'NF'],
+		],
+	},
+	{
+		...{ route: 'POST /vaults/<id>/grants', form: 'share' },
+		codes: [
+			...['A-NATR', 'NF', 'M-NF', 'M-VER', 'T-VER', 'V-VER'],
+			...['G-EX', 'R-ORD', 'K-PR', 'K-NF'],
+		],
+	},
+	{
+		route: 'PATCH, DELETE /vaults/<id>/grants/<id>',
+		codes: ['A-NATR', 'NF', 'O-LM', 'K-PR'],
+	},
 	{ route: 'GET /vaults/<id>/grants', codes: ['K-NF', 'K-PR', 'NF'] },
 	{ route: 'all', codes: ['A-UA'] },
 ];
@@ -76,6 +111,9 @@ it('names what an error is about, and no code of its own for others', () => {
 		teams: ['t'],
 	});
 	expect(orgFailureOf(new StorageError('changed')).text).toBe('keys.changed');
+	expect(orgFailureOf(new StorageError('changed'), 'share').text).toBe(
+		'orgError.notShared'
+	);
 	expect(orgFailureOf(new Unreachable()).text).toBe('server.unreachableText');
 	expect(orgFailureOf(new ApiError('XX', 409)).text).toBe('server.failed');
 });

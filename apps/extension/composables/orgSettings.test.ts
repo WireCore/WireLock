@@ -138,6 +138,30 @@ describe('a key which nobody holds any more', () => {
 		]);
 	});
 
+	it('of the organisation gets a successor if the server has none any more', async () => {
+		await work(ann);
+		org.orgKey = null;
+		org.touch();
+		await onPage(ann, async () => {
+			const own = await view();
+			await (await import('./useSync')).useSync().refresh();
+			await vi.waitFor(() =>
+				expect(own.warnings.value).toMatchObject([
+					{ reason: 'changed' },
+				])
+			);
+			await own.replaceOrgKey(org.id);
+			expect(org.orgKey).toMatchObject({ keyId: 1, stale: false });
+			await vi.waitFor(async () =>
+				expect((await own.look(org.id))?.org).toMatchObject({
+					isCompared: true,
+				})
+			);
+		});
+		await work(ann);
+		expect((await warnings(ann)).filter((w) => !w.member)).toEqual([]);
+	});
+
 	it('is not replaced while somebody has it', async () => {
 		await onPage(ann, async () => {
 			const own = await view();

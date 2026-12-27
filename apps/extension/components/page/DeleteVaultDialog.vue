@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, inject, ref, watch } from 'vue';
+	import { computed, inject, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ApiError, Unreachable } from '@wirelock/client';
 	import {
@@ -12,8 +12,11 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useItems } from '@@/composables/useItems';
+	import { useOrg, wayOf } from '@@/composables/useOrg';
+	import { LossError } from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
 	import { StorageError } from '@@/utils/records';
+	import { report } from '@@/utils/report';
 	import type { Vault } from '@@/types/items';
 
 	const props = defineProps<{ vault: Vault }>();
@@ -38,6 +41,21 @@
 	const loaded = ref(false);
 	const busy = ref(false);
 
+	const { sharedWith } = useOrg();
+	const isShared = computed(() => !!vault.value.shared && !isLost.value);
+	// How many others lose it, as the server says it
+	const people = ref<number>();
+	async function count() {
+		people.value = undefined;
+		if (!isShared.value) return;
+		const { org, grants, people: all } = await sharedWith(props.vault.id);
+		people.value = all.filter(
+			(one) => one.id !== org.memberId && grants.some(wayOf(org, one))
+		).length;
+	}
+	// What only this device has. The next click deletes it too.
+	const unsent = shallowRef<string[]>([]);
+
 	async function prepare() {
 		await load();
 		if (isLost.value || vaults.value.some((v) => v.id === props.vault.id))
@@ -58,6 +76,8 @@
 			if (!value) return;
 			typed.value = failed.value = '';
 			loaded.value = false;
+			unsent.value = [];
+			count().catch(report);
 			prepare().catch(() => (failed.value = 'delete.failed'));
 		},
 		{ immediate: true }
@@ -78,7 +98,15 @@
 			trashed && t('vault.deleteTrash', { n: trashed }, trashed),
 			n &&
 				t(size ? 'vault.deleteTags' : 'vault.deleteOnlyTags', { n }, n),
-			savingMethod.value !== 'local' && t('reset.allDevices'),
+			isShared.value
+				? people.value === undefined
+					? t('orgVault.deleteOthers')
+					: t(
+							'orgVault.deletePeople',
+							{ n: people.value },
+							people.value
+						)
+				: savingMethod.value !== 'local' && t('reset.allDevices'),
 			t('delete.final'),
 		]
 			.filter(Boolean)
@@ -107,6 +135,7 @@
 		['unsent', 'vault.unsent'],
 		['moveFirst', 'vault.moveFirst'],
 		['changed', 'vault.changed'],
+		['right', 'orgVault.mayNot'],
 	]);
 
 	async function submit() {
@@ -114,12 +143,18 @@
 		failed.value = '';
 		busy.value = true;
 		try {
-			await deleteVault(props.vault.id).catch((error: unknown) => {
-				// Deleted elsewhere meanwhile: as good as done
-				if (!isCode(error, 'noVault')) throw error;
-			});
+			await deleteVault(props.vault.id, unsent.value).catch(
+				(error: unknown) => {
+					// Deleted elsewhere meanwhile: as good as done
+					if (!isCode(error, 'noVault')) throw error;
+				}
+			);
 			await finish();
 		} catch (error) {
+			if (error instanceof LossError) {
+				unsent.value = error.losses.get('unsent') ?? [];
+				return;
+			}
 			const code =
 				error instanceof Unreachable
 					? 'noServer'
@@ -152,6 +187,20 @@
 				<Field :label="t('reset.confirm', { word: vault.name })">
 					<Input v-model="typed" data-autofocus autocomplete="off" />
 				</Field>
+				<Alert
+					v-if="unsent.length > 0"
+					status="warn"
+					role="alert"
+					:title="
+						t(
+							'orgVault.unsent',
+							{ n: unsent.length },
+							unsent.length
+						)
+					"
+				>
+					{{ t('orgVault.unsentText', unsent.length) }}
+				</Alert>
 				<Alert v-if="failed" status="danger">
 					{{ t(failed) }}
 					<Button
@@ -176,7 +225,13 @@
 						:loading="busy"
 						:disabled="!confirmed"
 					>
-						{{ t('delete.submit') }}
+						{{
+							t(
+								unsent.length > 0
+									? 'orgVault.deleteAnyway'
+									: 'delete.submit'
+							)
+						}}
 					</Button>
 				</div>
 			</form>
