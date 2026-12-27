@@ -66,6 +66,7 @@
 		defaultPlace,
 		defaultPlaceItem,
 		isOtherPlace,
+		type DefaultPlace,
 		type QuickSave,
 	} from '@@/utils/quickSave';
 	import { findSame } from '@@/utils/url';
@@ -240,7 +241,7 @@
 	const newPlace = computed(() =>
 		placeIn(writable.value, folder.value, vault.value)
 	);
-	const storedPlace = ref<Place | null>(null);
+	const storedPlace = ref<DefaultPlace | null>(null);
 	// Where a page goes: what is open in the list, else the default folder
 	const pagePlace = computed(() =>
 		folder.value || vault.value

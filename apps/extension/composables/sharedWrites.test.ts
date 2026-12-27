@@ -11,11 +11,21 @@ import {
 	type Page,
 } from '../test/pages';
 import { idOf, type OrgServer, type Person } from '../test/orgServer';
-import { keyOf, onPage, setRight, shown, team, work } from '../test/orgSteps';
+import {
+	keyOf,
+	onPage,
+	plant,
+	setRight,
+	share,
+	shown,
+	team,
+	work,
+} from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
 import { placeIn } from '../utils/items';
 import { openVaults } from '../utils/open';
+import { syncOrgKeys } from '../utils/orgKeys';
 import { defaultPlace, isOtherPlace } from '../utils/quickSave';
 import { ITEM, readRecords, writeRecords } from '../utils/records';
 import { serverArea } from '../utils/serverArea';
@@ -189,7 +199,7 @@ it('a vault which is only for reading is offered nowhere for writing', async () 
 		const { value: writable } = store.writable;
 		const folder = { id: 'f', vaultId: id } as never;
 		// A folder of it as the standard one, from before
-		const stored = { vaultId: id, parentId: 'f' };
+		const stored = { vaultId: id, parentId: 'f', shared: true as const };
 		const items = [{ ...bookmark('f'), type: 'folder', vaultId: id }];
 		const standard = defaultPlace(writable, items as never, stored);
 		return {
@@ -226,6 +236,89 @@ it('a vault which is only for reading is offered nowhere for writing', async () 
 });
 
 describe('while a form is open', () => {
+	it('nothing goes into a vault which was private and is shared now', async () => {
+		await onPage(ben, async (page) => {
+			const { store } = page;
+			const own = ownOf(page);
+			const later = (await store.createVault('Later')).id;
+			const mine = (i: NewItem) => ({ ...i, vaultId: own });
+			const entry = await store.save(mine(bookmark(A)));
+			await store.load();
+			const { usePlace } = await import('./usePlace');
+			const form = usePlace();
+			form.begin(A, entry);
+			// The private one is gone, and Ann has made one with its id
+			await store.deleteVault(own);
+			await runSync();
+			const grants = {
+				'member:ann': 'manage',
+				'member:ben': 'write',
+			} as const;
+			await share('Planted', ann, grants, undefined, own);
+			org.touch();
+			await runSync();
+			await syncOrgKeys(ben.opened, () => true);
+			await runSync();
+			await store.load();
+			const planted = store.vaults.value.find((v) => v.id === own);
+			expect(planted).toMatchObject({ name: 'Planted', shared: true });
+			const before = JSON.stringify(await storage());
+
+			const secret = { note: 'my secret', ...form.chosen() };
+			const known = { ...entry, ...form.start.value };
+			const typed = { ...entry, ...secret } as ReadableItem;
+			const error: unknown = await store
+				.save(typed, [], [], known)
+				.catch((e: unknown) => e);
+			expect(error).toMatchObject({ code: 'movedShared' });
+			// A new one there, a tag and an import, too
+			await isRefused(store.save(mine(bookmark(B))), 'movedShared');
+			await isRefused(
+				store.saveTag({ vaultId: own, name: 'x', color: 'red' }),
+				'movedShared'
+			);
+			await isRefused(
+				store.addAll([mine(bookmark(B))], []),
+				'movedShared'
+			);
+			await isRefused(
+				store.moveItem(N, { vaultId: own, parentId: null }),
+				'movedShared'
+			);
+			expect(JSON.stringify(await storage())).toBe(before);
+			// It is no choice for what is new
+			expect(store.writable.value.map((v) => v.id)).not.toContain(own);
+
+			await form.refused(error);
+			expect(form.chosen().vaultId).toBe(later);
+		});
+	});
+
+	it('an entry of others under an id seen in a private vault does not show', async () => {
+		const planting = await plant(ann, id, F, {
+			...{ type: 'folder', name: 'Planted' },
+			...{ parentId: null, createdAt: 1 },
+		});
+		await onPage(ben, async (page) => {
+			const { store } = page;
+			const own = ownOf(page);
+			await store.save({ ...folder(F), vaultId: own });
+			await store.load();
+			await store.remove(F);
+			await runSync();
+			await runSync();
+			await store.load();
+			planting();
+			await runSync();
+			await store.load();
+			expect((await readRecords(serverArea)).items.get(F)?.v).toBe(id);
+			// So neither an open folder nor the question of a form takes it for
+			// the one of the user
+			expect(find(page, F)).toBeUndefined();
+			expect(find(page, N)).toBeDefined();
+		});
+	});
+
 	it('a new key of the vault is used for what is saved then', async () => {
 		org.vaults.get(id)!.stale = true;
 		org.touch();

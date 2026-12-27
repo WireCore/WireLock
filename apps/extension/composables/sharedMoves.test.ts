@@ -1,7 +1,7 @@
 // Moves into and out of a shared vault: a copy, and the deletion once the server has it
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { copyId, movedId, sealItem } from '@wirelock/core';
+import { copyId, movedId } from '@wirelock/core';
 import {
 	bookmark,
 	closePages,
@@ -14,6 +14,7 @@ import {
 	closeVault,
 	confirm,
 	onPage,
+	plant,
 	setRight,
 	share,
 	team,
@@ -21,8 +22,6 @@ import {
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { ReadableItem } from '../types/items';
-import { openVaults } from '../utils/open';
-import { readRecords } from '../utils/records';
 import { readPending, serverArea } from '../utils/serverArea';
 import { runSync, statusItem } from '../utils/syncRunner';
 
@@ -248,22 +247,6 @@ describe('a move', () => {
 		});
 	});
 
-	// Ann, who works with the server, puts one of the same kind into the team under `as`
-	async function plant(as: string) {
-		const record = await ann.on(async () => {
-			const vaults = await openVaults(
-				await readRecords(serverArea),
-				ann.opened
-			);
-			const content = {
-				...{ type: 'note' as const, title: 'Private', content: '' },
-				...{ parentId: null, createdAt: 1 },
-			};
-			return sealItem(id, vaults.get(id)!.key, as, content);
-		});
-		org.items.set(as, { ...org.items.get(N)!, ...record, id: as, seq: 99 });
-		org.touch();
-	}
 	it.each([
 		['the id of a copy', (entry: string) => movedId(entry, id)],
 		['its own id', (entry: string) => Promise.resolve(entry)],
@@ -289,7 +272,15 @@ describe('a move', () => {
 				await runSync();
 				return saved;
 			});
-			await plant(as);
+			const note = {
+				type: 'note' as const,
+				title: 'Private',
+				content: '',
+			};
+			const planting = await plant(ann, id, as, {
+				...{ ...note, parentId: null, createdAt: 1 },
+			});
+			planting();
 			await onPage(ben, async (page) => {
 				const { store } = page;
 				const own = ownOf(page);

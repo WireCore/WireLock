@@ -53,6 +53,7 @@ import {
 	_vaults,
 	changeVaults,
 	current,
+	isTurned,
 	entriesOf,
 	load,
 	sealTag,
@@ -87,6 +88,7 @@ async function write(
 	const { vaultId } = item;
 	const vault = vaults.get(vaultId);
 	if (!vault) throw new StorageError('noVault');
+	if (isTurned(rights, vaultId)) throw new StorageError('movedShared');
 	let written = [item];
 	const stored = records.items.get(item.id);
 	const from = stored?.v;
@@ -570,8 +572,9 @@ async function saveTag(
 	known?: NewTag
 ) {
 	const [tag, account] = await withItemsLock(async () => {
-		const { method, opened, records, vaults } = await current();
+		const { method, opened, records, vaults, rights } = await current();
 		const { vaultId } = input;
+		if (isTurned(rights, vaultId)) throw new StorageError('movedShared');
 		const id = input.id ?? randomId();
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));

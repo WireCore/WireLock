@@ -20,6 +20,7 @@
 		defaultPlace,
 		defaultPlaceItem,
 		isOtherPlace,
+		type DefaultPlace,
 	} from '@@/utils/quickSave';
 	import { report } from '@@/utils/report';
 	import {
@@ -27,7 +28,6 @@
 		normalizeTimeout,
 		sessionTimeout,
 	} from '@@/utils/session';
-	import type { Place } from '@@/types/items';
 
 	const { t } = useI18n();
 	const { setSessionTimeout } = useAuth();
@@ -43,13 +43,15 @@
 	const inContextMenu = setting(contextMenuItem, true, (value) =>
 		contextMenuItem.setValue(value)
 	);
-	const storedPlace = setting<Place | null>(defaultPlaceItem, null, (value) =>
-		defaultPlaceItem.setValue(value)
+	const storedPlace = setting<DefaultPlace | null>(
+		defaultPlaceItem,
+		null,
+		(value) => defaultPlaceItem.setValue(value)
 	);
 	// By the id of the folder, or of the vault for what has no folder
 	const places = computed(() => {
 		const items = readable(stored.value);
-		return writable.value.flatMap(({ id: vaultId }) =>
+		return writable.value.flatMap(({ id: vaultId, shared }) =>
 			[
 				{ value: '', label: t('entry.noFolder') },
 				...folderOptions(items.filter((i) => i.vaultId === vaultId)),
@@ -58,7 +60,10 @@
 				label: [vaultLabel(writable.value, vaultId), label]
 					.filter(Boolean)
 					.join(' / '),
-				place: { vaultId, parentId: value || null },
+				place: {
+					...{ vaultId, parentId: value || null },
+					...(shared && { shared }),
+				},
 			}))
 		);
 	});

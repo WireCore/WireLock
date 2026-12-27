@@ -8,6 +8,7 @@ import {
 	canSave,
 	contextMenuItem,
 	defaultPlace,
+	isOtherPlace,
 	takeQuickSave,
 } from './quickSave';
 
@@ -300,5 +301,43 @@ describe('defaultPlace', () => {
 		],
 	])('%s', (_, stored, expected) => {
 		expect(defaultPlace(vaults, items, stored)).toEqual(expected);
+	});
+
+	describe('never leads into a shared vault which was not chosen', () => {
+		const team = {
+			id: 'team',
+			name: 'Team',
+			size: 0,
+			shared: true as const,
+		};
+		const own = { id: 'a', name: 'a', size: 0 };
+		const inTeam = [{ ...folder('f'), vaultId: 'team' }] as ReadableItem[];
+
+		it.each([
+			['its folder is there now', [own, team], { vaultId: 'a' }],
+			['its vault is shared now', [own, team], { vaultId: 'team' }],
+			[
+				'its folder is in another shared one now',
+				[own, team, { ...team, id: 'b' }],
+				{ vaultId: 'b', shared: true as const },
+			],
+		])('%s', (_, vaults, chosen) => {
+			const stored = { ...chosen, parentId: 'f' };
+			const place = defaultPlace(vaults, inTeam, stored);
+			expect(place).toMatchObject({ parentId: null });
+			expect(place.vaultId).not.toBe('team');
+			// The form opens with the notice, and saves nothing at once
+			expect(isOtherPlace(place, stored)).toBe(true);
+		});
+
+		it('but stays in the one which was', () => {
+			const stored = {
+				...{ vaultId: 'team', parentId: 'f' },
+				shared: true as const,
+			};
+			const place = defaultPlace([own, team], inTeam, stored);
+			expect(place).toEqual({ vaultId: 'team', parentId: 'f' });
+			expect(isOtherPlace(place, stored)).toBe(false);
+		});
 	});
 });

@@ -41,6 +41,14 @@ export const _trash = shallowRef<Trashed[]>([]);
 export const _tags = shallowRef<Tag[]>([]);
 export const _vaults = shallowRef<Vault[]>([]);
 export const _shared = ref(0);
+// Where this page has seen each entry since it was unlocked, and its private vaults.
+// Forms, menus and lists remember only ids, and an id proves nothing: a member who
+// works with the server can put something shared under each one.
+const places = new Map<string, string>();
+const privateIds = new Set<string>();
+// A vault which was private: nobody has chosen it as a shared one
+export const isTurned = (rights: Map<string, Rights>, vaultId: string) =>
+	rights.has(vaultId) && privateIds.has(vaultId);
 let generation = 0;
 let newest: Promise<void>;
 let clearing: Promise<void> | undefined;
@@ -54,6 +62,8 @@ watch(
 		_tags.value = [];
 		_vaults.value = [];
 		_shared.value = 0;
+		places.clear();
+		privateIds.clear();
 		clearing = undefined;
 	},
 	{ flush: 'sync' }
@@ -85,8 +95,17 @@ async function read(call: number) {
 	const { items, trash, tags } = await openItems(records, vaults, opened);
 	// A newer call has read newer data, and a locked page shows nothing
 	if (call !== generation || accountId.value !== opened.accountId) return;
-	_items.value = items;
-	_trash.value = trash;
+	for (const id of vaults.keys()) if (!rights.has(id)) privateIds.add(id);
+	// An entry does not change its vault across the border of an organisation: it is
+	// another one, and shows only once nothing here remembers the old one
+	const isKnown = ({ id, vaultId }: Item) => {
+		const place = places.get(id) ?? vaultId;
+		if (place !== vaultId && rights.has(vaultId)) return false;
+		places.set(id, vaultId);
+		return true;
+	};
+	_items.value = items.filter(isKnown);
+	_trash.value = trash.filter(isKnown);
 	_tags.value = tags;
 	_shared.value = rights.size;
 	_vaults.value = [...vaults]
@@ -94,6 +113,8 @@ async function read(call: number) {
 			id,
 			name,
 			...(rights.has(id) && { shared: true, ...rights.get(id) }),
+			// Until the page is opened again
+			...(isTurned(rights, id) && { right: 'read' }),
 			size:
 				entriesOf(records, id).length -
 				tags.filter((tag) => tag.vaultId === id).length,
@@ -145,6 +166,7 @@ export const sealTag = (
 // Shows what was written, unless the page has been locked meanwhile
 export function show(account: string, { items, tags }: Written) {
 	if (accountId.value !== account) return;
+	for (const { id, vaultId } of items) places.set(id, vaultId);
 	const ids = new Set([...items, ...tags].map((i) => i.id));
 	_items.value = [..._items.value.filter((i) => !ids.has(i.id)), ...items];
 	_trash.value = _trash.value.filter((i) => !ids.has(i.id));

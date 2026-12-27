@@ -17,8 +17,11 @@ export const contextMenuItem = storage.defineItem<boolean>(
 	'local:contextMenu',
 	{ fallback: true }
 );
-// Per device, only ids
-export const defaultPlaceItem = storage.defineItem<Place>('local:defaultPlace');
+// Per device, only ids. `shared`: its vault was one of an organisation when the user
+// chose it; missing in what older versions have stored
+export type DefaultPlace = Place & { shared?: true };
+export const defaultPlaceItem =
+	storage.defineItem<DefaultPlace>('local:defaultPlace');
 
 const NEW_TAB = /^((chrome|edge):\/\/newtab|about:(newtab|blank|home))/;
 
@@ -42,28 +45,39 @@ export async function takeQuickSave(): Promise<QuickSave | null> {
 }
 
 // Where `stored` puts a new entry: into its folder, also if that is in another
-// vault now. Without the folder if it is gone, in the first private vault if the
-// vault is, or if nothing may be written there any more: `isOtherPlace`
+// private vault now. Without the folder if it is gone, in the first private vault if
+// the vault is, or if nothing may be written there any more: `isOtherPlace`. Never
+// into a shared vault which was not chosen as that: the ids alone prove nothing.
 export function defaultPlace(
 	vaults: Vault[],
 	items: ReadableItem[],
-	stored: Place | null
-): Place {
+	stored: DefaultPlace | null
+): Place & { isOther?: true } {
+	const isChosen = ({ id, shared }: Vault) =>
+		id === stored?.vaultId && !!shared === !!stored.shared;
+	const vaultOf = (id: string) => vaults.find((v) => v.id === id);
 	const folder = items.find(
 		(i) =>
 			i.id === stored?.parentId &&
 			i.type === 'folder' &&
-			vaults.some((v) => v.id === i.vaultId)
+			!!vaultOf(i.vaultId)
 	);
-	if (folder) return { vaultId: folder.vaultId, parentId: folder.id };
-	const vault =
-		vaults.find((v) => v.id === stored?.vaultId) ??
-		vaults.find((v) => !v.shared);
-	return { vaultId: vault?.id ?? '', parentId: null };
+	const place = folder && vaultOf(folder.vaultId);
+	if (folder && place && (!place.shared || isChosen(place)))
+		return { vaultId: place.id, parentId: folder.id };
+	const vault = vaults.find(isChosen) ?? vaults.find((v) => !v.shared);
+	return {
+		...{ vaultId: vault?.id ?? '', parentId: null },
+		...(folder && { isOther: true }),
+	};
 }
 
 // Whether `place`, from `defaultPlace`, is not where the user wanted it
-export const isOtherPlace = (place: Place, stored: Place | null): boolean =>
-	!!stored?.vaultId &&
-	place.parentId === null &&
-	place.vaultId !== stored.vaultId;
+export const isOtherPlace = (
+	place: ReturnType<typeof defaultPlace>,
+	stored: Place | null
+): boolean =>
+	!!place.isOther ||
+	(!!stored?.vaultId &&
+		place.parentId === null &&
+		place.vaultId !== stored.vaultId);

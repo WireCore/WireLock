@@ -7,6 +7,7 @@ import {
 	sealItem,
 	wrapTeamKey,
 	wrapVaultKey,
+	type ItemContent,
 	type KeyPair,
 } from '@wirelock/core';
 import type { Right } from '@wirelock/client';
@@ -147,11 +148,12 @@ export async function share(
 	name: string,
 	by: Person,
 	grants: Record<string, Right>,
-	key?: KeyPair
+	key?: KeyPair,
+	as?: string
 ): Promise<string> {
 	const { org } = by;
 	const me = key ?? (await keyOf(by));
-	const vault = await createSharedVault(name);
+	const vault = await createSharedVault(name, as);
 	const { id } = vault;
 	const publicOf = (grantee: string) => {
 		const [kind, to] = grantee.split(':');
@@ -201,6 +203,31 @@ export async function addTeam(id: string, by: Person, members: Person[]) {
 		wraps: new Map([[by.name, { from: me.publicKey, wrap }]]),
 	});
 	return team;
+}
+
+// `by`, who works with the server, seals an entry under the id `as`. Returns the step
+// which puts it into the vault.
+export async function plant(
+	by: Person,
+	vault: string,
+	as: string,
+	content: ItemContent
+): Promise<() => void> {
+	const record = await by.on(async () => {
+		const vaults = await openVaults(
+			await readRecords(serverArea),
+			by.opened
+		);
+		return sealItem(vault, vaults.get(vault)!.key, as, content);
+	});
+	return () => {
+		by.org.items.set(as, {
+			...record,
+			...{ id: as, t: null, revision: 1, kv: 1, editedAt: 1, seq: 99 },
+			moved: false,
+		});
+		by.org.touch();
+	};
 }
 
 // The server hands out a key for the vault which `who` cannot open

@@ -12,17 +12,25 @@ import {
 	sealContent,
 	type OpenVaults,
 } from '../utils/open';
-import { ITEM, VAULT, isShared, writeRecords } from '../utils/records';
+import {
+	ITEM,
+	StorageError,
+	VAULT,
+	isShared,
+	writeRecords,
+} from '../utils/records';
 import { planRestore, type OnDuplicate } from '../utils/transfer';
 import { backupTime, isTrashed } from '../utils/trash';
 import { keptVaults } from '../utils/serverArea';
 import { withItemsLock } from '../utils/vault';
-import { changeVaults, current, sealTag, show } from './itemStore';
+import { changeVaults, current, isTurned, sealTag, show } from './itemStore';
 
 // What an import adds, with the tags it needs: all in one write or nothing
 async function addAll(entries: ReadableItem[], newTags: Tag[]): Promise<void> {
 	const [items, account] = await withItemsLock(async () => {
-		const { method, opened, records, vaults } = await current();
+		const { method, opened, records, vaults, rights } = await current();
+		if (entries.some(({ vaultId }) => isTurned(rights, vaultId)))
+			throw new StorageError('movedShared');
 		const own = new Set(entries.map((i) => i.id));
 		// Another page may have deleted or moved a folder
 		const isThere = ({ vaultId, parentId }: ReadableItem) => {
