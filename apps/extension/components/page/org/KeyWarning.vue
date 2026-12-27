@@ -19,8 +19,9 @@
 		warning: OrgWarning;
 		// Of the member, as the server says it
 		name?: string;
+		// `@accepted`. The warning is gone by then, and with it what it could emit.
+		onAccepted: () => void;
 	}>();
-	const emit = defineEmits<{ accepted: [] }>();
 
 	const { t } = useI18n();
 	const { accept, keysOf } = useOrg();
@@ -93,7 +94,7 @@
 		try {
 			await accept(shown.value);
 			notify({ title: t('keys.accepted'), type: 'success' });
-			emit('accepted');
+			props.onAccepted();
 		} catch (error) {
 			report(error);
 			failure.value = orgFailureOf(error);
