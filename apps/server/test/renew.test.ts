@@ -615,6 +615,7 @@ describe('renewing the org key', () => {
 		await prisma.orgKey.updateMany({ data: { stale: true } });
 		await rest(adam);
 		const { seq } = await vaultOf('w');
+		const old = await orgKeyOf();
 		const body = await orgBody(olga, [olga, adam], [adam, mia], {
 			teams: ['t'],
 			vaults: ['v', 'w'],
@@ -654,8 +655,9 @@ describe('renewing the org key', () => {
 			['team_org', id('before'), 2],
 		]);
 		expect((await vaultOf('w')).seq).toBeGreaterThan(seq);
+		// Whoever renews it, only the old org key counts for the others
 		expect(await vouchesOf(mia)).toMatchObject([
-			{ subject: 'org', keyId: 2, from: olga.key },
+			{ subject: 'org', keyId: 2, from: old.publicKey },
 		]);
 		expect(await vouchesOf(olga)).toEqual([]);
 
@@ -756,15 +758,13 @@ describe('an org key that nobody holds', () => {
 		await addOrgKey(olga);
 		await newTeam(adam, 't', [], true);
 		await newVault(mia, 'v', true);
-		const vouches = await vouchesFor([mia]);
-		const next = { keyId: 2, vouches };
+		const next = { keyId: 2 };
 		expect(await put(adam, next)).toBe('409 O-KE');
 		expect(await result(call('DELETE', 'keys/me', olga.headers))).toBe(204);
 
 		expect(await put(mia, next)).toBe('403 A-NATR');
 		for (const keyId of [undefined, 1, 3])
 			expect(await put(adam, { ...next, keyId })).toBe('409 O-VER');
-		expect(await put(adam, { keyId: 2 })).toBe('409 R-SET');
 		const { publicKey } = await orgKeyOf();
 		expect(await put(adam, { ...next, publicKey })).toBe('400 V-IP');
 		await prisma.membershipKey.update({
@@ -789,9 +789,8 @@ describe('an org key that nobody holds', () => {
 			['team_org', 2],
 			['vault_org', 2],
 		]);
-		expect(await vouchesOf(mia)).toMatchObject([
-			{ subject: 'org', keyId: 2, from: adam.key },
-		]);
+		// Nobody can prove it, so each member has to decide
+		expect(await vouchesOf(mia)).toEqual([]);
 		expect(await put(adam, { ...next, keyId: 3 })).toBe('409 O-KE');
 	});
 
@@ -800,16 +799,15 @@ describe('an org key that nobody holds', () => {
 		await newVault(mia, 'v', true);
 		expect(await setPolicy(olga, false)).toBe(204);
 		await result(call('DELETE', 'keys/me', olga.headers));
-		const vouches = await vouchesFor([mia]);
-		expect(await put(adam, { keyId: 2, vouches })).toBe(204);
+		expect(await put(adam, { keyId: 2 })).toBe(204);
 		expect(await prisma.keyRequest.count()).toBe(0);
 		expect(await orgKeyOf()).toMatchObject({ adminsSeeAll: false });
 	});
 
-	it('has no vouches when it is the first one', async () => {
+	it('takes no vouches', async () => {
 		const vouches = await vouchesFor([adam, mia]);
-		expect(await put(olga, { vouches })).toBe('409 R-SET');
-		expect(await put(olga, { keyId: 1, vouches: [] })).toBe(204);
+		expect(await put(olga, { vouches })).toBe('400 V-IP');
+		expect(await put(olga, { keyId: 1 })).toBe(204);
 	});
 });
 
@@ -2588,7 +2586,7 @@ describe('with real keys', () => {
 						'org',
 						2,
 						newOrgKey.publicKey,
-						by.membership,
+						orgKey,
 						{ memberId: who.id, publicKey: who.key }
 					),
 				}))
@@ -2617,7 +2615,7 @@ describe('with real keys', () => {
 		expect(await postOrg(olga, renewedOrg)).toBe(204);
 		const [told] = await vouchesOf(mia);
 		expect(
-			await openVouch(org, 'org', 2, told!.wrap, olga.key, {
+			await openVouch(org, 'org', 2, told!.wrap, orgKey.publicKey, {
 				memberId: mia.id,
 				key: clients.mia.membership,
 			})
@@ -2825,25 +2823,26 @@ describe('with real keys', () => {
 		const vouchesOfKey = (
 			subject: string,
 			keyId: number,
-			publicKey: string
+			publicKey: string,
+			sender: KeyPair
 		) =>
 			Promise.all(
 				[adam, mia].map(async (who) => ({
 					memberId: who.id,
 					keyId: 1,
-					wrap: await vouch(
-						org,
-						subject,
-						keyId,
-						publicKey,
-						by.membership,
-						{
-							memberId: who.id,
-							publicKey: who.key,
-						}
-					),
+					wrap: await vouch(org, subject, keyId, publicKey, sender, {
+						memberId: who.id,
+						publicKey: who.key,
+					}),
 				}))
 			);
+		const between = await createOrgKey();
+		const renewed = {
+			...(await orgBody(olga, [olga, adam], [])),
+			publicKey: between.publicKey,
+			vouches: await vouchesOfKey('org', 2, between.publicKey, orgKey),
+		};
+		expect(await postOrg(olga, renewed)).toBe(204);
 		const { record, key } = await createMembershipKey(
 			olga.userId,
 			org,
@@ -2853,8 +2852,10 @@ describe('with real keys', () => {
 		const first = {
 			...(await membershipBody(olga, { org: true }, [])),
 			...record,
-			org: { keyId: 1, from: record.publicKey, wrap: wrap() },
-			vouches: await vouchesOfKey(olga.id, 3, record.publicKey),
+			org: { keyId: 2, from: record.publicKey, wrap: wrap() },
+			vouches: await vouchesOfKey(
+				...([olga.id, 3, record.publicKey, by.membership] as const)
+			),
 		};
 		expect(await postMembership(olga, first)).toBe(204);
 		by.membership = key;
@@ -2862,16 +2863,19 @@ describe('with real keys', () => {
 		const second = {
 			...(await orgBody(olga, [olga, adam], [])),
 			publicKey: next.publicKey,
-			vouches: await vouchesOfKey('org', 2, next.publicKey),
+			vouches: await vouchesOfKey('org', 3, next.publicKey, between),
 		};
 		expect(await postOrg(olga, second)).toBe(204);
 
-		// Each only from a key that is pinned by then
-		for (const { subject, keyId, from, wrap } of await vouchesOf(mia)) {
-			expect([subject, [...pins.values()]]).toEqual([
-				subject,
-				expect.arrayContaining([from]),
-			]);
+		// Each only from the key of its subject which is pinned by then
+		const told = await vouchesOf(mia);
+		expect(told.map((v) => [v.subject, v.keyId])).toEqual([
+			['org', 2],
+			[olga.id, 3],
+			['org', 3],
+		]);
+		for (const { subject, keyId, from, wrap } of told) {
+			expect([subject, from]).toEqual([subject, pins.get(subject)]);
 			pins.set(
 				subject,
 				await openVouch(org, subject, keyId, wrap, from, {
@@ -2918,7 +2922,6 @@ describe('with real keys', () => {
 			const replaced = {
 				keyId: 2,
 				publicKey: next.publicKey,
-				vouches: await vouchesFor([mia]),
 			};
 			expect(await put(olga, replaced)).toBe(204);
 			expect(await stale()).toMatchObject({ org: false });

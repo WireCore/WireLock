@@ -502,7 +502,8 @@ export const renewOrgKey = (
 		const { keyId, publicKey, grants, teams, vaults, recoveries } = key;
 		const set = await orgSet(tx, member);
 		requireNext(keyId, set.keyId);
-		requireNew(publicKey, member.organization.orgKey);
+		const { publicKey: old } = member.organization.orgKey!;
+		requireNew(publicKey, { publicKey: old });
 		const { publicKey: from } = await ownKey(tx, member);
 		requireFrom(from, [...grants, ...teams, ...vaults]);
 		requireSet<Omit<ForMember, keyof Sent>>(
@@ -534,7 +535,8 @@ export const renewOrgKey = (
 		await storeVouches(tx, member, key.vouches, {
 			subject: 'org',
 			keyId,
-			from,
+			// Not the member who renews it: a server could invent one.
+			from: old,
 		});
 		requireSet<Omit<Recovery, 'wrap'>>(
 			recoveries,

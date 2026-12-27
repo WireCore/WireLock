@@ -668,7 +668,7 @@ no new keys.
 | --------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `PUT /orgs/<id>/membership-key`   | members   | `{ keyId, publicKey, wrap }`; 204, `M-KE`, `M-VER`                                                                               |
 | `PUT …/membership-key/pins`       | members   | `{ revision, pins }`; 200 `{ revision }`, `S-CF`, `M-NF`                                                                         |
-| `PUT /orgs/<id>/keys`             | managers  | `{ keyId?, publicKey, from, wrap, vouches? }`; 204, `O-KE`, `O-VER`, `M-NF`, `R-ORD`, `R-SET`                                    |
+| `PUT /orgs/<id>/keys`             | managers  | `{ keyId?, publicKey, from, wrap }`; 204, `O-KE`, `O-VER`, `M-NF`, `R-ORD`                                                       |
 | `PUT /orgs/<id>/keys/mine`        | managers  | `{ keyId, from, wrap }`; 204, `O-VER`, `M-NF`, `NF` without a wrap to replace                                                    |
 | `GET /orgs/<id>/key-requests`     | members   | `?after=<id>`; 200 `KeyRequest[]`, only those the caller can fulfil                                                              |
 | `POST /key-requests/<id>/fulfill` | see below | see below; 204, `NF`, `A-NATR`, `O-VER`, `M-VER`, `V-VER`, `T-VER`, `R-ORD`                                                      |
@@ -728,8 +728,9 @@ type KeyRequest =
   like everybody else.
 - **An org key that nobody [holds](#keys-of-an-organisation)** any more, after a reset or because
   those with a wrap cannot open their own membership key, is replaced the same way by any
-  manager with a membership key: `keyId` is the next number, else `O-VER`, and `vouches` are
-  those of a [renewal](#renewing-keys). The first key has none. The wraps, grants and requests
+  manager with a membership key: `keyId` is the next number, else `O-VER`. There are no
+  [vouches](#renewing-keys), as nobody can make them without the old key: the others see
+  another key than the pinned one, and each has to accept it. The wraps, grants and requests
   of the old key go; new requests are made as far as the policy asks for them.
 - **`keys/mine`** replaces the own wrap by one from the own membership key to itself, for
   the current org key.
@@ -926,7 +927,7 @@ interface Vouch {
 	id: string;
 	subject: string; // whose key is new: a `memberId`, or `org`
 	keyId: number; // the new one
-	from: string; // the membership key that sealed it
+	from: string; // the old key of the subject, which sealed it
 	wrap: string;
 }
 ```
@@ -982,12 +983,13 @@ each `publicKey` with the pins, or a server could name one of its own.
 like a swapped one: see [format.md](format.md#organisations-and-teams). A renewal of the
 membership key or the org key carries one for every other member with a key.
 
-- Those for a new membership key are sealed from the **old** one, which the others have pinned.
-  The server stores it as `from`.
+- They are sealed from the **old** key of the `subject`, which the others have pinned: the old
+  membership key, or the old org key, whoever renews it. The server stores it as `from`. Nothing
+  else counts, also not the membership key of an owner or admin.
 - They wait until the recipient deletes them, resets the account or leaves. Several can wait for
-  one `subject`. They come in the order in which they were made: each is sealed by a key that
-  is pinned, or that one before it has told. Read them in this order, whatever their `subject`,
-  store the pins, then delete them.
+  one `subject`. They come in the order in which they were made: each is sealed by the
+  pinned key of its `subject`, or by the one that a vouch before it has told. Read them in
+  this order, whatever their `subject`, store the pins, then delete them.
 - Read them before renewing the own membership key, for whose old version they are sealed: until
   then it is `R-ORD`.
 

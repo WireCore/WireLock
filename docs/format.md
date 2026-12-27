@@ -153,7 +153,7 @@ to belong to; any other is rejected.
 | membership key, for a recovery    | the membership key itself               | org key                                |
 | membership key, after a recovery  | org key                                 | the new user key of the member         |
 | new public key of a member        | the old membership key of that member   | membership key of each other member    |
-| new public key of an organisation | membership key of who renewed it        | membership key of each other member    |
+| new public key of an organisation | the old org key                         | membership key of each other member    |
 | pins                              | the membership key itself               | the membership key                     |
 
 What a member has opened from someone else, they can seal again from their own
@@ -166,9 +166,13 @@ as `{ from, key, version }`, where `from` is that public key.
 
 A new public key moves a pin without a question only if it comes from the sender
 in the table, as pinned, and if its `keyId` is higher than the pinned one.
-Otherwise an old one could be sent again to bring back an old key. One for
-`org` counts only from an owner or admin. `openVouch` checks the sender it is
-given; the rest is up to the caller. `org` is reserved and no valid member ID.
+Otherwise an old one could be sent again to bring back an old key. For `org` too the
+sender is the old key, never a member: a server can invent an owner or admin, and with an
+org key of its own it could open the recovery wraps. **Whoever has held the org key can
+still do so together with the server**: they can vouch for a key of their own to whoever has
+the one they held pinned. When nobody holds the org key any more, its successor has no
+vouch, and each person has to accept it. `openVouch` checks the sender it is given; the rest
+is up to the caller. `org` is reserved and no valid member ID.
 
 The pins are the public keys a person has seen of the other members and of the
 organisation. The plaintext is JSON, by member ID and `org`:

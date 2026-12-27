@@ -37,13 +37,7 @@ import {
 } from './KeyRequestService.js';
 import { requireMember } from './OrgService.js';
 import { withdrawAll } from './RecoveryService.js';
-import {
-	requireNew,
-	requireRenewed,
-	requireSet,
-	storeVouches,
-	type SentVouch,
-} from './recipients.js';
+import { requireNew, requireRenewed } from './recipients.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -249,6 +243,7 @@ export const putPins = (
 
 /// The first org key, or another one after nobody holds the current one any more, 409
 /// `O-KE` before that. The caller then holds it. What was wrapped for the old one goes.
+/// Nobody can vouch for it without the old one: each member has to accept it.
 export const createOrgKey = (
 	caller: Caller,
 	organizationId: string,
@@ -257,8 +252,7 @@ export const createOrgKey = (
 		publicKey,
 		from,
 		wrap,
-		vouches,
-	}: Sent & { keyId: number; publicKey: string; vouches: SentVouch[] }
+	}: Sent & { keyId: number; publicKey: string }
 ): Promise<void> =>
 	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
 		const { id: memberId, organizationId } = member;
@@ -269,10 +263,6 @@ export const createOrgKey = (
 		if (keyId !== (old?.keyId ?? 0) + 1) throw new ApiError(409, 'O-VER');
 		requireRenewed(own);
 		requireNew(publicKey, old);
-		// Nobody has a pin for the first one.
-		const subject = { subject: 'org', keyId, from };
-		if (old) await storeVouches(tx, member, vouches, subject);
-		else requireSet(vouches, [], () => []);
 		const { userId } = caller;
 		await dropOldKey(tx, organizationId, userId);
 		const key = { keyId, publicKey, stale: false };

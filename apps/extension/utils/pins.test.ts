@@ -42,22 +42,20 @@ describe('a vouch', () => {
 		from: key(letter),
 	});
 
-	it('counts only from the pinned key of the member', () => {
-		expect(canVouch(pins, by('ann', 2, 'a'), ['ann'])).toBe(true);
-		expect(canVouch(pins, by('ann', 2, 'b'), ['ann', 'bob'])).toBe(false);
-		expect(canVouch(pins, by('ann', 2, 'x'), ['ann'])).toBe(false);
-		expect(canVouch(pins, by('eve', 2, 'a'), ['ann'])).toBe(false);
-	});
-
-	it('for the organisation only from an owner or admin', () => {
-		expect(canVouch(pins, by('org', 2, 'a'), ['ann'])).toBe(true);
-		expect(canVouch(pins, by('org', 2, 'b'), ['ann'])).toBe(false);
-		expect(canVouch(pins, by('org', 2, 'o'), ['ann'])).toBe(false);
+	it('counts only from the pinned key of its subject', () => {
+		expect(canVouch(pins, by('ann', 2, 'a'))).toBe(true);
+		expect(canVouch(pins, by('org', 2, 'o'))).toBe(true);
+		for (const from of ['b', 'x', 'o'])
+			expect(canVouch(pins, by('ann', 2, from))).toBe(false);
+		// Whatever role they have
+		for (const from of ['a', 'b', 'x'])
+			expect(canVouch(pins, by('org', 2, from))).toBe(false);
+		expect(canVouch(pins, by('eve', 2, 'a'))).toBe(false);
 	});
 
 	it('does not bring an old key back', () => {
-		expect(canVouch(pins, by('bob', 3, 'b'), [])).toBe(false);
-		expect(canVouch(pins, by('bob', 2, 'b'), [])).toBe(false);
+		expect(canVouch(pins, by('bob', 3, 'b'))).toBe(false);
+		expect(canVouch(pins, by('bob', 2, 'b'))).toBe(false);
 		expect(isSettled(pins, by('bob', 3, 'b'))).toBe(true);
 		expect(isSettled(pins, by('bob', 4, 'b'))).toBe(false);
 	});
@@ -157,7 +155,7 @@ describe('mergePins', () => {
 			expect(checkPin(pins, 'ann', pin(letter))).toBe('changed');
 		expect(isPinned(pins, pins.ann.publicKey)).toBe(false);
 		const vouch = { subject: 'ann', keyId: 9, from: pins.ann.publicKey };
-		expect(canVouch(pins, vouch, ['ann'])).toBe(false);
+		expect(canVouch(pins, vouch)).toBe(false);
 		expect(isSettled(pins, { ...vouch, keyId: 1 })).toBe(false);
 	});
 

@@ -31,7 +31,6 @@ import {
 	ORG,
 	canVouch,
 	checkPin,
-	isPinned,
 	isSettled,
 	movedPin,
 	trustedKey,
@@ -200,7 +199,7 @@ async function takeVouches(
 	if (!org.vouches) return { done, refused };
 	const path = `orgs/${inUrl(org.id)}/vouches`;
 	const vouches = await ask('GET', path, undefined, isVouches);
-	const { pins, managers, key } = known;
+	const { pins, key } = known;
 	for (const vouch of vouches) {
 		const { id, subject, keyId, from, wrap } = vouch;
 		const isKnown =
@@ -211,7 +210,7 @@ async function takeVouches(
 			continue;
 		}
 		const to = { memberId: org.memberId, key };
-		const publicKey = canVouch(pins, vouch, managers)
+		const publicKey = canVouch(pins, vouch)
 			? await openVouch(org.id, subject, keyId, wrap, from, to).catch(
 					() => null
 				)
@@ -463,25 +462,18 @@ async function runOrg(
 	for (const { id, key } of members)
 		if (key && id !== org.memberId && !look(known, id, key))
 			warn({ member: id, reason: 'changed', key });
-	const isNew = (subject: string) =>
-		!seen.has(subject) && Object.hasOwn(pins, subject);
-	// Whoever is new here may be the one who speaks: the next pass looks again
-	const waits = new Set<string>();
-	for (const { subject, from } of refused)
-		if (
-			isNew(subject) ||
-			isPinned(pins, from, Object.keys(pins).filter(isNew))
-		)
-			waits.add(subject);
-		else
+	const isOther = !!orgKey && !look(known, ORG, orgKey);
+	for (const { subject } of refused)
+		// The next pass knows what to do with one about whoever is new here. That the
+		// org key is another one is said below.
+		if (seen.has(subject) && !(subject === ORG && isOther))
 			warn({
 				...(subject !== ORG && { member: subject }),
 				reason: 'sender',
 			});
 	if (orgKey) {
 		const { keyId, publicKey } = orgKey;
-		if (!look(known, ORG, orgKey) && !waits.has(ORG))
-			warn({ reason: 'changed', key: { keyId, publicKey } });
+		if (isOther) warn({ reason: 'changed', key: { keyId, publicKey } });
 	} else if (Object.hasOwn(pins, ORG)) warn({ reason: 'changed' });
 	else if (orgKey === null && isManager && !isStale) {
 		const pair = await createOrgKey();

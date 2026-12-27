@@ -670,32 +670,139 @@ describe('a vouch', () => {
 		expect(await warnings(bob)).toEqual([]);
 	});
 
-	it('from somebody seen in the same pass waits without a warning', async () => {
+	it('about somebody seen in the same pass goes without a warning', async () => {
 		const ann = await join('ann', 'owner');
 		const bob = await join('bob');
 		await work(ann);
 		await work(bob);
-		const eve = await join('eve', 'admin');
-		await work(eve);
-		// The new admin has renewed the org key
-		const { publicKey } = await createOrgKey();
-		const to = {
-			memberId: org.memberId('bob'),
-			publicKey: org.members.get('bob')!.key!.publicKey,
-		};
-		const by = await keyOf(eve);
-		const wrap = await vouch(
-			...([org.id, 'org', 2, publicKey, by, to] as const)
-		);
-		Object.assign(org.orgKey!, { keyId: 2, publicKey });
-		org.members.get('bob')!.vouches.push({
-			...{ id: 'v', subject: 'org', keyId: 2, from: by.publicKey, wrap },
-		});
+		await work(await join('cem'));
+		await renew('cem', await createOrgKey(), bob);
 		await pass(bob);
 		expect(await warnings(bob)).toEqual([]);
 		await work(bob);
 		expect(await warnings(bob)).toEqual([]);
 		expect(org.members.get('bob')!.vouches).toEqual([]);
+	});
+
+	describe('for a new org key', () => {
+		// `sender`: undefined, nobody vouches for it
+		async function renewOrg(by: Person, to: Person[], sender?: KeyPair) {
+			const next = await createOrgKey();
+			const { publicKey } = next;
+			const keyId = org.orgKey!.keyId + 1;
+			const me = await keyOf(by);
+			for (const { name } of sender ? to : []) {
+				const { id: memberId, key, vouches } = org.members.get(name)!;
+				const recipient = { memberId, publicKey: key!.publicKey };
+				const wrap = await vouch(
+					...([org.id, 'org', keyId, publicKey] as const),
+					...([sender!, recipient] as const)
+				);
+				const from = sender!.publicKey;
+				const id = `org-${keyId}`;
+				vouches.push({ id, subject: 'org', keyId, from, wrap });
+			}
+			const wraps = new Map<string, { from: string; wrap: string }>();
+			for (const [name, { id, role, key }] of org.members) {
+				if (role === 'member' || !key) continue;
+				const wrap = await wrapOrgKey(
+					...([org.id, keyId, id, next, me, key.publicKey] as const)
+				);
+				wraps.set(name, { from: me.publicKey, wrap });
+			}
+			org.orgKey = { keyId, publicKey, stale: false, wraps };
+			return next;
+		}
+		const orgKeyOf = async (person: Person) => {
+			const { keyId, publicKey, wraps } = org.orgKey!;
+			const { from, wrap } = wraps.get(person.name)!;
+			return openOrgKey(
+				...([org.id, keyId, org.memberId(person.name), wrap] as const),
+				...([await keyOf(person), from, publicKey] as const)
+			);
+		};
+		const begin = async () => {
+			const ann = await join('ann', 'owner');
+			const bob = await join('bob');
+			const cem = await join('cem', 'admin');
+			for (const person of [ann, bob, cem, ann, cem, bob])
+				await work(person);
+			await share('Of Ann', ann, { 'member:bob': 'read' });
+			await work(bob);
+			org.writes.length = 0;
+			return { ann, bob, cem };
+		};
+		const isStopped = async (bob: Person) => {
+			const { keyId, publicKey } = org.orgKey!;
+			expect(await warnings(bob)).toEqual([
+				{
+					...{ org: org.id, reason: 'changed' },
+					key: { keyId, publicKey },
+				},
+			]);
+			expect(org.members.get('bob')!.recovery).toBeUndefined();
+			expect(envelopes()).toEqual([]);
+		};
+
+		it('counts from no admin, invented or not', async () => {
+			const { ann, bob } = await begin();
+			const evil = await createOrgKey();
+			org.join('eve', 'admin');
+			const { publicKey } = evil;
+			org.members.get('eve')!.key = {
+				...{ keyId: 1, publicKey, wrap: 'x', stale: false },
+			};
+			org.recovery = true;
+			for (const sender of [evil, await keyOf(ann)]) {
+				org.members.get('bob')!.vouches = [];
+				org.orgKey!.keyId = 1;
+				await renewOrg(ann, [bob], sender);
+				await work(bob);
+				await isStopped(bob);
+			}
+		});
+
+		it('counts from the old one, whoever has renewed it', async () => {
+			const { bob, cem } = await begin();
+			await renewOrg(cem, [bob], await orgKeyOf(cem));
+			org.recovery = true;
+			await work(bob);
+			expect(await warnings(bob)).toEqual([]);
+			const member = org.members.get('bob')!;
+			expect(member.vouches).toEqual([]);
+			expect(member.recovery).toMatchObject({ orgKeyId: 2 });
+			expect(await shown(bob)).toEqual([['Of Ann', 'In Of Ann']]);
+		});
+
+		it('leads through two while offline, also on another device', async () => {
+			const { ann, bob, cem } = await begin();
+			const other = bob.otherDevice();
+			await work(other);
+			const second = await renewOrg(cem, [bob], await orgKeyOf(cem));
+			await renewOrg(ann, [bob], second);
+			for (const device of [bob, other]) {
+				await work(device);
+				expect(await warnings(device)).toEqual([]);
+			}
+			org.recovery = true;
+			await work(other);
+			const { recovery } = org.members.get('bob')!;
+			expect(recovery).toMatchObject({ orgKeyId: 3 });
+		});
+
+		it('is missing for a replaced one, which takes a click', async () => {
+			const { ann, bob } = await begin();
+			org.recovery = true;
+			await renewOrg(ann, [bob]);
+			await work(bob);
+			await isStopped(bob);
+			const [warning] = await warnings(bob);
+			await bob.on(() => acceptPin(bob.opened, warning, warning.key!));
+			await work(bob);
+			expect(await warnings(bob)).toEqual([]);
+			const { recovery } = org.members.get('bob')!;
+			expect(recovery).toMatchObject({ orgKeyId: 2 });
+		});
 	});
 
 	it('which was sent again does not bring an old key back', async () => {

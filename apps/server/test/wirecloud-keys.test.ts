@@ -229,18 +229,6 @@ const putOrgKey = (by: Member, over: object = {}) =>
 		wrap: wrap(),
 		...over,
 	});
-/// The vouches of a new org key, for all others in the company with a key.
-async function vouchesOf(by: Member) {
-	const others = await prisma.membershipKey.findMany({
-		where: { member: { organizationId: by.org, id: { not: by.id } } },
-	});
-	return others.map(({ memberId, keyId }) => ({
-		memberId,
-		keyId,
-		wrap: wrap(48),
-	}));
-}
-
 const one = (account: string, fields: object = {}) => ({
 	company: 'c1',
 	account,
@@ -411,7 +399,7 @@ describe('a sign-in that does not name the company', () => {
 		await signIn('olga', [at('c2')]);
 
 		// Neither replaced nor given anything until she is back
-		const next = { keyId: 2, vouches: await vouchesOf(adam) };
+		const next = { keyId: 2 };
 		expect(await result(putOrgKey(adam, next))).toBe('409 O-KE');
 		const path = `orgs/${org}/key-requests`;
 		expect((await call('GET', path, adam.headers)).json()).toEqual([]);
@@ -433,8 +421,7 @@ describe('a sign-in that does not name the company', () => {
 		await apply(event('membership.revoked', one('olga')));
 		expect(await result(putOrgKey(adam, next))).toBe('409 O-KE');
 		await later();
-		const vouches = await vouchesOf(adam);
-		expect(await result(putOrgKey(adam, { keyId: 2, vouches }))).toBe(204);
+		expect(await result(putOrgKey(adam, { keyId: 2 }))).toBe(204);
 		expect(await orgKeyOf(org)).toEqual({
 			stale: false,
 			holders: [adam.id],
@@ -625,8 +612,7 @@ describe('the end of a membership', () => {
 		expect(await markOf('m')).toBeNull();
 		// Whoever comes next replaces it.
 		const eve = await newPerson('eve', at('c1', 'admin'));
-		const vouches = await vouchesOf(eve);
-		expect(await result(putOrgKey(eve, { keyId: 2, vouches }))).toBe(204);
+		expect(await result(putOrgKey(eve, { keyId: 2 }))).toBe(204);
 	});
 
 	it('takes who rests, too', async () => {
@@ -764,9 +750,7 @@ describe('before a membership ends', () => {
 		expect(log).toHaveLength(logBefore.length + 2);
 		expect((await syncOf(mia)).vaults).toEqual(grants);
 		// As if nothing had been
-		expect(await result(putOrgKey(olga, { keyId: 2, vouches: [] }))).toBe(
-			'409 O-KE'
-		);
+		expect(await result(putOrgKey(olga, { keyId: 2 }))).toBe('409 O-KE');
 		const [written] = await send(mia, item('x', 'v'));
 		expect(written).toMatchObject({ ok: true });
 	});
@@ -1196,8 +1180,7 @@ describe('a role', () => {
 		await apply(roleOf('adam', 'member'), roleOf('olga', 'member'));
 		expect(await orgKeyOf(org)).toEqual({ stale: true, holders: [] });
 		await apply(roleOf('mia', 'admin'));
-		const vouches = await vouchesOf(mia);
-		expect(await result(putOrgKey(mia, { keyId: 2, vouches }))).toBe(204);
+		expect(await result(putOrgKey(mia, { keyId: 2 }))).toBe(204);
 	});
 
 	it('that ends marks the keys sealed for a recovery', async () => {

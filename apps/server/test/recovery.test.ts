@@ -1024,21 +1024,11 @@ describe('a membership key in another organisation', () => {
 	});
 	const stored = () => membershipKeyOf(there);
 	const replaceOrgKey = async (by: Member) => {
-		const keys = await prisma.membershipKey.findMany({
-			where: { member: { organizationId: other } },
-		});
 		const body = {
 			keyId: 2,
 			publicKey: base64(32),
 			from: by.key,
 			wrap: wrap(),
-			vouches: keys
-				.filter(({ memberId }) => memberId !== by.id)
-				.map(({ memberId, keyId }) => ({
-					memberId,
-					keyId,
-					wrap: wrap(48),
-				})),
 		};
 		return result(call('PUT', `orgs/${other}/keys`, by.headers, body));
 	};
@@ -1542,10 +1532,6 @@ describe('renewals', () => {
 			publicKey: base64(32),
 			from: ann.key,
 			wrap: wrap(),
-			vouches: (await recipients(mia)).map((one) => ({
-				...one,
-				wrap: wrap(48),
-			})),
 		};
 		expect(
 			await result(call('PUT', `orgs/${org}/keys`, ann.headers, body))

@@ -30,7 +30,6 @@ const vouches = z.array(
 const orgKey = sent.extend({
 	keyId: keyId.default(1),
 	publicKey,
-	vouches: vouches.default([]),
 });
 /// The wraps of current keys of teams and vaults for a renewed key
 const teams = z.array(sent.extend({ teamId }));

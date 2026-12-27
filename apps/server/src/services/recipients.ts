@@ -52,7 +52,7 @@ export interface SentVouch {
 }
 
 /// Keeps the vouches for a new key of `subject`, for exactly those of `othersOf`. `from`:
-/// the membership key that they have pinned.
+/// the old public key of `subject`, which they have pinned and which has sealed them.
 export async function storeVouches(
 	tx: Tx,
 	member: MemberWithKeys,

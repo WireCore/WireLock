@@ -319,7 +319,8 @@ export async function openReleased(
 }
 
 // Tells a member the new public key of `subject`, a member id or `org`, so that
-// a renewed key does not look like a swapped one. `keyId` is the new one: a vouch
+// a renewed key does not look like a swapped one. `sender` is the old key of the
+// `subject`, which the others have pinned. `keyId` is the new one: a vouch
 // counts only if it is higher than the pinned one, which the caller checks
 export async function vouch(
 	orgId: string,

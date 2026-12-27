@@ -353,7 +353,7 @@ model MembershipKey {
 }
 
 /// Tells a member the new public key of another one, or of the organisation, sealed by
-/// who renewed it. It waits until the recipient has read and deleted it.
+/// the old key of the same subject. It waits until the recipient has read and deleted it.
 model KeyVouch {
   id             String @id @default(uuid())
   organizationId String

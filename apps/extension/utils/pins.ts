@@ -50,19 +50,15 @@ export const isPinned = (
 	publicKey !== DISPUTED &&
 	subjects.some((subject) => pinOf(pins, subject)?.publicKey === publicKey);
 
-// Whether a vouch for `subject` can move the pin. `managers`: who may speak for the
-// organisation; a member speaks for themselves.
+// Whether a vouch can move the pin: only the pinned key speaks for its successor, also
+// for the organisation. A server can invent an owner or admin.
 export function canVouch(
 	pins: Pins,
-	{ subject, keyId, from }: { subject: string; keyId: number; from: string },
-	managers: string[]
+	{ subject, keyId, from }: { subject: string; keyId: number; from: string }
 ): boolean {
 	const pin = pinOf(pins, subject);
 	return (
-		!!pin &&
-		!isDisputed(pin) &&
-		keyId > pin.keyId &&
-		isPinned(pins, from, subject === ORG ? managers : [subject])
+		!!pin && !isDisputed(pin) && keyId > pin.keyId && from === pin.publicKey
 	);
 }
 
