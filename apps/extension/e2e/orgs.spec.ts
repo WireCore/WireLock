@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchExtension, openApp } from './helpers';
+import { launchExtension, openApp, openPopup } from './helpers';
 import { ServerAccount, ServerOrg } from './server';
 
 // The page's extension API, only used inside `evaluate`.
@@ -79,6 +79,11 @@ const versionOf = async (person: ServerAccount, id: string) => {
 	const { shared } = vaults.find((one) => one.id === id)!;
 	return [shared!.version, shared!.stale];
 };
+const rightOf = (page: Page, id: string) =>
+	page.evaluate(async (name) => {
+		const { [name]: found } = await chrome.storage.local.get(name);
+		return (found as { right?: string } | undefined)?.right;
+	}, `srv:wl1:vault:${id}`);
 const report = (page: Page) =>
 	page.evaluate(async () => {
 		const name = 'srv:orgReport';
@@ -243,6 +248,306 @@ test('says which vault waits for a new key, and why', async () => {
 	).toBeVisible();
 });
 
+// Ann owns the org, and Bob has the right to its vault with one note
+async function pair(right: 'read' | 'write') {
+	const [ann, bob] = people;
+	const org = await ServerOrg.create(ann);
+	await org.add(bob);
+	const one = await open(ann);
+	const two = await open(bob);
+	const hasKeys = async () =>
+		(await org.members()).filter(({ key }) => key).length === 2 &&
+		!!(await ann.org(org.id)).orgKey?.own;
+	await expect.poll(hasKeys, { timeout: 15_000 }).toBe(true);
+	const id = await org.share('Gemeinsam', 'Erste', bob, right);
+	for (const page of [one, two]) {
+		await askForSync(page);
+		await expect(row(page, 'Erste')).toBeVisible();
+	}
+	return { ann, bob, org, id, one, two };
+}
+const detailOf = (page: Page) =>
+	page.getByRole('complementary', { name: 'Eintrag' });
+const dialogOf = (page: Page) => page.getByRole('dialog');
+const button = (within: Page | Locator, name: string | RegExp) =>
+	within.getByRole('button', { name, exact: typeof name === 'string' });
+const field = (within: Page | Locator, name: string) =>
+	within.getByLabel(name, { exact: true });
+const popupOf = (page: Page) =>
+	openPopup(page.context(), new URL(page.url()).host);
+
+test('two people write in a shared vault', async () => {
+	const { one, two } = await pair('write');
+	await vault(two, 'Gemeinsam').click();
+	await two.locator('[data-new]').click();
+	const form = dialogOf(two);
+	await expect(field(form, 'Tresor')).toHaveValue(/.+/);
+	await field(form, 'Titel').fill('Von Bob');
+	await field(form, 'Adresse').fill('https://example.com/bob');
+	await two.keyboard.press('Enter');
+	await expect(row(two, 'Von Bob')).toBeVisible();
+
+	await askForSync(two);
+	await expect(async () => {
+		await askForSync(one);
+		await expect(row(one, 'Von Bob')).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	await row(one, 'Von Bob').click();
+	await button(detailOf(one), 'Bearbeiten').click();
+	await field(detailOf(one), 'Titel').fill('Von beiden');
+	await button(detailOf(one), 'Speichern').click();
+	await expect(row(one, 'Von beiden')).toBeVisible();
+	await askForSync(one);
+	await expect(async () => {
+		await askForSync(two);
+		await expect(row(two, 'Von beiden')).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+
+	// Bob may put it into the trash and take it back, but not delete it for good
+	await row(two, 'Von beiden').click();
+	await button(detailOf(two), 'Löschen').click();
+	await expect(row(two, 'Von beiden')).toBeHidden();
+	await two
+		.getByRole('navigation')
+		.getByRole('button', { name: /^Papierkorb/ })
+		.click();
+	const trash = two.getByRole('region', { name: 'Papierkorb' });
+	await expect(trash.getByText('Von beiden')).toBeVisible();
+	await expect(button(trash, 'Papierkorb leeren')).toHaveCount(0);
+	await expect(button(trash, '„Von beiden“ endgültig löschen')).toHaveCount(
+		0
+	);
+	await trash.locator('[data-restore]').click();
+	await expect(trash.getByText('Der Papierkorb ist leer.')).toBeVisible();
+});
+
+test('offers nothing but reading in a vault which is only for that', async () => {
+	const { id, one, two, org, bob } = await pair('read');
+	const other = await org.share('Zum Schreiben', 'Dort', bob, 'write');
+	expect(other).not.toBe(id);
+	await askForSync(two);
+	await vault(two, 'Zum Schreiben').click();
+	const list = two.getByRole('region', { name: 'Liste' });
+	await expect(list.locator('[draggable="true"]')).toHaveCount(1);
+	await vault(two, 'Gemeinsam').click();
+	await expect(list.getByText('Du kannst hier nur lesen')).toBeVisible();
+	await expect(button(list, 'Tresor-Aktionen')).toHaveCount(0);
+	await expect(row(two, 'Erste')).toHaveAttribute('data-row', /.+/);
+	const draggable = list.locator('[draggable="true"]');
+	await expect(draggable).toHaveCount(0);
+	await row(two, 'Erste').click();
+	for (const name of ['Bearbeiten', 'Verschieben', 'Löschen'])
+		await expect(button(detailOf(two), name)).toHaveCount(0);
+
+	// It is no choice, neither for an entry nor as the standard folder
+	await two.locator('[data-new]').click();
+	const choices = field(dialogOf(two), 'Tresor').locator('option');
+	await expect(choices).toHaveCount(2);
+	await expect(choices.filter({ hasText: 'Gemeinsam' })).toHaveCount(0);
+	await two.keyboard.press('Escape');
+	await two
+		.getByRole('navigation')
+		.getByRole('button', { name: 'Einstellungen' })
+		.click();
+	const standard = field(two, 'Standardordner beim Speichern');
+	await expect(standard.locator('option')).toHaveCount(2);
+	await standard.selectOption({ label: 'Zum Schreiben / Ohne Ordner' });
+
+	const popup = await popupOf(two);
+	await popup.getByText('Gemeinsam').first().click();
+	await expect(popup.getByText('Du kannst hier nur lesen')).toBeVisible();
+	await expect(button(popup, 'Neuer Ordner')).toHaveCount(0);
+	await popup.locator('[data-row]').filter({ hasText: 'Erste' }).click();
+	await expect(popup.getByRole('heading', { name: 'Erste' })).toBeVisible();
+	await expect(button(popup, 'Zurück')).toBeFocused();
+	for (const name of ['Speichern', 'Löschen'])
+		await expect(button(popup, name)).toHaveCount(0);
+
+	// The standard folder is only for reading now: nothing is saved unasked
+	await org.setRight(other, bob, 'read');
+	await askForSync(two);
+	await expect(
+		two.getByText('Im Tresor deines Standardordners kannst du nicht mehr')
+	).toBeVisible();
+	const page = { title: 'Seite', url: 'https://example.com/seite' };
+	const [worker] = two.context().serviceWorkers();
+	await worker.evaluate((tab) => {
+		chrome.action.openPopup = () => Promise.resolve();
+		(
+			chrome.contextMenus.onClicked as unknown as {
+				dispatch(info: object, tab: object): void;
+			}
+		).dispatch({ menuItemId: 'save-default' }, tab);
+	}, page);
+	const saving = await popupOf(two);
+	await expect(
+		saving.getByText(
+			'Im Tresor deines Standardordners kannst du nicht mehr'
+		)
+	).toBeVisible();
+	await expect(field(saving, 'Titel')).toHaveValue('Seite');
+	await expect(field(saving, 'Tresor')).toHaveCount(0);
+	await button(saving, 'Speichern').click();
+	await expect(row(two, 'Seite')).toBeHidden();
+	await two.getByRole('navigation').locator('[data-vault]').first().click();
+	await expect(row(two, 'Seite')).toBeVisible();
+
+	// Nothing to take back either from what others threw away
+	await row(one, 'Erste').click();
+	await button(detailOf(one), 'Löschen').click();
+	await askForSync(one);
+	await two
+		.getByRole('navigation')
+		.getByRole('button', { name: /^Papierkorb/ })
+		.click();
+	const trash = two.getByRole('region', { name: 'Papierkorb' });
+	await expect(async () => {
+		await askForSync(two);
+		await expect(trash.getByText('Erste')).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	await expect(trash.locator('li button')).toHaveCount(0);
+	await expect(button(trash, 'Papierkorb leeren')).toHaveCount(0);
+});
+
+test('moves a folder into the team and back, after a question', async () => {
+	const { one, two } = await pair('write');
+	const nav = one.getByRole('navigation');
+	await button(nav, 'Ordner anlegen').click();
+	await field(dialogOf(one), 'Name').fill('Reise');
+	await button(dialogOf(one), 'Ordner anlegen').click();
+	await nav.locator('[data-folder]').filter({ hasText: 'Reise' }).click();
+	for (const title of ['Zug', 'Hotel']) {
+		await one.locator('[data-new]').click();
+		await field(dialogOf(one), 'Titel').fill(title);
+		await field(dialogOf(one), 'Adresse').fill(`https://${title}.example`);
+		await one.keyboard.press('Enter');
+		await expect(row(one, title)).toBeVisible();
+	}
+
+	// By keyboard, as dragging is not for everybody
+	await button(one, 'Ordner-Aktionen').focus();
+	await one.keyboard.press('Enter');
+	await button(
+		dialogOf(one),
+		'In anderen Tresor oder Ordner verschieben'
+	).press('Enter');
+	const dialog = dialogOf(one);
+	const places = field(dialog, 'Tresor');
+	await expect(places).toBeFocused();
+	await expect(dialog.getByText('Andere Personen')).toHaveCount(0);
+	await places.selectOption({ label: 'Gemeinsam' });
+	await expect(
+		dialog.getByText('Andere Personen bekommen Zugriff')
+	).toBeVisible();
+	await expect(dialog).toContainText(
+		'Alle mit Zugriff auf „Gemeinsam“ können danach 2 Einträge lesen'
+	);
+	await button(dialog, 'Verschieben').press('Enter');
+	await expect(dialog).toBeHidden();
+	await expect(async () => {
+		await askForSync(two);
+		await expect(row(two, 'Zug')).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	// One of each, and the folder too
+	await expect(row(one, 'Zug')).toHaveCount(1);
+	const folder = (page: Page) =>
+		page.locator('[data-folder]').filter({ hasText: 'Reise' });
+	await expect(folder(one)).toHaveCount(1);
+	await expect(folder(two)).toHaveCount(1);
+
+	// Bob may not take it away from the others
+	await folder(two).click();
+	await button(two, 'Ordner-Aktionen').click();
+	await dialogOf(two)
+		.getByRole('button', { name: /erschieben/ })
+		.click();
+	await expect(field(dialogOf(two), 'Ordner')).toBeVisible();
+	await expect(field(dialogOf(two), 'Tresor')).toHaveCount(0);
+	await two.keyboard.press('Escape');
+
+	// Dropping asks, too
+	const own = nav.locator('[data-vault]').first();
+	await folder(one).dragTo(own);
+	await expect(dialog).toContainText('Andere Personen verlieren den Zugriff');
+	await expect(dialog).toContainText(
+		'Alle anderen können 2 Einträge aus „Gemeinsam“ danach nicht mehr lesen.'
+	);
+	await button(dialog, 'Verschieben').click();
+	await expect(async () => {
+		await askForSync(two);
+		await expect(row(two, 'Zug')).toBeHidden({ timeout: 1_000 });
+	}).toPass();
+	await expect(row(one, 'Zug')).toHaveCount(1);
+	await expect(folder(two)).toHaveCount(0);
+});
+
+test('keeps what was typed when the right or the access is gone', async () => {
+	const { two, org, id, bob } = await pair('write');
+	await two.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await row(two, 'Erste').click();
+	const detail = detailOf(two);
+	await button(detail, 'Bearbeiten').click();
+	await field(detail, 'Notiz').fill('Lange getippt');
+	await org.setRight(id, bob, 'read');
+	await askForSync(two);
+	// The view under the form follows the right
+	await expect(vault(two, 'Gemeinsam')).toBeVisible();
+	await expect.poll(() => rightOf(two, id), { timeout: 15_000 }).toBe('read');
+	await button(detail, 'Speichern').click();
+	await expect(detail).toContainText(
+		'Dein Recht in diesem Tresor reicht dafür nicht mehr aus.'
+	);
+	await expect(field(detail, 'Notiz')).toHaveValue('Lange getippt');
+	await button(detail, 'Meinen Text kopieren').press('Enter');
+	await expect
+		.poll(() => two.evaluate(() => navigator.clipboard.readText()))
+		.toContain('Lange getippt');
+
+	// No access at all: the text goes on into the own vault only if asked to
+	await org.setRight(id, bob);
+	await askForSync(two);
+	await expect(vault(two, 'Gemeinsam')).toHaveCount(0);
+	await expect(field(detail, 'Notiz')).toHaveValue('Lange getippt');
+	await button(detail, 'Speichern').click();
+	await expect(detail).toContainText('Du hast keinen Zugriff mehr');
+	await expect(field(detail, 'Notiz')).toHaveValue('Lange getippt');
+});
+
+test('says how many changes wait in a vault without access, and gives them up', async () => {
+	const { two, org, id, bob } = await pair('write');
+	bob.line.cut();
+	await row(two, 'Erste').click();
+	const detail = detailOf(two);
+	await button(detail, 'Bearbeiten').click();
+	await field(detail, 'Notiz').fill('Nicht gesendet');
+	await button(detail, 'Speichern').click();
+	await expect(detail.getByText('Nicht gesendet')).toBeVisible();
+	await org.setRight(id, bob);
+	bob.line.mend();
+	await askForSync(two);
+	const notice = two.locator('[data-notice]');
+	await expect(notice).toContainText(
+		'Du hast keinen Zugriff mehr auf einen geteilten Tresor',
+		{ timeout: 15_000 }
+	);
+	await expect(notice).toContainText('1 Änderung von dir');
+	await expect(row(two, 'Erste')).toBeHidden();
+	await two.reload();
+	await expect(notice).toContainText('1 Änderung von dir');
+	await button(notice, 'Änderungen verwerfen').focus();
+	await two.keyboard.press('Enter');
+	const ask = two.getByRole('alertdialog');
+	await expect(ask).toContainText('1 Änderung verwerfen?');
+	await button(ask, 'Abbrechen').press('Enter');
+	await expect(notice).toBeVisible();
+	await button(notice, 'Änderungen verwerfen').press('Enter');
+	await button(ask, 'Änderungen verwerfen').press('Enter');
+	await expect(notice).toBeHidden();
+	await expect
+		.poll(() => two.evaluate(() => document.activeElement?.tagName))
+		.toBe('H1');
+});
+
 test('shows shared vaults without a click, also of a team', async () => {
 	const [ann, bob, cem] = people;
 	const org = await ServerOrg.create(ann);
@@ -319,12 +624,9 @@ test('shows shared vaults without a click, also of a team', async () => {
 	// Only for reading, and gone with the lock
 	await row(three, 'Fürs Team').click();
 	const detail = three.getByRole('complementary', { name: 'Eintrag' });
-	await detail.getByRole('button', { name: 'Bearbeiten' }).click();
-	await detail.getByLabel('Titel', { exact: true }).fill('Anders');
-	await detail.getByRole('button', { name: 'Speichern' }).click();
-	await expect(
-		detail.getByText('In einem geteilten Tresor kannst du hier nur lesen.')
-	).toBeVisible();
+	await expect(detail.getByText('Vom Team')).toBeVisible();
+	for (const name of ['Bearbeiten', 'Verschieben', 'Löschen'])
+		await expect(detail.getByRole('button', { name })).toHaveCount(0);
 	await three.getByRole('button', { name: 'Sperren' }).click();
 	await expect(three.getByText('Fürs Team')).toHaveCount(0);
 

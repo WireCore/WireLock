@@ -117,7 +117,8 @@
 			await giveUp();
 			isAsking.value = false;
 			await nextTick();
-			if (document.activeElement === document.body) emit('left');
+			// The button which opened the dialog is gone
+			emit('left');
 		} catch (error) {
 			report(error);
 		}

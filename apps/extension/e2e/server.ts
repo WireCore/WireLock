@@ -433,6 +433,18 @@ export class ServerOrg {
 		});
 	}
 
+	// Without `right`: no access any more
+	async setRight(
+		id: string,
+		person: ServerAccount,
+		right?: Right
+	): Promise<void> {
+		const member = await this.memberOf(person);
+		const path = `vaults/${id}/grants/${member.id}`;
+		if (right) await this.owner.ask('PATCH', path, { right });
+		else await this.owner.ask('DELETE', path);
+	}
+
 	// As if only the server said that this person, or team, has a grant
 	async dropProof(
 		id: string,
