@@ -321,6 +321,7 @@
 		"right": "Dein Recht in diesem Tresor reicht dafür nicht mehr aus. Es wurde nichts gespeichert.",
 		"noAccess": "Du hast keinen Zugriff mehr auf diesen Tresor. Es wurde nichts gespeichert.",
 		"closed": "Dieser Tresor lässt sich gerade nicht öffnen, weil sein Schlüssel hier nicht angenommen ist. Der Eintrag dort bleibt, wie er ist. Es wurde nichts gespeichert.",
+		"movedShared": "Dieser Eintrag wurde inzwischen in einen geteilten Tresor verschoben. Damit dein Text nicht ungefragt zu anderen kommt, wurde nichts gespeichert. Wähle, wo er hin soll.",
 		"copyTyped": "Meinen Text kopieren",
 		"onTheWay": "Dieser Eintrag wird gerade in einen anderen Tresor verschoben. Versuch es nach dem nächsten Abgleich noch einmal.",
 		"unmerged": "Dieser Eintrag wurde auch auf einem anderen Gerät geändert. Löse zuerst den Konflikt.",

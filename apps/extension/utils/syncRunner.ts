@@ -159,7 +159,7 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 	const there = await serverArea.get(asked.map((id) => VAULT + id));
 	// A move which has left its entry is told as that
 	const left = new Set(result.unmoved.map(({ key }) => key));
-	const undone = (await undoneIn(refused)).filter((key) => !left.has(key));
+	const undone = await undoneIn(refused);
 	const synced = await syncedVaults();
 	await updateStatus((now) => ({
 		owner: keys === 'missing' || keys === 'other' ? now.owner : owner,
@@ -174,7 +174,7 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 			result.lost.map(({ vault }) => vault)
 		).filter((id) => !synced.has(id)),
 		unmoved: [...(now.unmoved ?? []), ...result.unmoved],
-		undone: union(now.undone, undone),
+		undone: union(now.undone, undone).filter((key) => !left.has(key)),
 		...(now.reset && keys === 'missing' && { reset: now.reset }),
 	}));
 	await browser.alarms.clear(RETRY);

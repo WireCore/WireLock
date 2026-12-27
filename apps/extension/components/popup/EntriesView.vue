@@ -460,11 +460,11 @@
 			shown.name === 'entry' || shown.name === 'note'
 				? shown.item
 				: undefined;
-		// Out of one which is out of reach, nothing moves: it is a copy
+		// Without the old one here, nothing moves: it is a copy
 		const isMoved =
 			!!before &&
 			before.id !== item.id &&
-			vaults.value.some((v) => v.id === before.vaultId);
+			items.value.some((i) => i.id === before.id);
 		await load().catch(() => {});
 		const stored = latest(item);
 		// What the user has opened meanwhile stays, with its input

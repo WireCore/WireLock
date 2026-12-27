@@ -23,12 +23,11 @@
 		get: () => place.value.vaultId || (ownVaults.value[0]?.id ?? ''),
 		set: (vaultId: string) => (place.value = { vaultId, parentId: null }),
 	});
-	// As stored: the list may show a move by now
+	// As stored: the list may show a move by now. None: a new entry, or a copy of one
+	// which is gone or does not open.
 	const from = computed(() => {
-		const { item } = props;
-		if (!item) return undefined;
-		const now = items.value.find((i) => i.id === item.id) ?? item;
-		return vaults.value.find((v) => v.id === now.vaultId);
+		const now = readable(items.value).find((i) => i.id === props.item?.id);
+		return vaults.value.find((v) => v.id === now?.vaultId);
 	});
 	// Those where it may go. Its own one, and the chosen one, show in any case.
 	const choices = computed(() =>
@@ -45,16 +44,15 @@
 	const question = computed(() => {
 		const to = vaults.value.find((v) => v.id === vault.value);
 		const { item } = props;
-		if (!item || !from.value || !to || from.value.id === to.id)
+		if (!item || !to || (from.value?.id ?? item.vaultId) === to.id)
 			return undefined;
-		const leaves = isTakenAway(from.value);
+		const leaves = !!from.value && isTakenAway(from.value);
 		if (!leaves && !to.shared) return undefined;
 		const all = readable(items.value);
 		const ids = new Set(descendantIds(all, item.id));
-		const n = all.filter(
-			(i) => ids.has(i.id) && i.type !== 'folder'
-		).length;
-		const names = { n, from: from.value.name, to: to.name };
+		const moved = from.value ? all.filter((i) => ids.has(i.id)) : [item];
+		const n = moved.filter((i) => i.type !== 'folder').length;
+		const names = { n, from: from.value?.name ?? '', to: to.name };
 		const reach = to.shared && t('place.reach', names, n);
 		return {
 			title: t(reach ? 'place.reachTitle' : 'place.leaveTitle'),

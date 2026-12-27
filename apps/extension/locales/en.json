@@ -321,6 +321,7 @@
 		"right": "Your right in this vault is no longer enough for that. Nothing was saved.",
 		"noAccess": "You no longer have access to this vault. Nothing was saved.",
 		"closed": "This vault does not open right now because its key is not accepted here. The entry there stays as it is. Nothing was saved.",
+		"movedShared": "This entry has been moved to a shared vault in the meantime. Nothing was saved, so that your text does not reach others unasked. Choose where it should go.",
 		"copyTyped": "Copy my text",
 		"onTheWay": "This entry is just being moved to another vault. Try again after the next sync.",
 		"unmerged": "This entry was changed on another device too. Solve the conflict first.",

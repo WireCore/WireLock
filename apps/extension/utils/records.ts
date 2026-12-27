@@ -57,6 +57,8 @@ type StorageErrorCode =
 	| 'noAccess'
 	// It is there, but its key does not open or was not accepted
 	| 'closed'
+	// The entry is in the vault of an organisation by now: the user says where to save
+	| 'movedShared'
 	// The entry is on its way into another vault
 	| 'onTheWay';
 

@@ -22,6 +22,7 @@
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
 	import { ChangedError } from '@@/utils/changes';
+	import { readable } from '@@/utils/items';
 	import type { Folder, Place } from '@@/types/items';
 
 	// `place`: where a new folder goes
@@ -31,7 +32,7 @@
 	const emit = defineEmits<{ moved: [id: string] }>();
 
 	const { t } = useI18n();
-	const { writable, load, save } = useItems();
+	const { items, writable, load, save } = useItems();
 
 	let id = '';
 	const name = ref('');
@@ -115,7 +116,12 @@
 				}
 			);
 			open.value = false;
-			if (saved.id !== id) emit('moved', saved.id);
+			// Without the old one here, nothing moves: it is a copy
+			if (
+				saved.id !== id &&
+				readable(items.value).some((i) => i.id === id)
+			)
+				emit('moved', saved.id);
 		} catch (error) {
 			if (error instanceof ChangedError) {
 				other.value = start.value = error.theirs.name;

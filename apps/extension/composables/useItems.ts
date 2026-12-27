@@ -192,6 +192,18 @@ interface Crossing {
 	added: Map<string, StoredRecord>;
 }
 
+// `first`, or the next copy of it which nothing has here
+function freeId(records: Records, pending: object, first: string): string {
+	let id = first;
+	for (
+		let n = 1;
+		records.items.has(id) || Object.hasOwn(pending, ITEM + id);
+		n++
+	)
+		id = copyId(first, n);
+	return id;
+}
+
 // With their ids in the vault of an organisation, or out of one: an entry never changes
 // its vault across that border
 async function copiesOf(
@@ -200,15 +212,11 @@ async function copiesOf(
 	vaultId: string
 ): Promise<{ entry: Move['entry']; copy: ReadableItem }[]> {
 	const pending = await readPending();
-	const isTaken = (id: string) =>
-		records.items.has(id) || Object.hasOwn(pending, ITEM + id);
 	const ids = new Map(
 		await Promise.all(
 			items.map(async ({ id }) => {
 				const first = await movedId(id, vaultId);
-				let copy = first;
-				for (let n = 1; isTaken(copy); n++) copy = copyId(first, n);
-				return [id, copy] as const;
+				return [id, freeId(records, pending, first)] as const;
 			})
 		)
 	);
@@ -278,32 +286,56 @@ async function save(
 		let { vaultId } = item;
 		const state = await current();
 		const { method, opened, records, vaults, rights } = state;
-		// Gone from the vault of an organisation, or that is out of reach, or does not
-		// open: the id is still the one it has there, and that one stays for the others
 		let there = records.items.get(shown);
-		// Another window has moved it across that border: the form follows, unless the
-		// user has chosen a place too
+		// Under this id across the border of an organisation it is another entry
+		const isOther =
+			!!known &&
+			!!there &&
+			there.v !== known.vaultId &&
+			(rights.has(there.v) || rights.has(known.vaultId));
+		let isShared = isOther && rights.has(there!.v);
+		if (isOther) there = undefined;
+		// Another window has moved it across that border. The form follows, unless the
+		// user has chosen a place too, but only into a private vault: others would read
+		// what was typed, and anybody there can take the id.
 		if (
 			method === 'server' &&
 			known &&
 			!there &&
 			known.vaultId === vaultId &&
 			known.parentId === fields.parentId
-		)
+		) {
 			for (const other of vaults.keys()) {
 				const copy = await movedId(shown, other);
-				if (!records.items.has(copy)) continue;
-				shown = copy;
-				there = records.items.get(copy);
-				break;
+				const found = records.items.get(copy);
+				if (found?.v !== other) continue;
+				if (rights.has(other)) isShared = true;
+				else {
+					shown = copy;
+					there = found;
+					break;
+				}
 			}
+			if (!there && isShared) throw new StorageError('movedShared');
+		}
+		// Gone from the vault of an organisation, or on the way into one, or its vault
+		// is out of reach or does not open: a new entry, and what is there stays for
+		// the others
 		const from = there?.v ?? known?.vaultId ?? vaultId;
-		const isLost =
-			method === 'server' &&
-			from !== vaultId &&
-			(!records.vaults.has(from) ||
-				(rights.has(from) && (!there || !vaults.has(from))));
-		const id = isLost ? await movedId(shown, vaultId) : shown;
+		const isNew =
+			(isOther && !there) ||
+			(method === 'server' &&
+				from !== vaultId &&
+				(!records.vaults.has(from) ||
+					(!there && (rights.has(from) || rights.has(vaultId))) ||
+					(rights.has(from) && !vaults.has(from))));
+		let id = shown;
+		if (isNew) {
+			id = await movedId(shown, vaultId);
+			// Only in a private vault it can be nothing but the earlier copy
+			if (rights.has(vaultId) || records.items.get(id)?.v !== vaultId)
+				id = freeId(records, await readPending(), id);
+		}
 		const stored = records.items.get(id);
 		const before = stored && (await openContent(id, stored, vaults));
 		if (known && before?.type === fields.type)

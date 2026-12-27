@@ -4,6 +4,9 @@ import { canMove, readable } from '../utils/items';
 import { StorageError } from '../utils/records';
 import { useItems } from './useItems';
 
+// Instead of the vault which an entry was in: no id is like this
+const NOWHERE = 'nowhere';
+
 // The vault and the folder which a form chooses for an entry
 export function usePlace() {
 	const {
@@ -45,7 +48,13 @@ export function usePlace() {
 	// Not touched here: a move made meanwhile stays
 	watch(items, () => {
 		const now = items.value.find((i) => i.id === id);
-		if (now && !changed.value) begin(id, now);
+		if (!now || changed.value) return;
+		// Across the border of an organisation it is another entry with this id
+		const { vaultId } = start.value;
+		const isOther =
+			now.vaultId !== vaultId &&
+			(shared.has(now.vaultId) || shared.has(vaultId));
+		if (!isOther) begin(id, now);
 	});
 
 	// A folder which the field cannot offer is none; one which has not arrived
@@ -87,6 +96,18 @@ export function usePlace() {
 		if (error.code === 'right') {
 			// The choice follows the new rights, but the place stays: the user decides
 			await load().catch(() => {});
+			return error;
+		}
+		if (error.code === 'movedShared') {
+			await load().catch(() => {});
+			// Not into a shared one unasked
+			if (!ownVaults.value.some((v) => v.id === vaultId))
+				place.value = {
+					vaultId: ownVaults.value[0]?.id ?? '',
+					parentId: null,
+				};
+			// Every place is a choice now, and the next try a new entry
+			start.value = { vaultId: NOWHERE, parentId: null };
 			return error;
 		}
 		let told = error;

@@ -428,7 +428,8 @@ test('moves a folder into the team and back, after a question', async () => {
 		await field(dialogOf(one), 'Titel').fill(title);
 		await field(dialogOf(one), 'Adresse').fill(`https://${title}.example`);
 		await one.keyboard.press('Enter');
-		await expect(row(one, title)).toBeVisible();
+		// It takes the focus, which the next key would otherwise lose
+		await expect(row(one, title)).toBeFocused();
 	}
 
 	// By keyboard, as dragging is not for everybody
@@ -558,6 +559,9 @@ test('says the same about every way to move, with the server and without', async
 
 test('keeps what was typed when the right or the access is gone', async () => {
 	const { two, org, id, bob } = await pair('write');
+	await org.share('Anderes Team', 'Dort', bob, 'write');
+	await askForSync(two);
+	await expect(vault(two, 'Anderes Team')).toBeVisible();
 	await two.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 	await row(two, 'Erste').click();
 	const detail = detailOf(two);
@@ -588,6 +592,10 @@ test('keeps what was typed when the right or the access is gone', async () => {
 	await button(detail, 'Speichern').click();
 	await expect(detail).toContainText('Du hast keinen Zugriff mehr');
 	await expect(field(detail, 'Notiz')).toHaveValue('Lange getippt');
+	// Into another shared vault it asks, as for every entry
+	await field(detail, 'Tresor').selectOption({ label: 'Anderes Team' });
+	await expect(detail).toContainText('Andere Personen bekommen Zugriff');
+	await expect(detail).toContainText('können danach 1 Eintrag lesen');
 });
 
 test('leaves only the version of the server without the right to write', async () => {

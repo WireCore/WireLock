@@ -48,6 +48,7 @@
 		if (code.value === 'right') return 'storage.right';
 		if (code.value === 'noAccess') return 'storage.noAccess';
 		if (code.value === 'closed') return 'storage.closed';
+		if (code.value === 'movedShared') return 'storage.movedShared';
 		if (code.value === 'onTheWay') return 'storage.onTheWay';
 		if (code.value === 'unmerged') return 'storage.unmerged';
 		if (code.value === 'changed') return 'storage.changed';
@@ -131,7 +132,11 @@
 			</template>
 		</template>
 		<div
-			v-else-if="['right', 'noAccess', 'closed'].includes(code ?? '')"
+			v-else-if="
+				['right', 'noAccess', 'closed', 'movedShared'].includes(
+					code ?? ''
+				)
+			"
 			class="flex flex-col items-start gap-2"
 		>
 			<span>

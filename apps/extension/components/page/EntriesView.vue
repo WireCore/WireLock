@@ -372,9 +372,8 @@
 		editing.value = undefined;
 		selectedId.value = item.id;
 		if (before && before.id !== item.id) {
-			// Out of one which is out of reach, nothing moves: it is a copy
-			if (vaults.value.some((v) => v.id === before.vaultId))
-				notifyMoved(t);
+			// Without the old one here, nothing moves: it is a copy
+			if (items.value.some((i) => i.id === before.id)) notifyMoved(t);
 			else
 				notify({
 					title: t('entry.saved'),
