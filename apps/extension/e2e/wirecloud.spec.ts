@@ -976,7 +976,8 @@ test.describe('with a vault from the server', () => {
 		await asks(false);
 		await welcome(newPerson());
 		await expire();
-		await expect.poll(ended).toBe(1);
+		// The first one is that of `expire`
+		await expect.poll(ended).toBe(2);
 		await addBookmark('Danach');
 		await expect(dialog()).toHaveCount(0);
 		const before = await stored();
@@ -987,7 +988,7 @@ test.describe('with a vault from the server', () => {
 		await expect(
 			alert().filter({ hasText: 'passt nicht zu diesem Gerät' })
 		).toBeFocused();
-		await expect.poll(ended).toBe(2);
+		await expect.poll(ended).toBe(3);
 		expect(await stored()).toEqual(before);
 		await expect(inDialog('Auf diesem Gerät abmelden')).toBeVisible();
 
