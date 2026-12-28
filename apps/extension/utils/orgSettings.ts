@@ -28,9 +28,13 @@ export function abandoned(
 	now = Date.now()
 ): { org: boolean; teams: string[] } {
 	if (role === 'member') return { org: false, teams: [] };
+	const isWithout = ({ kind, id }: StaleKey) =>
+		kind === 'team' && teams.some((team) => team.id === id && !team.key);
 	const left = stale.filter(
 		(one) =>
-			one.org === id && one.reason === 'right' && now - one.since >= DAY
+			one.org === id &&
+			one.reason === 'right' &&
+			(now - one.since >= DAY || isWithout(one))
 	);
 	const isGone =
 		orgKey === null &&

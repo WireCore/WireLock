@@ -8,15 +8,21 @@ import {
 	addTeam,
 	confirm,
 	onPage,
+	pass,
+	report,
 	setRight,
 	share as plantVault,
 	shown,
 	team,
+	warnings,
 	work,
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
+import { syncOrgKeys } from '../utils/orgKeys';
+import { abandoned } from '../utils/orgSettings';
 import { canRenew } from '../utils/orgTeams';
 import { readPending } from '../utils/serverArea';
+import { runSync } from '../utils/syncRunner';
 
 let org: OrgServer;
 let ann: Person;
@@ -605,5 +611,125 @@ it('counts what was done although the answer was lost', async () => {
 		expect(next.done).toEqual({
 			...{ isRenamed: true, added: [], removed: [] },
 		});
+	});
+});
+
+describe('a team from WireCloud, which comes without a key', () => {
+	const arrive = (id: string, ...members: string[]) => {
+		org.teams.set(id, {
+			...{ id, members: new Set(members), key: null, wraps: new Map() },
+		});
+		org.touch();
+	};
+	const asked = (id = '') =>
+		org.writes.filter(({ path }) => path.endsWith(`teams/${id}/keys`));
+
+	it('gets one by itself, but no vault, and passes it on', async () => {
+		arrive('T', 'ben');
+		await work(ben);
+		expect(asked('T')).toEqual([]);
+		await work(ann);
+		expect(teamOf('T').key).toMatchObject({ keyId: 1, stale: false });
+		expect([...teamOf('T').wraps.keys()].sort()).toEqual(['ben', 'org']);
+		for (const { grants } of org.vaults.values())
+			expect([...grants.keys()]).not.toContain('team:T');
+		const vault = await plantVault('Of T', ann, {
+			...{ 'member:ann': 'manage', 'team:T': 'read' },
+		});
+		await work(ben);
+		expect(org.vaults.has(vault)).toBe(true);
+		expect((await shown(ben)).map(([name]) => name)).toContain('Of T');
+	});
+
+	it('needs a manager in it if admins do not see all', async () => {
+		org.adminsSeeAll = false;
+		arrive('T', 'ben');
+		await work(ann);
+		expect(asked('T')).toEqual([]);
+		arrive('T', 'ben', 'ann');
+		await work(ann);
+		expect([...teamOf('T').wraps.keys()].sort()).toEqual(['ann', 'ben']);
+	});
+
+	it('asks an admin first to compare the key of the organisation', async () => {
+		org.members.get('cem')!.role = 'admin';
+		org.touch();
+		await work(ann);
+		await confirm(ann);
+		arrive('T', 'ben');
+		await work(cem);
+		expect(asked('T')).toEqual([]);
+		expect(await warnings(cem)).toMatchObject([
+			{ reason: 'confirm', key: { publicKey: org.orgKey!.publicKey } },
+		]);
+		await confirm(cem);
+		expect(teamOf('T').key).toMatchObject({ keyId: 1 });
+	});
+
+	it('takes the key of whoever was faster', async () => {
+		org.members.get('cem')!.role = 'admin';
+		org.touch();
+		await work(ann);
+		await confirm(ann);
+		arrive('T', 'ann', 'cem');
+		// Both have seen it without a key
+		await cem.on(() => runSync());
+		await work(ann);
+		const { publicKey } = teamOf('T').key!;
+		await cem.on(() => syncOrgKeys(cem.opened, () => true));
+		expect(asked('T')).toHaveLength(2);
+		await work(cem);
+		expect(teamOf('T').key!.publicKey).toBe(publicKey);
+		expect(teamOf('T').wraps.has('cem')).toBe(true);
+		expect(await warnings(cem)).toEqual([]);
+	});
+
+	it('gets no other one by itself if the server hides the one which was there', async () => {
+		arrive('T', 'ann', 'ben');
+		await work(ann);
+		expect(asked('T')).toHaveLength(1);
+		const { key, wraps } = teamOf('T');
+		// Also if the team was gone in between
+		org.teams.delete('T');
+		org.touch();
+		await work(ann);
+		arrive('T', 'ann', 'ben');
+		await work(ann);
+		await work(ann);
+		expect(asked('T')).toHaveLength(1);
+		const lost = async (now?: number) => {
+			const { stale, warnings } = (await report(ann))!;
+			return abandoned(org.orgFor('ann')!, stale, warnings, now).teams;
+		};
+		expect(await lost()).toEqual(['T']);
+		// By a click, which the server refuses while somebody has it
+		await onPage(ann, async () => {
+			const own = await view();
+			await own.replaceTeamKey(org.id, 'T');
+		});
+		expect(asked('T')).toHaveLength(2);
+		expect(teamOf('T').key!.publicKey).not.toBe(key!.publicKey);
+		expect(wraps.size).toBeGreaterThan(0);
+	});
+
+	it('is not made again and again if the server never shows it', async () => {
+		arrive('T', 'ann');
+		org.lie = (path, answer) => {
+			teamOf('T').key = null;
+			teamOf('T').wraps.clear();
+			return answer;
+		};
+		await work(ann);
+		await work(ann);
+		expect(asked('T')).toHaveLength(1);
+	});
+
+	it('waits for its turn if there are many', async () => {
+		for (let n = 0; n < 25; n++) arrive(`T${n}`, 'ann');
+		await pass(ann);
+		const made = () => [...org.teams.values()].filter(({ key }) => key);
+		expect(made()).toHaveLength(10);
+		await work(ann);
+		expect(made()).toHaveLength(25);
 	});
 });

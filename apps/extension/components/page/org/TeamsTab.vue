@@ -260,6 +260,7 @@
 			:team="editing.id"
 			:known="known"
 			:cloud="cloud"
+			:lost="!!editing.id && lost.includes(editing.id)"
 			@update:open="!$event && (editing = undefined)"
 			@delete="askAbout('delete')"
 			@leave="askAbout('leave')"

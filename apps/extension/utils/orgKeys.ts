@@ -32,6 +32,8 @@ import {
 import { storage } from 'wxt/utils/storage';
 import type { Opened } from '../composables/useAuth';
 import { moveAnchor, nameAnchor, type ShownKey } from './anchors';
+import { sealNew } from './orgSettings';
+import { orgToSeal } from './orgVaults';
 import { ORG, canVouch, checkPin, isConfirmed, isSettled } from './pins';
 import {
 	askForKey,
@@ -44,7 +46,12 @@ import {
 } from './renew';
 import { VAULT, StorageError, type AnyVault } from './records';
 import { currentLogin, ownerOf, prove, request } from './server';
-import { createReplicaStore } from './serverArea';
+import {
+	createReplicaStore,
+	keyedIn,
+	noteKeyed,
+	readKeyed,
+} from './serverArea';
 import {
 	isRefusal,
 	look,
@@ -107,6 +114,7 @@ export const orgReportItem = storage.defineItem<OrgKeyReport & { at?: number }>(
 
 // In one pass, for all organisations together
 const MAX_SENT = 50;
+const MAX_TEAMS = 10;
 const PAGE = 50;
 // Passes in a row which each ask for a sync, before the next one has to come by
 // itself
@@ -158,6 +166,8 @@ interface Pass extends RenewalPass {
 	// By organisation
 	stale: Map<string, StaleKey[]>;
 	last: OrgKeyReport | null;
+	// Teams which had a key: see `readKeyed`
+	keyed: Set<string>;
 }
 
 // An envelope or a public key for the server. False: refused, or enough for now.
@@ -374,6 +384,49 @@ async function fulfil(
 	}
 }
 
+// The first key for each team which comes from WireCloud. No vault is sealed to it before
+// the user shares one with the team.
+async function startTeams(
+	pass: Pass,
+	org: OrgDto,
+	known: Known,
+	warn: (warning: Omit<OrgWarning, 'org'>) => void
+): Promise<void> {
+	const { orgKey, adminsSeeAll } = org;
+	const forOrg = orgToSeal(org, known.pins);
+	let left = MAX_TEAMS;
+	for (const { id, key, members } of org.teams ?? []) {
+		if (key || pass.keyed.has(id)) continue;
+		const isIn = members.includes(org.memberId);
+		if (!isIn && !forOrg) {
+			// Nobody would have it. With this click the organisation can.
+			if (
+				adminsSeeAll &&
+				orgKey &&
+				!orgKey.stale &&
+				checkPin(known.pins, ORG, orgKey) === 'same'
+			) {
+				const { keyId, publicKey } = orgKey;
+				warn({ reason: 'confirm', key: { keyId, publicKey } });
+			}
+			continue;
+		}
+		if (left === 0 || pass.left === 0) return;
+		left--;
+		pass.left--;
+		const sealed = await sealNew({ org, known }, id, 1, isIn);
+		const path = `teams/${inUrl(id)}/keys`;
+		const code = await refusalOf(
+			pass.ask('PUT', path, { keyId: 1, ...sealed })
+		);
+		// Somebody was faster: their key comes with the sync
+		if (code && !['T-KE', 'T-VER'].includes(code)) continue;
+		pass.keyed.add(id);
+		await writeBeside(pass.opened, () => noteKeyed(id));
+		pass.hasChanged = true;
+	}
+}
+
 // One organisation. Whatever it changes on the server comes back with the next
 // sync, and the pass after that goes on from there.
 async function runOrg(
@@ -383,7 +436,7 @@ async function runOrg(
 ): Promise<void> {
 	const { opened, ask, report, last } = pass;
 	const wasWarned = !!last?.warnings.some((w) => w.org === org.id);
-	const stale = staleIn(org, pass.vaults, last?.stale);
+	const stale = staleIn(org, pass.vaults, pass.keyed, last?.stale);
 	pass.stale.set(org.id, stale);
 	const path = `orgs/${inUrl(org.id)}`;
 	const warn = (warning: Omit<OrgWarning, 'org'>) => {
@@ -536,6 +589,7 @@ async function runOrg(
 			if (wrap) await give(pass, `${path}/membership-key/recovery`, body);
 		}
 	}
+	if (isManager) await startTeams(pass, org, known, warn);
 	if (org.requests) await fulfil(pass, org, known, keys, members, warn);
 	await renew();
 }
@@ -598,12 +652,16 @@ async function runOrgKeys(
 		...{ replica, vaults: vaultsIn(replica), left: MAX_SENT },
 		...{ report: { waiting: [], warnings: [] }, stale: new Map() },
 		...{ hasChanged: false, isOver: false },
+		keyed: new Set([...(await readKeyed()), ...keyedIn(orgs)]),
 	};
 	// What was found before still counts
 	const keepLast = (org: OrgDto) => {
 		const { warnings, waiting } = pass.report;
 		if (!pass.stale.has(org.id))
-			pass.stale.set(org.id, staleIn(org, pass.vaults, last?.stale));
+			pass.stale.set(
+				org.id,
+				staleIn(org, pass.vaults, pass.keyed, last?.stale)
+			);
 		pass.report = {
 			waiting: [
 				...waiting.filter((id) => id !== org.id),

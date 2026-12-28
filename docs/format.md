@@ -271,6 +271,13 @@ device that can open that key itself, by its own wrap or by the one for the
 organisation with the org key, and whose public key is the one the server names. Both wraps
 come from a pinned member.
 
+**A team from WireCloud comes without a key.** The device of an owner or admin makes the first
+one by itself, for the person if they are in the team, and for the organisation if it may seal
+to the org key as above. That gives nothing away: no vault is sealed to it before somebody
+shares one with the team. A device remembers which teams had a key. If the server names none for
+such a team later, no other one is made by itself, only by a click, as for a key which nobody
+holds any more. A new device has no such memory: it would make one, and still seal no vault to it.
+
 ### Proofs of grants
 
 Whoever renews the key of a vault or a team has to seal it to all who have access, and only the

@@ -7,6 +7,7 @@
 //   srv:vaults         what of each vault was synced last, by id
 //   srv:orgs           the organisations of the account with their pins and teams
 //   srv:orgKeys        by organisation: the pins of this device (`sharedKeys.ts`)
+//   srv:keyed          ids of the teams which this device has seen with a key
 //   srv:vaultKeys      by organisation: the vault keys it has accepted (`anchors.ts`)
 //   srv:ticked         after an exit: the entries which are done (`useExposed.ts`)
 //   srv:orgReport      what the last pass over the keys has found (`orgKeys.ts`)
@@ -55,6 +56,7 @@ const ACCOUNT = 'wl1:account:';
 const REVISION = 'srv:rev:';
 const VAULTS = 'srv:vaults';
 const ORGS = 'srv:orgs';
+const KEYED = 'srv:keyed';
 const KEPT = 'srv:kept';
 const SEALED = 'srv:sealed';
 const UNMOVED = 'srv:unmoved';
@@ -69,6 +71,25 @@ export const revisionKey = (key: string) => REVISION + key;
 export const beforeKey = (accountId: string) => `srv:before:${accountId}`;
 export const conflictKey = (key: string) =>
 	CONFLICT + key.slice(key.lastIndexOf(':') + 1);
+
+// Nobody makes a key by itself for a team which had one, whatever the server says now. So
+// these stay, also when the team is missing in a list, until `removeCopy`.
+export async function readKeyed(): Promise<string[]> {
+	const stored: unknown = Reflect.get(await local().get(KEYED), KEYED);
+	return (stored ?? []) as string[];
+}
+const withKeyed = async (ids: string[]) => [
+	...new Set([...(await readKeyed()), ...ids]),
+];
+export const noteKeyed = async (id: string) => ({
+	[KEYED]: await withKeyed([id]),
+});
+export const keyedIn = (orgs: OrgDto[]): string[] =>
+	orgs.flatMap(({ teams = [] }) =>
+		teams.flatMap(({ id, key, own, org }) =>
+			key || own || org ? [id] : []
+		)
+	);
 
 // By `wl1:` key. `revision` and `base` are the record as it was synced last,
 // however often it has changed since. `base` is `null` as long as the record
@@ -415,7 +436,10 @@ export function createReplicaStore(): ReplicaStore & {
 		const nextKept = new Map(now.kept);
 		update(nextKept, kept);
 		if (kept?.size) set.set(KEPT, Object.fromEntries(nextKept));
-		if (patch.orgs) set.set(ORGS, orgs);
+		if (patch.orgs) {
+			set.set(ORGS, orgs);
+			set.set(KEYED, await withKeyed(keyedIn([...now.orgs, ...orgs])));
+		}
 		if (patch.sealed) set.set(SEALED, sealed);
 		if (patch.unmoved) set.set(UNMOVED, unmoved);
 		if (set.size > 0) {

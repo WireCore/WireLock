@@ -166,17 +166,19 @@ const send = (
 		throw error instanceof Unreachable ? new Stop('failed') : error;
 	});
 
-// In the order in which they are renewed. `last`: what the pass before has found
+// In the order in which they are renewed. `last`: what the pass before has found.
+// `keyed`: teams which had a key. Without one now they wait like those with a lost one.
 export const staleIn = (
 	org: OrgDto,
 	vaults: Map<string, AnyVault>,
+	keyed: Set<string>,
 	last: StaleKey[] = []
 ): StaleKey[] => {
 	const all: [StaleKey['kind'], string][] = [
 		...(org.key?.stale ? [['own', org.id] as const] : []),
 		...(org.orgKey?.stale ? [['org', org.id] as const] : []),
 		...(org.teams ?? [])
-			.filter(({ key }) => key?.stale)
+			.filter(({ id, key }) => (key ? key.stale : keyed.has(id)))
 			.map(({ id }) => ['team', id] as const),
 		...[...vaults]
 			.filter(([, vault]) => vault.org === org.id && vault.stale)

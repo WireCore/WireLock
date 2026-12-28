@@ -271,6 +271,10 @@ another owner or admin makes a new key, but **what only the old one opened is lo
 the key to a second person first. The same goes for a vault that only one person can open. The
 changes are in the log of the organisation, without a name for who made them.
 
+**A new team has no key yet.** WireLock makes it as soon as an owner or admin opens it who is in
+the team. While admins see all vaults, it is enough that they have compared the key of the
+organisation. Only then can vaults be shared with the team.
+
 **While somebody is only suspended, no key is marked or renewed**, because the person may come
 back. The daily comparison goes on naming them, so it does not end the memberships either. If
 you want the keys to be renewed, remove the person from the company in WireCloud.

@@ -851,6 +851,10 @@ test.describe('with a vault from the server', () => {
 		// the only thing which one can do
 		await tab('Teams');
 		const team = page.locator('[data-team]');
+		await expect(async () => {
+			await askForSync();
+			await expect(team).toContainText('aktuell', { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
 		const ids = await page.evaluate(async () => {
 			const { 'srv:orgs': orgs } =
 				await chrome.storage.local.get('srv:orgs');
@@ -860,9 +864,8 @@ test.describe('with a vault from the server', () => {
 			}[];
 			return { org: id, team: teams[0].id };
 		});
-		await sql(
-			`INSERT INTO TeamKey (teamId, keyId, publicKey, stale) VALUES ('${ids.team}', 1, '${'A'.repeat(43)}', 1)`
-		);
+		await sql(`DELETE FROM TeamKeyGrant WHERE teamId = '${ids.team}'`);
+		await sql(`UPDATE TeamKey SET stale = 1 WHERE teamId = '${ids.team}'`);
 		await expect(async () => {
 			await askForSync();
 			await expect(team).toContainText('wird erneuert', {
@@ -893,6 +896,82 @@ test.describe('with a vault from the server', () => {
 		await dialog().getByRole('button', { name: 'Ersetzen' }).click();
 		await expect(dialog()).toBeHidden();
 		await expect(team).toContainText('aktuell');
+	});
+
+	test('gives a team its first key, and a member of it reads what is shared', async () => {
+		const plan = { key: 'team', limits: { vaults: 5 } };
+		const company = { company: crypto.randomUUID(), name: 'Firma', plan };
+		const joins = (tool_role: string, teams: object[]) =>
+			answers({
+				...person,
+				wc: {
+					...{ ...wc, private_access: true },
+					memberships: [{ ...company, tool_role, teams }],
+				},
+			});
+		await joins('owner', []);
+		await asks(false);
+		await endToken(line.origin, (await token())!);
+		await askForSync();
+		await openSettings();
+		await button('Firma öffnen').click();
+		const tab = (name: string) =>
+			page.getByRole('tab', { name, exact: true }).click();
+		await tab('Teams');
+		await expect(page.getByText('Hier ist noch kein Team.')).toBeVisible();
+
+		// The team comes with somebody who is in it
+		const owner = page;
+		await asks(true);
+		await launch();
+		person = newPerson();
+		await joins('member', [{ id: crypto.randomUUID(), name: 'Technik' }]);
+		await setUp();
+		const member = page;
+
+		page = owner;
+		await page.bringToFront();
+		await expect(async () => {
+			await askForSync();
+			await expect(page.locator('[data-team]')).toContainText('aktuell', {
+				timeout: 1_000,
+			});
+		}).toPass({ timeout: 20_000 });
+		await tab('Tresore');
+		await button('Tresor anlegen').click();
+		await page.keyboard.type('Gemeinsam');
+		await page.keyboard.press('Enter');
+		await expect(dialog()).toBeHidden();
+		await button('Tresor-Aktionen: „Gemeinsam“').click();
+		await inDialog('Freigaben').click();
+		await dialog()
+			.getByRole('combobox', { name: 'Person oder Team' })
+			.fill('Technik');
+		await expect(
+			page.getByRole('option', { name: 'Technik', exact: true })
+		).toBeVisible();
+		await page.keyboard.press('ArrowDown');
+		await page.keyboard.press('Enter');
+		await inDialog('Teilen').click();
+		await expect(
+			dialog().locator('[data-row]').filter({ hasText: 'Technik' })
+		).toBeVisible();
+		await inDialog('Schließen').last().click();
+		const inMenu = () =>
+			page
+				.getByRole('navigation')
+				.getByRole('button', { name: /^Gemeinsam/ })
+				.first();
+		await inMenu().click();
+		await addBookmark('Für alle');
+
+		page = member;
+		await page.bringToFront();
+		await expect(async () => {
+			await askForSync();
+			await inMenu().click({ timeout: 1_000 });
+			await expect(row('Für alle')).toBeVisible({ timeout: 1_000 });
+		}).toPass({ timeout: 30_000 });
 	});
 
 	test('signs in again after 12 hours, from the popup', async () => {

@@ -1595,7 +1595,10 @@
 		"needsManager": "The team only gets a new key once an owner or admin is in the team and has got the present one there.",
 		"addMe": "Add me",
 		"stuck": "No admin in the team",
-		"noKeyYet": "Whoever has no key of their own yet only gets the one of the team after they have signed in to WireLock for the first time."
+		"noKeyYet": "Whoever has no key of their own yet only gets the one of the team after they have signed in to WireLock for the first time.",
+		"firstKey": "This team has no key yet. It is made by itself as soon as an owner or admin opens WireLock who is in the team or has compared the key of the organisation. Only then can you share vaults with the team.",
+		"firstKeyIn": "This team has no key yet. It is made by itself as soon as an owner or admin who is in the team opens WireLock. Only then can you share vaults with the team.",
+		"lostKey": "This team had a key already, but the server names none any more. WireLock does not make a new one by itself. You can do that in the list of teams with “Replace”."
 	},
 	"exit": {
 		"title": "Change after an exit",

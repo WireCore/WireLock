@@ -46,6 +46,8 @@
 		known: Awaited<ReturnType<ReturnType<typeof useOrg>['look']>>;
 		// WireCloud decides who is in it
 		cloud: boolean;
+		// Its key is gone: see `abandoned`
+		lost: boolean;
 	}>();
 	const emit = defineEmits<{ delete: []; leave: [] }>();
 
@@ -378,6 +380,21 @@
 							:disabled="busy"
 						/>
 					</Field>
+					<Alert
+						v-if="team && !team.key"
+						:status="lost ? 'warn' : 'info'"
+						role="status"
+					>
+						{{
+							t(
+								lost
+									? 'team.lostKey'
+									: org.adminsSeeAll
+										? 'team.firstKey'
+										: 'team.firstKeyIn'
+							)
+						}}
+					</Alert>
 					<Alert v-if="team?.key?.stale" status="info" role="status">
 						{{ t('team.renewingText') }}
 						{{ renews ? t('team.renewsItself') : '' }}

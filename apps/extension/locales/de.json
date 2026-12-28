@@ -1595,7 +1595,10 @@
 		"needsManager": "Einen neuen Schlüssel bekommt das Team erst, wenn ein Inhaber oder Admin im Team ist und dort den bisherigen bekommen hat.",
 		"addMe": "Mich aufnehmen",
 		"stuck": "Kein Admin im Team",
-		"noKeyYet": "Wer noch keinen eigenen Schlüssel hat, bekommt den des Teams erst nach der ersten eigenen Anmeldung in WireLock."
+		"noKeyYet": "Wer noch keinen eigenen Schlüssel hat, bekommt den des Teams erst nach der ersten eigenen Anmeldung in WireLock.",
+		"firstKey": "Dieses Team hat noch keinen Schlüssel. Er entsteht von selbst, sobald ein Inhaber oder Admin WireLock öffnet, der im Team ist oder den Schlüssel der Organisation verglichen hat. Erst danach kannst du Tresore mit dem Team teilen.",
+		"firstKeyIn": "Dieses Team hat noch keinen Schlüssel. Er entsteht von selbst, sobald ein Inhaber oder Admin, der im Team ist, WireLock öffnet. Erst danach kannst du Tresore mit dem Team teilen.",
+		"lostKey": "Dieses Team hatte schon einen Schlüssel, aber der Server nennt keinen mehr. Einen neuen legt WireLock nicht von selbst an. Das geht in der Liste der Teams mit „Ersetzen“."
 	},
 	"exit": {
 		"title": "Nach Austritt ändern",
