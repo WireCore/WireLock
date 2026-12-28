@@ -223,6 +223,35 @@ test('follows the address, also after unlocking and with back and forward', asyn
 	await expect(settings(second)).toBeVisible();
 });
 
+test('leaves the focus in a dialog which is open when the address changes', async () => {
+	await vault();
+	await button('Ordner anlegen', nav()).click();
+	const name = field('Name', dialog());
+	await name.fill('Docs');
+	// The dialog would take the focus back, so where it has been counts
+	await page.evaluate(() => {
+		const seen: string[] = [];
+		Object.assign(window, { seen });
+		window.addEventListener(
+			'focusin',
+			({ target }) => seen.push((target as Element).tagName),
+			// Before the dialog, which stops the event
+			{ capture: true }
+		);
+		location.hash = 'settings';
+	});
+	await expect(page).toHaveURL(/#settings$/);
+	await expect(
+		page.locator('main h1', { hasText: 'Einstellungen' })
+	).toBeAttached();
+	await expect(name).toBeFocused();
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { seen: string[] }).seen
+		)
+	).not.toContain('H1');
+});
+
 test('opens the settings from the popup on the full page', async () => {
 	await vault();
 	const popup = await openPopup(context, extensionId);

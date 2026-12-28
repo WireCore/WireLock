@@ -69,9 +69,12 @@ export function usePageNavigation(
 			'',
 			section.value ? `#${section.value}` : location.pathname
 		);
-		// Nobody clicked here: without this the focus stays where it was before
+		// Nobody clicked here: without this the focus stays where it was before. An open
+		// dialog keeps it.
 		const focusHeading = async () => {
 			await nextTick();
+			if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+				return;
 			document.querySelector<HTMLElement>('main h1')?.focus();
 		};
 		show(() => void focusHeading(), wanted, false);
