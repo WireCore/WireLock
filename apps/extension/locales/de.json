@@ -1297,7 +1297,7 @@
 		"team": "Du kommst ins Team „{team}“ und siehst danach dessen Tresore.",
 		"recovery": "Admins können deinen Zugang wiederherstellen",
 		"recoveryText": "Dafür liegt dein Schlüssel für diese Organisation verschlüsselt für die Admins bereit. Jede Wiederherstellung steht im Protokoll.",
-		"noRecovery": "Admins können deinen Zugang nicht wiederherstellen. Bewahre deinen Wiederherstellungsschlüssel gut auf.",
+		"noRecovery": "Admins können deinen Zugang nicht wiederherstellen. Bewahre deinen Recovery-Key gut auf.",
 		"decline": "Ablehnen",
 		"declineText": "Beim Ablehnen passiert nichts. Der Code gilt weiter, bis er abläuft oder zurückgezogen wird.",
 		"accept": "Beitreten",
