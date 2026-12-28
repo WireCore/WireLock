@@ -52,6 +52,7 @@ import {
 import type { Opened } from '../composables/useAuth';
 import type { OrgWarning } from './orgKeys';
 import { ITEM, StorageError, VAULT, type AnyVault } from './records';
+import { report } from './report';
 import { createReplicaStore } from './serverArea';
 import {
 	isRefusal,
@@ -67,7 +68,7 @@ import {
 } from './sharedKeys';
 
 // Why a key is still stale. `confirm`, `changed`: the user has to look at the keys in
-// `asks`. `items`: the entries in `ids` do not open. `closed`: a wrap for this person
+// `asks`. `unusable`: nothing can be sealed to those in `asks`, and nobody can be left out. `items`: the entries in `ids` do not open. `closed`: a wrap for this person
 // does not, or is from nobody known. `right`: this person may not renew it, or lacks
 // a key for it. `unproven`: only the server says that a vault is shared with a team; in
 // `ids` the teams, for the key of a team the vaults. `withdrawn`: the server names those in
@@ -77,7 +78,7 @@ import {
 // server was there. `refused`: the server does not take it, or what it says does not fit
 // each time.
 export type WaitReason =
-	| ('confirm' | 'changed' | 'items' | 'closed')
+	| ('confirm' | 'changed' | 'unusable' | 'items' | 'closed')
 	| (
 			| 'right'
 			| 'unproven'
@@ -259,8 +260,8 @@ function check({ org, known }: Place, recipients: Recipient[]): void {
 			...(subject !== ORG && { member: subject }),
 		};
 		const found = checkPin(known.pins, subject, key);
-		if (found === 'changed')
-			asks.push({ ...about, reason: 'changed', key });
+		if (found === 'changed' || found === 'unusable')
+			asks.push({ ...about, reason: found, key });
 		else if (found === 'new') {
 			look(known, subject, key);
 			isNew = true;
@@ -268,8 +269,10 @@ function check({ org, known }: Place, recipients: Recipient[]): void {
 			asks.push({ ...about, reason: 'confirm', key });
 	}
 	if (asks.length > 0) {
-		const isChanged = asks.some(({ reason }) => reason === 'changed');
-		throw new Stop(isChanged ? 'changed' : 'confirm', { asks });
+		const reason = (['unusable', 'changed'] as const).find((one) =>
+			asks.some(({ reason }) => reason === one)
+		);
+		throw new Stop(reason ?? 'confirm', { asks });
 	}
 	if (isNew) throw new Stop('new');
 }
@@ -872,7 +875,8 @@ export async function renewStale(
 				// Perhaps a vouch is on its way
 				else if (reason === 'changed' && tries === 1)
 					pass.hasChanged = true;
-				else wait(reason, more, true);
+				// Nothing here shows that the person has gone, or has another one
+				else wait(reason, more, reason !== 'unusable');
 			} else if (error instanceof ApiError && error.code === 'RL') {
 				wait('limit');
 				pass.isOver = true;
@@ -886,7 +890,13 @@ export async function renewStale(
 				(error.status >= 500 || error.code === INVALID)
 			)
 				fail();
-			else if (!isRefusal(error)) throw error;
+			else if (!isRefusal(error)) {
+				if (error instanceof ApiError || error instanceof StorageError)
+					throw error;
+				// Nothing was stored: the other keys do not wait for this one
+				report(error);
+				fail();
+			}
 			// A vouch for the old own key has come since
 			else if (error.code === 'R-ORD' && one.kind === 'own')
 				again('order');

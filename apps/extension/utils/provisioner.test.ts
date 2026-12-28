@@ -12,7 +12,13 @@ import { OrgServer, Person, ROBOT, idOf } from '../test/orgServer';
 import { addTeam, confirm, share, warnings, work } from '../test/orgSteps';
 import { closePages } from '../test/pages';
 import { keepNull } from '../test/storage';
-import { acceptPin, asking, noteMembers, orgReportItem } from './orgKeys';
+import {
+	acceptPin,
+	asking,
+	noteMembers,
+	orgReportItem,
+	retryRenewal,
+} from './orgKeys';
 import { listMembers } from './orgs';
 import {
 	checkProvisioner,
@@ -187,6 +193,21 @@ describe('the device which has made the access', () => {
 			const report = await ann.on(() => orgReportItem.getValue());
 			expect(report?.unproven).toEqual([org.id]);
 		}
+		// Nor does a click on something else hide it
+		await ann.on(async () => {
+			const { keyId, publicKey } = org.orgKey!;
+			const about = {
+				...{ org: org.id, reason: 'confirm' as const },
+				key: { keyId, publicKey },
+			};
+			const last = (await orgReportItem.getValue())!;
+			await orgReportItem.setValue({ ...last, warnings: [about] });
+			await acceptPin(ann.opened, about, about.key);
+			const left = await orgReportItem.getValue();
+			expect(left).toMatchObject({ warnings: [], unproven: [org.id] });
+			await retryRenewal(ann.opened, org.id);
+			expect(await orgReportItem.getValue()).toEqual(left);
+		});
 		org.lie = (_, answer) => answer;
 		later(1000);
 		await work(ann);

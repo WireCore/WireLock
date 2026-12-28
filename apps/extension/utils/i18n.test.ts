@@ -69,13 +69,14 @@ const templates: Record<string, string[]> = {
 	]
 		.flatMap((name) => [name, `${name}.result`])
 		.concat('twoKeys', 'orgGone', 'sender', 'closed', 'sealed', 'forged')
+		.concat('unusableMember', 'unusableOrg', 'unusableService', 'failed')
 		.flatMap((name) =>
 			name.endsWith('.result')
 				? [name]
 				: ['title', 'text', 'todo'].map((part) => `${name}.${part}`)
 		),
 	renewal: [
-		...['confirm', 'changed', 'items', 'closed'],
+		...['confirm', 'changed', 'unusable', 'items', 'closed'],
 		...['right', 'unproven', 'withdrawn', 'order', 'limit', 'failed'],
 		'refused',
 	],

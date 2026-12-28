@@ -192,6 +192,8 @@ async function look(id: string) {
 	const { own, pins } = known;
 	const stateOf = (subject: string, key: PublicKey): KeyState => {
 		const found = checkPin(pins, subject, key);
+		// Nothing is given either, and the warning says why
+		if (found === 'unusable') return 'changed';
 		if (found !== 'same') return found;
 		return isConfirmed(pins, subject) ? 'compared' : 'seen';
 	};

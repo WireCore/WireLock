@@ -210,7 +210,7 @@ export async function checkMembers(
 			isAsked ||
 			member.key?.keyId !== key?.keyId ||
 			member.key?.publicKey !== key?.publicKey ||
-			(key && checkPin(known.pins, id, key) === 'changed')
+			(key && !['same', 'new'].includes(checkPin(known.pins, id, key)))
 		)
 			throw new StorageError('changed');
 	}

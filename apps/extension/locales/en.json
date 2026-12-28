@@ -1000,6 +1000,7 @@
 		"retry": "Renew now",
 		"confirm": "Somebody first has to confirm that the keys of everyone who gets the new one are genuine.",
 		"changed": "A person or the organisation has another key than before. Until that is cleared up, they get no new one.",
+		"unusable": "Something is wrong with the key of a person or of the organisation: nothing can be encrypted with it. “Check” says whom it is about and what you can do.",
 		"items": "One entry cannot be opened. It is called “Unreadable entry” in the list or in the trash. Delete it for good, then this goes on. | {n} entries cannot be opened. They are called “Unreadable entry” in the list or in the trash. Delete them for good, then this goes on.",
 		"closed": "A key which is needed for this cannot be opened on this device.",
 		"right": "Only somebody who may manage the vault and has the keys for it can do this. It happens by itself as soon as they open WireLock.",
@@ -1110,6 +1111,21 @@
 			"todo": "Have the fingerprint read out to you by phone or in person, not through this server. The person finds it under “Organisation”.",
 			"result": "Accept it only if it matches “The server names now”. WireLock trusts this key then: what is meant for the person is encrypted with it, and what they pass on is opened."
 		},
+		"unusableMember": {
+			"title": "Nothing can be encrypted with this key: {name}",
+			"text": "WireLock does not make such keys. Either the person uses a modified program, or somebody at the server has swapped the key. As long as they are a member, the organisation gets no new keys, not even after somebody has left.",
+			"todo": "There is nothing to accept here. Talk to the person. An owner or admin can then remove them under “Organisation” and invite them again. After that it goes on by itself."
+		},
+		"unusableOrg": {
+			"title": "Nothing can be encrypted with the key of the organisation",
+			"text": "WireLock does not make such keys. Somebody at the server has probably swapped it.",
+			"todo": "There is nothing to accept here. WireLock encrypts nothing for the organisation until then. Ask who runs the server."
+		},
+		"unusableService": {
+			"title": "Nothing can be encrypted with the key of the provisioner",
+			"text": "WireLock does not make such keys. Somebody at the server has probably swapped it.",
+			"todo": "There is nothing to accept here, and WireLock gives it nothing. Remove the provisioner in the settings of the organisation and set it up again."
+		},
 		"twoKeys": {
 			"title": "The server names two keys: {name}",
 			"text": "The list of members and a request do not match. Perhaps the person has just renewed the key. Perhaps somebody at the server tries to slip in a foreign key.",
@@ -1199,6 +1215,11 @@
 			"title": "The server names a wrong key for the provisioner",
 			"text": "This key does not belong to the provisioner that was set up. Somebody at the server may want to get the key of the organisation to read along.",
 			"todo": "There is nothing to accept here, and WireLock gives it nothing. Ask who runs the server. Remove the provisioner in the settings of the organisation, and set it up again only once this is settled."
+		},
+		"failed": {
+			"title": "WireLock did not get done with this organisation",
+			"text": "There was an unexpected error while its keys were checked and passed on. So something can be missing here, such as a vault or a new key. Other organisations and your private vaults are not affected.",
+			"todo": "WireLock tries again by itself with the next sync. If the note stays, ask who runs the server."
 		}
 	},
 	"member": {
@@ -1226,7 +1247,7 @@
 		"stateCompared": "You have compared this fingerprint already.",
 		"stateSeen": "So far WireLock knows this fingerprint only from the server. To be sure, have it read out to you by phone or in person.",
 		"stateNone": "This person has no key yet. It is made as soon as they open WireLock.",
-		"stateChanged": "The key of this person has changed. Until you have compared it, they get nothing new.",
+		"stateChanged": "The key of this person has changed, or cannot be used. Until that is settled, they get nothing new.",
 		"restingText": "The access of this person is paused.",
 		"endingText": "This membership ends soon. The person gets no new keys any more.",
 		"ownersOnly": "Only owners change owners.",

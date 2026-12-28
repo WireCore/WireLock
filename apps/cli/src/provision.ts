@@ -24,6 +24,7 @@ import {
 import {
 	hashOrgKey,
 	importUserKey,
+	isUsable,
 	openOrgKey,
 	openTeamKey,
 	openVouch,
@@ -220,7 +221,12 @@ export async function createProvisioner({
 					{ memberId, key }
 				).catch(() => null);
 				if (publicKey) {
-					await pinTo(subject, movedPin(pin, { keyId, publicKey }));
+					// Of one to which nothing can be sealed the old pin stays
+					if (isUsable(publicKey))
+						await pinTo(
+							subject,
+							movedPin(pin, { keyId, publicKey })
+						);
 					isDone = true;
 				}
 			}
@@ -274,7 +280,8 @@ export async function createProvisioner({
 			if (!key) continue;
 			const { keyId, publicKey } = key;
 			const found = checkPin(pins, teamPin(id), key);
-			if (found === 'same') continue;
+			// Nobody can open it either
+			if (found === 'same' || found === 'unusable') continue;
 			const pin = new Map(Object.entries(pins)).get(teamPin(id));
 			if (!pin || keyId > pin.keyId)
 				next.set(teamPin(id), { keyId, publicKey });
@@ -310,6 +317,11 @@ export async function createProvisioner({
 		)
 			return;
 		const found = checkPin(pins, to, { keyId, publicKey });
+		if (found === 'unusable')
+			return tellOnce(
+				`member ${to}`,
+				`Refused: nothing can be sealed to the key of member ${to}. An owner or admin has to remove them, or they need a new key.`
+			);
 		if (found === 'changed') {
 			if (isSure)
 				tellOnce(
@@ -329,12 +341,10 @@ export async function createProvisioner({
 				`Refused: the key of team ${teamId} does not open.`
 			);
 		if (found === 'new') await pinTo(to, { keyId, publicKey });
-		// Anybody can have a public key which takes nothing
 		const wrap = await wrapTeamKey(
 			...([teamId, teamKeyId, { type: 'member', id: to }] as const),
 			...([pair, key, publicKey] as const)
-		).catch(() => null);
-		if (!wrap) return;
+		);
 		const path = `key-requests/${encodeURIComponent(request.id)}/fulfill`;
 		const body = { keyId, teamKeyId, from: key.publicKey, wrap };
 		last = request.id;

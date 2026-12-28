@@ -59,6 +59,7 @@ import {
 	type StaleKey,
 } from './renew';
 import { VAULT, StorageError, type AnyVault } from './records';
+import { report } from './report';
 import { currentLogin, ownerOf, prove, request } from './server';
 import {
 	createReplicaStore,
@@ -99,13 +100,15 @@ export interface OrgWarning {
 	// `changed`: another key than the pinned one. `sender`: something is there from
 	// somebody whose key is not pinned. `confirm`: something waits until the user has
 	// compared this key: a key for this member, or without `member` what gets
-	// sealed to the organisation. `vaultKey`: this vault has another key than the one
+	// sealed to the organisation. `unusable`: nothing can be sealed to this key, and nobody
+	// can accept it. `failed`: the pass has ended with an error nobody has thought of, and
+	// begins again with the next sync. `vaultKey`: this vault has another key than the one
 	// this device has accepted, and it is closed until then; `vaultOlder`: one from
 	// before, as after a restored backup. `forged`: the provisioner has not got its
 	// access from this device, though the server says so. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
 	reason:
-		| ('changed' | 'confirm' | 'sender')
+		| ('changed' | 'confirm' | 'sender' | 'unusable' | 'failed')
 		| ('vaultKey' | 'vaultOlder' | 'forged')
 		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
@@ -624,10 +627,17 @@ async function runOrg(
 			key: { keyId, publicKey },
 		});
 	}
+	const lookAt = (id: string, { keyId, publicKey }: PublicKey) => {
+		if (look(known, id, { keyId, publicKey })) return true;
+		const key = { keyId, publicKey };
+		const isUnusable = checkPin(pins, id, key) === 'unusable';
+		const reason = isUnusable ? 'unusable' : 'changed';
+		warn({ ...(id !== ORG && { member: id }), reason, key });
+		return false;
+	};
 	for (const { id, key } of members)
-		if (key && ![org.memberId, held].includes(id) && !look(known, id, key))
-			warn({ member: id, reason: 'changed', key });
-	const isOther = !!orgKey && !look(known, ORG, orgKey);
+		if (key && ![org.memberId, held].includes(id)) lookAt(id, key);
+	const isOther = !!orgKey && !lookAt(ORG, orgKey);
 	for (const { subject } of refused)
 		// The next pass knows what to do with one about whoever is new here. That the
 		// org key is another one is said below.
@@ -636,10 +646,7 @@ async function runOrg(
 				...(subject !== ORG && { member: subject }),
 				reason: 'sender',
 			});
-	if (orgKey) {
-		const { keyId, publicKey } = orgKey;
-		if (isOther) warn({ reason: 'changed', key: { keyId, publicKey } });
-	} else if (Object.hasOwn(pins, ORG)) warn({ reason: 'changed' });
+	if (!orgKey && Object.hasOwn(pins, ORG)) warn({ reason: 'changed' });
 	else if (orgKey === null && isManager && !isStale) {
 		const pair = await createOrgKey();
 		const { publicKey } = pair;
@@ -827,9 +834,18 @@ async function runOrgKeys(
 		// organisations go on
 		const run = runOrg(pass, org, states.get(org.id));
 		await refusalOf(run).catch((error: unknown) => {
-			if (!(error instanceof ApiError || error instanceof Unreachable))
-				throw error;
+			// The page is locked, or the copy is of another login
+			if (error instanceof StorageError) throw error;
 			keepLast(org);
+			if (!(error instanceof ApiError || error instanceof Unreachable)) {
+				report(error);
+				const { warnings } = pass.report;
+				const isNoted = (w: OrgWarning) =>
+					w.org === org.id && w.reason === 'failed';
+				if (!warnings.some(isNoted))
+					warnings.push({ org: org.id, reason: 'failed' });
+				return;
+			}
 			const isAboutIt =
 				error instanceof ApiError &&
 				(error.code === INVALID || error.status >= 500);
@@ -927,10 +943,10 @@ const answer = (
 		const asked = last?.warnings.find(isThis);
 		if (!org || !before || !asked) throw new StorageError('changed');
 		await change(org, before, asked);
-		const { waiting, warnings, stale } = last!;
+		// Without `at`, so that the pass is not done for this sync any more
 		await store(opened, {
-			...{ waiting, stale },
-			warnings: warnings.filter((w) => !isThis(w)),
+			...{ ...last!, at: undefined },
+			warnings: last!.warnings.filter((w) => !isThis(w)),
 		});
 	});
 
@@ -1131,15 +1147,19 @@ export const noteMembers = (
 				// Of the provisioner only the next pass knows more
 				if (member === note?.memberId && !isWrong) return [];
 				const reason = isWrong
-					? ('forged' as const)
-					: ('changed' as const);
-				return [{ org: id, member, reason, key: key! }];
+					? 'forged'
+					: checkPin(known.pins, member, key!) === 'unusable'
+						? 'unusable'
+						: 'changed';
+				return [
+					{ org: id, member, reason, key: key! } satisfies OrgWarning,
+				];
 			}
 		);
 		if (found.length === 0) return;
 		const isNoted = (w: OrgWarning) =>
 			w.org === id &&
-			(w.reason === 'changed' || w.reason === 'forged') &&
+			['changed', 'forged', 'unusable'].includes(w.reason) &&
 			!!w.key &&
 			found.some(({ member }) => member === w.member);
 		await store(opened, {
@@ -1147,10 +1167,11 @@ export const noteMembers = (
 			warnings: [...last.warnings.filter((w) => !isNoted(w)), ...found],
 		});
 	});
-// Nobody has a pin for themselves
+// Also those to whose key nothing can be sealed. Nobody has a pin for themselves
 export const changedOf = ({ pins }: Known, members: MemberDto[]) =>
 	members.filter(
-		({ id, key }) => key && checkPin(pins, id, key) === 'changed'
+		({ id, key }) =>
+			key && ['changed', 'unusable'].includes(checkPin(pins, id, key))
 	);
 
 // The user wants the stale keys of an organisation to be tried again now, whatever
@@ -1159,10 +1180,9 @@ export const retryRenewal = (opened: Opened, id: string): Promise<void> =>
 	withOrgsLock(async () => {
 		const last = await orgReportItem.getValue();
 		if (!last) return;
-		const { waiting, warnings, stale } = last;
 		await store(opened, {
-			...{ waiting, warnings },
-			stale: stale.map((one) =>
+			...{ ...last, at: undefined },
+			stale: last.stale.map((one) =>
 				one.org === id
 					? { ...one, seen: undefined, until: undefined }
 					: one

@@ -111,6 +111,40 @@ describe('a new member of a team', () => {
 	});
 });
 
+describe('a key to which nothing can be sealed', () => {
+	// The point 1, with the bit which X25519 ignores
+	const unusable = `AQ${'A'.repeat(39)}IA`;
+
+	it('of a member is refused by name, never pinned, and holds up nobody', async () => {
+		const [ben, cat] = [await server.person(), await server.person()];
+		const { team } = await server.addTeam(ben, cat);
+		server.ask(team, ben, { keyId: 1, publicKey: unusable });
+		server.ask(team, cat);
+		await pass();
+		await pass();
+		expect(server.given).toHaveLength(1);
+		expect(Object.keys(pins)).not.toContain(ben.id);
+		expect(isRefused()).toEqual([
+			`Refused: nothing can be sealed to the key of member ${ben.id}. An owner or admin has to remove them, or they need a new key.`,
+		]);
+	});
+
+	it('is not taken from a vouch, nor from a team', async () => {
+		const [ben, cat] = [await server.person(), await server.person()];
+		const { team } = await server.addTeam(ben, cat);
+		server.ask(team, ben);
+		await pass();
+		await server.vouchFor(ben.id, 2, unusable, ben.key);
+		const { team: other } = await server.addTeam(ben);
+		other.key!.publicKey = unusable;
+		server.ask(team, cat);
+		await pass();
+		expect(server.vouches).toEqual([]);
+		expect(server.given).toHaveLength(2);
+		expect(JSON.stringify(pins)).not.toContain(unusable);
+	});
+});
+
 describe('the org key', () => {
 	it('is waited for, and told once', async () => {
 		const { own } = server;

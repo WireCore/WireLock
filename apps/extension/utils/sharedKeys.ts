@@ -20,6 +20,7 @@ import {
 	type Unsent,
 } from '@wirelock/client';
 import {
+	isUsable,
 	openAnchors,
 	openMembershipKey,
 	openOrgKey,
@@ -225,6 +226,8 @@ export function movePin(
 	org: OrgDto,
 	vaults: Map<string, AnyVault>
 ): void {
+	// Not even with a click: nothing could be sealed to it
+	if (!isUsable(publicKey)) return;
 	const { pins, unsent } = known;
 	const old = new Map(Object.entries(pins)).get(subject);
 	const sides = new Map(Object.entries(known.sides));
@@ -254,7 +257,7 @@ export function look(
 		Reflect.set(pins, subject, { keyId, publicKey });
 		Reflect.set(unsent, subject, 'seen');
 	}
-	return found !== 'changed';
+	return found === 'new' || found === 'same';
 }
 
 // Opens a membership key of one's own with the user key it is sealed to. With `from`,

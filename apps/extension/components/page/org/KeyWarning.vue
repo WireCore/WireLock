@@ -91,6 +91,12 @@
 				: member
 					? 'confirmMember'
 					: 'confirmOrg';
+		if (reason === 'unusable')
+			return props.service
+				? 'unusableService'
+				: member
+					? 'unusableMember'
+					: 'unusableOrg';
 		return reason === 'own' && !key ? 'ownGone' : reason;
 	});
 	const who = computed(() =>

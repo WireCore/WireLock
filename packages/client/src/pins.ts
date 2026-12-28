@@ -1,7 +1,7 @@
 // The public keys which the user has seen of the members of an organisation, and
 // of the organisation itself: docs/format.md. Only what is pinned may send keys
 // or get some.
-import { MAX_WAS, type Pins } from '@wirelock/core';
+import { MAX_WAS, isUsable, type Pins } from '@wirelock/core';
 
 type Pin = Pins[string];
 
@@ -28,11 +28,13 @@ const pinOf = (pins: Pins, subject: string): Pin | undefined =>
 		? Reflect.get<Pins, string>(pins, subject)
 		: undefined;
 
+// `unusable`: nothing can be sealed to it, so it is never pinned, whatever was there before
 export function checkPin(
 	pins: Pins,
 	subject: string,
 	{ keyId, publicKey }: Pin
-): 'new' | 'same' | 'changed' {
+): 'new' | 'same' | 'changed' | 'unusable' {
+	if (!isUsable(publicKey)) return 'unusable';
 	const pin = pinOf(pins, subject);
 	if (!pin) return 'new';
 	// One that goes back is another one too

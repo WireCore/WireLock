@@ -55,7 +55,7 @@
 				org === props.org.id &&
 				!!member &&
 				member === found.value?.memberId &&
-				(reason === 'forged' || reason === 'changed')
+				['forged', 'changed', 'unusable'].includes(reason)
 		)
 	);
 	const time = (at: number) =>

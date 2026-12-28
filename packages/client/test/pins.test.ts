@@ -10,7 +10,7 @@ import {
 	movedPin,
 } from '../src/pins.ts';
 
-const key = (letter: string) => letter.repeat(43);
+const key = (letter: string) => `${letter.repeat(42)}A`;
 const pin = (letter: string, keyId = 1) => ({ keyId, publicKey: key(letter) });
 
 describe('checkPin', () => {
