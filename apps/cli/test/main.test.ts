@@ -160,7 +160,7 @@ describe('init', () => {
 	])(
 		'keeps the key if the access may have been used: %s',
 		async (_, first, then) => {
-			const { handle } = fake;
+			const handle = fake.handle.bind(fake);
 			const say = (what: string | number) =>
 				what === 'lost'
 					? ('lost' as const)
@@ -172,7 +172,7 @@ describe('init', () => {
 						: { status: what, body: 'x' };
 			fake.handle = (route, ...rest) => {
 				if (!route.endsWith('/setup')) return say(then);
-				handle.call(fake, route, ...rest);
+				handle(route, ...rest);
 				return say(first);
 			};
 			const { code, output } = await init(await fake.accessText());

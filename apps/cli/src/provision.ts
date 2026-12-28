@@ -362,14 +362,14 @@ export async function createProvisioner({
 				'Waiting for the key of the organisation: an owner or admin has to open WireLock.'
 			);
 		let vouches: VouchDto[] = [];
-		let failure: unknown;
+		let failure: Error | undefined;
 		if (org.vouches)
 			try {
 				const path = `/api/v1/${inOrg}/vouches`;
 				vouches = await call('GET', path, undefined, isVouches);
 			} catch (error) {
 				if (endsPass(error)) throw error;
-				failure = error;
+				failure = error as Error;
 			}
 		if (!Object.hasOwn(pins, ORG)) await pinOrgKey(orgKey, vouches);
 		await takeVouches(vouches);

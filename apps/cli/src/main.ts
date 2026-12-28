@@ -81,7 +81,9 @@ async function askForAccess(): Promise<Access> {
 
 // With a code of the protocol, which a proxy does not have
 const isRefusal = ({ code, status }: ApiError) =>
-	status >= 400 && status < 500 && /^[A-Z]{1,2}(-[A-Z]{1,4})?$/.test(code);
+	status >= 400 &&
+	status < 500 &&
+	/^([A-Z]{1,2}|[A-Z]{1,2}-[A-Z]{1,4})$/.test(code);
 
 async function init(server: string, path: string) {
 	const origin = originOf(server);
