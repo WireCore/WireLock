@@ -21,11 +21,13 @@ import {
 } from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
 import { readOldKeys } from '../utils/oldKeys';
+import { dropPasskeys } from '../utils/passkey';
 import {
 	ACCOUNT,
 	ITEM,
 	VAULT,
 	StorageError,
+	accountIdsIn,
 	isShared,
 	keysOf,
 	parseRecords,
@@ -664,12 +666,23 @@ export function useStorageMove() {
 	// about the copy of the open account, else about everything there.
 	async function deleteVaultAt(method: Source, copy: boolean): Promise<void> {
 		await withVaultLock(async () => {
-			if (method === (await storedMethod()))
-				throw new StorageError('inUse');
+			const current = await storedMethod();
+			if (method === current) throw new StorageError('inUse');
 			const data = await vaultData(method);
 			const own = await copyIn(data);
 			// A copy has arrived since: everything is not what goes then
 			if (!copy && own.length > 0) throw new StorageError('differs');
+			if (!copy) {
+				// An account may lie in both places
+				const here = accountIdsIn(
+					Object.keys(await vaultData(current))
+				);
+				await dropPasskeys(
+					accountIdsIn(Object.keys(data)).filter(
+						(id) => !here.includes(id)
+					)
+				);
+			}
 			await withItemsLock(() =>
 				areaOf(method).remove(copy ? own : Object.keys(data))
 			);

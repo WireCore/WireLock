@@ -36,7 +36,8 @@ export const canUsePasskeys = (): boolean =>
 
 export class PasskeyError extends Error {
 	constructor(
-		readonly reason: 'cancelled' | 'noPrf' | 'failed',
+		// `known`: set up on this authenticator already, `full`: `MAX_PASSKEYS`
+		readonly reason: 'cancelled' | 'noPrf' | 'known' | 'full' | 'failed',
 		cause?: unknown
 	) {
 		super(reason, { cause });
@@ -107,18 +108,33 @@ const listed = (credentialIds: string[]) =>
 		id: fromBase64Url(id),
 	}));
 
+export function throwIfGivenUp(signal?: AbortSignal): void {
+	if (signal?.aborted) throw new PasskeyError('cancelled');
+}
+
+const REASONS = new Map<string, PasskeyError['reason']>([
+	// Also when the time is up
+	['NotAllowedError', 'cancelled'],
+	['AbortError', 'cancelled'],
+	['InvalidStateError', 'known'],
+]);
+
 // Waits for a person: hold no lock
-async function runCeremony(ask: () => Promise<Credential | null>) {
+async function runCeremony(
+	ask: () => Promise<Credential | null>,
+	signal?: AbortSignal
+) {
+	throwIfGivenUp(signal);
 	const credential = (await ask().catch((error: unknown) => {
-		// Also when the time is up
-		const isCancelled =
-			error instanceof DOMException &&
-			['NotAllowedError', 'AbortError'].includes(error.name);
-		throw new PasskeyError(isCancelled ? 'cancelled' : 'failed', error);
+		throwIfGivenUp(signal);
+		const name = error instanceof DOMException ? error.name : '';
+		throw new PasskeyError(REASONS.get(name) ?? 'failed', error);
 	})) as PublicKeyCredential | null;
+	throwIfGivenUp(signal);
 	if (!credential) throw new PasskeyError('failed');
 	const { prf } = credential.getClientExtensionResults();
 	const first = prf?.results?.first as ArrayBuffer | undefined;
+	if (first && first.byteLength !== 32) throw new PasskeyError('noPrf');
 	return {
 		credentialId: toBase64Url(new Uint8Array(credential.rawId)),
 		isEnabled: prf?.enabled === true,
@@ -131,17 +147,25 @@ export interface Answer {
 	prf: Bytes;
 }
 
-export async function askPasskey(credentialIds: string[]): Promise<Answer> {
-	const { credentialId, prf } = await runCeremony(() =>
-		navigator.credentials.get({
-			publicKey: {
-				challenge: random(),
-				allowCredentials: listed(credentialIds),
-				userVerification: 'required',
-				timeout: TIMEOUT,
-				extensions,
-			},
-		})
+// Chrome refuses a request with more than 64: the first ones count
+export async function askPasskey(
+	credentialIds: string[],
+	signal?: AbortSignal
+): Promise<Answer> {
+	const allowed = [...new Set(credentialIds)].slice(0, 64);
+	const { credentialId, prf } = await runCeremony(
+		() =>
+			navigator.credentials.get({
+				signal,
+				publicKey: {
+					challenge: random(),
+					allowCredentials: listed(allowed),
+					userVerification: 'required',
+					timeout: TIMEOUT,
+					extensions,
+				},
+			}),
+		signal
 	);
 	if (!prf) throw new PasskeyError('noPrf');
 	return { credentialId, prf };
@@ -150,30 +174,34 @@ export async function askPasskey(credentialIds: string[]): Promise<Answer> {
 // `known`: an authenticator which has one of them makes no other
 export async function createPasskey(
 	name: string,
-	known: string[]
+	known: string[],
+	signal?: AbortSignal
 ): Promise<Answer> {
-	const { credentialId, isEnabled, prf } = await runCeremony(() =>
-		navigator.credentials.create({
-			publicKey: {
-				// Without an ID it is the one of the extension
-				rp: { name: 'WireLock' },
-				user: { id: random(), name, displayName: name },
-				challenge: random(),
-				pubKeyCredParams: [-7, -257].map((alg) => ({
-					type: 'public-key',
-					alg,
-				})),
-				authenticatorSelection: {
-					residentKey: 'preferred',
-					userVerification: 'required',
+	const { credentialId, isEnabled, prf } = await runCeremony(
+		() =>
+			navigator.credentials.create({
+				signal,
+				publicKey: {
+					// Without an ID it is the one of the extension
+					rp: { name: 'WireLock' },
+					user: { id: random(), name, displayName: name },
+					challenge: random(),
+					pubKeyCredParams: [-7, -257].map((alg) => ({
+						type: 'public-key',
+						alg,
+					})),
+					authenticatorSelection: {
+						residentKey: 'preferred',
+						userVerification: 'required',
+					},
+					excludeCredentials: listed(known),
+					timeout: TIMEOUT,
+					extensions,
 				},
-				excludeCredentials: listed(known),
-				timeout: TIMEOUT,
-				extensions,
-			},
-		})
+			}),
+		signal
 	);
 	if (!isEnabled) throw new PasskeyError('noPrf');
 	// Not every authenticator returns it at once
-	return prf ? { credentialId, prf } : askPasskey([credentialId]);
+	return prf ? { credentialId, prf } : askPasskey([credentialId], signal);
 }

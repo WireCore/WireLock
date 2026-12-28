@@ -1,7 +1,12 @@
 // Unlocking with a passkey, with an authenticator of the tests
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { randomId, toBase64Url, type AccountRecord } from '@wirelock/core';
+import {
+	PRF_SALT,
+	randomId,
+	toBase64Url,
+	type AccountRecord,
+} from '@wirelock/core';
 import { Authenticator } from '../test/authenticator';
 import {
 	NEW_PASSWORD,
@@ -81,10 +86,11 @@ describe('setting up', () => {
 			await browser.storage.sync.get(null),
 			await session(),
 		]);
-		expect(all).not.toContain(toBase64Url([...device.secrets.values()][0]));
+		expect(device.given).toHaveLength(1);
+		expect(all).not.toContain(toBase64Url(device.given[0]));
 	});
 
-	it('asks for a verified person and a value for the fixed salt', async () => {
+	it('makes one for a verified person, with a value for the fixed salt', async () => {
 		await openWithPasskey();
 		const { publicKey } = device.create.mock.calls[0][0];
 		expect(publicKey).toMatchObject({
@@ -96,9 +102,32 @@ describe('setting up', () => {
 			pubKeyCredParams: [{ alg: -7 }, { alg: -257 }],
 			timeout: 120_000,
 			excludeCredentials: [],
+			extensions: { prf: { eval: { first: PRF_SALT } } },
 		});
 		expect(publicKey.rp).not.toHaveProperty('id');
 		expect(publicKey.user.id.byteLength).toBe(32);
+	});
+
+	it('asks a verified person for the value of the same salt', async () => {
+		const { auth } = await openWithPasskey();
+		await auth.lock();
+		await auth.unlockWithPasskey();
+		const { publicKey } = device.get.mock.calls[0][0];
+		expect(publicKey).toMatchObject({
+			userVerification: 'required',
+			timeout: 120_000,
+			extensions: { prf: { eval: { first: PRF_SALT } } },
+		});
+		expect(publicKey).not.toHaveProperty('rpId');
+	});
+
+	it.each([0, 31, 33])('takes no value of %i bytes', async (length) => {
+		const { auth } = await openVault();
+		device.length = length;
+		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
+			reason: 'noPrf',
+		});
+		expect(await stored()).toEqual([]);
 	});
 
 	it('makes no credential with a wrong password', async () => {
@@ -148,7 +177,7 @@ describe('setting up', () => {
 		// From the answer on
 		device.during = () => decrypt.mockRejectedValue(new Error('broken'));
 		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
-			code: 'decrypt',
+			reason: 'failed',
 		});
 		expect(await stored()).toEqual([]);
 	});
@@ -201,7 +230,7 @@ describe('setting up', () => {
 		const [first] = await stored();
 		// It is on this authenticator
 		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
-			reason: 'failed',
+			reason: 'known',
 		});
 		const many = Array.from({ length: MAX_PASSKEYS }, () => ({
 			...first,
@@ -210,14 +239,14 @@ describe('setting up', () => {
 		await passkeysItem.setValue(many);
 		device.create.mockClear();
 		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
-			reason: 'failed',
+			reason: 'full',
 		});
 		expect(device.create).not.toHaveBeenCalled();
 		// Another page was faster
 		await passkeysItem.setValue(many.slice(1));
 		device.during = () => passkeysItem.setValue(many);
 		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
-			reason: 'failed',
+			reason: 'full',
 		});
 		expect(await stored()).toEqual(many);
 	});
@@ -281,8 +310,8 @@ describe('unlocking', () => {
 		expect(idsOf(page.auth.passkeys.value)).toEqual(ids);
 		for (const [i, accountId] of [first, second].entries()) {
 			device.choose = (allowed) => {
-				expect(allowed).toEqual(ids);
-				return allowed[i];
+				expect(allowed.toSorted()).toEqual(ids.toSorted());
+				return ids[i];
 			};
 			expect(await page.auth.unlockWithPasskey()).toBe(true);
 			expect(page.auth.accountId.value).toBe(accountId);
@@ -339,6 +368,45 @@ describe('unlocking', () => {
 		}
 	});
 
+	it('names at most 64 to the browser, each once, those of the last account first', async () => {
+		const { auth } = await openWithPasskey();
+		const [own] = await stored();
+		const { auth: other } = await addAccount(NEW_PASSWORD);
+		const theirs = Array.from({ length: 70 }, () => ({
+			...own,
+			accountId: other.accountId.value!,
+			publicKey: other.userKey.value!.publicKey,
+			credentialId: randomId(),
+		}));
+		await other.lock();
+		await auth.lock();
+		await passkeysItem.setValue([...theirs, own, own]);
+		await browser.storage.local.set({ accountId: own.accountId });
+		expect(await other.unlockWithPasskey()).toBe(true);
+		const { allowCredentials } = device.get.mock.calls[0][0].publicKey;
+		expect(
+			allowCredentials!.map(({ id }) => toBase64Url(id as Uint8Array))
+		).toEqual([own.credentialId, ...idsOf(theirs).slice(0, 63)]);
+	});
+
+	it.each([PASSWORD, NEW_PASSWORD])(
+		'changes nothing if the page was unlocked meanwhile with %j',
+		async (password) => {
+			await openWithPasskey();
+			await addAccount(NEW_PASSWORD);
+			const { auth } = await reopen();
+			await auth.lock();
+			let before: unknown;
+			device.during = async () => {
+				await auth.unlock(password);
+				before = [auth.accountId.value, await session()];
+			};
+			expect(await auth.unlockWithPasskey()).toBe(false);
+			expect(before).toEqual([expect.any(String), expect.anything()]);
+			expect([auth.accountId.value, await session()]).toEqual(before);
+		}
+	);
+
 	it('opens nothing with another value of the authenticator', async () => {
 		const { auth } = await openWithPasskey();
 		await auth.lock();
@@ -379,6 +447,93 @@ describe('unlocking', () => {
 			expect(page.auth.passkeys.value).toHaveLength(1)
 		);
 		expect(await page.auth.unlockWithPasskey()).toBe(true);
+	});
+});
+
+describe('giving up', () => {
+	const cancelled = { reason: 'cancelled' };
+	// Holds the vault lock from the answer until `release`, which waits for the page
+	const holdVault = () => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		const before = device.given.length;
+		device.during = () =>
+			new Promise<void>((held) => {
+				void withVaultLock(() => (held(), promise));
+			});
+		return async () => {
+			await vi.waitFor(async () => {
+				expect(device.given).toHaveLength(before + 1);
+				const { pending } = await navigator.locks.query();
+				expect(pending).toMatchObject([{ name: 'wirelock-vault' }]);
+			});
+			return resolve;
+		};
+	};
+
+	it('before the prompt asks nobody', async () => {
+		const { auth } = await openWithPasskey();
+		device.create.mockClear();
+		const signal = AbortSignal.abort();
+		await expect(
+			auth.addPasskey(PASSWORD, 'Key', signal)
+		).rejects.toMatchObject(cancelled);
+		await auth.lock();
+		await expect(auth.unlockWithPasskey(signal)).rejects.toMatchObject(
+			cancelled
+		);
+		expect(device.create).not.toHaveBeenCalled();
+		expect(device.get).not.toHaveBeenCalled();
+	});
+
+	it('during the prompt ends it, whatever the reason is', async () => {
+		const { auth } = await openWithPasskey();
+		const before = await stored();
+		device.secrets.clear();
+		for (const run of [
+			(signal: AbortSignal) => auth.addPasskey(PASSWORD, 'Key', signal),
+			async (signal: AbortSignal) => {
+				await auth.lock();
+				return auth.unlockWithPasskey(signal);
+			},
+		]) {
+			const controller = new AbortController();
+			device.during = () => {
+				controller.abort(new Error('closed'));
+				return new Promise(() => {});
+			};
+			await expect(run(controller.signal)).rejects.toMatchObject(
+				cancelled
+			);
+		}
+		expect(await stored()).toEqual(before);
+		expect(await session()).toEqual({});
+	});
+
+	it('after the answer stores nothing', async () => {
+		const { auth } = await openVault();
+		const controller = new AbortController();
+		const waiting = holdVault();
+		const adding = auth.addPasskey(PASSWORD, 'Key', controller.signal);
+		const release = await waiting();
+		controller.abort();
+		release();
+		await expect(adding).rejects.toMatchObject(cancelled);
+		expect(device.given).toHaveLength(1);
+		expect(await stored()).toEqual([]);
+	});
+
+	it('after the answer opens nothing', async () => {
+		const { auth } = await openWithPasskey();
+		await auth.lock();
+		const controller = new AbortController();
+		const waiting = holdVault();
+		const unlocking = auth.unlockWithPasskey(controller.signal);
+		const release = await waiting();
+		controller.abort();
+		release();
+		await expect(unlocking).rejects.toMatchObject(cancelled);
+		expect(auth.userKey.value).toBeNull();
+		expect(await session()).toEqual({});
 	});
 });
 
@@ -453,6 +608,39 @@ describe('when the account goes', () => {
 		expect(await stored()).toEqual(before);
 		await auth.lock();
 		expect(await auth.unlockWithPasskey()).toBe(true);
+	});
+
+	it('deleting a vault which is not in use drops those of it', async () => {
+		await openWithPasskey();
+		const [own] = await stored();
+		const data = await vaultData('local');
+		const { move } = await addAccount(NEW_PASSWORD);
+		const stranger = await addStranger();
+		const there = { ...own, accountId: 'there' };
+		await passkeysItem.setValue([own, there, stranger]);
+		// The first account lies in both places
+		await browser.storage.sync.set({
+			...data,
+			'wl1:account:there': data[`wl1:account:${own.accountId}`],
+		});
+		await move.deleteVaultAt('browsercloud', false);
+		expect(await browser.storage.sync.get(null)).toEqual({});
+		expect(await stored()).toEqual([own, stranger]);
+	});
+
+	it('deleting a copy of the open account keeps them', async () => {
+		const { move } = await openWithPasskey();
+		// Of an account which stays there
+		await addStranger();
+		const before = await stored();
+		const other = { 'wl1:account:other': { keyId: 1, publicKey: 'other' } };
+		await browser.storage.sync.set({
+			...(await vaultData('local')),
+			...other,
+		});
+		await move.deleteVaultAt('browsercloud', true);
+		expect(await browser.storage.sync.get(null)).toEqual(other);
+		expect(await stored()).toEqual(before);
 	});
 
 	describe('from the server', () => {

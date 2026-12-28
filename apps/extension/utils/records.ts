@@ -196,6 +196,12 @@ export function keysOf(
 	];
 }
 
+// The ids of the accounts whose record is among `keys`, readable or not
+export const accountIdsIn = (keys: string[]): string[] =>
+	keys
+		.filter((key) => key.startsWith(ACCOUNT))
+		.map((key) => key.slice(ACCOUNT.length));
+
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 // As the browsers count
 const sizes = (data: Record<string, unknown>) =>

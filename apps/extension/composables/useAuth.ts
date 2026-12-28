@@ -34,6 +34,7 @@ import {
 	passkeysItem,
 	readPasskeys,
 	readUsable,
+	throwIfGivenUp,
 	type Passkey,
 } from '../utils/passkey';
 import {
@@ -41,6 +42,7 @@ import {
 	VAULT,
 	CompareError,
 	StorageError,
+	accountIdsIn,
 	keysOf,
 	parseRecords,
 	readAccount,
@@ -633,10 +635,11 @@ export function useAuth() {
 		!!(await openedBy(password));
 
 	// `false`: the password is wrong, and nobody was asked for a passkey. Call it in the
-	// full page: the prompt would close the popup.
+	// full page: the prompt would close the popup. After `signal` nothing is stored.
 	async function addPasskey(
 		password: string,
-		name: string
+		name: string,
+		signal?: AbortSignal
 	): Promise<boolean> {
 		if (!canUsePasskeys()) throw new PasskeyError('failed');
 		const account = await openedBy(password);
@@ -645,11 +648,12 @@ export function useAuth() {
 			one.accountId === account.accountId &&
 			one.publicKey === account.publicKey;
 		const known = (await readPasskeys()).filter(isOwn);
-		if (known.length >= MAX_PASSKEYS) throw new PasskeyError('failed');
+		if (known.length >= MAX_PASSKEYS) throw new PasskeyError('full');
 		// This can take minutes: no lock is held, and all is checked again after it
 		const { credentialId, prf } = await createPasskey(
 			name,
-			known.map((one) => one.credentialId)
+			known.map((one) => one.credentialId),
+			signal
 		);
 		await writeToOpenAccount(
 			async ({ accountId, userKey }, record, method) => {
@@ -660,11 +664,19 @@ export function useAuth() {
 				)
 					throw new StorageError('locked');
 				const id = [accountId, keyId, credentialId] as const;
-				const data = await wrapForPasskey(...id, userKey, prf);
-				await openWithPasskey(...id, data, publicKey, prf);
+				const wrap = async () => {
+					const data = await wrapForPasskey(...id, userKey, prf);
+					await openWithPasskey(...id, data, publicKey, prf);
+					return data;
+				};
+				const data = await wrap().catch((error: unknown) => {
+					throw new PasskeyError('failed', error);
+				});
 				await writePasskeys(accountId, record, method, (all) => {
 					if (all.filter(isOwn).length >= MAX_PASSKEYS)
-						throw new PasskeyError('failed');
+						throw new PasskeyError('full');
+					// The last thing before the write
+					throwIfGivenUp(signal);
 					return [
 						...all,
 						{
@@ -679,16 +691,26 @@ export function useAuth() {
 	}
 
 	// Only an account which is here, never one that the server offers after a recovery:
-	// that takes its password. `false`: the passkey opens none of them.
-	async function unlockWithPasskey(): Promise<boolean> {
+	// that takes its password. `false`: the passkey has opened nothing, also if this page
+	// was unlocked meanwhile. After `signal` it opens nothing.
+	async function unlockWithPasskey(signal?: AbortSignal): Promise<boolean> {
 		const known = await withVaultLock(async () =>
 			readUsable(areaOf(await storedMethod()))
 		);
 		if (known.length === 0) return false;
+		const last = await accountIdItem.getValue();
 		const { credentialId, prf } = await askPasskey(
-			known.map((one) => one.credentialId)
+			known
+				.sort(
+					(a, b) =>
+						Number(b.accountId === last) -
+						Number(a.accountId === last)
+				)
+				.map((one) => one.credentialId),
+			signal
 		);
 		return withVaultLock(async () => {
+			if (_userKey.value) return false;
 			const area = areaOf(await storedMethod());
 			for (const one of await readUsable(area)) {
 				if (one.credentialId !== credentialId) continue;
@@ -702,6 +724,7 @@ export function useAuth() {
 					publicKey,
 					prf
 				).catch(() => null);
+				throwIfGivenUp(signal);
 				if (userKey)
 					return activate({ accountId, userKey }, area, true);
 			}
@@ -810,11 +833,7 @@ export function useAuth() {
 				const keys = accountId
 					? keysOf(parseRecords(all), accountId)
 					: Object.keys(all).filter(isVaultData);
-				await dropPasskeys(
-					keys
-						.filter((key) => key.startsWith(ACCOUNT))
-						.map((key) => key.slice(ACCOUNT.length))
-				);
+				await dropPasskeys(accountIdsIn(keys));
 				if (keys.length > 0) await area.remove(keys);
 				// With what an unfinished move has here. What has arrived on the
 				// server stays there.
