@@ -187,12 +187,14 @@ describe('init', () => {
 	);
 
 	it.each([
-		[403, 'PV-IV'],
-		[400, 'V-IP'],
-		[429, 'RL'],
-	])('takes %s %s for a no', async (status, code) => {
+		[403, 'PV-IV', 'Then make a new access'],
+		[400, 'V-IP', 'refuses the setup (400)'],
+		[429, 'RL', 'Try again later with the same access'],
+	])('takes %s %s for a no', async (status, code, text) => {
 		fake.answer = () => ({ status, body: { code } });
-		expect((await init(await fake.accessText())).code).toBe(1);
+		const found = await init(await fake.accessText());
+		expect(found.code).toBe(1);
+		expect(found.output).toContain(text);
 		expect(await readdir(folder)).toEqual([]);
 	});
 });

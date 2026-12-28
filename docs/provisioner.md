@@ -137,7 +137,7 @@ It writes one line per event, with ids but without keys, names or addresses.
 | `Ready`                                                       | Nothing.                                                                                                       |
 | `Gave member … the key of team …`                             | Nothing. If you do not expect it, ask who has been added to the team.                                          |
 | `Refused: member … has another key than before`               | An owner or admin compares the key in WireLock.                                                                |
-| `Refused: the server names another key for team …`            | An owner or admin opens WireLock and looks under “Check keys”. If nobody knows why, ask who runs the server.   |
+| `Refused: the server names another key for team …`            | Ask who runs the server, and see [below](#it-refuses-the-key-of-a-team).                                       |
 | `Not given: …`                                                | The server does not take a key. It is tried again. If new members keep waiting, look at the log of the server. |
 | `Refused: the server names a key of the organisation which …` | Ask who runs the server. Remove the provisioner and set up a new one once this is settled.                     |
 | `Next try in … seconds`                                       | The server does not answer or refuses for now. If it stays so, look at the log of the server.                  |
@@ -148,3 +148,14 @@ It writes one line per event, with ids but without keys, names or addresses.
 | 1         | A wrong command or access, or an unexpected error.          |
 | 2         | The key file is missing, damaged, or can be read by others. |
 | 3         | The organisation has removed the provisioner.               |
+
+### It refuses the key of a team
+
+The provisioner remembers the key of each team with its number. If the server names another key with
+the same or a lower number, new members of this team get nothing from the provisioner until the
+server names the remembered key again, or one with a higher number. The other teams go on.
+
+This happens when somebody at the server exchanges a key, and also after an **old backup of the
+server** was restored. Find out which one it was. Then remove the provisioner in WireLock, delete
+its key file and the list beside it, and set up a new one: it begins with the keys of today. Until
+then the devices of the members and admins give the key to new members, as without a provisioner.

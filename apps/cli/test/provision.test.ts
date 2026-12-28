@@ -356,9 +356,9 @@ describe('a request beside the handing out', () => {
 		await server.vouchFor(ben.id, 2, key.publicKey, key);
 		await server.giveOrgKey();
 		server.ask(team, ben);
-		for (const route of ['GET /api/v1/orgs/org-1/vouches', 'PUT ']) {
+		for (const route of ['GET /api/v1/orgs/org-1/vouches', '/fulfill']) {
 			server.answer = (now) =>
-				now.startsWith(route) ? { status, body: { code } } : undefined;
+				now.includes(route) ? { status, body: { code } } : undefined;
 			await expect(pass()).rejects.toThrow(code);
 			expect(server.given).toEqual([]);
 		}
@@ -375,6 +375,127 @@ describe('a request beside the handing out', () => {
 		await expect(pass()).rejects.toThrow(Unreachable);
 		const tries = server.log.filter((line) => line.endsWith('/fulfill'));
 		expect(tries).toHaveLength(3);
+	});
+
+	it.each([
+		['no answer', 'lost' as const],
+		['429', { status: 429, body: { code: 'RL' } }],
+	])('holds up nobody if clearing up gets %s', async (_, answer) => {
+		const [ben, cat] = [await server.person(), await server.person()];
+		const { team } = await server.addTeam(ben, cat);
+		server.ask(team, ben);
+		await pass();
+		const { publicKey } = ben.key;
+		for (let n = 0; n < 3; n++)
+			await server.vouchFor(ben.id, 1, publicKey, ben.key);
+		await server.giveOrgKey();
+		server.answer = (route) =>
+			/^(DELETE|PUT) /.test(route) ? answer : undefined;
+		server.ask(team, cat);
+		server.log = [];
+		await pass();
+		expect(server.given).toHaveLength(2);
+		// One is enough to know
+		const tries = server.log.filter((line) => /^(DELETE|PUT) /.test(line));
+		expect(tries).toHaveLength(1);
+		server.answer = () => undefined;
+		await pass();
+		expect([server.vouches, server.own!.from]).toEqual([[], key.publicKey]);
+	});
+
+	it.each([
+		['no answer', 3, 'lost' as const],
+		['429', 1, { status: 429, body: { code: 'RL' } }],
+	])(
+		'holds up nobody for good if the first ones get %s',
+		async (_, dead, answer) => {
+			const people = await Promise.all(
+				Array.from({ length: 60 }, () => server.person())
+			);
+			const { team } = await server.addTeam(...people);
+			const asked = people.map((who) => server.ask(team, who).id);
+			const isDead = (route: string) =>
+				asked.slice(0, dead).some((id) => route.includes(`/${id}/`));
+			server.answer = (route) => (isDead(route) ? answer : undefined);
+			await pass().catch(() => {});
+			await pass().catch(() => {});
+			const given = () => server.given.map(({ id }) => id);
+			expect(given()).toEqual(asked.slice(dead));
+			// They come again, and get theirs once it works
+			server.answer = () => undefined;
+			await pass();
+			await pass();
+			expect(new Set(given())).toEqual(new Set(asked));
+			expect(given()).toHaveLength(asked.length);
+		}
+	);
+
+	it('goes round once in a pass', async () => {
+		const people = await Promise.all(
+			Array.from({ length: 4 }, () => server.person())
+		);
+		const { team } = await server.addTeam(...people);
+		const [a, b, c, d] = people.map((who) => server.ask(team, who).id);
+		const refuse = (id: string, status: number) => {
+			server.answer = (route) =>
+				route.includes(`/${id}/`)
+					? { status, body: { code: 'NO' } }
+					: undefined;
+		};
+		const count = (part: string) =>
+			server.log.filter((line) => line.includes(part)).length;
+		refuse(b!, 429);
+		await expect(pass()).rejects.toThrow('NO');
+		refuse(c!, 409);
+		server.log = [];
+		await pass();
+		expect(server.given.map(({ id }) => id)).toEqual([a, d, b]);
+		expect(count(`/${c}/`)).toBe(1);
+		// After a whole round the next one begins with the first again
+		server.log = [];
+		await pass();
+		expect(count('?after=')).toBe(0);
+		expect(count(`/${c}/`)).toBe(1);
+	});
+
+	it('costs four requests if the server goes and does not come back', async () => {
+		const [ben, ...others] = await Promise.all(
+			Array.from({ length: 5 }, () => server.person())
+		);
+		const { team } = await server.addTeam(ben!, ...others);
+		await pass();
+		await server.vouchFor(ben!.id, 1, ben!.key.publicKey, ben!.key);
+		await server.giveOrgKey();
+		for (const who of [ben!, ...others]) server.ask(team, who);
+		server.log = [];
+		server.answer = (route) =>
+			/sync$|key-requests$/.test(route) ? undefined : 'lost';
+		await expect(pass()).rejects.toThrow(Unreachable);
+		const lost = server.log.filter((line) =>
+			/vouches|^PUT|fulfill$/.test(line)
+		);
+		// The list of vouches, and three that wait
+		expect(lost).toHaveLength(4);
+		expect(lost.filter((line) => line.endsWith('/fulfill'))).toHaveLength(
+			3
+		);
+	});
+
+	it('is told once if it is the list of vouches', async () => {
+		const ben = await server.person();
+		await server.addTeam(ben);
+		await pass();
+		await server.vouchFor(ben.id, 2, key.publicKey, key);
+		server.answer = (route) =>
+			route.includes('/vouches')
+				? { status: 500, body: { code: 'IE' } }
+				: undefined;
+		await pass();
+		await pass();
+		expect(lines).toEqual([
+			'Ready: new members of a team get its key.',
+			'Not read: who vouches for the new keys of others. The server refuses with IE (500). It is tried again.',
+		]);
 	});
 
 	it('is told once if the server keeps refusing it', async () => {
@@ -417,7 +538,7 @@ describe('the key of a team', () => {
 		const { team } = await swap(keyId);
 		expect(server.given).toHaveLength(1);
 		expect(isRefused()).toEqual([
-			`Refused: the server names another key for team ${team.id} than before. An owner or admin has to look at it.`,
+			`Refused: the server names another key for team ${team.id} than before. What to do is in docs/provisioner.md.`,
 		]);
 	});
 

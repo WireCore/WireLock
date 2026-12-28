@@ -48,6 +48,8 @@ export class FakeServer {
 	wrap = '';
 	teams: TeamDto[] = [];
 	requests: KeyRequest[] = [];
+	// Also of the ones that are gone: the server goes by the id, not by the place
+	private order: string[] = [];
 	vouches: VouchDto[] = [];
 	given: { id: string; body: Record<string, unknown> }[] = [];
 	// `METHOD path` of each request
@@ -188,6 +190,7 @@ export class FakeServer {
 			...{ teamKeyId: team.key!.keyId, ...over },
 		} as KeyRequest;
 		this.requests.push(request);
+		this.order.push(request.id);
 		return request;
 	}
 
@@ -274,13 +277,11 @@ export class FakeServer {
 			return { status: 204 };
 		}
 		if (route.startsWith(`GET ${inOrg}/key-requests`)) {
-			const after = route.split('?after=')[1];
-			const begin =
-				this.requests.findIndex((request) => request.id === after) + 1;
-			return {
-				status: 200,
-				body: this.requests.slice(begin, begin + 50),
-			};
+			const after = this.order.indexOf(route.split('?after=')[1] ?? '');
+			const rest = this.requests.filter(
+				({ id }) => after < 0 || this.order.indexOf(id) > after
+			);
+			return { status: 200, body: rest.slice(0, 50) };
 		}
 		if (route.endsWith('/fulfill')) {
 			const id = route.split('/').at(-2)!;

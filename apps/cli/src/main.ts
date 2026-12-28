@@ -112,7 +112,9 @@ async function init(server: string, path: string) {
 			throw new Failure(
 				error.code === 'PV-IV'
 					? 'The access does not work: it was used already, replaced by a newer one, or is older than 24 hours. If you have not used it, somebody else may have: remove the provisioner in the extension at once. Then make a new access.'
-					: `The server refuses the setup (${error.status}).`
+					: error.status === 429
+						? 'The server has had too many requests (429). Try again later with the same access.'
+						: `The server refuses the setup (${error.status}).`
 			);
 		}
 		// It may have arrived
