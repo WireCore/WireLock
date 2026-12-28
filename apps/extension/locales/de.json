@@ -1498,6 +1498,7 @@
 		"keyText": "Er bekommt ihn, sobald WireLock auf dem Gerät offen ist, das ihn eingerichtet hat. Andere Inhaber und Admins werden vorher nach seinem Fingerabdruck gefragt.",
 		"runs": "eingerichtet",
 		"seen": "Zuletzt gesehen: {date}",
+		"notSeen": "Er hat den Schlüssel, hat sich aber noch nicht gemeldet. Starte ihn auf dem Server.",
 		"changed": "falscher Schlüssel",
 		"changedText": "Er bekommt nichts. Unter „Schlüssel prüfen“ steht, was du tun kannst.",
 		"setup": "Einrichten",

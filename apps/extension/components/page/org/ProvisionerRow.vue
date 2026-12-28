@@ -77,9 +77,9 @@
 			badge: t('provisioner.runs'),
 			text:
 				now.seenAt === null
-					? undefined
+					? t('provisioner.notSeen')
 					: t('provisioner.seen', { date: time(now.seenAt) }),
-			variant: 'success' as const,
+			variant: now.seenAt === null ? undefined : ('success' as const),
 		};
 	});
 	const mayStart = computed(

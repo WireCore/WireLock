@@ -1498,6 +1498,7 @@
 		"keyText": "It gets the key as soon as WireLock is open on the device that set it up. Other owners and admins are asked for its fingerprint first.",
 		"runs": "set up",
 		"seen": "Last seen: {date}",
+		"notSeen": "It has the key, but has not been seen yet. Start it on the server.",
 		"changed": "wrong key",
 		"changedText": "It gets nothing. “Check keys” tells you what you can do.",
 		"setup": "Set up",

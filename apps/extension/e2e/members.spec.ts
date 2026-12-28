@@ -1,9 +1,10 @@
 // Creating an organisation, inviting, joining, the members, and the warnings about
 // changed keys: with two or three people, each in a browser of their own
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
 	PASSWORD,
 	launchExtension,
@@ -378,6 +379,7 @@ test('says each reason in words of its own, and to a manager what to do', async 
 		[of('closed'), 'öffnet sich nicht', null],
 		[of('vaultKey', { vault }), 'anderen Schlüssel', 'Nachgefragt'],
 		[of('vaultOlder', { vault }), 'älteren Schlüssel', 'Nachgefragt'],
+		[of('forged', { member, key }), 'für den Provisioner', null],
 	];
 	await inMenu(ann.page, 'Organisation');
 	await expect(memberRow(ann.page, ann.who.email)).toBeVisible();
@@ -408,6 +410,117 @@ test('says each reason in words of its own, and to a manager what to do', async 
 	await button(all.nth(4), ACCEPT).click();
 	await expect(all.nth(4)).toContainText('Du kannst weitermachen');
 	expect(await button(all.nth(5), ACCEPT).isEnabled()).toBe(true);
+});
+
+// `wirelock`, as somebody types it on a server
+function wirelock(args: string[], input = '') {
+	const main = resolve(import.meta.dirname, '../../cli/src/main.ts');
+	const child = spawn(process.execPath, [main, 'provision', ...args]);
+	child.stdin.end(input);
+	const said = { text: '' };
+	for (const stream of [child.stdout, child.stderr])
+		stream.on('data', (data: Buffer) => (said.text += data.toString()));
+	const code = new Promise((done) => child.on('close', done));
+	return { said, code };
+}
+
+test('sets up a provisioner, gives it the key by itself, and removes it', async () => {
+	const { ann, org } = await pair();
+	const { page } = ann;
+	await inMenu(page, 'Organisation');
+	const openSettings = () =>
+		page.getByRole('tab', { name: 'Einstellungen', exact: true }).click();
+	await openSettings();
+	const settings = page.locator('[data-provisioner]');
+	await expect(settings).toContainText('nicht eingerichtet');
+	await button(settings, 'Einrichten: Provisioner').click();
+	const dialog = dialogOf(page);
+	await expect(dialog).toContainText('alle Tresore der Organisation öffnen');
+	await expect(dialog).toContainText('Erfindet er ein Mitglied');
+	await button(dialog, 'Zugang erstellen').click();
+	const shown = dialog.locator('[data-access]');
+	await expect(shown).toBeVisible();
+	const access = await shown.innerText();
+	const { origin } = ann.who.line;
+	await expect(dialog.locator('[data-commands]')).toContainText(
+		`wirelock provision init --server ${origin} --key-file`
+	);
+	await page
+		.context()
+		.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await button(dialog, 'Zugang kopieren').click();
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toBe(access);
+	// Neither the access nor its secret stay here to be read
+	const kept = await everything(page);
+	for (const part of [access, access.split('.')[4]])
+		expect(kept).not.toContain(part);
+	await button(dialog, 'Fertig').click();
+	await expect(page.getByText(access)).toHaveCount(0);
+	await expect(settings).toContainText('wartet auf den Start');
+
+	// What another admin sees of it, who has not made the access
+	await plantWarnings(page, org.id, []);
+	const folder = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const file = ['--key-file', join(folder, 'key.json')];
+	const init = wirelock(['init', '--server', origin, ...file], access);
+	expect(await init.code).toBe(0);
+	expect(init.said.text).not.toContain(access);
+	const { id: member, key } = (await org.members()).find(
+		({ service }) => service
+	)!;
+	const of = (reason: string) => ({ org: org.id, reason, member, key });
+	await page.evaluate(
+		(warnings) =>
+			chrome.storage.local.set({
+				'srv:orgReport': { warnings, waiting: [], stale: [] },
+			}),
+		[of('confirm'), of('changed')]
+	);
+	await page.evaluate(() => (location.hash = 'keys'));
+	const [confirm, changed] = [0, 1].map((n) =>
+		page.locator('[data-warning]').nth(n)
+	);
+	await expect(confirm).toContainText('Schlüssel des Provisioners');
+	expect(init.said.text).toContain(
+		await printOf(confirm, 'Fingerabdruck').innerText()
+	);
+	await expect(button(confirm, ACCEPT)).toBeVisible();
+	await expect(changed).toContainText('falschen Schlüssel');
+	await expect(button(changed, ACCEPT)).toHaveCount(0);
+
+	// The page which has made it needs no click
+	await page.reload();
+	await inMenu(page, 'Organisation');
+	await expect(memberRow(page, ann.who.email)).toBeVisible();
+	await expect(page.locator('[data-member]')).toHaveCount(2);
+	await openSettings();
+	const comesTo = (text: string) =>
+		expect(async () => {
+			await askForSync(page);
+			await expect(settings).toContainText(text, { timeout: 2000 });
+		}).toPass({ timeout: 20_000 });
+	await comesTo('noch nicht gemeldet');
+	const service = wirelock([...file, '--interval', '1']);
+	await expect.poll(() => service.said.text).toContain('Ready');
+	await comesTo('Zuletzt gesehen');
+
+	await button(settings, 'Entfernen: Provisioner').click();
+	await expect(dialog).toContainText('Schlüsseldatei');
+	await button(dialog, 'Entfernen').click();
+	await expect(settings).toContainText('nicht eingerichtet');
+	expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe(
+		'BODY'
+	);
+	expect(await service.code).toBe(3);
+	await page.getByRole('tab', { name: 'Protokoll' }).click();
+	await expect(
+		page
+			.locator('[data-event]')
+			.filter({ hasText: 'Zugang benutzt und eingerichtet' })
+	).toContainText('Provisioner');
+	await rm(folder, { recursive: true });
 });
 
 test('names the person of a warning once the server answers again', async () => {
