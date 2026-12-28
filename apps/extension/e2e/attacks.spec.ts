@@ -103,6 +103,26 @@ async function warned(page: Page, text: string): Promise<Locator> {
 }
 const sent = (line: Line, path: RegExp) =>
 	line.paths.filter((one) => path.test(one));
+// Another sync with the pass over the keys that follows it. The second one only begins
+// when all of the first was sent.
+async function passedAgain(page: Page, line: Line): Promise<void> {
+	for (let n = 0; n < 2; n++) {
+		const seen = line.paths.length;
+		await askForSync(page);
+		await expect
+			.poll(() => {
+				const later = line.paths.slice(seen);
+				const at = later.findIndex((path) => path.endsWith('/sync'));
+				return (
+					at >= 0 &&
+					later
+						.slice(at)
+						.some((path) => path.endsWith('/key-requests'))
+				);
+			})
+			.toBe(true);
+	}
+}
 const onSync =
 	(change: (answer: SyncAnswer) => void) =>
 	(path: string, answer: unknown): unknown => {
@@ -183,7 +203,7 @@ test('gives nothing to people the server has made up', async () => {
 	await expect(printOf(service, 'Fingerabdruck')).toHaveText(
 		await fingerprint(made[1].key!.publicKey)
 	);
-	await askForSync(one);
+	await passedAgain(one, ann.line);
 	expect(sent(ann.line, /fulfill/)).toEqual([]);
 	const bodies = ann.line.bodies.join();
 	for (const { id, key } of made)
@@ -220,7 +240,7 @@ test('gives nothing to a provisioner whose key the server has swapped', async ()
 	await expect(warning).toContainText(swapped);
 	expect(init.said.text).not.toContain(swapped);
 	await expect(button(warning, ACCEPT)).toHaveCount(0);
-	await askForSync(one);
+	await passedAgain(one, ann.line);
 	expect(sent(ann.line, /fulfill/)).toEqual([]);
 });
 
