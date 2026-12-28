@@ -6,6 +6,7 @@
 	import { Badge, Button, Field, Input } from '@wirecore/wirelayer-vue';
 	import ConfirmDialog from './ConfirmDialog.vue';
 	import OrgFailure from './OrgFailure.vue';
+	import ProvisionerRow from './ProvisionerRow.vue';
 	import SettingsRow from '@@/components/page/settings/SettingsRow.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useSync } from '@@/composables/useSync';
@@ -113,6 +114,7 @@
 						t('orgSettings.offText'),
 						t('orgSettings.offManager'),
 						...(recovery ? [t('orgSettings.offRecovery')] : []),
+						t('orgSettings.offProvisioner'),
 					],
 			submit: t(isOn ? 'orgSettings.on' : 'orgSettings.off'),
 			task: (accepted) => setSeeAll(id, isOn, accepted),
@@ -237,6 +239,7 @@
 				{{ t(org.recovery ? 'orgSettings.off' : 'orgSettings.on') }}
 			</Button>
 		</SettingsRow>
+		<ProvisionerRow :org="org" @left="emit('left')" />
 		<SettingsRow
 			v-if="lost.org"
 			:icon="KeyRound"

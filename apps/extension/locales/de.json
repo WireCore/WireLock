@@ -1185,6 +1185,17 @@
 			"title": "Dein Schlüssel hier ist noch mit deinem alten Zugang verschlossen",
 			"text": "Dein Zugang wurde in einer anderen Organisation wiederhergestellt. Dabei hast du ein neues Master-Passwort bekommen, das diesen Schlüssel nicht öffnet.",
 			"todo": "Gib unten deinen alten Zugang ein, oder bitte die Admins dieser Organisation um Hilfe. Geht beides nicht, gib den Schlüssel auf."
+		},
+		"confirmService": {
+			"title": "Vergleiche den Schlüssel des Provisioners",
+			"text": "Ein Provisioner wartet auf den Schlüssel der Organisation. Damit kann er alle ihre Tresore öffnen. Seinen Schlüssel kennt WireLock hier nur vom Server. Er könnte auch von jemandem am Server stammen, der mitlesen will.",
+			"todo": "Frage am Telefon oder persönlich, wer den Provisioner eingerichtet hat. Sein Fingerabdruck stand dort am Ende der Einrichtung. Hat niemand einen eingerichtet, nimm nichts an.",
+			"result": "Nur wenn er übereinstimmt, nimm ihn an. Danach bekommt der Provisioner den Schlüssel der Organisation."
+		},
+		"forged": {
+			"title": "Der Server nennt einen falschen Schlüssel für den Provisioner",
+			"text": "Dieser Schlüssel gehört nicht zu dem Provisioner, der eingerichtet wurde. Vielleicht will jemand am Server den Schlüssel der Organisation bekommen, um mitzulesen.",
+			"todo": "Hier gibt es nichts anzunehmen, und WireLock gibt ihm nichts. Frage nach, wer den Server betreibt. Entferne den Provisioner in den Einstellungen der Organisation und richte ihn erst neu ein, wenn das geklärt ist."
 		}
 	},
 	"member": {
@@ -1470,7 +1481,54 @@
 		"recoveryTake": "Ein Admin kann zusammen mit jemandem, der das Login eines Mitglieds kennt, dessen ganzes Konto übernehmen und seine privaten Tresore löschen. Lesen kann private Tresore niemand.",
 		"recoveryAsks": "Jedes Mitglied muss einmal den Schlüssel der Organisation vergleichen. Vorher ist sein Zugang nicht wiederherstellbar.",
 		"recoveryOffTitle": "Sollen Admins keine Zugänge mehr wiederherstellen?",
-		"recoveryOffText": "Die hinterlegten Schlüssel werden auf dem Server gelöscht, und alle offenen Anfragen enden. Wer danach Master-Passwort und Recovery-Key verliert, verliert seinen Zugang."
+		"recoveryOffText": "Die hinterlegten Schlüssel werden auf dem Server gelöscht, und alle offenen Anfragen enden. Wer danach Master-Passwort und Recovery-Key verliert, verliert seinen Zugang.",
+		"offProvisioner": "Damit wird auch der Provisioner entfernt und abgemeldet, falls es einen gibt."
+	},
+	"provisioner": {
+		"name": "Provisioner",
+		"title": "Schlüssel ohne Admin verteilen",
+		"text": "Ein kleiner Dienst auf eurem Server gibt neuen Mitgliedern eines Teams dessen Schlüssel, auch wenn gerade kein Admin online ist.",
+		"needsAll": "Dafür müssen Admins alle Tresore der Organisation sehen dürfen.",
+		"exists": "Die Organisation hat schon einen Provisioner. Entferne ihn zuerst.",
+		"compareFirst": "Auf diesem Gerät ist der Schlüssel der Organisation noch nicht verglichen. Einrichten kann den Provisioner nur, wer ihn verglichen hat.",
+		"none": "nicht eingerichtet",
+		"start": "wartet auf den Start",
+		"startText": "Der Zugang gilt bis {date}. Benutze ihn auf dem Server, auf dem der Provisioner laufen soll.",
+		"key": "wartet auf den Schlüssel",
+		"keyText": "Er bekommt ihn, sobald WireLock auf dem Gerät offen ist, das ihn eingerichtet hat. Andere Inhaber und Admins werden vorher nach seinem Fingerabdruck gefragt.",
+		"runs": "eingerichtet",
+		"seen": "Zuletzt gesehen: {date}",
+		"changed": "falscher Schlüssel",
+		"changedText": "Er bekommt nichts. Unter „Schlüssel prüfen“ steht, was du tun kannst.",
+		"setup": "Einrichten",
+		"setupOf": "Einrichten: Provisioner",
+		"again": "Neuer Zugang",
+		"againOf": "Neuer Zugang für den Provisioner",
+		"remove": "Entfernen",
+		"removeOf": "Entfernen: Provisioner",
+		"setupTitle": "Provisioner einrichten",
+		"can": "Der Provisioner kann alle Tresore der Organisation öffnen",
+		"canText": "Betreibe ihn nur auf einem Server, dem ihr vertraut. Private Tresore erreicht er nicht.",
+		"risk": "Wer in einem Team ist, sagt der Server von WireLock. Erfindet er ein Mitglied, bekommt es vom Provisioner den Schlüssel des Teams und kann dessen Tresore lesen, auch nachts. Die Geräte der anderen Mitglieder geben ihn genauso weiter.",
+		"replaces": "Der Zugang von vorher gilt dann nicht mehr.",
+		"make": "Zugang erstellen",
+		"made": "Zugang erstellt",
+		"copyTitle": "1. Zugang kopieren",
+		"once": "Er wird nur jetzt angezeigt und gilt einmal, 24 Stunden lang.",
+		"access": "Zugang des Provisioners",
+		"copyAccess": "Zugang kopieren",
+		"accessCopied": "Zugang kopiert",
+		"runTitle": "2. Auf dem Server starten",
+		"runText": "Als Image wirecore/wirelock-cli oder direkt. Der erste Befehl fragt nach dem Zugang, der zweite startet den Dienst.",
+		"copyCommands": "Befehle kopieren",
+		"commandsCopied": "Befehle kopiert",
+		"then": "Öffne danach WireLock auf diesem Gerät: Es gibt dem Provisioner den Schlüssel der Organisation.",
+		"done": "Fertig",
+		"removeTitle": "Provisioner entfernen?",
+		"removeText": "Er ist sofort abgemeldet. Neue Mitglieder eines Teams bekommen dessen Schlüssel dann erst wieder, wenn jemand WireLock öffnet, der ihn hat.",
+		"removeKeys": "Danach werden der Schlüssel der Organisation und die Schlüssel ihrer Teams und Tresore erneuert. Lösche auch die Schlüsseldatei auf dem Server.",
+		"removeAccess": "Der Zugang gilt danach nicht mehr. Benutzt hat ihn noch niemand.",
+		"removed": "Provisioner entfernt"
 	},
 	"audit": {
 		"tab": "Protokoll",
@@ -1572,6 +1630,11 @@
 			"trash": "Eintrag in den Papierkorb gelegt: {vault}",
 			"restore": "Eintrag wiederhergestellt: {vault}",
 			"delete": "Eintrag endgültig gelöscht: {vault}"
+		},
+		"provisioner": {
+			"create": "Zugang für einen Provisioner erstellt",
+			"setup": "Zugang benutzt und eingerichtet",
+			"remove": "Provisioner oder seinen Zugang entfernt"
 		}
 	},
 	"team": {

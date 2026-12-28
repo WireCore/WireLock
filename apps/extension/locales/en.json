@@ -1185,6 +1185,17 @@
 			"title": "Your key here is still locked with your old access",
 			"text": "Your access was restored in another organisation. You got a new master password there, which does not open this key.",
 			"todo": "Enter your old access below, or ask the admins of this organisation for help. If neither works, give up the key."
+		},
+		"confirmService": {
+			"title": "Compare the key of the provisioner",
+			"text": "A provisioner is waiting for the key of the organisation. With it, it can open all of its vaults. WireLock here knows its key only from the server. It could also come from somebody at the server who wants to read along.",
+			"todo": "Ask the person who set up the provisioner, by phone or in person. Its fingerprint was shown there at the end of the setup. If nobody has set one up, accept nothing.",
+			"result": "Accept it only if it matches. After that the provisioner gets the key of the organisation."
+		},
+		"forged": {
+			"title": "The server names a wrong key for the provisioner",
+			"text": "This key does not belong to the provisioner that was set up. Somebody at the server may want to get the key of the organisation to read along.",
+			"todo": "There is nothing to accept here, and WireLock gives it nothing. Ask who runs the server. Remove the provisioner in the settings of the organisation, and set it up again only once this is settled."
 		}
 	},
 	"member": {
@@ -1470,7 +1481,54 @@
 		"recoveryTake": "An admin together with somebody who knows the login of a member can take over their whole account and delete their private vaults. Nobody can read private vaults.",
 		"recoveryAsks": "Each member has to compare the key of the organisation once. Before that their access cannot be restored.",
 		"recoveryOffTitle": "Should admins no longer restore access?",
-		"recoveryOffText": "The stored keys are deleted on the server, and all open requests end. Whoever loses master password and recovery key after that loses their access."
+		"recoveryOffText": "The stored keys are deleted on the server, and all open requests end. Whoever loses master password and recovery key after that loses their access.",
+		"offProvisioner": "This also removes the provisioner and signs it out, if there is one."
+	},
+	"provisioner": {
+		"name": "Provisioner",
+		"title": "Hand out keys without an admin",
+		"text": "A small service on your server gives new members of a team its key, even when no admin is online.",
+		"needsAll": "For this, admins have to be allowed to see all vaults of the organisation.",
+		"exists": "The organisation already has a provisioner. Remove it first.",
+		"compareFirst": "The key of the organisation has not been compared on this device yet. Only somebody who has compared it can set up the provisioner.",
+		"none": "not set up",
+		"start": "waiting for its start",
+		"startText": "The access is valid until {date}. Use it on the server where the provisioner is going to run.",
+		"key": "waiting for the key",
+		"keyText": "It gets the key as soon as WireLock is open on the device that set it up. Other owners and admins are asked for its fingerprint first.",
+		"runs": "set up",
+		"seen": "Last seen: {date}",
+		"changed": "wrong key",
+		"changedText": "It gets nothing. “Check keys” tells you what you can do.",
+		"setup": "Set up",
+		"setupOf": "Set up: provisioner",
+		"again": "New access",
+		"againOf": "New access for the provisioner",
+		"remove": "Remove",
+		"removeOf": "Remove: provisioner",
+		"setupTitle": "Set up the provisioner",
+		"can": "The provisioner can open all vaults of the organisation",
+		"canText": "Run it only on a server you trust. It does not reach private vaults.",
+		"risk": "Who is in a team is what the WireLock server says. If it invents a member, that member gets the key of the team from the provisioner and can read its vaults, also at night. The devices of the other members pass it on in the same way.",
+		"replaces": "The access from before is no longer valid then.",
+		"make": "Create access",
+		"made": "Access created",
+		"copyTitle": "1. Copy the access",
+		"once": "It is shown only now, and works once within 24 hours.",
+		"access": "Access of the provisioner",
+		"copyAccess": "Copy access",
+		"accessCopied": "Access copied",
+		"runTitle": "2. Start it on the server",
+		"runText": "As the image wirecore/wirelock-cli or directly. The first command asks for the access, the second one starts the service.",
+		"copyCommands": "Copy commands",
+		"commandsCopied": "Commands copied",
+		"then": "Open WireLock on this device afterwards: it gives the provisioner the key of the organisation.",
+		"done": "Done",
+		"removeTitle": "Remove the provisioner?",
+		"removeText": "It is signed out at once. New members of a team then get its key only when somebody who has it opens WireLock.",
+		"removeKeys": "Afterwards the key of the organisation and the keys of its teams and vaults are renewed. Also delete the key file on the server.",
+		"removeAccess": "The access is no longer valid then. Nobody has used it yet.",
+		"removed": "Provisioner removed"
 	},
 	"audit": {
 		"tab": "Log",
@@ -1572,6 +1630,11 @@
 			"trash": "Entry moved to the trash: {vault}",
 			"restore": "Entry restored: {vault}",
 			"delete": "Entry deleted for good: {vault}"
+		},
+		"provisioner": {
+			"create": "Created an access for a provisioner",
+			"setup": "Used the access and was set up",
+			"remove": "Removed the provisioner or its access"
 		}
 	},
 	"team": {

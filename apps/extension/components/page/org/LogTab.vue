@@ -27,17 +27,19 @@
 
 	const { t, locale } = useI18n();
 	const { vaults } = useItems();
-	const { audit, members } = useOrg();
+	const { audit, everyone } = useOrg();
 
 	const people = shallowRef<MemberDto[]>([]);
 	const isNamed = ref(false);
 	onMounted(async () => {
-		people.value = (await members(props.org.id).catch(report)) ?? [];
+		people.value = (await everyone(props.org.id).catch(report)) ?? [];
 		isNamed.value = true;
 	});
 
 	const ALL = '';
 	const SERVER = 'server';
+	const nameOf = (person?: MemberDto) =>
+		person?.service ? t('provisioner.name') : memberName(person);
 	const who = ref(ALL);
 	const group = ref(ALL);
 	const days = ref('90');
@@ -45,7 +47,7 @@
 		{ value: ALL, label: t('audit.everyone') },
 		...people.value.map((person) => ({
 			value: person.userId,
-			label: memberName(person) ?? '',
+			label: nameOf(person) ?? '',
 		})),
 		{ value: SERVER, label: t('audit.server') },
 	]);
@@ -118,14 +120,14 @@
 		() => new Map(vaults.value.map(({ id, name }) => [id, name]))
 	);
 	const words = computed((): Words => {
-		const nameOf = new Map(
-			people.value.map((person) => [person.id, memberName(person)])
+		const names = new Map(
+			people.value.map((person) => [person.id, nameOf(person)])
 		);
 		const teams = new Map(
 			(props.org.teams ?? []).map(({ id, name }) => [id, name])
 		);
 		return {
-			member: (id) => nameOf.get(id) ?? t('audit.former'),
+			member: (id) => names.get(id) ?? t('audit.former'),
 			team: (id) => teams.get(id) ?? t('audit.unknownTeam'),
 			vault: (id) =>
 				vaultNames.value.has(id)
@@ -150,12 +152,15 @@
 		LOGGED.has(event.action)
 			? t(`log.${event.action}`, wordsOf(event, words.value))
 			: t('audit.unknown');
-	const actorOf = ({ actorId }: LogEvent) =>
+	const actorOf = ({ actorId, action }: LogEvent) =>
 		actorId === null
 			? t('audit.server')
-			: (memberName(
-					people.value.find(({ userId }) => userId === actorId)
-				) ?? t('audit.former'));
+			: (nameOf(people.value.find(({ userId }) => userId === actorId)) ??
+				t(
+					action === 'provisioner.setup'
+						? 'provisioner.name'
+						: 'audit.former'
+				));
 	const format = computed(
 		() =>
 			new Intl.DateTimeFormat(locale.value, {

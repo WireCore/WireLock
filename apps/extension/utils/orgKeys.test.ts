@@ -425,6 +425,8 @@ describe('trust', () => {
 		});
 		await work(ann);
 		expect(envelopes()).toEqual([]);
+		// Nor asks somebody for it
+		expect(await warnings(ann)).toEqual([]);
 	});
 
 	it('makes no second org key when the server has lost the first', async () => {

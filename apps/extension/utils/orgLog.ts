@@ -21,6 +21,7 @@ export const LOGGED: ReadonlyMap<string, Group> = new Map([
 	...of('key', 'recovery', 'request withdraw deny approve'),
 	...of('team', 'team', 'create rename delete add remove'),
 	...of('key', 'teamkey', 'create renew give lose'),
+	...of('key', 'provisioner', 'create setup remove'),
 	...of('vault', 'vault', 'create rename renew cleared delete'),
 	...of('grant', 'grant', 'give change withdraw'),
 	...of('entry', 'entry', 'create change trash restore delete'),

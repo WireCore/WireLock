@@ -13,6 +13,7 @@
 	import { useFresh } from '@@/composables/useFresh';
 	import {
 		orgFailureOf,
+		type Form,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
 	import { report } from '@@/utils/report';
@@ -25,6 +26,7 @@
 		submit: string;
 		danger?: boolean;
 		word?: string;
+		form?: Form;
 		// `accepted`: what the user has seen to stay unsent, see `OrgFailure`
 		task: (accepted?: string[]) => Promise<unknown>;
 	}>();
@@ -56,7 +58,7 @@
 			open.value = false;
 		} catch (error) {
 			report(error);
-			failure.value = orgFailureOf(error);
+			failure.value = orgFailureOf(error, props.form);
 			accepted = failure.value.unsent ?? accepted;
 		} finally {
 			busy.value = false;

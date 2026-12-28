@@ -30,6 +30,11 @@ import * as settings from '../utils/orgSettings';
 import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { StorageError } from '../utils/records';
+import {
+	readProvisioner,
+	removeProvisioner,
+	startProvisioner,
+} from '../utils/provisioner';
 import * as recovery from '../utils/recovery';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
@@ -234,7 +239,7 @@ async function noteAll() {
 
 // One request, however many there are. Whoever is new is remembered afterwards, and if
 // one has another key than before, a warning comes: both can take as long as a pass.
-async function members(id: string): Promise<MemberDto[]> {
+async function everyone(id: string): Promise<MemberDto[]> {
 	const list = await requests.listMembers(ask, id);
 	_read.set(id, list);
 	noting ??= noteAll()
@@ -242,6 +247,9 @@ async function members(id: string): Promise<MemberDto[]> {
 		.finally(() => (noting = undefined));
 	return list;
 }
+// Without the provisioner, which is no person
+const members = async (id: string): Promise<MemberDto[]> =>
+	(await everyone(id)).filter(({ service }) => !service);
 
 // Who has access to a vault, as the server says it
 async function sharedWith(vault: string) {
@@ -383,7 +391,7 @@ async function sendFirst(
 // person can see it: only its holders are told who still waits for it
 async function othersIn({ id, memberId, orgKey }: OrgDto) {
 	const others = (await requests.listMembers(ask, id)).filter(
-		(member) => member.id !== memberId && !member.ending
+		(member) => member.id !== memberId && !member.ending && !member.service
 	);
 	const managers = others.filter(({ role, key }) => role !== 'member' && key);
 	const waiting =
@@ -705,6 +713,12 @@ async function setSeeAll(
 	);
 }
 
+// The access is for the key which the organisation has now, so that comes first
+async function makeProvisioner(id: string): Promise<string> {
+	await refresh();
+	return startProvisioner(unlocked(), ask, id);
+}
+
 async function replaceOrgKey(id: string): Promise<void> {
 	const opened = unlocked();
 	const key = await following(settings.replaceOrgKey(opened, ask, id));
@@ -738,6 +752,7 @@ export function useOrg() {
 		accept,
 		look,
 		members,
+		everyone,
 		vaultsHere,
 		vaultsOf,
 		changeRole,
@@ -764,6 +779,10 @@ export function useOrg() {
 			following(requests.denyRecovery(ask, request)),
 		askAgain,
 		giveUpKey,
+		provisioner: (id: string) => readProvisioner(ask, id),
+		makeProvisioner,
+		removeProvisioner: (id: string) =>
+			following(removeProvisioner(ask, id)),
 		replaceOrgKey,
 		saveTeam,
 		leaveTeam,

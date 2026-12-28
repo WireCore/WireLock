@@ -21,6 +21,8 @@
 		warning: OrgWarning;
 		// Of the member, as the server says it
 		name?: string;
+		// It is the provisioner, as the server says too
+		service?: boolean;
 		// `@accepted`. The warning is gone by then, and with it what it could emit.
 		onAccepted: () => void;
 	}>();
@@ -65,8 +67,16 @@
 		{ immediate: true }
 	);
 
+	// Unlike that of a person, its key never changes: there is nothing to accept
+	const isForged = computed(
+		() =>
+			shown.value.reason === 'forged' ||
+			(!!props.service && shown.value.reason === 'changed')
+	);
+	const mayAccept = computed(() => !isForged.value && canAccept(shown.value));
 	const variant = computed(() => {
 		const { reason, member, key } = shown.value;
+		if (isForged.value) return 'forged';
 		if (reason === 'changed')
 			return member
 				? key
@@ -76,22 +86,26 @@
 					? 'changedOrg'
 					: 'orgGone';
 		if (reason === 'confirm')
-			return member ? 'confirmMember' : 'confirmOrg';
+			return props.service
+				? 'confirmService'
+				: member
+					? 'confirmMember'
+					: 'confirmOrg';
 		return reason === 'own' && !key ? 'ownGone' : reason;
 	});
-	const who = computed(() => props.name || t('keys.member'));
+	const who = computed(() =>
+		props.service ? t('provisioner.name') : props.name || t('keys.member')
+	);
 	const texts = computed(() => ({
 		title: t(`warning.${variant.value}.title`, { name: who.value }),
 		text: t(`warning.${variant.value}.text`),
 		todo: t(`warning.${variant.value}.todo`),
-		result: canAccept(shown.value)
-			? t(`warning.${variant.value}.result`)
-			: '',
+		result: mayAccept.value ? t(`warning.${variant.value}.result`) : '',
 	}));
 	const isReady = computed(
 		() =>
 			!isOutdated.value &&
-			canAccept(shown.value) &&
+			mayAccept.value &&
 			!!prints.value &&
 			(!shown.value.vault || !!vault.value) &&
 			!shown.value.key === !prints.value.shown
@@ -202,7 +216,7 @@
 					}}
 				</p>
 			</template>
-			<p v-if="shown.member" class="text-muted text-[13px]">
+			<p v-if="shown.member && !service" class="text-muted text-[13px]">
 				{{ t('keys.proof') }}
 			</p>
 			<p class="text-pretty">{{ texts.todo }}</p>

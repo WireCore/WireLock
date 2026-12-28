@@ -25,7 +25,7 @@
 
 	const { t } = useI18n();
 	const { status } = useServer();
-	const { start, orgs, warnings, waitingOrgs, members } = useOrg();
+	const { start, orgs, warnings, waitingOrgs, everyone } = useOrg();
 	const { alarm } = useRecovery();
 	const { lockedVaults } = useItems();
 	const isQuiet = computed(
@@ -79,14 +79,14 @@
 		[() => nameless.value.join('\n'), () => status.value.syncedAt],
 		async () => {
 			for (const id of nameless.value) {
-				const list = await members(id).catch(report);
+				const list = await everyone(id).catch(report);
 				if (list) people.value = new Map(people.value).set(id, list);
 			}
 		},
 		{ immediate: true }
 	);
-	const nameIn = (org: string, member?: string) =>
-		memberName(people.value.get(org)?.find(({ id }) => id === member));
+	const personIn = (org: string, member?: string) =>
+		people.value.get(org)?.find(({ id }) => id === member);
 
 	// The view with the button is gone
 	const heading = useTemplateRef<HTMLElement>('heading');
@@ -138,7 +138,8 @@
 				v-for="{ id: about, warning } in list"
 				:key="about"
 				:warning="warning"
-				:name="nameIn(id, warning.member)"
+				:name="memberName(personIn(id, warning.member))"
+				:service="personIn(id, warning.member)?.service"
 				@accepted="keepFocus"
 			/>
 			<Alert v-if="waits" status="info" :title="t('org.waiting')">

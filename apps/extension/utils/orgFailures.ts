@@ -13,7 +13,9 @@ export interface OrgFailure extends Failure {
 }
 
 // Where a code means something else than in the other forms
-export type Form = 'create' | 'join' | 'share' | 'newTeam' | 'team' | 'release';
+export type Form =
+	| ('create' | 'join' | 'share' | 'newTeam' | 'team' | 'release')
+	| 'provisioner';
 const IN_FORM = new Map<string, Failure>([
 	// It has only a name
 	['create V-IP', { text: 'orgError.badName' }],
@@ -29,6 +31,7 @@ const IN_FORM = new Map<string, Failure>([
 	// Of the access of a member
 	['release changed', { text: 'access.otherKey' }],
 	['release NF', { text: 'recovery.gone' }],
+	['provisioner notCompared', { text: 'provisioner.compareFirst' }],
 ]);
 const FAILURES = new Map<string, Failure>([
 	['A-NATR', { text: 'orgError.notAllowed' }],
@@ -67,6 +70,8 @@ const FAILURES = new Map<string, Failure>([
 	['M-SL', { text: 'access.stillSealed' }],
 	['M-KE', { text: 'access.keyInUse' }],
 	['K-VER', { text: 'access.newer' }],
+	['PV-D36', { text: 'provisioner.needsAll' }],
+	['PV-EX', { text: 'provisioner.exists' }],
 	// Of `StorageError`
 	['changed', { text: 'keys.changed' }],
 	['closed', { text: 'orgError.closed' }],

@@ -4,14 +4,20 @@
 import { vi } from 'vitest';
 import {
 	createAccount,
+	createOrgKey,
 	createVault,
+	provisionerTag,
+	readAccess,
+	toBase64Url,
 	type AccountRecord,
+	type KeyPair,
 	type VaultRecord,
 } from '@wirelock/core';
 import type {
 	GranteeKey,
 	KeyRequest,
 	OrgDto,
+	ProvisionerDto,
 	Right,
 	Shared,
 } from '@wirelock/client';
@@ -47,6 +53,7 @@ interface Member {
 	recovery?: { orgKeyId: number; keyId: number; wrap: string };
 	// The holders of the org key can have opened it
 	escrowed?: boolean;
+	service?: true;
 	vouches: (Sent & { id: string; subject: string; keyId: number })[];
 }
 interface Team {
@@ -76,6 +83,8 @@ interface Vault {
 	grants: Map<string, Grant>;
 }
 
+// The name of the provisioner among the members
+export const ROBOT = 'robot';
 export const idOf = (name: string) => name.replaceAll(' ', '_').padEnd(22, 'A');
 const RIGHTS: Right[] = ['read', 'write', 'manage'];
 type Body = Record<string, never> & {
@@ -161,6 +170,8 @@ export class OrgServer {
 	// Before the others in the list
 	readonly more: KeyRequest[] = [];
 	adminsSeeAll = true;
+	provisioner: (Omit<ProvisionerDto, 'hasKey'> & { token: string }) | null =
+		null;
 	readonly log: object[] = [];
 	// Every request which carries an envelope or a public key, by person
 	readonly writes: { person: string; path: string; body: Body }[] = [];
@@ -174,6 +185,28 @@ export class OrgServer {
 			...{ id: idOf(`m-${person}`), role, resting: false, key: null },
 			...{ lastKeyId: 0, pinsRevision: 0, vouches: [] },
 		});
+	}
+
+	// As `wirelock provision init` does it with an access. `publicKey`: which the server
+	// names instead of the real one
+	async setUp(access: string, publicKey?: string): Promise<KeyPair> {
+		const { orgId, memberId, token, secret } = await readAccess(access);
+		const own = this.provisioner;
+		if (own?.token !== token || !own.expiresAt) throw new Refusal('PV-IV');
+		const pair = await createOrgKey();
+		const key = {
+			...{ keyId: 1, publicKey: publicKey ?? pair.publicKey },
+			...{ wrap: '', stale: false },
+		};
+		const tag = await provisionerTag(
+			...([secret, orgId, memberId, pair.publicKey] as const)
+		);
+		Object.assign(own, { expiresAt: null, tag, seenAt: Date.now() });
+		this.join(ROBOT);
+		Object.assign(this.members.get(ROBOT)!, {
+			...{ id: memberId, key, lastKeyId: 1, service: true },
+		});
+		return pair;
 	}
 
 	memberId = (person: string) => this.members.get(person)!.id;
@@ -309,7 +342,9 @@ export class OrgServer {
 		};
 		for (const [name] of this.members) {
 			const to = forMember(name);
-			if (!to || !this.isManager(name) || !holdsOrg) continue;
+			const mayHold =
+				this.isManager(name) || this.members.get(name)!.service;
+			if (!to || !mayHold || !holdsOrg) continue;
 			if (!orgKey!.wraps.has(name))
 				list.push({
 					...{ id: `org_key-${name}`, kind: 'org_key', ...to },
@@ -384,12 +419,45 @@ export class OrgServer {
 		if (route === 'GET orgs members')
 			return say(
 				200,
-				[...this.members].map(([name, { id, role, resting, key }]) => ({
-					...{ id, userId: `user-${name}`, name, email: `${name}@x` },
-					...{ role, resting, ending: false },
-					key: key && { keyId: key.keyId, publicKey: key.publicKey },
+				[...this.members].map(([name, one]) => ({
+					...(one.service
+						? { userId: one.id, name: '', email: '', service: true }
+						: { userId: `user-${name}`, name, email: `${name}@x` }),
+					...{ id: one.id, role: one.role, resting: one.resting },
+					ending: false,
+					key: one.key && {
+						keyId: one.key.keyId,
+						publicKey: one.key.publicKey,
+					},
 				}))
 			);
+		if (route.endsWith(' orgs provisioner')) {
+			if (!this.isManager(person)) return no('A-NATR', 403);
+			const found = this.provisioner;
+			const hasKey = !!this.orgKey?.wraps.has(ROBOT);
+			if (method === 'GET') {
+				if (!found) return say(200, null);
+				const { memberId, expiresAt, tag, seenAt } = found;
+				return say(200, { memberId, expiresAt, tag, seenAt, hasKey });
+			}
+			if (method === 'DELETE') {
+				if (!found) return no('NF', 404);
+				if (!found.expiresAt) this.leave(ROBOT);
+				this.provisioner = null;
+				return say(204);
+			}
+			if (!this.orgKey) return no('O-NK');
+			if (!this.adminsSeeAll) return no('PV-D36');
+			if (found && !found.expiresAt) return no('PV-EX');
+			const { memberId } = body as { memberId: string };
+			const bytes = crypto.getRandomValues(new Uint8Array(32));
+			const token = toBase64Url(bytes);
+			this.provisioner = {
+				...{ memberId, token, tag: null, seenAt: null },
+				expiresAt: Date.now() + 24 * 60 * 60_000,
+			};
+			return say(201, { token });
+		}
 		if (route.startsWith('PATCH orgs members/')) {
 			if (!this.isManager(person)) return no('A-NATR', 403);
 			const { role } = body as { role: Role };
@@ -443,6 +511,10 @@ export class OrgServer {
 					teamIds: alone.map((team) => team.id),
 				});
 			this.adminsSeeAll = adminsSeeAll;
+			if (!adminsSeeAll && this.provisioner) {
+				if (!this.provisioner.expiresAt) this.leave(ROBOT);
+				this.provisioner = null;
+			}
 			if (!adminsSeeAll)
 				for (const { grants } of vaults) grants.delete('org');
 			for (const { key, wraps } of teams) {
@@ -1025,7 +1097,11 @@ export class OrgServer {
 				throw new Refusal('A-NATR', 403);
 			if (!orgKey.stale) throw new Refusal('R-NS');
 			if (me.stale) throw new Refusal('R-ORD');
-			const managers = all.filter(({ name }) => this.isManager(name));
+			const managers = all.filter(
+				({ name }) =>
+					this.isManager(name) ||
+					(this.members.get(name)!.service && orgKey.wraps.has(name))
+			);
 			const recoveries = [...this.members.values()].flatMap(
 				({ id: memberId, key, recovery }) =>
 					key && recovery

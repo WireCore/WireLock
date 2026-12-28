@@ -1,6 +1,7 @@
 // What an owner or admin sets for the whole organisation, and its log
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { hashOrgKey, readAccess } from '@wirelock/core';
 import { closePages } from '../test/pages';
 import { Person, type OrgServer } from '../test/orgServer';
 import {
@@ -73,6 +74,59 @@ it('switches what admins see, both rules at once if the other one needs it', asy
 		org.recovery = false;
 		await own.setSeeAll(org.id, true);
 		expect(sent().at(-1)?.body).toEqual({ adminsSeeAll: true });
+	});
+});
+
+describe('a provisioner', () => {
+	it('is made for the key which the organisation has by now', async () => {
+		const text = await onPage(ann, async () => {
+			const own = await view();
+			// Renewed meanwhile, on the other device of ann
+			org.orgKey!.stale = true;
+			await expect(own.makeProvisioner(org.id)).rejects.toMatchObject({
+				code: 'R-ORD',
+			});
+			await vi.waitFor(() =>
+				expect(own.org.value?.orgKey?.keyId).toBe(2)
+			);
+			return own.makeProvisioner(org.id);
+		});
+		const { orgKeyHash } = await readAccess(text);
+		const { publicKey } = org.orgKey!;
+		expect(orgKeyHash).toBe(await hashOrgKey(org.id, publicKey));
+	});
+
+	it('is in no list of people, and is not one who could help', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			await org.setUp(await own.makeProvisioner(org.id));
+			const names = async () =>
+				(await own.members(org.id)).map(({ name }) => name);
+			expect(await names()).toEqual(['ann', 'ben']);
+			expect(await own.everyone(org.id)).toHaveLength(3);
+			expect(await own.lonely()).toMatchObject([{ isSure: true }]);
+			// Nobody is left but ann
+			org.vaults.clear();
+			org.leave('ben');
+			expect(await own.lonely()).toEqual([]);
+		});
+	});
+
+	it('is gone after a removal whose answer was lost', async () => {
+		await onPage(ann, async () => {
+			const own = await view();
+			await org.setUp(await own.makeProvisioner(org.id));
+			expect(await own.provisioner(org.id)).toMatchObject({
+				...{ expiresAt: null, hasKey: false },
+			});
+			ann.server.after = ({ method }) => {
+				if (method === 'DELETE') throw new TypeError('Failed to fetch');
+			};
+			await expect(own.removeProvisioner(org.id)).rejects.toThrow();
+			ann.server.after = () => {};
+			await own.removeProvisioner(org.id);
+			expect(await own.provisioner(org.id)).toBeNull();
+		});
 	});
 });
 

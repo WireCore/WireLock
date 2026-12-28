@@ -20,6 +20,7 @@ import {
 	type KeyRequest,
 	type MemberDto,
 	type OrgDto,
+	type ProvisionerDto,
 	type Replica,
 	type VouchDto,
 } from '@wirelock/client';
@@ -40,6 +41,7 @@ import type { Opened } from '../composables/useAuth';
 import { moveAnchor, nameAnchor, type ShownKey } from './anchors';
 import { sealNew } from './orgSettings';
 import { orgToSeal } from './orgVaults';
+import { checkProvisioner, forgetAccess, readProvisioner } from './provisioner';
 import {
 	askForKey,
 	renewStale,
@@ -92,11 +94,12 @@ export interface OrgWarning {
 	// compared this key: a key for this member, or without `member` what gets
 	// sealed to the organisation. `vaultKey`: this vault has another key than the one
 	// this device has accepted, and it is closed until then; `vaultOlder`: one from
-	// before, as after a restored backup. The others are about the own membership key, and
+	// before, as after a restored backup. `forged`: the provisioner has not got its
+	// access from this device, though the server says so. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
 	reason:
 		| ('changed' | 'confirm' | 'sender')
-		| ('vaultKey' | 'vaultOlder')
+		| ('vaultKey' | 'vaultOlder' | 'forged')
 		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
 	// `own` and `pins` for `acceptOwn`; missing: it has none. With `released` that of the
@@ -312,7 +315,7 @@ async function sealFor(
 		if (
 			!keys.org ||
 			orgKeyId !== org.orgKey?.keyId ||
-			member?.role === 'member'
+			(member?.role === 'member' && !member.service)
 		)
 			return null;
 		const wrap = await wrapOrgKey(
@@ -354,6 +357,7 @@ async function fulfil(
 	known: Known,
 	keys: Keys,
 	members: MemberDto[],
+	held: string | undefined,
 	warn: (warning: Omit<OrgWarning, 'org'>) => void,
 	keepAsked: () => void
 ): Promise<void> {
@@ -371,7 +375,7 @@ async function fulfil(
 			const id = 'memberId' in request ? request.memberId : undefined;
 			const member = members.find((m) => m.id === id);
 			const target = id === undefined ? org.orgKey : member?.key;
-			if (!target) continue;
+			if (!target || (id !== undefined && id === held)) continue;
 			// The list of members, the pin and the request have to agree
 			if (checkPin(known.pins, id ?? ORG, target) !== 'same') continue;
 			if (checkPin(known.pins, id ?? ORG, request) !== 'same') {
@@ -571,8 +575,36 @@ async function runOrg(
 	// First, so that a renewed key does not look like a swapped one
 	const { done, refused } = await takeVouches(pass, org, known, members);
 	const seen = new Set(Object.keys(pins));
+	const service = await checkProvisioner(
+		opened,
+		org.id,
+		members,
+		async () => {
+			let found: ProvisionerDto | null | undefined;
+			const read = readProvisioner(ask, org.id);
+			await tryOnce(
+				pass,
+				read.then((answer) => (found = answer))
+			);
+			return found;
+		}
+	);
+	// Neither remembered nor accepted with a click, whatever the server names
+	const held = service?.result === 'proven' ? undefined : service?.id;
+	if (service?.result === 'proven')
+		movePin(
+			...([known, service.id, service.key, 'accepted'] as const),
+			...([org, pass.vaults] as const)
+		);
+	else if (service?.result === 'forged') {
+		const { keyId, publicKey } = service.key;
+		warn({
+			...{ member: service.id, reason: 'forged' },
+			key: { keyId, publicKey },
+		});
+	}
 	for (const { id, key } of members)
-		if (key && id !== org.memberId && !look(known, id, key))
+		if (key && ![org.memberId, held].includes(id) && !look(known, id, key))
 			warn({ member: id, reason: 'changed', key });
 	const isOther = !!orgKey && !look(known, ORG, orgKey);
 	for (const { subject } of refused)
@@ -604,6 +636,7 @@ async function runOrg(
 	}
 
 	if (!(await storePins(pass, org, known, before))) return;
+	if (service && !held) await forgetAccess(org.id);
 	for (const id of done)
 		if (pass.left > 0) {
 			pass.left--;
@@ -666,7 +699,10 @@ async function runOrg(
 		}
 	}
 	if (org.requests)
-		await fulfil(pass, org, known, keys, members, warn, keepAsked);
+		await fulfil(
+			...([pass, org, known, keys, members, held] as const),
+			...([warn, keepAsked] as const)
+		);
 	if (isManager) await startTeams(pass, org, known, warn);
 }
 
