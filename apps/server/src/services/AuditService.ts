@@ -66,7 +66,8 @@ export interface AuditEntry {
 }
 
 /// Adds an event, or one for each of a list of `data`, with `tx`, the transaction
-/// of the change it tells of, so that all is stored or nothing. `actorId` is the `User.id`, null for the server.
+/// of the change it tells of, so that all is stored or nothing. `actorId` is the
+/// `User.id`, null for the server.
 export async function record(
 	tx: Prisma.TransactionClient,
 	organizationId: string,
