@@ -96,6 +96,12 @@ async function toKeys(page: Page) {
 	await expect(heading(page, 'Schlüssel prüfen')).toBeVisible();
 }
 
+interface Pair {
+	ann: ServerAccount;
+	bob: ServerAccount;
+	annPage: Page;
+	bobPage: Page;
+}
 // Ann owns the organisation, whose admins restore access. Bob has compared its key, and
 // so his own is there for them.
 async function begin(switchOn?: (ann: Page) => Promise<void>) {
@@ -103,12 +109,22 @@ async function begin(switchOn?: (ann: Page) => Promise<void>) {
 	people.push(ann);
 	const bob = await ServerAccount.create();
 	people.push(bob);
-	const org = await ServerOrg.create(ann);
-	await org.add(bob);
 	const annPage = await open(ann);
 	await unlock(annPage);
 	const bobPage = await open(bob);
 	await unlock(bobPage);
+	const org = await joinIn({ ann, bob, annPage, bobPage }, 'Firma', switchOn);
+	return { ann, bob, org, annPage, bobPage };
+}
+async function joinIn(
+	{ ann, bob, annPage, bobPage }: Pair,
+	name: string,
+	switchOn?: (ann: Page) => Promise<void>
+): Promise<ServerOrg> {
+	const org = await ServerOrg.create(ann, name);
+	await org.add(bob);
+	await askForSync(annPage);
+	await askForSync(bobPage);
 	const hasKeys = async () =>
 		(await org.members()).filter(({ key }) => key).length === 2 &&
 		!!(await ann.org(org.id)).orgKey?.own;
@@ -125,7 +141,7 @@ async function begin(switchOn?: (ann: Page) => Promise<void>) {
 			timeout: 15_000,
 		})
 		.toBe(true);
-	return { ann, bob, org, annPage, bobPage };
+	return org;
 }
 
 // From the lock screen to a request. Returns the characters to compare.
@@ -370,4 +386,75 @@ test('says that it was denied, and asks again with the same key', async () => {
 	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeVisible({
 		timeout: 15_000,
 	});
+});
+
+test('asks each organisation on its own, and gets the keys back one by one', async () => {
+	const pair = await begin();
+	const { ann, bob, org, annPage, bobPage } = pair;
+	const second = await joinIn(pair, 'Verein');
+	await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await second.share('Vereinstresor', 'Zweite', bob, 'write');
+	await button(bobPage, 'Sperren').click();
+	await button(bobPage, 'Recovery-Key verwenden').click();
+	await button(bobPage, 'Ich habe auch den Recovery-Key nicht mehr').click();
+	await field(bobPage, 'Neues Master-Passwort').fill(NEW_PASSWORD);
+	await field(bobPage, 'Wiederholen').fill(NEW_PASSWORD);
+	await field(bobPage, 'Login-Passwort').fill(LOGIN_PASSWORD);
+	await expect(button(bobPage, 'Weiter')).toBeDisabled();
+	await bobPage.getByText('Firma', { exact: true }).click();
+	await button(bobPage, 'Weiter').click();
+	await readRecoveryKey(bobPage);
+	await bobPage
+		.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
+		.click();
+	await button(bobPage, 'Anfrage senden').click();
+	const asked = bobPage.locator('[data-asked]');
+	await expect(asked.filter({ hasText: 'Firma' })).toContainText('Wartet');
+	const other = asked.filter({ hasText: 'Verein' });
+	await expect(other).toContainText('Noch nicht gefragt');
+	expect((await ann.org(second.id)).recoveryRequests).toBeUndefined();
+	await button(other, 'Fragen: Verein').click();
+	await expect(other).toContainText('Wartet auf Freigabe');
+	const told = await printOf(
+		bobPage,
+		'Prüfzeichen dieses Geräts'
+	).innerText();
+
+	const releaseIn = async (name: string) => {
+		await inMenu(annPage, 'Organisation');
+		const list = annPage.locator('[data-recoveries]');
+		await field(annPage, 'Organisation wählen').selectOption({
+			label: name,
+		});
+		await synced(annPage, () =>
+			expect(list).toBeVisible({ timeout: 1_000 })
+		);
+		await button(list, /^Prüfen: /).click();
+		const dialog = dialogOf(annPage);
+		await expect(dialog.locator('[data-print] code')).toHaveText(told);
+		await dialog.getByText('Wir haben am Telefon verglichen').click();
+		await button(dialog, 'Zugang freigeben').click();
+		await expect(dialog).toBeHidden({ timeout: 15_000 });
+	};
+	await releaseIn('Firma');
+	await button(bobPage, 'Jetzt nachsehen').click();
+	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeVisible({
+		timeout: 15_000,
+	});
+	await button(bobPage, 'Zum Entsperren').click();
+	await unlock(bobPage, NEW_PASSWORD);
+	await synced(bobPage, () =>
+		expect(row(bobPage, 'Erste')).toBeVisible({ timeout: 1_000 })
+	);
+	await expect(row(bobPage, 'Zweite')).toHaveCount(0);
+	await toKeys(bobPage);
+	await expect(bobPage.locator('[data-warning]')).toContainText(
+		'noch mit deinem alten Zugang verschlossen'
+	);
+	await releaseIn('Verein');
+	await inMenu(bobPage, /^Alle Einträge/);
+	await synced(bobPage, () =>
+		expect(row(bobPage, 'Zweite')).toBeVisible({ timeout: 1_000 })
+	);
+	await expect(row(bobPage, 'Erste')).toBeVisible();
 });

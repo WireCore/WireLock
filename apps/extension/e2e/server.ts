@@ -297,8 +297,11 @@ export class ServerOrg {
 		private readonly memberId: string
 	) {}
 
-	static async create(owner: ServerAccount): Promise<ServerOrg> {
-		const joined = await owner.ask('POST', 'orgs', { name: 'Firma' });
+	static async create(
+		owner: ServerAccount,
+		name = 'Firma'
+	): Promise<ServerOrg> {
+		const joined = await owner.ask('POST', 'orgs', { name });
 		const { id, memberId } = joined as { id: string; memberId: string };
 		return new ServerOrg(owner, id, memberId);
 	}
