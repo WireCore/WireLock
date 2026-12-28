@@ -1,8 +1,8 @@
 # Running your own server
 
-The WireLock server keeps encrypted vaults for several devices and accounts. It
-never gets a master password, a recovery key or the content of an entry; what it
-does see is in [security-notes.md](security-notes.md).
+The WireLock server keeps encrypted vaults for several devices and accounts. It gets
+no master password, no recovery key and no readable entry. What it does see, and what
+somebody who takes it over could do, is in [security-notes.md](security-notes.md).
 
 This page describes a server with accounts of its own. A server can also sign people
 in through WireCloud: read [wirecloud.md](wirecloud.md) as well, before the first
@@ -22,7 +22,8 @@ proxy on the same machine adds TLS.
 - About 3 GB of disk space and internet access. There is no ready-made image: Docker
   builds it from the source.
 - Memory: about 1 GB for the database and 500 MB for the server. In our tests with 6 CPUs the
-  database grew to 700 MB after many large changes and kept that until its next start; the
+  database grew to 700 MB after many large changes, was still growing slowly when we stopped,
+  and kept that until its next start; the
   server used up to 350 MB while two vaults of the largest size got new keys at once.
 - A domain which points to the machine, and a reverse proxy with TLS. The
   extension accepts only `https` addresses, except `http://localhost` and
@@ -289,8 +290,11 @@ A restored server is as old as the backup:
 
 - **Everyone has to sign in once more.** The devices ask for it and keep their
   vaults and what they have not sent yet.
-- Accounts, login passwords and invitations are those of that day. Ask users who
-  changed their login password since then to change it again.
+- Accounts, login passwords and invitation codes are those of that day. Ask users who
+  changed their login password since then to change it again. Withdraw codes once more
+  that you have withdrawn since.
+- **Two-factor sign-in is that of that day too.** Whoever switched it on since has it off
+  again, and whoever has a new app or new backup codes needs the old ones.
 - **What was deleted since then is back:** accounts, vaults and entries. Users
   have to delete it again.
 - If someone has changed their **master password** or created a new **recovery
@@ -303,20 +307,61 @@ A restored server is as old as the backup:
 
 ### Organisations after a restore
 
-1. **Members who were removed since the backup are back**, with their access, and so is access to
-   vaults that was taken away since. The same goes for roles and teams. So before you tell people that
-   the server runs again, let an owner of each organisation sign in, remove them once more and take
-   the access away again. That also gives the vaults in question new keys.
-2. **WireLock asks about keys again** if any was renewed since: "A vault has an older key again", "The
-   organisation has another key than before". Tell people that you have restored a backup and from which
-   day. Only then is it right to accept, after [comparing](organisations.md#compare-fingerprints).
-   Whoever has a vault with a newer key and does not accept keeps it closed, and loses nothing.
-3. **People who joined or got access since** need a new invitation, or the vault shared again.
-4. **A [provisioner](provisioner.md#it-refuses-the-key-of-a-team)** gives out no key that is older than
-   the one it knows. If its log says `Refused`, set up a new one.
+Everything that was taken away since the backup is back **in the moment the server starts**: people who
+were removed, with their role and access; a [provisioner](provisioner.md) that was removed, and with
+it a key file that may have leaked; access to vaults; withdrawn invitations; and
+[recovery](organisations.md#when-somebody-has-lost-master-password-and-recovery-key), if it was
+switched off, with its open requests. The keys are the older ones, which these people may still know.
 
-With WireCloud, members, roles and teams follow at the next sign-in or the daily comparison. Access to
-single vaults and the keys do not: points 2 to 4 count there too.
+So agree with an owner of each organisation on a time, and start the server only when they are ready.
+Tell the owner by phone or in person that you have restored a backup and from which day: WireLock asks
+about it, and the server itself could claim anything. The owner uses the device on which they
+worked with the organisation last, because it remembers what was changed since. The order counts.
+
+**The owner, at once.** Sign in again. Steps 1 to 3 work although vaults are still closed.
+
+1. **Remove the provisioner** under **Organisation → Settings**. Do it also if it was never used, or if
+   you want to keep it: it refuses the older keys, and step 9 sets up a new one. _Done when_
+   "not set up" stands there. Its service then ends with [exit code 3](provisioner.md#what-it-says).
+2. **Withdraw invitations, then remove people** under **Members**. Put roles and teams
+   right as well. _Done when_ the list has only people who belong there, and "Open invitations" only
+   those you want.
+3. **Switch recovery off** in the settings, if it was off before. The same goes for "Admins see all vaults
+   of the organisation". _Done when_ the settings are as before the restore.
+4. **Accept your own key, that of the organisation and those of the vaults** under **Check keys**.
+   Leave other people for step 6. Nobody shows the older keys any more, so there is nothing to
+   compare them with: accept them only because you know about the backup. Step 7 replaces them.
+   _Done when_ the vaults open again.
+5. **Take access to single vaults away again**, under **Vaults → Sharing**. It works only now, because a
+   closed vault has no menu. _Done when_ the list under "Sharing" is right for each vault.
+
+**Then the others**, one after the other, best by phone. Other owners and admins first.
+
+6. The member signs in, opens **Check keys** and accepts **only their own key**, if WireLock asks about
+   it. Then they read out their fingerprint under **Organisation**. The owner compares it with "The
+   server names now" for this person, and accepts it if it matches. _Done when_ the owner's
+   **Check keys** asks nothing about anybody. Whoever cannot be reached holds up step 7 for the vaults
+   and teams they are in. If that takes too long, remove them for now and invite them again later.
+7. **The keys are renewed** by themselves. The owner leaves WireLock open. _Done when_ every vault under
+   **Vaults** is "current" and not "being renewed". Only now do the older keys open nothing new any more.
+8. The member reloads WireLock, so that it knows the renewed keys, and compares what **Check keys** still
+   asks, such as the keys of the owner and the organisation: the owner reads both out from
+   **Organisation**. For a vault, the owner confirms that it was restored. A point
+   without a button goes away once the others are settled. _Done when_ nothing is asked any more and
+   the shared vaults open.
+9. **People who joined or got access since the backup** need a new invitation, or the vault shared again.
+   Set up a new provisioner if you want one, with a new key file.
+
+What somebody read, or a leaked key file fetched, between the start of the server and steps 1 to 5 stays
+known. Whoever does not accept a key keeps the vaults closed, and loses nothing.
+
+If a device says that its entries do not match the vault on the server, the access of this person was
+restored by an admin since the backup. They make an encrypted backup on this device, as signing out deletes
+the entries there. Then they sign out, sign in again, and ask for the access once more.
+
+With WireCloud, members, roles and teams follow at the next sign-in or the daily comparison, so change them
+there. The provisioner, the settings, access to single vaults and the keys do not: all other steps
+count there too.
 
 ## If the server is gone for good
 
