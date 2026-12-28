@@ -334,7 +334,12 @@ export class OrgServer {
 						...{ kind: 'team_key', teamKeyId },
 					});
 			}
-			if (forOrg && !wraps.has('org') && wraps.has(person))
+			if (
+				forOrg &&
+				this.adminsSeeAll &&
+				!wraps.has('org') &&
+				wraps.has(person)
+			)
 				list.push({
 					...{ id: `team_org-${teamId}`, kind: 'team_org', teamId },
 					...{ ...forOrg, teamKeyId },
@@ -408,9 +413,22 @@ export class OrgServer {
 				.map((vault) => vault.id);
 			if (!adminsSeeAll && vaultIds.length > 0)
 				return say(409, { code: 'O-LM', vaultIds });
+			const teams = [...this.teams.values()].filter(
+				({ wraps }) => !adminsSeeAll && wraps.has('org')
+			);
+			const alone = teams.filter(({ wraps }) => wraps.size === 1);
+			if (alone.length > 0)
+				return say(409, {
+					code: 'T-LK',
+					teamIds: alone.map((team) => team.id),
+				});
 			this.adminsSeeAll = adminsSeeAll;
 			if (!adminsSeeAll)
 				for (const { grants } of vaults) grants.delete('org');
+			for (const { key, wraps } of teams) {
+				wraps.delete('org');
+				key!.stale = true;
+			}
 			this.touch();
 			return say(204);
 		}
@@ -1015,10 +1033,12 @@ export class OrgServer {
 			return { set, store };
 		}
 
-		const orgGrantee = orgKey && {
-			...{ granteeType: 'org' as const, granteeId: this.id },
-			...{ keyId: orgKey.keyId, publicKey: orgKey.publicKey },
-		};
+		const orgGrantee = this.adminsSeeAll
+			? orgKey && {
+					...{ granteeType: 'org' as const, granteeId: this.id },
+					...{ keyId: orgKey.keyId, publicKey: orgKey.publicKey },
+				}
+			: undefined;
 		const asGrantee = ({
 			memberId,
 			keyId,
