@@ -73,7 +73,7 @@
 		texts: string[];
 		submit: string;
 		danger?: boolean;
-		task: () => Promise<unknown>;
+		task: (accepted?: string[]) => Promise<unknown>;
 		done: string;
 		// The id of the organisation or team whose key it is
 		replaces?: string;
@@ -109,7 +109,7 @@
 						...(recovery ? [t('orgSettings.offRecovery')] : []),
 					],
 			submit: t(isOn ? 'orgSettings.on' : 'orgSettings.off'),
-			task: () => setSeeAll(id, isOn),
+			task: (accepted) => setSeeAll(id, isOn, accepted),
 			done: t('orgSettings.saved'),
 		};
 	}

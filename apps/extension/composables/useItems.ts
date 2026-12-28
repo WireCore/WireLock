@@ -728,7 +728,9 @@ async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
 		if (!isLost || owner !== state.opened.accountId) ownVault(state, id);
 		let back = new Set<string>();
 		const unsent =
-			!isLost && managed(state, id) ? await unsentIn({ vault: id }) : [];
+			!isLost && managed(state, id)
+				? await unsentIn({ vaults: [id] })
+				: [];
 		if (isOnServer) {
 			back = await checkRemovable(id, unsent);
 			// The user has not seen that yet

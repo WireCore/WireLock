@@ -2,18 +2,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { createMembershipKey, createTeamKey } from '@wirelock/core';
-import { PASSWORD, closePages } from '../test/pages';
+import { PASSWORD, closePages, type Page } from '../test/pages';
 import { Person, type OrgServer } from '../test/orgServer';
 import {
 	addTeam,
 	confirm,
 	onPage,
+	setRight,
 	share as plantVault,
 	shown,
 	team,
 	work,
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
+import { canRenew } from '../utils/orgTeams';
+import { readPending } from '../utils/serverArea';
 
 let org: OrgServer;
 let ann: Person;
@@ -376,5 +379,231 @@ describe('a server which lies', () => {
 		const names = (await shown(ben)).map(([name]) => name);
 		expect(names).not.toContain('Of U');
 		expect(teamOf('U').wraps.has('ben')).toBe(false);
+	});
+});
+
+describe('whoever takes their own access away', () => {
+	let vault: string;
+	// A changed entry in the vault `id`, which the server does not take while `isCut`
+	const change = async ({ store }: Page, id: string) => {
+		await store.load();
+		const item = store.items.value.find((one) => one.vaultId === id)!;
+		await store.save({ ...item, title: 'Newer' } as never);
+	};
+	const cut = (who: Person) => {
+		const { intercept } = who.server;
+		who.server.intercept = (call) =>
+			isOf('/changes', 'POST')(call)
+				? new Response(null, { status: 503 })
+				: intercept(call);
+		return () => (who.server.intercept = intercept);
+	};
+	const unsent = async () => Object.keys(await readPending());
+	const lossOf = async (task: Promise<unknown>) => {
+		const { LossError } = await import('./useServer');
+		const error = await task.then(
+			(done) => (done as { error?: unknown } | undefined)?.error,
+			(error: unknown) => error
+		);
+		expect(error).toBeInstanceOf(LossError);
+		return (error as InstanceType<typeof LossError>).losses.get('unsent')!;
+	};
+	const out = (own: Awaited<ReturnType<typeof view>>) =>
+		own.saveTeam(org.id, 'T');
+	beforeEach(async () => {
+		org.adminsSeeAll = false;
+		await addTeam('T', ben, [ann]);
+		await work(ben);
+		await work(ann);
+		vault = await plantVault('Of T', ben, {
+			...{ 'member:ben': 'manage', 'team:T': 'write' },
+		});
+		await work(ann);
+	});
+
+	it.each(['dialog', 'button'])(
+		'sends first what was changed here: %s',
+		async (way) => {
+			await onPage(ann, async (page) => {
+				const own = await view();
+				const mend = cut(ann);
+				await change(page, vault);
+				const { useSync } = await import('./useSync');
+				await useSync()
+					.refresh()
+					.catch(() => {});
+				expect(await unsent()).toHaveLength(1);
+				mend();
+				if (way === 'button') await own.leaveTeam(org.id, 'T');
+				else {
+					const removed = [org.memberId('ann')];
+					const { error } = await out(own)({ ...NONE, removed });
+					expect(error).toBeUndefined();
+				}
+				expect(await unsent()).toEqual([]);
+			});
+			expect(teamOf('T').members.has('ann')).toBe(false);
+			await work(ben);
+			const [, ...titles] = (await shown(ben)).find(
+				([name]) => name === 'Of T'
+			)!;
+			expect(titles).toEqual(['Newer']);
+		}
+	);
+
+	it('decides about what cannot be sent, before anything is done', async () => {
+		await onPage(ann, async (page) => {
+			const own = await view();
+			cut(ann);
+			await change(page, vault);
+			const removed = [org.memberId('ann')];
+			const save = out(own);
+			const lost = await lossOf(
+				save({ ...NONE, name: 'Other', removed })
+			);
+			expect(lost).toHaveLength(1);
+			expect(teamOf('T').name).toBeUndefined();
+			expect(await lossOf(own.leaveTeam(org.id, 'T'))).toEqual(lost);
+			// Nothing of the others is held up
+			const { error } = await save({ ...NONE, name: 'Other' });
+			expect(error).toBeUndefined();
+			await own.leaveTeam(org.id, 'T', lost);
+			expect(teamOf('T').members.has('ann')).toBe(false);
+			// Not thrown away: it waits here for the access
+			expect(await unsent()).toEqual(lost);
+		});
+	});
+
+	it('is asked in the sharing dialog as well', async () => {
+		await onPage(ann, async (page) => {
+			const own = await view();
+			const { id } = await own.startVault(org.id)('Mine');
+			setRight(org, id, 'ann', 'manage');
+			await own.share(
+				id,
+				{ type: 'member', id: org.memberId('ben') },
+				'manage',
+				keyOf('ben')
+			);
+			cut(ann);
+			await page.store.load();
+			const item = page.store.items.value[0];
+			await page.store.save({
+				...item,
+				...{ id: 'a'.repeat(22), vaultId: id, parentId: null },
+			} as never);
+			const me = { type: 'member' as const, id: org.memberId('ann') };
+			const lost = await lossOf(own.changeRight(id, me, 'read'));
+			expect(await lossOf(own.takeAway(id, me))).toEqual(lost);
+			expect(org.vaults.get(id)!.grants.get('member:ann')).toMatchObject({
+				right: 'manage',
+			});
+			await own.takeAway(id, me, lost);
+			expect(org.vaults.get(id)!.grants.has('member:ann')).toBe(false);
+		});
+	});
+
+	it('is asked when admins stop to see all vaults', async () => {
+		org.adminsSeeAll = true;
+		const of = await plantVault('Of all', ben, {
+			...{ 'member:ben': 'manage', org: 'manage' },
+		});
+		await work(ann);
+		await onPage(ann, async (page) => {
+			const own = await view();
+			cut(ann);
+			await change(page, of);
+			const lost = await lossOf(own.setSeeAll(org.id, false));
+			expect(org.adminsSeeAll).toBe(true);
+			await own.setSeeAll(org.id, false, lost);
+			expect(org.adminsSeeAll).toBe(false);
+		});
+	});
+});
+
+describe('the new key of a team', () => {
+	const may = (name: string, ids = [...teamOf('T').members]) => {
+		const of = org.orgFor(name)!;
+		const people = [...org.members.values()].map((one) => ({
+			...one,
+			...{ ending: false, resting: !!one.resting },
+		}));
+		return canRenew(
+			...([of, people as never] as const),
+			of.teams?.find(({ id }) => id === 'T'),
+			ids.map(org.memberId)
+		);
+	};
+
+	it('needs a manager in the team if admins do not see all', async () => {
+		org.adminsSeeAll = false;
+		await addTeam('T', ann, [ben, cem]);
+		for (const one of [ann, ben, cem]) await work(one);
+		expect(may('ann')).toBe(true);
+		expect(may('ann', ['ben', 'cem'])).toBe(false);
+		await onPage(ann, async () => {
+			const own = await view();
+			await own.leaveTeam(org.id, 'T');
+		});
+		for (const one of [ann, ben, cem, ann]) await work(one);
+		expect(teamOf('T').key).toMatchObject({ keyId: 1, stale: true });
+		expect(may('ann')).toBe(false);
+		expect(may('ben')).toBe(false);
+		await onPage(ann, async () => {
+			const own = await view();
+			await expect(own.replaceTeamKey(org.id, 'T')).rejects.toMatchObject(
+				{ code: 'T-KE' }
+			);
+			const { error } = await own.saveTeam(
+				org.id,
+				'T'
+			)({ ...NONE, added: [person('ann')] });
+			expect(error).toBeUndefined();
+		});
+		expect(may('ann')).toBe(true);
+		for (const one of [ben, ann]) await work(one);
+		expect(teamOf('T').key).toMatchObject({ keyId: 2, stale: false });
+	});
+
+	it('comes from any manager over the key of the organisation', async () => {
+		await addTeam('T', ann, [ben]);
+		for (const one of [ann, ben, ann]) await work(one);
+		expect(may('ann', ['ben'])).toBe(true);
+		// Whoever has not got that key cannot know it
+		expect(may('ben', ['ben'])).toBe(true);
+		teamOf('T').wraps.delete('org');
+		expect(may('ann', ['ben'])).toBe(false);
+	});
+});
+
+it('counts what was done although the answer was lost', async () => {
+	await addTeam('T', ann, [ben]);
+	await work(ann);
+	await onPage(ann, async () => {
+		const own = await view();
+		const path = `/members/${org.memberId('cem')}`;
+		const mend = loseAnswer(ann, path);
+		const { error, done } = await own.saveTeam(
+			org.id,
+			'T'
+		)({ ...NONE, added: [person('cem')] });
+		mend();
+		expect(teamOf('T').members.has('cem')).toBe(true);
+		expect(done.added).toEqual([org.memberId('cem')]);
+		expect(error).toBeUndefined();
+		// Not what is still to do
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			isOf(`/members/${org.memberId('ben')}`, 'DELETE')(call)
+				? new Response(null, { status: 503 })
+				: intercept(call);
+		const next = await own.saveTeam(
+			org.id,
+			'T'
+		)({ ...NONE, name: 'Tech', removed: [org.memberId('ben')] });
+		expect(next.error).toBeDefined();
+		expect(next.done).toEqual({
+			...{ isRenamed: true, added: [], removed: [] },
+		});
 	});
 });

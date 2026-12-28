@@ -22,7 +22,7 @@ const DAY = 24 * 60 * 60_000;
 // should be, or the server has none though there was one. This cannot be known for sure,
 // so only the user replaces one, and the server refuses if somebody has it.
 export function abandoned(
-	{ id, role, orgKey }: OrgDto,
+	{ id, role, orgKey, teams = [] }: OrgDto,
 	stale: StaleKey[],
 	warnings: OrgWarning[],
 	now = Date.now()
@@ -39,7 +39,13 @@ export function abandoned(
 		);
 	return {
 		org: isGone || left.some(({ kind }) => kind === 'org'),
-		teams: left.flatMap(({ kind, id }) => (kind === 'team' ? [id] : [])),
+		// Not while the server says that this person or the organisation has it
+		teams: left.flatMap(({ kind, id }) =>
+			kind === 'team' &&
+			!teams.some((team) => team.id === id && (team.own || team.org))
+				? [id]
+				: []
+		),
 	};
 }
 

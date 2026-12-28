@@ -11,20 +11,18 @@
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import type { MemberDto, OrgDto } from '@wirelock/client';
-	import { fingerprint } from '@wirelock/core';
 	import {
 		Alert,
 		Badge,
 		Button,
 		Checkbox,
-		Combobox,
 		Dialog,
 		DialogContent,
 		Field,
 		Input,
 	} from '@wirecore/wirelayer-vue';
-	import FingerprintLine from './FingerprintLine.vue';
 	import OrgFailure from './OrgFailure.vue';
+	import TeamPicker from './TeamPicker.vue';
 	import VaultsConcerned from './VaultsConcerned.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useRowLimit } from '@@/composables/useRowLimit';
@@ -33,7 +31,7 @@
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
 	import { memberName } from '@@/utils/orgs';
-	import type { TeamDone } from '@@/utils/orgTeams';
+	import { canRenew, type TeamDone } from '@@/utils/orgTeams';
 	import { ORG } from '@@/utils/pins';
 	import { report } from '@@/utils/report';
 	import type { PublicKey } from '@@/utils/sharedKeys';
@@ -160,79 +158,20 @@
 		];
 	});
 	const { limit, more } = useRowLimit([]);
-	// Those who are in it by now, and still without a key of their own
+	// They have a key of their own, but not yet the one of the team
 	const isWaitingForKeys = computed(
 		() =>
-			added.value.length > 0 ||
-			rows.value.some(({ id, mark }) => !mark && !personOf(id)?.key) ||
+			added.value.some(({ key }) => key) ||
 			waiting.value.length > 0 ||
 			(!!team.value?.key &&
 				!team.value.own &&
 				team.value.members.includes(props.org.memberId))
 	);
-
-	const choice = ref<string | null>(null);
-	const choices = computed(() =>
-		(people.value ?? [])
-			.filter(
-				({ id, ending }) =>
-					!ending &&
-					!rows.value.some((row) => row.id === id) &&
-					// In a new team this is the checkbox
-					(!!teamId.value || id !== props.org.memberId)
-			)
-			.map((person) => ({
-				value: person.id,
-				label: memberName(person)!,
-				keywords: person.email,
-			}))
-	);
-	// What is shown, and nothing else is what a click means
-	const shown = shallowRef<{ id: string; key?: PublicKey; print?: string }>();
-	watch(
-		[choice, people],
-		async ([id]) => {
-			if (shown.value?.id !== id) shown.value = undefined;
-			const person = personOf(id ?? '');
-			if (!person) return;
-			if (!person.key) {
-				shown.value = { id: person.id };
-				return;
-			}
-			const { keyId, publicKey } = person.key;
-			const print = await fingerprint(publicKey);
-			if (choice.value === id)
-				shown.value = {
-					...{ id: person.id, key: { keyId, publicKey }, print },
-				};
-		},
-		{ flush: 'sync' }
-	);
-	const state = computed(() => {
-		if (!shown.value) return undefined;
-		const { id, key } = shown.value;
-		if (!key) return 'none';
-		const isAsked = warnings.value.some(
-			(w) =>
-				w.org === props.org.id &&
-				w.member === id &&
-				w.reason === 'changed'
-		);
-		if (isAsked) return 'changed';
-		// Nobody has a pin for themselves
-		if (id === props.org.memberId) return 'me';
-		return props.known?.stateOf(id, key) ?? 'new';
-	});
-	const stateText = computed(
-		() =>
-			({
-				none: t('member.stateNone'),
-				compared: t('member.stateCompared'),
-				seen: t('member.stateSeen'),
-				new: t('member.stateNew'),
-				me: t('keys.own'),
-				changed: '',
-			})[state.value ?? 'changed']
+	const isWithoutKey = computed(() =>
+		rows.value.some(({ id, mark }) => {
+			const person = personOf(id);
+			return mark !== 'isLeaving' && !!person && !person.key;
+		})
 	);
 
 	const root = useTemplateRef<HTMLElement>('root');
@@ -240,12 +179,45 @@
 		await nextTick();
 		root.value?.querySelector<HTMLElement>(selector)?.focus();
 	}
-	function add() {
-		if (!shown.value || state.value === 'changed') return;
-		const { id, key } = shown.value;
-		added.value = [{ id, key }, ...added.value];
-		choice.value = null;
+	function add(person: { id: string; key?: PublicKey }) {
+		added.value = [person, ...added.value];
 		void focusOn('[data-who] input');
+	}
+	// Whom one can add
+	const free = computed(() =>
+		(people.value ?? []).filter(
+			({ id, ending }) =>
+				!ending &&
+				!rows.value.some((row) => row.id === id) &&
+				// In a new team this is the checkbox
+				(!!teamId.value || id !== props.org.memberId)
+		)
+	);
+
+	// Whether the team as it shows here gets its new key by itself
+	const renews = computed(() =>
+		canRenew(
+			...([props.org, people.value ?? [], team.value] as const),
+			rows.value.flatMap(({ id, mark }) =>
+				mark === 'isLeaving' ? [] : [id]
+			)
+		)
+	);
+	const isStuck = computed(
+		() =>
+			!renews.value &&
+			(!!team.value?.key?.stale || removed.value.length > 0)
+	);
+	// Shown with the button: no pin is needed for oneself
+	const me = computed(() => {
+		const { id, key } =
+			free.value.find((one) => one.id === props.org.memberId) ?? {};
+		return id && key ? { id, key } : undefined;
+	});
+	async function addMe({ id, key }: { id: string; key: PublicKey }) {
+		const { keyId, publicKey } = key;
+		added.value = [{ id, key: { keyId, publicKey } }, ...added.value];
+		await focusOn('[type=submit]');
 	}
 	function toggle({ id, mark }: Row) {
 		if (mark === 'isNew') {
@@ -320,16 +292,18 @@
 	async function submit() {
 		if (busy.value || !valid.value) return;
 		busy.value = true;
+		const accepted = failure.value?.unsent;
 		failure.value = steps.value = undefined;
 		const isNew = !teamId.value;
 		const typed = name.value.trim();
 		try {
 			save ??= saveTeam(props.org.id, teamId.value);
-			const { id, done, error } = await save({
+			const change = {
 				...(isNew || isRenamed.value ? { name: typed } : {}),
 				isIn: isIn.value,
 				...{ added: added.value, removed: removed.value },
-			});
+			};
+			const { id, done, error } = await save(change, accepted);
 			if (!error) {
 				notify({
 					title: t(isNew ? 'team.created' : 'team.saved'),
@@ -406,6 +380,7 @@
 					</Field>
 					<Alert v-if="team?.key?.stale" status="info" role="status">
 						{{ t('team.renewingText') }}
+						{{ renews ? t('team.renewsItself') : '' }}
 					</Alert>
 					<template v-if="mayEdit">
 						<div v-if="!teamId" class="flex flex-col gap-2">
@@ -430,67 +405,14 @@
 								</template>
 							</Alert>
 						</div>
-						<div class="flex flex-col gap-3">
-							<div class="flex flex-wrap items-end gap-3">
-								<Field
-									data-who
-									class="min-w-0 flex-[1_1_240px]"
-									:label="t('team.add')"
-								>
-									<Combobox
-										v-model="choice"
-										:items="choices"
-										:empty-text="t('share.nobody')"
-										:disabled="busy"
-									/>
-								</Field>
-								<Button
-									type="button"
-									variant="outline"
-									:disabled="
-										busy || !shown || state === 'changed'
-									"
-									@click="add"
-								>
-									{{ t('team.addButton') }}
-								</Button>
-							</div>
-							<div
-								v-if="shown"
-								class="flex flex-col gap-2"
-								data-shown
-							>
-								<FingerprintLine
-									v-if="shown.print"
-									:label="t('keys.only')"
-									:value="shown.print"
-								/>
-								<Alert
-									v-if="state === 'changed'"
-									status="warn"
-									role="status"
-								>
-									{{ t('member.stateChanged') }}
-									<template v-if="toPage" #actions>
-										<Button
-											size="sm"
-											variant="soft"
-											type="button"
-											@click="toPage('keys')"
-										>
-											{{ t('keys.check') }}
-										</Button>
-									</template>
-								</Alert>
-								<p
-									v-else
-									role="status"
-									class="text-muted text-[13px] text-pretty"
-								>
-									{{ stateText }}
-								</p>
-							</div>
-						</div>
+						<TeamPicker
+							:org="org"
+							:known="known"
+							:people="free"
+							:disabled="busy"
+							@add="add"
+							@compare="toPage?.('keys')"
+						/>
 					</template>
 
 					<section class="flex flex-col gap-1">
@@ -571,6 +493,12 @@
 						>
 							{{ t('team.keyFollows') }}
 						</p>
+						<p
+							v-if="isWithoutKey"
+							class="text-muted pt-1 text-[13px] text-pretty"
+						>
+							{{ t('team.noKeyYet') }}
+						</p>
 					</section>
 
 					<div
@@ -582,7 +510,13 @@
 						<template v-if="removed.length > 0">
 							<p>{{ t('share.renewedTeam') }}</p>
 							<p>{{ t('share.staysKnown') }}</p>
-							<p>{{ t('team.removedText') }}</p>
+							<p>
+								{{ t('team.removedText') }}
+								{{ renews ? t('team.renewsItself') : '' }}
+							</p>
+							<p v-if="removed.includes(org.memberId)">
+								{{ t('team.leaveText') }}
+							</p>
 						</template>
 						<VaultsConcerned
 							v-if="teamId"
@@ -591,6 +525,20 @@
 						/>
 					</div>
 
+					<Alert v-if="isStuck" status="warn" role="status">
+						{{ t('team.needsManager') }}
+						<template v-if="mayEdit && me" #actions>
+							<Button
+								size="sm"
+								variant="soft"
+								type="button"
+								:disabled="busy"
+								@click="addMe(me)"
+							>
+								{{ t('team.addMe') }}
+							</Button>
+						</template>
+					</Alert>
 					<Alert v-if="steps" status="warn" role="status">
 						<p>
 							{{

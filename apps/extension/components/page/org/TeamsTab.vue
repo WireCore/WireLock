@@ -13,6 +13,7 @@
 	import { useSync } from '@@/composables/useSync';
 	import { memberName } from '@@/utils/orgs';
 	import { abandoned } from '@@/utils/orgSettings';
+	import { canRenew } from '@@/utils/orgTeams';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 	import type { Vault } from '@@/types/items';
@@ -65,14 +66,18 @@
 			...(rest > 0 ? [t('rights.more', { n: rest })] : []),
 		]);
 	}
-	const stateOf = ({ key, own, members }: Team) =>
-		!key
-			? t('member.none')
-			: key.stale
-				? t('team.renewing')
-				: !own && members.includes(props.org.memberId)
-					? t('org.waiting')
-					: t('orgVault.current');
+	function stateOf(team: Team) {
+		const { key, own, members } = team;
+		if (!key) return t('member.none');
+		if (key.stale)
+			return people.value &&
+				!canRenew(props.org, people.value, team, members)
+				? t('team.stuck')
+				: t('team.renewing');
+		return !own && members.includes(props.org.memberId)
+			? t('org.waiting')
+			: t('orgVault.current');
+	}
 	const lost = computed(
 		() => abandoned(props.org, stale.value, warnings.value).teams
 	);
@@ -125,7 +130,8 @@
 				title: t('team.leaveTitle', { name }),
 				texts: [t('team.leaveText')],
 				submit: t('team.leave'),
-				task: () => own.leaveTeam(org.id, id),
+				task: (accepted?: string[]) =>
+					own.leaveTeam(org.id, id, accepted),
 				done: t('team.left', { name }),
 			},
 			replace: {
@@ -148,6 +154,11 @@
 		vaults.value.filter(
 			({ id }) => ids.includes(id) && mayIn(id, 'manage')
 		);
+	async function manage(id: string) {
+		asked.value = undefined;
+		await nextTick();
+		editing.value = { id };
+	}
 	async function share(vault: Vault) {
 		asked.value = undefined;
 		await nextTick();
@@ -264,8 +275,24 @@
 			@update:open="!$event && (asked = undefined)"
 			@done="done"
 		>
-			<template v-if="asked.action !== 'replace'" #default="{ failure }">
-				<VaultsConcerned :ids="asked.ids" :is-all="asked.isAll" />
+			<template #default="{ failure }">
+				<VaultsConcerned
+					v-if="asked.action !== 'replace'"
+					:ids="asked.ids"
+					:is-all="asked.isAll"
+				/>
+				<!-- Somebody has the key, but no owner or admin -->
+				<Button
+					v-else-if="
+						mayEdit && failure?.text === 'orgError.teamHasHolder'
+					"
+					type="button"
+					variant="outline"
+					class="self-start"
+					@click="manage(asked.id)"
+				>
+					{{ t('team.manageOf', { name: asked.name }) }}
+				</Button>
 				<div
 					v-if="asked.action === 'delete'"
 					class="flex flex-col items-start gap-1"

@@ -244,13 +244,20 @@
 	}
 	const busy = ref<string>();
 	const failure = shallowRef<Failure>();
-	// `about`: which button works
-	async function run(about: string, task: () => Promise<unknown>) {
+	let refused: string | undefined;
+	// `about`: which button works. `accepted`: see `OrgFailure`
+	async function run(
+		about: string,
+		task: (accepted?: string[]) => Promise<unknown>
+	) {
 		if (busy.value) return false;
 		busy.value = about;
+		// Only for the same button once more
+		const accepted = refused === about ? failure.value?.unsent : undefined;
+		refused = about;
 		failure.value = undefined;
 		try {
-			await task();
+			await task(accepted);
 			return true;
 		} catch (error) {
 			report(error);
@@ -266,9 +273,12 @@
 		const to = target.value;
 		if (!to || !shown.value || !isReady.value) return;
 		const { key } = shown.value;
-		const options = { isCompared: isCompared.value };
-		const isDone = await run('add', () =>
-			own.share(props.vault.id, to, right.value, key, options)
+		const compared = isCompared.value;
+		const isDone = await run(`add ${choice.value}`, (accepted) =>
+			own.share(props.vault.id, to, right.value, key, {
+				isCompared: compared,
+				accepted,
+			})
 		);
 		if (!isDone) return;
 		notify({ title: t('share.done'), type: 'success' });
@@ -288,8 +298,8 @@
 		(edited.value = { ...edited.value, [row.value]: to });
 	async function save(row: Row) {
 		const to = rightOf(row);
-		const isDone = await run(row.value, () =>
-			own.changeRight(props.vault.id, row, to)
+		const isDone = await run(row.value, (accepted) =>
+			own.changeRight(props.vault.id, row, to, accepted)
 		);
 		if (!isDone) return;
 		edited.value = {};
@@ -321,8 +331,8 @@
 		const row = taking.value;
 		if (!row) return;
 		let isRemembered = true;
-		const isDone = await run('take', async () => {
-			isRemembered = await own.takeAway(props.vault.id, row);
+		const isDone = await run('take', async (accepted) => {
+			isRemembered = await own.takeAway(props.vault.id, row, accepted);
 		});
 		if (!isDone) return;
 		notify(
@@ -452,7 +462,7 @@
 							</Field>
 							<Button
 								type="submit"
-								:loading="busy === 'add'"
+								:loading="busy?.startsWith('add ')"
 								:disabled="!isReady"
 							>
 								{{ t('share.add') }}

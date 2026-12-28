@@ -645,6 +645,89 @@ async function pick(page: Page, search: string) {
 	await expect(page.getByRole('option').first()).toBeHidden();
 }
 
+test('asks before somebody leaves a team, and gives one without an admin its key', async () => {
+	test.setTimeout(120_000);
+	const { org, ann, others, pages } = await begin(2);
+	const [bob] = others;
+	const [one, two] = pages;
+	const team = await org.addTeam('Technik');
+	await org.addToTeam(team.id, bob);
+	const id = await org.share('Gemeinsam', 'Erste', team, 'write');
+	await askForSync(one);
+	await synced(two, () =>
+		expect(row(two, 'Erste')).toBeVisible({ timeout: 1_000 })
+	);
+	await ann.ask('PATCH', `orgs/${org.id}/policy`, { adminsSeeAll: false });
+	const keyOf = async () => (await ann.org(org.id)).teams![0].key!;
+	await synced(one, async () => expect((await keyOf()).stale).toBe(false));
+
+	// The only one who could renew it: this says what follows
+	await openTab(one, 'Teams');
+	await button(one, 'Team Technik verwalten').click();
+	const dialog = dialogOf(one);
+	await button(dialog, `${ann.email} aus dem Team entfernen`).click();
+	await expect(dialog.locator('[data-follows]')).toContainText(
+		'Du verlierst sofort den Zugriff'
+	);
+	const stuck = 'erst, wenn ein Inhaber oder Admin im Team ist';
+	await expect(dialog).toContainText(stuck);
+	await expect(dialog).not.toContainText('Das geht von selbst');
+	await button(dialog, 'Speichern').click();
+	await expect(dialog).toBeHidden();
+	await expect(teamRow(one, 'Technik')).toContainText('Kein Admin im Team');
+	const before = await keyOf();
+	expect(before.stale).toBe(true);
+
+	// The way out of it, by keyboard
+	await button(one, 'Team Technik verwalten').click();
+	await expect(dialog).toContainText(stuck);
+	await button(dialog, 'Mich aufnehmen').focus();
+	await one.keyboard.press('Enter');
+	await expect(dialog).not.toContainText(stuck);
+	await expect(button(dialog, 'Speichern')).toBeFocused();
+	await one.keyboard.press('Enter');
+	await expect(dialog).toBeHidden();
+	await expect(teamRow(one, 'Technik')).toContainText(ann.email);
+	await synced(one, async () => {
+		await askForSync(two);
+		expect(await keyOf()).toMatchObject({
+			...{ keyId: before.keyId + 1, stale: false },
+		});
+	});
+	const hasKey = async () => !!(await bob.org(org.id)).teams?.[0]?.own;
+	await synced(two, async () => expect(await hasKey()).toBe(true));
+
+	// Bob writes something which the server does not take any more
+	bob.line.cut();
+	await two.locator('[data-vault]').last().click();
+	await two.locator('[data-new]').click();
+	const form = dialogOf(two);
+	await form
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
+	await field(form, 'Titel').fill('Nur hier');
+	await button(form, 'Speichern').click();
+	await expect(row(two, 'Nur hier')).toBeVisible();
+	const grant = `vaults/${id}/grants/teams/${team.id}`;
+	await ann.ask('PATCH', grant, { right: 'read' });
+	bob.line.mend();
+	await openTab(two, 'Teams');
+	await button(two, 'Team Technik ansehen').click();
+	await button(dialogOf(two), 'Team verlassen').click();
+	const leaving = two.getByRole('alertdialog');
+	await expect(leaving).toContainText('Gemeinsam');
+	await button(leaving, 'Team verlassen').click();
+	await expect(leaving.getByRole('alert')).toContainText(
+		'1 Änderung in den betroffenen Tresoren'
+	);
+	expect((await bob.org(org.id)).teams![0].members).toHaveLength(2);
+	await button(leaving, 'Team verlassen').click();
+	await expect(leaving).toBeHidden({ timeout: 15_000 });
+	expect((await ann.org(org.id)).teams![0].members).toHaveLength(1);
+	await expect(inMenu(two, /^Gemeinsam/)).toHaveCount(0);
+});
+
 test('makes a team, shares with it, and lists what to change after somebody is out', async () => {
 	test.setTimeout(180_000);
 	const { org, ann, others, pages } = await begin(3);
@@ -745,7 +828,7 @@ test('makes a team, shares with it, and lists what to change after somebody is o
 	await expect(hint).toBeVisible();
 	await inMenu(one, /^Gemeinsam/).click();
 	await expect(hint).toBeVisible();
-	await expect(one.getByText('2 Einträge sind seitdem')).toBeVisible();
+	await expect(one.getByText('2 Einträge sind noch offen')).toBeVisible();
 	await button(one, 'Einträge prüfen').focus();
 	await one.keyboard.press('Enter');
 	await expect(one).toHaveURL(/#exposed$/);

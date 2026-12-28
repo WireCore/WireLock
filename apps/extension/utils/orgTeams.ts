@@ -1,6 +1,6 @@
 // What a person does with the teams of an organisation. Who is in a team gets its key by
 // itself, from any other holder: docs/format.md, "Pinned public keys".
-import { ApiError } from '@wirelock/client';
+import { ApiError, type MemberDto, type OrgDto } from '@wirelock/client';
 import { createTeamKey, randomId, type KeyPair } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import * as requests from './orgs';
@@ -93,4 +93,20 @@ export async function changeTeam(
 	} catch (error) {
 		return { done, error };
 	}
+}
+
+// Whether an owner or admin can come to the key which `members` have, as far as this
+// person sees it: only they give the team a new one
+export function canRenew(
+	{ adminsSeeAll, orgKey }: OrgDto,
+	people: MemberDto[],
+	team: NonNullable<OrgDto['teams']>[number] | undefined,
+	members: string[]
+): boolean {
+	// Only who holds the key of the organisation is told of its access
+	if (adminsSeeAll && orgKey && (!orgKey.own || team?.org)) return true;
+	return people.some(
+		({ id, role, key, resting }) =>
+			members.includes(id) && role !== 'member' && !!key && !resting
+	);
 }

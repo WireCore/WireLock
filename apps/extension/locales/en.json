@@ -1326,7 +1326,9 @@
 		"noTeamHolder": "Nobody would have the key of this team. Add yourself.",
 		"teamTaken": "The team could not be created. Try again.",
 		"notAdded": "The server names another key by now than the one you have seen. This person was not added.",
-		"goneAgain": "Somebody else has lost the access meanwhile, or another person has ticked off the list already. Nothing was ticked off. Look at the new state."
+		"goneAgain": "Somebody else has lost the access meanwhile, or another person has ticked off the list already. Nothing was ticked off. Look at the new state.",
+		"teamHasHolder": "Somebody in the team still has this key. It can only be replaced when nobody has it any more. Add yourself or another owner or admin to the team. After that it goes on by itself, as soon as first the person with the key and then the owner or admin opens WireLock.",
+		"unsent": "{n} change in the vaults concerned is not on the server yet. Without your access the server does not take it any more, and it stays only on this device. Nothing was changed. Click once more to do it anyway. | {n} changes in the vaults concerned are not on the server yet. Without your access the server does not take them any more, and they stay only on this device. Nothing was changed. Click once more to do it anyway."
 	},
 	"right": {
 		"read": "Read",
@@ -1559,9 +1561,9 @@
 		"viewOf": "View team {name}",
 		"nobody": "nobody yet",
 		"renewing": "The key is being renewed",
-		"renewingText": "This team is getting a new key. You can only share new vaults with it afterwards. That happens by itself as soon as an owner or admin opens WireLock.",
+		"renewingText": "This team is getting a new key. You can only share new vaults with it afterwards.",
 		"selfIn": "I am in the team myself",
-		"needsYou": "Without you nobody would have the key of this team. Add yourself. You can leave it again as soon as somebody else has the key.",
+		"needsYou": "Without you nobody would have the key of this team. Add yourself. You can leave it again as soon as another owner or admin has the key.",
 		"add": "Add a person",
 		"addButton": "Add",
 		"isNew": "will be added",
@@ -1569,9 +1571,9 @@
 		"removeOf": "Remove {name} from the team",
 		"keep": "Keep after all",
 		"keepOf": "Keep {name} after all",
-		"keyFollows": "New members get the key automatically as soon as a team member or admin opens WireLock.",
+		"keyFollows": "Whoever does not have the key of the team yet gets it automatically as soon as a team member or admin who has it opens WireLock.",
 		"addedText": "Whoever is added sees all entries in the vaults of this team, now and later. Nobody confirms the fingerprint of this person first.",
-		"removedText": "The team then gets a new key. You can only share new vaults with it again afterwards. That happens by itself once an owner or admin has opened WireLock.",
+		"removedText": "If one of them had the key of the team already, the team gets a new one. You can only share new vaults with it again afterwards.",
 		"created": "Team created",
 		"saved": "Team saved",
 		"stepMade": "team created",
@@ -1588,7 +1590,12 @@
 		"leave": "Leave team",
 		"leaveTitle": "Leave the team “{name}”?",
 		"leaveText": "You lose the access at once to the vaults which are shared with you only through this team. You only come back if an owner or admin adds you again.",
-		"left": "You are not in the team “{name}” any more"
+		"left": "You are not in the team “{name}” any more",
+		"renewsItself": "That happens by itself as soon as an owner or admin who has the key opens WireLock.",
+		"needsManager": "The team only gets a new key once an owner or admin is in the team and has got the present one there.",
+		"addMe": "Add me",
+		"stuck": "No admin in the team",
+		"noKeyYet": "Whoever has no key of their own yet only gets the one of the team after they have signed in to WireLock for the first time."
 	},
 	"exit": {
 		"title": "Change after an exit",
@@ -1614,7 +1621,7 @@
 		"cleared": "Done for everyone",
 		"hint": "Somebody has lost the access to “{name}”",
 		"hintAll": "Somebody has lost the access to {n} vaults",
-		"toCheck": "Nothing is left. You can finish this for everyone. | One entry has stayed the same since. Check whether you have to change it. | {n} entries have stayed the same since. Check what you have to change.",
+		"toCheck": "Nothing is left. You can finish this for everyone. | One entry is still left. Check whether you have to change it. | {n} entries are still left. Check what you have to change.",
 		"check": "Check entries",
 		"back": "Back to the organisation"
 	}

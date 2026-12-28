@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import de from '../locales/de.json';
 import en from '../locales/en.json';
 import { orgFailureOf, type Form } from './orgFailures';
+import { LossError } from '../composables/useServer';
 import { StorageError } from './records';
 import type { LoginField } from './serverErrors';
 
@@ -146,4 +147,11 @@ it('names what an error is about, and no code of its own for others', () => {
 	);
 	expect(orgFailureOf(new Unreachable()).text).toBe('server.unreachableText');
 	expect(orgFailureOf(new ApiError('XX', 409)).text).toBe('server.failed');
+});
+
+it('lets somebody go on without what stays unsent', () => {
+	const error = new LossError(new Map([['unsent', ['wl1:a', 'wl1:b']]]));
+	expect(orgFailureOf(error, 'team')).toEqual({
+		...{ text: 'orgError.unsent', n: 2, unsent: ['wl1:a', 'wl1:b'] },
+	});
 });

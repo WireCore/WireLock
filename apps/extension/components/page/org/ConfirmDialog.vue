@@ -25,7 +25,8 @@
 		submit: string;
 		danger?: boolean;
 		word?: string;
-		task: () => Promise<unknown>;
+		// `accepted`: what the user has seen to stay unsent, see `OrgFailure`
+		task: (accepted?: string[]) => Promise<unknown>;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ done: [] }>();
@@ -45,9 +46,10 @@
 	async function run() {
 		if (busy.value || !valid.value) return;
 		busy.value = true;
+		const accepted = failure.value?.unsent;
 		failure.value = undefined;
 		try {
-			if (!(await fresh.run(props.task))) return;
+			if (!(await fresh.run(() => props.task(accepted)))) return;
 			// Before it closes: whoever shows it forgets then what it was about
 			emit('done');
 			open.value = false;

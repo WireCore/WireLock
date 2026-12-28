@@ -1326,7 +1326,9 @@
 		"noTeamHolder": "Den Schlüssel dieses Teams hätte niemand. Nimm dich selbst dazu.",
 		"teamTaken": "Das Team ließ sich nicht anlegen. Versuche es noch einmal.",
 		"notAdded": "Der Server nennt inzwischen einen anderen Schlüssel als den, den du gesehen hast. Diese Person wurde nicht aufgenommen.",
-		"goneAgain": "Inzwischen hat noch jemand den Zugriff verloren, oder jemand anderes hat die Liste schon abgehakt. Es wurde nichts abgehakt. Sieh dir den neuen Stand an."
+		"goneAgain": "Inzwischen hat noch jemand den Zugriff verloren, oder jemand anderes hat die Liste schon abgehakt. Es wurde nichts abgehakt. Sieh dir den neuen Stand an.",
+		"teamHasHolder": "Jemand im Team hat diesen Schlüssel noch. Er lässt sich nur ersetzen, wenn ihn niemand mehr hat. Nimm dich oder einen anderen Inhaber oder Admin ins Team auf. Danach geht es von selbst weiter, sobald erst die Person mit dem Schlüssel und dann der Inhaber oder Admin WireLock öffnet.",
+		"unsent": "{n} Änderung in den betroffenen Tresoren ist noch nicht auf dem Server. Ohne deinen Zugriff nimmt er sie nicht mehr an, und sie bleibt nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun. | {n} Änderungen in den betroffenen Tresoren sind noch nicht auf dem Server. Ohne deinen Zugriff nimmt er sie nicht mehr an, und sie bleiben nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun."
 	},
 	"right": {
 		"read": "Lesen",
@@ -1559,9 +1561,9 @@
 		"viewOf": "Team {name} ansehen",
 		"nobody": "noch niemand",
 		"renewing": "Schlüssel wird erneuert",
-		"renewingText": "Dieses Team bekommt gerade einen neuen Schlüssel. Neue Tresore kannst du erst danach mit ihm teilen. Das geht von selbst, sobald ein Inhaber oder Admin WireLock öffnet.",
+		"renewingText": "Dieses Team bekommt einen neuen Schlüssel. Neue Tresore kannst du erst danach mit ihm teilen.",
 		"selfIn": "Ich bin selbst im Team",
-		"needsYou": "Ohne dich hätte niemand den Schlüssel dieses Teams. Nimm dich selbst dazu. Du kannst es wieder verlassen, sobald jemand anderes den Schlüssel hat.",
+		"needsYou": "Ohne dich hätte niemand den Schlüssel dieses Teams. Nimm dich selbst dazu. Du kannst es wieder verlassen, sobald ein anderer Inhaber oder Admin den Schlüssel hat.",
 		"add": "Person aufnehmen",
 		"addButton": "Aufnehmen",
 		"isNew": "kommt dazu",
@@ -1569,9 +1571,9 @@
 		"removeOf": "{name} aus dem Team entfernen",
 		"keep": "Doch behalten",
 		"keepOf": "{name} doch behalten",
-		"keyFollows": "Neue Mitglieder bekommen den Schlüssel automatisch, sobald ein Teammitglied oder Admin WireLock öffnet.",
+		"keyFollows": "Wer den Schlüssel des Teams noch nicht hat, bekommt ihn automatisch, sobald ein Teammitglied oder Admin, der ihn hat, WireLock öffnet.",
 		"addedText": "Wer dazukommt, sieht alle Einträge in den Tresoren dieses Teams, jetzt und später. Niemand bestätigt vorher den Fingerabdruck dieser Person.",
-		"removedText": "Das Team bekommt dann einen neuen Schlüssel. Neue Tresore kannst du erst danach wieder mit ihm teilen. Das geht von selbst, sobald ein Inhaber oder Admin WireLock geöffnet hat.",
+		"removedText": "Hatte jemand davon den Schlüssel des Teams schon, bekommt das Team einen neuen. Neue Tresore kannst du erst danach wieder mit ihm teilen.",
 		"created": "Team angelegt",
 		"saved": "Team gespeichert",
 		"stepMade": "Team angelegt",
@@ -1588,7 +1590,12 @@
 		"leave": "Team verlassen",
 		"leaveTitle": "Team „{name}“ verlassen?",
 		"leaveText": "Du verlierst sofort den Zugriff auf die Tresore, die nur über dieses Team mit dir geteilt sind. Zurück kommst du nur, wenn dich ein Inhaber oder Admin wieder aufnimmt.",
-		"left": "Du bist nicht mehr im Team „{name}“"
+		"left": "Du bist nicht mehr im Team „{name}“",
+		"renewsItself": "Das geht von selbst, sobald ein Inhaber oder Admin, der den Schlüssel hat, WireLock öffnet.",
+		"needsManager": "Einen neuen Schlüssel bekommt das Team erst, wenn ein Inhaber oder Admin im Team ist und dort den bisherigen bekommen hat.",
+		"addMe": "Mich aufnehmen",
+		"stuck": "Kein Admin im Team",
+		"noKeyYet": "Wer noch keinen eigenen Schlüssel hat, bekommt den des Teams erst nach der ersten eigenen Anmeldung in WireLock."
 	},
 	"exit": {
 		"title": "Nach Austritt ändern",
@@ -1614,7 +1621,7 @@
 		"cleared": "Für alle erledigt",
 		"hint": "Jemand hat den Zugriff auf „{name}“ verloren",
 		"hintAll": "Jemand hat den Zugriff auf {n} Tresore verloren",
-		"toCheck": "Es ist nichts mehr offen. Du kannst das für alle abschließen. | Ein Eintrag ist seitdem gleich geblieben. Prüfe, ob du ihn ändern musst. | {n} Einträge sind seitdem gleich geblieben. Prüfe, was du ändern musst.",
+		"toCheck": "Es ist nichts mehr offen. Du kannst das für alle abschließen. | Ein Eintrag ist noch offen. Prüfe, ob du ihn ändern musst. | {n} Einträge sind noch offen. Prüfe, was du ändern musst.",
 		"check": "Einträge prüfen",
 		"back": "Zurück zur Organisation"
 	}

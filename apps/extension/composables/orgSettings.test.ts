@@ -98,6 +98,9 @@ describe('a key which nobody holds any more', () => {
 		];
 		expect(abandoned(of(), other, [], DAY)).toEqual(none);
 		expect(abandoned(of({ role: 'member' }), stale, [], DAY)).toEqual(none);
+		// Not while the server says that somebody has it
+		const teams = [{ id: 'T', own: null, org: { from: 'a', wrap: 'b' } }];
+		expect(abandoned(of({ teams }), stale, [], DAY).teams).toEqual([]);
 	});
 
 	it('is offered at once if the server has none though there was one', () => {

@@ -1,5 +1,6 @@
 // What to say about a failed request in an organisation
 import { ApiError } from '@wirelock/client';
+import { LossError } from '../composables/useServer';
 import { StorageError } from './records';
 import { failureOf, type Failure } from './serverErrors';
 
@@ -7,6 +8,8 @@ export interface OrgFailure extends Failure {
 	// Ids of what it is about
 	vaults?: string[];
 	teams?: string[];
+	// `wl1:` keys: with them as accepted the next try goes on
+	unsent?: string[];
 }
 
 // Where a code means something else than in the other forms
@@ -43,7 +46,7 @@ const FAILURES = new Map<string, Failure>([
 	['S-FL', { text: 'orgError.vaultsFull' }],
 	['O-VE', { text: 'orgError.hasVaults' }],
 	['O-KE', { text: 'orgError.hasHolder' }],
-	['T-KE', { text: 'orgError.hasHolder' }],
+	['T-KE', { text: 'orgError.teamHasHolder' }],
 	['O-NK', { text: 'orgError.noOrgKey' }],
 	['M-NF', { text: 'orgError.closed' }],
 	['R-ORD', { text: 'orgError.order' }],
@@ -66,6 +69,10 @@ const FAILURES = new Map<string, Failure>([
 ]);
 
 export function orgFailureOf(error: unknown, form?: Form): OrgFailure {
+	if (error instanceof LossError) {
+		const unsent = error.losses.get('unsent') ?? [];
+		return { text: 'orgError.unsent', n: unsent.length, unsent };
+	}
 	const isKnown = error instanceof ApiError || error instanceof StorageError;
 	const failure = isKnown
 		? (IN_FORM.get(`${form} ${error.code}`) ?? FAILURES.get(error.code))

@@ -490,19 +490,20 @@ export async function hiddenChanges(queue?: Pending): Promise<string[]> {
 	return places.filter(({ v }) => isHidden(there, v)).map(({ key }) => key);
 }
 
-// By `wl1:` key: what waits here in a vault, or in those of an organisation
+// By `wl1:` key: what waits here in some vaults, or in those of an organisation
 export async function unsentIn(
-	place: { vault: string } | { org: string }
+	place: { vaults: string[] } | { org: string }
 ): Promise<string[]> {
 	const { records, marks } = await createReplicaStore().read();
 	const isInside = (record?: StoredRecord | null) =>
 		!!record &&
-		('vault' in place
-			? record.v === place.vault
+		('vaults' in place
+			? place.vaults.includes(record.v ?? '')
 			: (record.org ?? records.get(VAULT_KEY + record.v)?.org) ===
 				place.org);
 	return [...marks].flatMap(([key, { base, sent, theirs }]) =>
-		('vault' in place && key === VAULT_KEY + place.vault) ||
+		('vaults' in place &&
+			place.vaults.some((id) => key === VAULT_KEY + id)) ||
 		[records.get(key), base, sent, theirs?.record].some(isInside)
 			? [key]
 			: []

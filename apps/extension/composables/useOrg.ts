@@ -24,7 +24,7 @@ import * as settings from '../utils/orgSettings';
 import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
-import { StorageError } from '../utils/records';
+import { StorageError, type AnyVault } from '../utils/records';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
 import { may, rightsOf } from '../utils/rights';
@@ -32,6 +32,7 @@ import { discardChanges, syncedVaults, unsentIn } from '../utils/serverArea';
 import {
 	ORGS,
 	ORG_KEYS,
+	isLost,
 	readOrgs,
 	readWithdrawn,
 	type Ask,
@@ -302,7 +303,7 @@ async function vaultOf({ org, vault }: OrgWarning) {
 		known && typeof known !== 'string' ? known.anchors.now : undefined;
 	return {
 		name: anchors?.get(vault.id)?.name || undefined,
-		waiting: (await unsentIn({ vault: vault.id })).length,
+		waiting: (await unsentIn({ vaults: [vault.id] })).length,
 	};
 }
 
@@ -328,6 +329,26 @@ async function leave(id: string, accepted: string[] = []): Promise<void> {
 	await requests.removeMember(ask, id, memberId);
 	await follow();
 	await discardChanges(unsent);
+}
+
+// Before this person gives up what `isWay` says is their way to a vault: afterwards the
+// server takes nothing for it from them. `LossError`: something stays unsent which is not
+// in `accepted`. That is not dropped: it waits here until they have access again.
+async function sendFirst(
+	isWay: (vault: AnyVault, id: string) => boolean,
+	accepted: string[] = []
+): Promise<void> {
+	const look = async () =>
+		unsentIn({
+			vaults: [...(await readVaults())].flatMap(([id, vault]) =>
+				isWay(vault, id) ? [id] : []
+			),
+		});
+	if ((await look()).length === 0) return;
+	await follow();
+	const unsent = await look();
+	if (unsent.some((key) => !accepted.includes(key)))
+		throw new LossError(new Map([['unsent', unsent]]));
 }
 
 // The others in an organisation, and those of them who have its key as far as this
@@ -454,23 +475,50 @@ async function share(
 	to: sharing.Grantee,
 	right: Right,
 	key: PublicKey,
-	{ isCompared = false } = {}
+	{
+		isCompared = false,
+		accepted,
+	}: { isCompared?: boolean; accepted?: string[] } = {}
 ): Promise<void> {
 	checkShared(vault);
 	const opened = unlocked();
 	const org = (await readVaults()).get(vault)?.org;
+	if (right !== 'manage') await sendFirst(isOwnWay(vault, to), accepted);
 	await following(sharing.share(opened, ask, vault, to, right, key));
 	if (to.type === 'member')
 		void noteShared(opened, org!, to.id, key, isCompared).catch(report);
 }
 
-async function changeRight(vault: string, to: sharing.Grantee, right: Right) {
+// Whether the user reaches the vault by what `to` has
+const isOwnWay =
+	(vault: string, { type, id }: sharing.Grantee) =>
+	({ org, via, team }: AnyVault, one: string): boolean =>
+		one === vault &&
+		via === type &&
+		(type === 'team'
+			? team === id
+			: _orgs.value.some(
+					({ id: of, memberId }) => of === org && memberId === id
+				));
+
+async function changeRight(
+	...[vault, to, right, accepted]: [
+		...[vault: string, to: sharing.Grantee, right: Right],
+		accepted?: string[],
+	]
+) {
 	checkShared(vault);
+	if (right !== 'manage') await sendFirst(isOwnWay(vault, to), accepted);
 	await following(sharing.changeRight(unlocked(), ask, vault, to, right));
 }
 
-async function takeAway(vault: string, from: sharing.Grantee) {
+async function takeAway(
+	vault: string,
+	from: sharing.Grantee,
+	accepted?: string[]
+) {
 	checkShared(vault);
+	await sendFirst(isOwnWay(vault, from), accepted);
 	return following(sharing.takeAway(unlocked(), ask, vault, from));
 }
 
@@ -496,17 +544,53 @@ async function withdrawnOf(vault: string): Promise<string[]> {
 		: [];
 }
 
+// What the server has of a change to a team by now, after an answer which was lost.
+// Without `error` that is all of it.
+async function settled(
+	...[org, team, { done, error }, { name, added, removed }]: [
+		...[org: string, team: string],
+		result: Awaited<ReturnType<typeof teams.changeTeam>>,
+		change: teams.TeamChange,
+	]
+) {
+	const now = (await readOrgs()).orgs
+		.find(({ id }) => id === org)
+		?.teams?.find(({ id }) => id === team);
+	if (!now) return { done, error };
+	const isIn = (id: string) => now.members.includes(id);
+	const all = {
+		isRenamed: done.isRenamed || (name !== undefined && now.name === name),
+		added: added
+			.map(({ id }) => id)
+			.filter((id) => done.added.includes(id) || isIn(id)),
+		removed: removed.filter((id) => done.removed.includes(id) || !isIn(id)),
+	};
+	const isAll =
+		(name === undefined || all.isRenamed) &&
+		all.added.length === added.length &&
+		all.removed.length === removed.length;
+	return { done: all, error: isAll ? undefined : error };
+}
+
 // For one form: called again after a failure, it goes on with the same team. Without
-// `team` it makes one. It never throws: some of it can be done already.
+// `team` it makes one. It never throws: some of it can be done already. `LossError` as
+// `error`: see `sendFirst`.
 function saveTeam(org: string, team?: string) {
 	const opened = unlocked();
 	const make = teams.startTeam(opened, ask, org);
 	let id = team;
-	async function run({
-		isIn,
-		...change
-	}: teams.TeamChange & { isIn: boolean }) {
+	async function run(
+		{ isIn, ...change }: teams.TeamChange & { isIn: boolean },
+		accepted?: string[]
+	) {
 		const next = { ...change };
+		const { memberId = '' } =
+			_orgs.value.find((one) => one.id === org) ?? {};
+		if (id && change.removed.includes(memberId))
+			await sendFirst(
+				(vault) => vault.via === 'team' && vault.team === id,
+				accepted
+			);
 		if (!id) {
 			const { name = '' } = change;
 			const made = await make(name, isIn);
@@ -517,22 +601,34 @@ function saveTeam(org: string, team?: string) {
 				next.removed = [...next.removed, made.me.id];
 			if (!made.isIn && isIn) next.added = [...next.added, made.me];
 		}
-		return teams.changeTeam(opened, ask, org, id, next);
+		const result = await teams.changeTeam(opened, ask, org, id, next);
+		return { result, next };
 	}
-	return async (change: Parameters<typeof run>[0]) => {
-		const result = await following(run(change)).catch((error: unknown) => ({
-			...{ done: teams.NOTHING, error },
-		}));
-		return { id, ...result };
+	return async (...change: Parameters<typeof run>) => {
+		try {
+			const { result, next } = await following(run(...change));
+			return {
+				id,
+				...(isLost(result.error)
+					? await settled(org, id!, result, next)
+					: result),
+			};
+		} catch (error) {
+			return { id, done: teams.NOTHING, error };
+		}
 	};
 }
 
-// What was changed here goes to the server first: afterwards it may not any more
-async function leaveTeam(org: string, team: string): Promise<void> {
+async function leaveTeam(
+	org: string,
+	team: string,
+	accepted?: string[]
+): Promise<void> {
 	const { memberId } = _orgs.value.find(({ id }) => id === org) ?? {};
 	if (!memberId) throw new ApiError('NF', 404);
-	await refresh();
-	await following(requests.removeFromTeam(ask, team, memberId));
+	const change = { isIn: false, added: [], removed: [memberId] };
+	const { error } = await saveTeam(org, team)(change, accepted);
+	if (error) throw error as Error;
 }
 
 // Those of them on this device
@@ -553,7 +649,16 @@ const waitingFor = async (org: string, team: string): Promise<string[]> =>
 	);
 
 // Without the first rule there is nothing for the other one: both go together
-const setSeeAll = (id: string, adminsSeeAll: boolean): Promise<unknown> => {
+async function setSeeAll(
+	id: string,
+	adminsSeeAll: boolean,
+	accepted?: string[]
+): Promise<unknown> {
+	if (!adminsSeeAll)
+		await sendFirst(
+			({ org, via }) => org === id && via === 'org',
+			accepted
+		);
 	const org = _orgs.value.find((one) => one.id === id);
 	return following(
 		requests.setPolicy(ask, id, {
@@ -561,7 +666,7 @@ const setSeeAll = (id: string, adminsSeeAll: boolean): Promise<unknown> => {
 			...(!adminsSeeAll && org?.recovery && { recovery: false }),
 		})
 	);
-};
+}
 
 async function replaceOrgKey(id: string): Promise<void> {
 	const opened = unlocked();
