@@ -54,6 +54,8 @@ export class Line {
 	// The connection ends with this request, which does not arrive
 	cutsAt?: { path: RegExp; count: number };
 	private held?: { path: RegExp; released: Promise<void> };
+	// These requests do not arrive
+	refuses?: RegExp;
 	// What was asked for
 	readonly paths: string[] = [];
 
@@ -68,7 +70,7 @@ export class Line {
 			const { method, url: path, headers } = incoming;
 			if (line.cutsAt?.path.test(path!) && --line.cutsAt.count === 0)
 				line.cut();
-			if (line.isCut) {
+			if (line.isCut || line.refuses?.test(path!)) {
 				incoming.socket.destroy();
 				return;
 			}

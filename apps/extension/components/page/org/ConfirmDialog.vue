@@ -43,10 +43,11 @@
 	);
 	const busy = ref(false);
 	const failure = shallowRef<Failure>();
+	// Shown once: also after the login in between
+	let accepted: string[] | undefined;
 	async function run() {
 		if (busy.value || !valid.value) return;
 		busy.value = true;
-		const accepted = failure.value?.unsent;
 		failure.value = undefined;
 		try {
 			if (!(await fresh.run(() => props.task(accepted)))) return;
@@ -56,6 +57,7 @@
 		} catch (error) {
 			report(error);
 			failure.value = orgFailureOf(error);
+			accepted = failure.value.unsent ?? accepted;
 		} finally {
 			busy.value = false;
 		}

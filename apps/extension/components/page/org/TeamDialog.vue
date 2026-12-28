@@ -152,7 +152,10 @@
 		};
 		const { memberId } = props.org;
 		return [
-			...added.value.map(({ id }) => row(id, true)),
+			// After a lost answer somebody can be in it already
+			...added.value
+				.filter(({ id }) => !team.value?.members.includes(id))
+				.map(({ id }) => row(id, true)),
 			...(!teamId.value && isIn.value ? [row(memberId, true)] : []),
 			...(team.value?.members ?? [])
 				.map((id) => row(id))

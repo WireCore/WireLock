@@ -415,10 +415,30 @@ test('switches off what admins see only while every vault has a manager', async 
 	await button(dialog, `Zugriff von ${bob.email} speichern`).click();
 	await expect(one.getByText('Zugriff geändert')).toBeVisible();
 	await one.keyboard.press('Escape');
+
+	// With something unsent there: one question, also with the login in between
+	ann.line.refuses = /\/changes$/;
+	await inMenu(one, /^Verwaist/).click();
+	await one.locator('[data-new]').click();
+	await dialog
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
+	await field(dialog, 'Titel').fill('Nur hier');
+	await button(dialog, 'Speichern').click();
+	await expect(row(one, 'Nur hier')).toBeVisible();
 	await openTab(one, 'Einstellungen');
+	await ageSessions(ann.email);
 	await button(one, 'Ausschalten: Admins sehen alle Tresore').click();
 	await button(dialog, 'Ausschalten').click();
+	const question = dialog.getByText('1 Änderung in den betroffenen Tresoren');
+	await expect(question).toBeVisible();
+	await button(dialog, 'Ausschalten').click();
+	await expect(password).toBeFocused();
+	await password.fill(LOGIN_PASSWORD);
+	await one.keyboard.press('Enter');
 	await expect(one.getByText('Einstellung gespeichert')).toBeVisible();
+	ann.line.refuses = undefined;
 	await expect(inMenu(one, /^Verwaist/)).toHaveCount(0);
 
 	// The name, and the end, which needs an empty organisation

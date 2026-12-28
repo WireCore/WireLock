@@ -24,7 +24,7 @@ import * as settings from '../utils/orgSettings';
 import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
-import { StorageError, type AnyVault } from '../utils/records';
+import { StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
 import { may, rightsOf } from '../utils/rights';
@@ -331,24 +331,42 @@ async function leave(id: string, accepted: string[] = []): Promise<void> {
 	await discardChanges(unsent);
 }
 
-// Before this person gives up what `isWay` says is their way to a vault: afterwards the
-// server takes nothing for it from them. `LossError`: something stays unsent which is not
-// in `accepted`. That is not dropped: it waits here until they have access again.
+// Before the way `lost` to `vault`, or to all vaults, is closed or no longer lets anybody
+// write. `LossError`: this person has something unsent there which is not in `accepted`,
+// and the server would not take it from them afterwards. That is not dropped: it waits here
+// until they have access again.
 async function sendFirst(
-	isWay: (vault: AnyVault, id: string) => boolean,
-	accepted: string[] = []
+	org: string | undefined,
+	lost: { type: 'member' | 'team' | 'org'; id: string },
+	{ vault: only, accepted = [] }: { vault?: string; accepted?: string[] }
 ): Promise<void> {
-	const look = async () =>
-		unsentIn({
-			vaults: [...(await readVaults())].flatMap(([id, vault]) =>
-				isWay(vault, id) ? [id] : []
-			),
-		});
-	if ((await look()).length === 0) return;
+	const own = () => _orgs.value.find(({ id }) => id === org);
+	const reached = async () =>
+		[...(await readVaults())].flatMap(([id, vault]) =>
+			vault.org === org &&
+			(!only || id === only) &&
+			vault.via === lost.type &&
+			(lost.type === 'member'
+				? own()?.memberId === lost.id
+				: lost.type === 'org' || vault.team === lost.id)
+				? [id]
+				: []
+		);
+	if ((await unsentIn({ vaults: await reached() })).length === 0) return;
 	await follow();
-	const unsent = await look();
+	const unsent: string[] = [];
+	for (const id of await reached()) {
+		const keys = await unsentIn({ vaults: [id] });
+		if (keys.length === 0) continue;
+		const rights: Right[] = ['write', 'manage'];
+		// Not known: better a question too many
+		const isLeft = await sharing
+			.isLeft(...([ask, own()!, id, lost, rights] as const))
+			.catch(report);
+		if (!isLeft) unsent.push(...keys);
+	}
 	if (unsent.some((key) => !accepted.includes(key)))
-		throw new LossError(new Map([['unsent', unsent]]));
+		throw new LossError(new Map([['unsent', [...new Set(unsent)]]]));
 }
 
 // The others in an organisation, and those of them who have its key as far as this
@@ -483,23 +501,11 @@ async function share(
 	checkShared(vault);
 	const opened = unlocked();
 	const org = (await readVaults()).get(vault)?.org;
-	if (right !== 'manage') await sendFirst(isOwnWay(vault, to), accepted);
+	if (right === 'read') await sendFirst(org, to, { vault, accepted });
 	await following(sharing.share(opened, ask, vault, to, right, key));
 	if (to.type === 'member')
 		void noteShared(opened, org!, to.id, key, isCompared).catch(report);
 }
-
-// Whether the user reaches the vault by what `to` has
-const isOwnWay =
-	(vault: string, { type, id }: sharing.Grantee) =>
-	({ org, via, team }: AnyVault, one: string): boolean =>
-		one === vault &&
-		via === type &&
-		(type === 'team'
-			? team === id
-			: _orgs.value.some(
-					({ id: of, memberId }) => of === org && memberId === id
-				));
 
 async function changeRight(
 	...[vault, to, right, accepted]: [
@@ -508,7 +514,10 @@ async function changeRight(
 	]
 ) {
 	checkShared(vault);
-	if (right !== 'manage') await sendFirst(isOwnWay(vault, to), accepted);
+	if (right === 'read') {
+		const org = (await readVaults()).get(vault)?.org;
+		await sendFirst(org, to, { vault, accepted });
+	}
 	await following(sharing.changeRight(unlocked(), ask, vault, to, right));
 }
 
@@ -518,7 +527,8 @@ async function takeAway(
 	accepted?: string[]
 ) {
 	checkShared(vault);
-	await sendFirst(isOwnWay(vault, from), accepted);
+	const org = (await readVaults()).get(vault)?.org;
+	await sendFirst(org, from, { vault, accepted });
 	return following(sharing.takeAway(unlocked(), ask, vault, from));
 }
 
@@ -587,10 +597,7 @@ function saveTeam(org: string, team?: string) {
 		const { memberId = '' } =
 			_orgs.value.find((one) => one.id === org) ?? {};
 		if (id && change.removed.includes(memberId))
-			await sendFirst(
-				(vault) => vault.via === 'team' && vault.team === id,
-				accepted
-			);
+			await sendFirst(org, { type: 'team', id }, { accepted });
 		if (!id) {
 			const { name = '' } = change;
 			const made = await make(name, isIn);
@@ -654,11 +661,7 @@ async function setSeeAll(
 	adminsSeeAll: boolean,
 	accepted?: string[]
 ): Promise<unknown> {
-	if (!adminsSeeAll)
-		await sendFirst(
-			({ org, via }) => org === id && via === 'org',
-			accepted
-		);
+	if (!adminsSeeAll) await sendFirst(id, { type: 'org', id }, { accepted });
 	const org = _orgs.value.find((one) => one.id === id);
 	return following(
 		requests.setPolicy(ask, id, {

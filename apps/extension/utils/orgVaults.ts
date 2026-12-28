@@ -236,6 +236,30 @@ async function remember(
 	return true;
 }
 
+// Whether this person still has one of `rights` in the vault without the way `lost`
+export async function isLeft(
+	...[ask, org, vault, lost, rights]: [
+		...[ask: Ask, org: OrgDto, vault: string],
+		...[lost: { type: string; id: string }, rights: Right[]],
+	]
+): Promise<boolean> {
+	const { memberId: id, role, orgKey, teams } = org;
+	const isWay = wayOf(org, { id, role });
+	// Also with the key for it
+	const isOpen = ({ granteeType, granteeId }: requests.Grant) =>
+		granteeType === 'member' ||
+		(granteeType === 'org'
+			? !!orgKey?.own
+			: !!teams?.find((team) => team.id === granteeId)?.own);
+	return (await requests.listGrants(ask, vault)).some(
+		(grant) =>
+			rights.includes(grant.right) &&
+			!(grant.granteeType === lost.type && grant.granteeId === lost.id) &&
+			isWay(grant) &&
+			isOpen(grant)
+	);
+}
+
 // Whoever has access already gets it anew only after the server has taken it away. Not if
 // this person manages the vault only by it: they could not give it again.
 async function giveAnew(
@@ -245,22 +269,8 @@ async function giveAnew(
 	to: Grantee,
 	send: () => Promise<unknown>
 ): Promise<void> {
-	const { memberId: id, role, orgKey, teams } = org;
-	const isWay = wayOf(org, { id, role });
-	// Also with the key for it
-	const isOpen = ({ granteeType, granteeId }: requests.Grant) =>
-		granteeType === 'member' ||
-		(granteeType === 'org'
-			? !!orgKey?.own
-			: !!teams?.find((team) => team.id === granteeId)?.own);
-	const isLeft = (await requests.listGrants(ask, vault)).some(
-		(grant) =>
-			grant.right === 'manage' &&
-			!(grant.granteeType === to.type && grant.granteeId === to.id) &&
-			isWay(grant) &&
-			isOpen(grant)
-	);
-	if (!isLeft) throw new StorageError('onlyWay');
+	if (!(await isLeft(ask, org, vault, to, ['manage'])))
+		throw new StorageError('onlyWay');
 	await requests.removeGrant(ask, vault, to).catch((error: unknown) => {
 		if (!isOffline(error)) throw error;
 		report(error);

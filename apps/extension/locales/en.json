@@ -1328,7 +1328,7 @@
 		"notAdded": "The server names another key by now than the one you have seen. This person was not added.",
 		"goneAgain": "Somebody else has lost the access meanwhile, or another person has ticked off the list already. Nothing was ticked off. Look at the new state.",
 		"teamHasHolder": "Somebody in the team still has this key. It can only be replaced when nobody has it any more. Add yourself or another owner or admin to the team. After that it goes on by itself, as soon as first the person with the key and then the owner or admin opens WireLock.",
-		"unsent": "{n} change in the vaults concerned is not on the server yet. Without your access the server does not take it any more, and it stays only on this device. Nothing was changed. Click once more to do it anyway. | {n} changes in the vaults concerned are not on the server yet. Without your access the server does not take them any more, and they stay only on this device. Nothing was changed. Click once more to do it anyway."
+		"unsent": "{n} change in the vaults concerned is not on the server yet. Afterwards the server does not take it any more, and it stays only on this device. Nothing was changed. Click once more to do it anyway. | {n} changes in the vaults concerned are not on the server yet. Afterwards the server does not take them any more, and they stay only on this device. Nothing was changed. Click once more to do it anyway."
 	},
 	"right": {
 		"read": "Read",
