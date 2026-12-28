@@ -491,12 +491,16 @@ membership key at once. With the setup it sends
 `tag = HKDF-SHA256(secret, salt = "", info = aad("wirelock/provisioner/v1", orgId, memberId, its public key))`
 
 with 32 bytes. Only who has the secret can make it, so a server which puts a key of its own in
-place of that of the provisioner has no tag for it. The device keeps the secret for at most 24
-hours, sealed from the user key to itself, and compares: with the right tag the public key counts
-as confirmed there, because the person has carried the secret over. With a wrong or missing one
-nothing is sealed to that key and no click accepts it. The device then keeps the secret longer, so
-that it still knows after a day that this is not its provisioner. For everybody else it is a key
-like any other, to compare by its fingerprint.
+place of that of the provisioner has no tag for it. The device keeps the secret, sealed from the
+user key to itself, and compares: with the right tag the public key counts as confirmed there,
+because the person has carried the secret over. With a wrong or missing one nothing is sealed to
+that key and no click accepts it. If the server does not answer, the device waits, however long
+that takes. The secret goes once the provisioner is recognised, when this device makes another
+access or removes the provisioner, and when the server names another provisioner or none: then
+the device asks for the fingerprint like all others. Of a provisioner which it has recognised it
+remembers the member id and the public key. That key never changes, so another one is refused
+without a question. For everybody else it is a key like any other, to compare by its
+fingerprint.
 
 ### After an exit
 

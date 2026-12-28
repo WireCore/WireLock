@@ -876,7 +876,8 @@ interface Provisioner {
   fingerprint.
 - **A session** lasts 10 minutes, and a new one ends the one before. The token alone opens nothing:
   each session needs a [proof](#proof-of-possession) of the key, also for `sync`, and a new one
-  once that is 10 minutes old.
+  once that is 10 minutes old. So a copied token of a session works for as long as that session,
+  10 minutes at most, if the provisioner has proved its key in it, and only for what follows.
 - **It reaches only** `POST /keys/me/proof/challenge`, `POST /keys/me/proof`, `POST /sync`, `PUT
 /orgs/<id>/keys/mine`, `GET /orgs/<id>/key-requests`, `POST /key-requests/<id>/fulfill`, `GET
 /orgs/<id>/vouches` and `DELETE /orgs/<id>/vouches/<id>`. Everything else is `PV-SVC`. `sync`
@@ -893,6 +894,16 @@ interface Provisioner {
 **Accepted:** which people are in a team is what the server says. If it invents one and puts them
 into a team, they get the key of that team, from a provisioner also at night. A provisioner wraps
 only for keys that match its own pins, so nobody's key can be replaced by another.
+
+It also pins the public key of each team before it gives anything out, and refuses another one with
+the same or a lower `keyId`. But it has no list of who is owner or admin, so it cannot tell who has
+sealed a key of a team to the organisation. **For a new team, or as a renewed key with a higher
+`keyId`, a server can make a key itself**, and the provisioner passes it on. Whoever controls the
+server can then read what is sealed to that key later, but nothing from before. The devices of
+people take a key of a team only from somebody whose key they have pinned.
+
+A client gives a member with `service` nothing but the org key, and shows them like a person if they
+are more than a `member` without a team and a grant: the mark is the word of the server, too.
 
 ### Renewing keys
 

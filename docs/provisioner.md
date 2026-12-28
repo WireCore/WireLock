@@ -20,8 +20,12 @@ provisioner at most. It works on servers with accounts of their own and on those
   member and puts them into a team, the provisioner gives them the key of the team, also at night.
   They can read its vaults then. The devices of the members do the same, but only while they are
   open.
-- It remembers the public key of every member it has seen, and gives nothing to one whose key is
-  another one by then. That needs an owner or admin.
+- **The key of a new team, or a new key of a team, can come from the server itself.** The provisioner
+  cannot check who has made it. If somebody who controls the server replaces a key in this way, they
+  can read what is saved with it from then on, but nothing from before.
+- It remembers the public key of every member and every team it has seen. It gives nothing to a
+  member whose key is another one by then, and passes on no other key for a team than before, unless
+  the team has got a new one since. That needs an owner or admin.
 
 ## Set it up
 
@@ -37,8 +41,15 @@ all vaults of the organisation" has to be on.
 3. Note the fingerprint it prints. Other owners and admins are asked to compare it.
 4. Start the service.
 5. Open WireLock on the device from step 1. It recognises the provisioner by the access and gives
-   it the key of the organisation. If that takes longer than 24 hours, the device asks for the
-   fingerprint like all others.
+   it the key of the organisation.
+
+**If `init` says that the access does not work** and you have not used it yourself, somebody else may
+have. Remove the provisioner in WireLock at once, before it gets the key of the organisation, and
+find out who had the access.
+
+**If `init` says that it is not known whether the setup has worked,** it keeps the key file. Start the
+service with it. If that ends with code 3, the setup has not worked: remove the provisioner in
+WireLock, delete the key file and the list beside it, and begin again.
 
 The settings show whether the provisioner waits for its start or for the key, and when it was last
 seen.
@@ -90,7 +101,7 @@ longer each time, up to five minutes.
 
 `provisioner.json` holds the private key of the provisioner and its token for the server.
 `provisioner.json.pins` beside it is the list of public keys it has seen. Both can be read by their
-owner only, and the service does not start if others can read the key file.
+owner only, and the service does not start if others can read them.
 
 **Do not back them up.** A copy is as good as the original, and a provisioner is quickly set up
 again. If the files are lost or damaged, remove the provisioner in WireLock and set up a new one.
@@ -120,14 +131,16 @@ docker volume rm wirelock-server_provisioner-data
 
 It writes one line per event, with ids but without keys, names or addresses.
 
-| Line                                                          | What to do                                                                                    |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `Waiting for the key of the organisation`                     | Open WireLock on the device which has made the access.                                        |
-| `Ready`                                                       | Nothing.                                                                                      |
-| `Gave member … the key of team …`                             | Nothing. If you do not expect it, ask who has been added to the team.                         |
-| `Refused: member … has another key than before`               | An owner or admin compares the key in WireLock.                                               |
-| `Refused: the server names a key of the organisation which …` | Ask who runs the server. Remove the provisioner and set up a new one once this is settled.    |
-| `Next try in … seconds`                                       | The server does not answer or refuses for now. If it stays so, look at the log of the server. |
+| Line                                                          | What to do                                                                                                     |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Waiting for the key of the organisation`                     | Open WireLock on the device which has made the access.                                                         |
+| `Ready`                                                       | Nothing.                                                                                                       |
+| `Gave member … the key of team …`                             | Nothing. If you do not expect it, ask who has been added to the team.                                          |
+| `Refused: member … has another key than before`               | An owner or admin compares the key in WireLock.                                                                |
+| `Refused: the server names another key for team …`            | An owner or admin opens WireLock and looks under “Check keys”. If nobody knows why, ask who runs the server.   |
+| `Not given: …`                                                | The server does not take a key. It is tried again. If new members keep waiting, look at the log of the server. |
+| `Refused: the server names a key of the organisation which …` | Ask who runs the server. Remove the provisioner and set up a new one once this is settled.                     |
+| `Next try in … seconds`                                       | The server does not answer or refuses for now. If it stays so, look at the log of the server.                  |
 
 | Exit code | Meaning                                                     |
 | --------- | ----------------------------------------------------------- |
