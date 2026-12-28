@@ -1334,6 +1334,70 @@ describe('the old access on this device', () => {
 	});
 });
 
+// Both names stay until somebody chooses, however many syncs come
+const expectBothNames = async (page: Page, id: string) => {
+	const { openMerge } = await import('../utils/afterSync');
+	for (let n = 0; n < 3; n++) {
+		await runSync();
+		await new Promise((done) => setTimeout(done, 200));
+		const now = await createReplicaStore().read();
+		const { userKey, accountId } = page.auth;
+		const merge = await openMerge(now, `wl1:vault:${id}`, {
+			...{ userKey: userKey.value!, accountId: accountId.value! },
+		});
+		expect(merge).toMatchObject({ mine: 'Here', theirs: 'There' });
+	}
+};
+const renameOn = (page: Page, name: string) =>
+	page.store.renameVault(vaultOf(ben).id, name);
+
+describe('a vault which was renamed here and on the device with the recovery', () => {
+	const third = 'a third password';
+	it.each([
+		['once', NEW_PASSWORD],
+		['twice, and this device has missed the first time', third],
+	])('keeps both names until somebody chooses: %s', async (_, last) => {
+		const other = ben.otherDevice();
+		await work(other);
+		await onPage(ben, (page) => renameOn(page, 'Here'));
+		const recoverOn = async (old: string, password: string) => {
+			await askAs(other, password);
+			const [request] = await listed();
+			await release(request);
+			await opened(
+				other,
+				async (page, help) => {
+					expect(await help.restore(old)).toBe('done');
+					await vi.waitFor(async () => {
+						await page.store.load();
+						expect(page.store.lockedVaults.value).toEqual([]);
+					});
+				},
+				password
+			);
+		};
+		await recoverOn(PASSWORD, NEW_PASSWORD);
+		if (last === third) await recoverOn(NEW_PASSWORD, third);
+		await opened(
+			other,
+			async (page) => {
+				await renameOn(page, 'There');
+				await runSync();
+			},
+			last
+		);
+		await ben.on(async () => {
+			const { signIn } = await import('../test/server');
+			await signIn(ben.server);
+		});
+		await opened(
+			ben,
+			(page) => expectBothNames(page, vaultOf(ben).id),
+			last
+		);
+	});
+});
+
 // Recovered, opened and recovered again on another device: this one knows the first key only
 describe('a device which has missed a recovery', () => {
 	const third = 'a third password';
