@@ -632,6 +632,63 @@ test('lets a team have a vault again which the user cannot manage any more', asy
 		.toMatchObject({ keyId: 2, stale: false });
 });
 
+test('says what is lost with a deleted vault whose key does not open any more', async () => {
+	const { org, ann, others, pages } = await begin(2);
+	const [bob] = others;
+	const two = pages[1];
+	const id = await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await synced(two, () =>
+		expect(row(two, 'Erste')).toBeVisible({ timeout: 1_000 })
+	);
+	bob.line.cut();
+	await inMenu(two, /^Gemeinsam/).click();
+	await two.locator('[data-new]').click();
+	const form = dialogOf(two);
+	await form
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
+	await field(form, 'Titel').fill('Nie gesendet');
+	await button(form, 'Speichern').click();
+	await expect(row(two, 'Nie gesendet')).toBeVisible();
+
+	const { accountId } = ann;
+	const { vaults } = await ann.api().sync({ accountId, keys: 0, vaults: {} });
+	const { epoch, seq, revision } = vaults.find((one) => one.id === id)!;
+	const [result] = await ann.api().changes({
+		epochs: { [id]: epoch },
+		changes: [{ kind: 'deleteVault', id, revision, seq }],
+	});
+	expect(result).toMatchObject({ ok: true });
+	bob.line.mend();
+	const notice = two.locator('[data-notice]');
+	await synced(two, () =>
+		expect(notice).toContainText('„Gemeinsam“ gibt es auf dem Server', {
+			timeout: 1_000,
+		})
+	);
+	// The grant which the device has kept is of a key that is gone
+	await two.evaluate(async (vault) => {
+		const all = await chrome.storage.local.get<Record<string, object>>([
+			'srv:kept',
+			`srv:wl1:vault:${vault}`,
+		]);
+		const text = JSON.stringify(all).replaceAll(
+			/"(key|wrap)":"[^"]+"/g,
+			'"$1":"broken"'
+		);
+		await chrome.storage.local.set(JSON.parse(text) as object);
+	}, id);
+	await two.reload();
+	await field(two, 'Master-Passwort')
+		.fill('correct horse battery', { timeout: 3_000 })
+		.then(() => button(two, 'Entsperren').click())
+		.catch(() => {});
+	await expect(notice).toContainText('„Unlesbarer Tresor“');
+	await expect(notice).toContainText('Was nur darin lag, ist verloren.');
+	await expect(notice).not.toContainText('Verschiebe');
+});
+
 test('finds somebody among 500 to share with', async () => {
 	const { org, others, pages } = await begin(2);
 	const [bob] = others;

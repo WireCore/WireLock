@@ -234,7 +234,11 @@
 			case 'lostVault':
 				return {
 					title: t('sync.lostVault', { name: vaultName.value }),
-					text: t('sync.lostVaultText'),
+					text: t(
+						isListed.value
+							? 'sync.lostVaultText'
+							: 'sync.lostClosedText'
+					),
 				};
 			case 'conflict':
 				return props.choosing

@@ -783,6 +783,7 @@
 		"keepVault": "Behalten",
 		"lostVault": "Den Tresor „{name}“ gibt es auf dem Server nicht mehr.",
 		"lostVaultText": "Was darin liegt, wird nicht mehr abgeglichen. Verschiebe, was du behalten willst, in einen anderen Tresor. Lösche diesen Tresor danach hier.",
+		"lostClosedText": "Er lässt sich hier nicht öffnen, deshalb kannst du nichts daraus verschieben. Was nur darin lag, ist verloren. Du kannst ihn hier löschen.",
 		"lostAccess": "Du hast keinen Zugriff mehr auf einen geteilten Tresor",
 		"lostAccessShort": "Kein Zugriff mehr auf einen geteilten Tresor, {n} Änderung wartet | Kein Zugriff mehr auf einen geteilten Tresor, {n} Änderungen warten",
 		"lostAccessText": "Er ist von diesem Gerät verschwunden. | Er ist von diesem Gerät verschwunden. {n} Änderung von dir war noch nicht auf dem Server. Sie bleibt verschlüsselt hier, bis du wieder Zugriff hast. | Er ist von diesem Gerät verschwunden. {n} Änderungen von dir waren noch nicht auf dem Server. Sie bleiben verschlüsselt hier, bis du wieder Zugriff hast.",

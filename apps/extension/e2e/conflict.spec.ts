@@ -680,6 +680,12 @@ for (const isReadable of [true, false])
 				});
 			}, account.vaultId);
 		await expect(notice).toContainText(`„${name}“`);
+		// Nothing can be moved out of one which does not open
+		await expect(notice).toContainText(
+			isReadable
+				? 'Verschiebe, was du behalten willst'
+				: 'Was nur darin lag, ist verloren.'
+		);
 		await button(notice, 'Tresor löschen').click();
 		await expect(one.getByRole('alertdialog')).toContainText(
 			'kommen in der Fassung von dort zurück'
