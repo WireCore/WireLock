@@ -1919,19 +1919,31 @@ describe('after a recovery', () => {
 		expect(ann.sealed).toEqual([]);
 	});
 
-	const sealVault = (person: Person) => {
+	// The private vault, and `withKey` the membership key
+	const nameSealed = (
+		person: Person,
+		number: number | undefined,
+		withKey = false
+	) => {
 		person.network = async ({ path, send }) => {
 			const response = await send();
 			if (path !== 'sync') return response;
 			const body = (await response.json()) as {
 				vaults: { id: string; sealed?: number }[];
+				orgs: { key: { userKeyId?: number } }[];
 			};
-			for (const vault of body.vaults)
-				if (vault.id === P) vault.sealed = 1;
+			if (number) {
+				for (const vault of body.vaults)
+					if (vault.id === P) vault.sealed = number;
+				for (const { key } of withKey ? body.orgs : [])
+					key.userKeyId = number;
+			}
 			return Response.json(body);
 		};
 		person.server.data.vaults.get(P)!.seq++;
 	};
+	const sealVault = (person: Person, withKey?: boolean) =>
+		nameSealed(person, 1, withKey);
 
 	it.each([
 		['of this device', { ...sealed, own: true as const }],
@@ -1983,6 +1995,61 @@ describe('after a recovery', () => {
 		// The wrap here stays until such a page has opened the other one
 		expect(ben.vault(P)!.sealed).toBe(1);
 		expect(ben.sealed).toEqual([own]);
+	});
+
+	it.each([
+		['drops it', undefined],
+		['names another number', 5],
+	])(
+		'keeps a mark which it knows for the wrap if the server %s',
+		async (_, number) => {
+			sealVault(ben, true);
+			await ben.sync();
+			const own = { ...sealed, own: true as const };
+			ben.sealed = [own];
+			expect(ben.orgs[0]!.key!.userKeyId).toBe(1);
+			nameSealed(ben, number, true);
+			const keys = { ...ben.server.data.keys!, revision: 9 };
+			delete keys.sealed;
+			ben.server.data.keys = keys;
+			await ben.sync();
+			expect(ben.vault(P)!.sealed).toBe(1);
+			expect(ben.orgs[0]!.key!.userKeyId).toBe(1);
+			expect(ben.sealed).toEqual([own]);
+		}
+	);
+
+	it('marks a wrap which has none as soon as the server does', async () => {
+		expect(ben.vault(P)!.sealed).toBeUndefined();
+		expect(ben.orgs[0]!.key!.userKeyId).toBeUndefined();
+		sealVault(ben, true);
+		await ben.sync();
+		expect(ben.vault(P)!.sealed).toBe(1);
+		expect(ben.orgs[0]!.key!.userKeyId).toBe(1);
+	});
+
+	it('keeps the old record which only the version of the server needs', async () => {
+		sealVault(ben);
+		const second = { keyId: 2, record: { ...accountRecord, keyId: 2 } };
+		const record = { ...accountRecord, keyId: 3 };
+		ben.records.set(ACCOUNT + ACCOUNT_ID, record as object);
+		ben.server.data.keys = {
+			...ben.server.data.keys!,
+			...{ record, revision: 3, sealed: [sealed, second] },
+		};
+		await ben.sync();
+		// Recovered and opened on another device in between
+		const vault = ben.server.data.vaults.get(P)!;
+		Object.assign(vault, { key: vaultRecord('new').key });
+		vault.revision++;
+		nameSealed(ben, 2);
+		await ben.sync();
+		expect(ben.vault(P)!.sealed).toBe(1);
+		const keys = { ...ben.server.data.keys, revision: 4 };
+		delete keys.sealed;
+		ben.server.data.keys = keys;
+		await ben.sync();
+		expect(ben.sealed.map(({ keyId }) => keyId)).toContain(2);
 	});
 
 	it('takes no other number for the key in use', async () => {

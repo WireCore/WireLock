@@ -327,13 +327,12 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		draft.patch.sealed = keys.sealed ?? [];
 		pulled++;
 	}
+	// The same wrap is sealed to the same key, whatever the server says now
 	const named = orgs?.map((org) => {
 		const before = now.orgs.find(({ id }) => id === org.id)?.key;
 		const { key } = org;
-		if (!key || key.userKeyId !== undefined || before?.wrap !== key.wrap)
-			return org;
-		const { userKeyId } = before;
-		return { ...org, key: { ...key, ...(userKeyId && { userKeyId }) } };
+		if (!key || !before?.userKeyId || before.wrap !== key.wrap) return org;
+		return { ...org, key: { ...key, userKeyId: before.userKeyId } };
 	});
 	if (named && JSON.stringify(named) !== JSON.stringify(now.orgs))
 		draft.patch.orgs = named;
@@ -352,11 +351,10 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	for (const vault of vaults.values()) {
 		const { id, key, name, revision, seq, epoch } = vault;
 		const local = draft.local(VAULT + id);
-		// The same wrap is still sealed to the old key, whatever the server says
+		// As above
 		const sealed =
-			vault.sealed ??
-			[local.record, local.mark?.base].find((one) => one?.key === key)
-				?.sealed;
+			versionsOf(local).find((one) => one?.key === key && one.sealed)
+				?.sealed ?? vault.sealed;
 		// What waits in a private one must not go to an organisation, nor the other
 		// way round
 		const isKnown = sharedVault(draft, id) || draft.kept.has(id);
@@ -509,8 +507,14 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 	return { pulled, lostVaults, inUse, denied, taken, behind };
 }
 
+const versionsOf = ({ record, mark }: Partial<Local>) => [
+	...[record, mark?.base],
+	...[mark?.theirs?.record, mark?.theirs?.server?.record],
+];
+
 // Which old account records something hangs on: vaults, also those removed here
-// until the server knows, the current membership keys, and old grants
+// until the server knows, and as the server has them, the current membership keys, and
+// old grants
 export function oldKeysIn({
 	records,
 	marks,
@@ -518,8 +522,10 @@ export function oldKeysIn({
 	kept,
 }: Pick<Replica, 'records' | 'marks' | 'orgs' | 'kept'>) {
 	const keyIds = [
-		...[...records].map(
-			([key, record]) => (record ?? marks.get(key)?.base)?.sealed
+		...[...records].flatMap(([key, record]) =>
+			versionsOf({ record, mark: marks.get(key) }).map(
+				(one) => one?.sealed
+			)
 		),
 		...orgs.map(({ key }) => key?.userKeyId),
 		...[...kept.values()].flatMap(({ grants }) =>
