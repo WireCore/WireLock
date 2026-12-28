@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { onMounted, ref, useTemplateRef } from 'vue';
+	import { computed, onMounted, ref, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -9,6 +9,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
 	import { shortUrl } from '@@/utils/items';
 
@@ -18,12 +19,21 @@
 		welcome?: boolean;
 		page?: { title: string; url: string };
 	}>();
-	const emit = defineEmits<{ recover: []; create: [] }>();
+	const emit = defineEmits<{ recover: []; create: []; help: [] }>();
 
 	const { t } = useI18n();
 	const { unlock } = useAuth();
 	const { savingMethod } = useApp();
-	const { login } = useServer();
+	const { login, state } = useServer();
+	const { start, way, isOwnRelease, asked } = useRecovery();
+	const isServer = computed(() => savingMethod.value === 'server');
+	// An admin has released a new access: the password for it opens it here
+	const isReleased = computed(
+		() => isServer.value && way.value === 'released'
+	);
+	const hasAsked = computed(
+		() => isServer.value && !isReleased.value && asked.value.length > 0
+	);
 
 	const password = ref('');
 	const error = ref('');
@@ -31,7 +41,10 @@
 
 	// `autofocus` only works on page load, not when the form appears later
 	const input = useTemplateRef<{ focus(): void }>('input');
-	onMounted(() => input.value?.focus());
+	onMounted(() => {
+		input.value?.focus();
+		if (isServer.value) void start();
+	});
 
 	async function submit() {
 		if (!password.value || busy.value) return;
@@ -80,11 +93,18 @@
 			</h1>
 		</div>
 		<Alert v-if="notice" status="info">{{ notice }}</Alert>
+		<Alert
+			v-if="isReleased"
+			status="info"
+			:title="t(isOwnRelease ? 'access.readyTitle' : 'access.otherTitle')"
+		>
+			{{ t(isOwnRelease ? 'access.readyText' : 'access.otherText') }}
+		</Alert>
 		<form class="flex flex-col gap-3" @submit.prevent="submit">
 			<Field
 				:label="t('password.label')"
 				:helper-text="
-					savingMethod === 'server' && !login?.cloud
+					isServer && !login?.cloud
 						? t('password.notLogin')
 						: undefined
 				"
@@ -101,16 +121,24 @@
 				{{ t(page ? 'quickSave.unlockSubmit' : 'unlock.submit') }}
 			</Button>
 		</form>
+		<!-- Signed out, this device cannot know of a new access -->
+		<Alert v-if="error && isServer && state === 'signedOut'" status="info">
+			{{ t('access.maybeNew') }}
+			<template #actions>
+				<Button size="sm" variant="soft" @click="emit('help')">
+					{{ t('server.signIn') }}
+				</Button>
+			</template>
+		</Alert>
 		<div class="flex flex-col items-center gap-3">
+			<Button v-if="hasAsked" variant="link" @click="emit('help')">
+				{{ t('access.toRequest') }}
+			</Button>
 			<Button variant="link" @click="emit('recover')">
 				{{ t('unlock.useRecoveryKey') }}
 			</Button>
 			<!-- A login at a server has one account -->
-			<Button
-				v-if="savingMethod !== 'server'"
-				variant="link"
-				@click="emit('create')"
-			>
+			<Button v-if="!isServer" variant="link" @click="emit('create')">
 				{{ t('unlock.newVault') }}
 			</Button>
 		</div>

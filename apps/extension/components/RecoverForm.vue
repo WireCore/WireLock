@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, ref } from 'vue';
+	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -14,12 +14,18 @@
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useFresh } from '@@/composables/useFresh';
+	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
+
+	// To the view with what an admin can do
+	const emit = defineEmits<{ help: [] }>();
 
 	const { t } = useI18n();
 	const { recover } = useAuth();
 	const { isCutOff, savingMethod } = useApp();
 	const { login } = useServer();
+	const { start, hasWay } = useRecovery();
+	onMounted(start);
 	const fresh = useFresh();
 
 	const recoveryKey = ref('');
@@ -47,6 +53,11 @@
 			!isLoginPassword.value &&
 			fresh.isFilled()
 	);
+
+	function lost() {
+		if (savingMethod.value === 'server' && hasWay.value) emit('help');
+		else resetOpen.value = true;
+	}
 
 	async function submit() {
 		if (!valid.value || busy.value) return;
@@ -108,7 +119,7 @@
 				{{ t('recover.submit') }}
 			</Button>
 		</form>
-		<Button variant="link" class="self-center" @click="resetOpen = true">
+		<Button variant="link" class="self-center" @click="lost">
 			{{ t('recover.lostKey') }}
 		</Button>
 		<ResetDialog v-model:open="resetOpen" />

@@ -30,6 +30,7 @@
 		settings: [];
 		conflicts: [];
 		keys: [];
+		lock: [];
 		page: [];
 		deleteVault: [vault: Vault];
 		// What was deleted on the server: keep it in this browser, or not
@@ -42,6 +43,7 @@
 	const { t } = useI18n();
 	const {
 		notice,
+		alarm,
 		toCheck,
 		vault,
 		dismissReturned,
@@ -205,7 +207,24 @@
 				};
 			}
 			case 'oldKey':
-				return { title: t('sync.oldKey'), text: t('sync.oldKeyText') };
+				return props.checking
+					? undefined
+					: { title: t('sync.oldKey'), text: t('sync.oldKeyText') };
+			case 'recovered':
+				return {
+					title: t('access.recovered'),
+					text: t('access.recoveredText'),
+				};
+			case 'askedAccess': {
+				if (props.checking) return undefined;
+				const isMine = alarm.value?.isOwn;
+				return {
+					title: t(isMine ? 'access.alarmMine' : 'access.alarm'),
+					text: t(
+						isMine ? 'access.alarmMineShort' : 'access.alarmShort'
+					),
+				};
+			}
 			case 'undone':
 				return { title: t('sync.undone'), text: t('sync.undoneText') };
 			case 'unmoved': {
@@ -274,8 +293,10 @@
 			notice.value ?? ''
 		)
 	);
-	const isCheck = computed(
-		() => notice.value === 'keys' || notice.value === 'compare'
+	const isCheck = computed(() =>
+		['keys', 'compare', 'oldKey', 'askedAccess'].includes(
+			notice.value ?? ''
+		)
 	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
@@ -319,6 +340,7 @@
 				isVault ||
 				isTold ||
 				isCheck ||
+				notice === 'recovered' ||
 				(!isPlain && !settings)
 			"
 			#actions
@@ -397,11 +419,33 @@
 					{{ t(waiting.length > 0 ? 'sync.later' : 'sync.seen') }}
 				</Button>
 			</template>
+			<Button
+				v-else-if="notice === 'recovered'"
+				size="sm"
+				variant="soft"
+				@click="emit('lock')"
+			>
+				{{ t('common.lock') }}
+			</Button>
 			<template v-else-if="isCheck">
 				<Button size="sm" variant="soft" @click="emit('keys')">
-					{{ t('keys.check') }}
+					{{
+						t(
+							notice === 'oldKey'
+								? 'access.oldTitle'
+								: notice === 'askedAccess'
+									? 'access.see'
+									: 'keys.check'
+						)
+					}}
 				</Button>
-				<Button size="sm" variant="text" @click="seen().catch(report)">
+				<!-- Nobody puts off what somebody else has begun -->
+				<Button
+					v-if="notice !== 'askedAccess' || alarm?.isOwn"
+					size="sm"
+					variant="text"
+					@click="seen().catch(report)"
+				>
 					{{ t('sync.later') }}
 				</Button>
 			</template>

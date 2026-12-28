@@ -272,3 +272,49 @@ it('tells nothing about a server if the vault is elsewhere', async () => {
 	await setStatus({ offlineSince: 1, keys: 'older' });
 	expect(notice.value).toBeUndefined();
 });
+
+describe('a new access to the account', () => {
+	const asks = (since = 1): SyncStatus => ({
+		recovery: {
+			next: { keyId: 2, publicKey: 'theirs', since },
+			requests: [],
+		},
+	});
+
+	it('which another device asks for comes before everything that can wait', async () => {
+		const { notice, alarm } = await open();
+		await setStatus({ ...asks(), error: 'deviceFull', failures: 2 });
+		expect(notice.value).toBe('askedAccess');
+		expect(alarm.value).toMatchObject({ isOwn: false, since: 1 });
+		await setStatus({});
+		expect(notice.value).toBeUndefined();
+	});
+
+	it('can be put off, but another request is told again', async () => {
+		const { notice, seen } = await open();
+		await setStatus(asks());
+		await seen();
+		expect(notice.value).toBeUndefined();
+		await setStatus(asks(2));
+		expect(notice.value).toBe('askedAccess');
+	});
+
+	it('which is released is told as that, and no longer as a question', async () => {
+		const { notice, seen } = await open();
+		await setStatus({ ...asks(), keys: 'recovered' });
+		expect(notice.value).toBe('recovered');
+		await seen();
+		expect(notice.value).toBe('recovered');
+	});
+});
+
+it('tells what waits for the old access, until the user puts it off', async () => {
+	const { notice, seen } = await open();
+	await setStatus({ refused: { a: 'S-SL' } });
+	expect(notice.value).toBe('oldKey');
+	await setStatus({ refused: { a: 'S-SL', b: 'V-IP' } });
+	expect(notice.value).toBe('refused');
+	await setStatus({ refused: { a: 'S-SL' } });
+	await seen();
+	expect(notice.value).toBeUndefined();
+});

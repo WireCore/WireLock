@@ -79,6 +79,7 @@
 		trash,
 		tags,
 		vaults,
+		lockedVaults,
 		load,
 		restore,
 	} = useItems();
@@ -257,6 +258,9 @@
 	);
 
 	const { orgs, warnings, start: startOrgs, takeCode } = useOrg();
+	const helpWanted = computed(() =>
+		orgs.value.reduce((n, org) => n + (org.recoveryRequests ?? 0), 0)
+	);
 	// Typed at the sign-up, before there was a vault
 	const joinCode = ref<string>();
 	onMounted(async () => {
@@ -613,6 +617,8 @@
 						(orgs.length > 0 || warnings.length > 0)
 					"
 					:to-check="warnings.length"
+					:locked="lockedVaults.length"
+					:asking="helpWanted"
 					@kind="showKind"
 					@vault="showVault"
 					@folder="showFolder"
@@ -623,6 +629,7 @@
 					@tags="show(() => {}, 'tags')"
 					@transfer="showTransfer()"
 					@org="show(() => {}, 'org')"
+					@keys="show(() => {}, 'keys')"
 				/>
 				<!-- The drawer is modal: the one of the header is not heard -->
 				<p v-if="drawer" role="status" class="sr-only">{{ counted }}</p>

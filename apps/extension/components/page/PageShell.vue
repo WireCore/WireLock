@@ -64,6 +64,8 @@
 				return { color: 'bg-warn', text: t('conflict.heading') };
 			case 'keys':
 			case 'compare':
+			case 'oldKey':
+			case 'askedAccess':
 				return { color: 'bg-warn', text: t('keys.title') };
 			default:
 				return { color: 'bg-warn', text: t('sync.problem') };
@@ -169,6 +171,7 @@
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"
 				@keys="emit('keys')"
+				@lock="emit('lock')"
 				@delete-vault="emit('deleteVault', $event)"
 				@keep="keeping = true"
 				@drop="askToDrop().catch(report)"

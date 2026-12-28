@@ -733,6 +733,7 @@
 				@conflicts="openPage('conflicts')"
 				@keys="openPage('keys')"
 				@page="openPage()"
+				@lock="emit('lock')"
 			/>
 			<SignedOutView v-if="isSignedOut" />
 			<template v-else>

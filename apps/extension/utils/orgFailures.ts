@@ -13,7 +13,7 @@ export interface OrgFailure extends Failure {
 }
 
 // Where a code means something else than in the other forms
-export type Form = 'create' | 'join' | 'share' | 'newTeam' | 'team';
+export type Form = 'create' | 'join' | 'share' | 'newTeam' | 'team' | 'release';
 const IN_FORM = new Map<string, Failure>([
 	// It has only a name
 	['create V-IP', { text: 'orgError.badName' }],
@@ -26,6 +26,9 @@ const IN_FORM = new Map<string, Failure>([
 	['newTeam EX', { text: 'orgError.teamTaken' }],
 	['team V-IP', { text: 'orgError.badName' }],
 	['team changed', { text: 'orgError.notAdded' }],
+	// Of the access of a member
+	['release changed', { text: 'access.otherKey' }],
+	['release NF', { text: 'recovery.gone' }],
 ]);
 const FAILURES = new Map<string, Failure>([
 	['A-NATR', { text: 'orgError.notAllowed' }],
@@ -51,9 +54,19 @@ const FAILURES = new Map<string, Failure>([
 	['M-NF', { text: 'orgError.closed' }],
 	['R-ORD', { text: 'orgError.order' }],
 	// Something has changed since the last sync, and one is made after each failure
-	...['O-VER', 'T-VER', 'M-VER', 'V-VER', 'G-EX', 'RC-D36'].map(
+	...['O-VER', 'T-VER', 'M-VER', 'V-VER', 'G-EX', 'R-SET'].map(
 		(code): [string, Failure] => [code, { text: 'orgError.outdated' }]
 	),
+	['RC-D36', { text: 'access.needsAll' }],
+	['RC-OFF', { text: 'access.isOff' }],
+	['RC-NW', { text: 'access.noWrap' }],
+	['RC-NK', { text: 'access.noNeed' }],
+	['RC-NH', { text: 'access.noHolder' }],
+	['RC-SELF', { text: 'access.self' }],
+	['RC-GONE', { text: 'access.changed' }],
+	['M-SL', { text: 'access.stillSealed' }],
+	['M-KE', { text: 'access.keyInUse' }],
+	['K-VER', { text: 'access.newer' }],
 	// Of `StorageError`
 	['changed', { text: 'keys.changed' }],
 	['closed', { text: 'orgError.closed' }],

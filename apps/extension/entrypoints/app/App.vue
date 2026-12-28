@@ -6,6 +6,7 @@
 	import SetupView from '@@/components/page/SetupView.vue';
 	import UnlockForm from '@@/components/UnlockForm.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
+	import AdminHelp from '@@/components/enter/AdminHelp.vue';
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
 	import EntriesView from '@@/components/page/EntriesView.vue';
 	import { useAuth } from '@@/composables/useAuth';
@@ -21,16 +22,19 @@
 	const { pendingRecoveryKey, keyReplaced } = useAuth();
 	const { login, signOut } = useServer();
 
-	// app.html#recover and app.html#setup show instead of the lock screen; other
-	// views show the entries
+	// app.html#recover, app.html#help and app.html#setup show instead of the lock
+	// screen; other views show the entries
 	const hash = ref(location.hash);
 	window.addEventListener('hashchange', () => (hash.value = location.hash));
 	const recovering = computed(() => hash.value === '#recover');
+	const asking = computed(
+		() => hash.value === '#help' && savingMethod.value === 'server'
+	);
 	// Another vault next to those which are there
 	const adding = computed(
 		() => hash.value === '#setup' && savingMethod.value !== 'server'
 	);
-	function showLocked(view: '#recover' | '#setup' | '') {
+	function showLocked(view: '#recover' | '#help' | '#setup' | '') {
 		history.replaceState(null, '', view || location.pathname);
 		hash.value = location.hash;
 		failed.value = undefined;
@@ -95,9 +99,9 @@
 		if (value === 'setup' && location.hash) showLocked('');
 	});
 	// Neither waits for the next lock, also if the address changes while open
-	watch([state, recovering, adding], ([value]) => {
+	watch([state, recovering, asking, adding], ([value]) => {
 		if (
-			(recovering.value || adding.value) &&
+			(recovering.value || asking.value || adding.value) &&
 			value !== 'loading' &&
 			value !== 'locked'
 		)
@@ -182,6 +186,8 @@
 				@create="create"
 			/>
 
+			<AdminHelp v-else-if="asking" @leave="showLocked('')" />
+
 			<template v-else-if="recovering">
 				<div class="flex flex-col gap-1.5">
 					<h1 class="text-[26px] font-semibold tracking-tight">
@@ -191,7 +197,7 @@
 						{{ t('recover.text') }}
 					</p>
 				</div>
-				<RecoverForm />
+				<RecoverForm @help="showLocked('#help')" />
 				<Button
 					variant="text"
 					class="self-start"
@@ -214,6 +220,7 @@
 				"
 				:welcome="welcome && !exists"
 				@recover="showLocked('#recover')"
+				@help="showLocked('#help')"
 				@create="showLocked('#setup')"
 			/>
 		</main>

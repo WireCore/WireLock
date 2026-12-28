@@ -13,8 +13,12 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert } from '@wirecore/wirelayer-vue';
 	import type { MemberDto } from '@wirelock/client';
+	import OldAccess from './OldAccess.vue';
+	import RecoveryAlarm from './RecoveryAlarm.vue';
 	import KeyWarning from './org/KeyWarning.vue';
+	import { useItems } from '@@/composables/useItems';
 	import { useOrg } from '@@/composables/useOrg';
+	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
 	import { memberName, waitsForOrgKey } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
@@ -22,6 +26,11 @@
 	const { t } = useI18n();
 	const { status } = useServer();
 	const { start, orgs, warnings, waitingOrgs, members } = useOrg();
+	const { alarm } = useRecovery();
+	const { lockedVaults } = useItems();
+	const isQuiet = computed(
+		() => !alarm.value && lockedVaults.value.length === 0
+	);
 
 	const isReady = ref(false);
 	onMounted(async () => {
@@ -104,10 +113,16 @@
 				{{ t('keys.text') }}
 			</p>
 		</div>
+		<RecoveryAlarm />
+		<OldAccess @opened="keepFocus" />
 		<p v-if="!isReady" role="status" class="text-muted">
 			{{ t('loading') }}
 		</p>
-		<p v-else-if="groups.length === 0" role="status" class="text-muted">
+		<p
+			v-else-if="groups.length === 0 && isQuiet"
+			role="status"
+			class="text-muted"
+		>
 			{{ t('keys.nothing') }}
 		</p>
 		<section

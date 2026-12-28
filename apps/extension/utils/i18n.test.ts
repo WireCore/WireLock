@@ -64,10 +64,10 @@ const templates: Record<string, string[]> = {
 	logGroup: GROUPS,
 	warning: [
 		...['changedMember', 'changedOrg', 'confirmMember', 'confirmOrg'],
-		...['own', 'ownGone', 'pins', 'vaultKey', 'vaultOlder'],
+		...['own', 'ownGone', 'pins', 'vaultKey', 'vaultOlder', 'released'],
 	]
 		.flatMap((name) => [name, `${name}.result`])
-		.concat('twoKeys', 'orgGone', 'sender', 'closed')
+		.concat('twoKeys', 'orgGone', 'sender', 'closed', 'sealed')
 		.flatMap((name) =>
 			name.endsWith('.result')
 				? [name]

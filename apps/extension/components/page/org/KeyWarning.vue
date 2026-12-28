@@ -3,6 +3,7 @@
 	import { useI18n } from 'vue-i18n';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import FingerprintLine from './FingerprintLine.vue';
+	import LostKeyActions from './LostKeyActions.vue';
 	import OrgFailure from './OrgFailure.vue';
 	import { canAccept, useOrg } from '@@/composables/useOrg';
 	import { useSync } from '@@/composables/useSync';
@@ -103,6 +104,17 @@
 				: t('keys.makeNew')
 	);
 
+	// The own key does not open, and an admin can still give it back: only after a recovery
+	const lostIn = computed(() => {
+		const { reason, org: id } = props.warning;
+		const org = orgs.value.find((one) => one.id === id);
+		const isLost =
+			reason === 'sealed' ||
+			reason === 'released' ||
+			(reason === 'closed' && org?.key?.from !== undefined);
+		return isLost ? org : undefined;
+	});
+
 	// Several can have the same button
 	const whose = computed(() => {
 		const { reason, member, vault: about, org } = shown.value;
@@ -110,11 +122,7 @@
 			? (vault.value?.name ?? about.id.slice(0, 8))
 			: member
 				? who.value
-				: t(
-						reason === 'own' || reason === 'pins'
-							? 'keys.own'
-							: 'keys.org'
-					);
+				: t(['own', 'pins'].includes(reason) ? 'keys.own' : 'keys.org');
 		const name = orgs.value.find(({ id }) => id === org)?.name ?? '';
 		return `${key}, ${name}`;
 	});
@@ -222,6 +230,7 @@
 			>
 				{{ action }}
 			</Button>
+			<LostKeyActions v-if="lostIn" :org="lostIn" :on-gone="onAccepted" />
 			<p v-if="isSlow" role="status">{{ t('keys.slow') }}</p>
 		</div>
 	</Alert>

@@ -39,6 +39,9 @@
 		// Without one there is no way to them. `toCheck`: warnings about keys
 		hasOrg: boolean;
 		toCheck: number;
+		// Private ones from before a recovery, and members who ask for access
+		locked: number;
+		asking: number;
 		// The filter would leave a view which must stay
 		busy: boolean;
 	}>();
@@ -53,6 +56,7 @@
 		tags: [];
 		transfer: [];
 		org: [];
+		keys: [];
 	}>();
 
 	// Of the tags the filter is set to
@@ -241,6 +245,17 @@
 				</ul>
 			</li>
 		</ul>
+		<button
+			v-if="locked > 0"
+			type="button"
+			:class="entry"
+			@click="emit('keys')"
+		>
+			<LockKeyhole class="text-warn size-4 shrink-0" aria-hidden="true" />
+			<span class="min-w-0 flex-1">
+				{{ t('access.locked', { n: locked }) }}
+			</span>
+		</button>
 		<button type="button" :class="entry" @click="emit('createFolder')">
 			<FolderPlus class="size-4" aria-hidden="true" />
 			{{ t('folder.create') }}
@@ -287,6 +302,12 @@
 		>
 			<Building2 class="size-4" aria-hidden="true" />
 			<span class="min-w-0 flex-1">{{ t('org.title') }}</span>
+			<Badge v-if="asking > 0" variant="warn">
+				{{ asking }}
+				<span class="sr-only">
+					{{ t('recovery.count', { n: asking }, asking) }}
+				</span>
+			</Badge>
 			<Badge v-if="toCheck > 0" variant="warn">
 				{{ toCheck }}
 				<span class="sr-only">{{ t('keys.title') }}</span>

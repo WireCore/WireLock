@@ -7,6 +7,7 @@ export async function openPage(
 		| 'transfer'
 		| 'setup'
 		| 'recover'
+		| 'help'
 		| 'signin'
 		| 'conflicts'
 		| 'keys'

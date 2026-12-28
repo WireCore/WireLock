@@ -29,6 +29,7 @@
 	import LeaveDialog from './org/LeaveDialog.vue';
 	import LogTab from './org/LogTab.vue';
 	import MembersTab from './org/MembersTab.vue';
+	import RecoveryRequests from './org/RecoveryRequests.vue';
 	import SettingsTab from './org/SettingsTab.vue';
 	import TeamsTab from './org/TeamsTab.vue';
 	import VaultsTab from './org/VaultsTab.vue';
@@ -171,6 +172,12 @@
 				v-if="!org.resting"
 				:key="org.id"
 				:org="org.id"
+				@left="focusHeading"
+			/>
+			<RecoveryRequests
+				v-if="!org.resting && isManager"
+				:key="`recovery ${org.id}`"
+				:org="org"
 				@left="focusHeading"
 			/>
 			<ExposedHint v-if="!org.resting" :org="org.id" />

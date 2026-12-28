@@ -98,7 +98,7 @@
 				<p class="text-muted text-pretty">
 					{{ t('recover.popupText') }}
 				</p>
-				<RecoverForm />
+				<RecoverForm @help="openPage('help')" />
 			</main>
 		</template>
 
@@ -106,6 +106,7 @@
 			<UnlockForm
 				:page="quickSave ?? undefined"
 				@recover="recover"
+				@help="openPage('help')"
 				@create="createVault"
 			/>
 		</main>

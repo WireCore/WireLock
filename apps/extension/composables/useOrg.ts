@@ -88,7 +88,7 @@ function unlocked() {
 }
 
 // With the login whose copy is here, else nothing: the organisations are of that one
-export const ask: Ask = async (...request) => {
+const ask: Ask = async (...request) => {
 	const opened = unlocked();
 	const { owner } = await statusItem.getValue();
 	return asking(
@@ -97,6 +97,8 @@ export const ask: Ask = async (...request) => {
 		() => userKey.value === opened.userKey
 	)(...request);
 };
+// Not by its short name: the auto-imports of WXT would take every `ask` elsewhere for it
+export { ask as askWithProof };
 
 // The server has done it already: without an answer now, the next sync tells the rest
 const follow = () => refresh().catch(report);

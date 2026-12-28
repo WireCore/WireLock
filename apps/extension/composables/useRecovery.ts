@@ -8,7 +8,7 @@ import { report } from '../utils/report';
 import { StorageError } from '../utils/records';
 import { nextItem, offeredItem, type NextAccess } from '../utils/serverArea';
 import { useAuth } from './useAuth';
-import { ask, useOrg } from './useOrg';
+import { askWithProof, useOrg } from './useOrg';
 import { useServer } from './useServer';
 
 const { userKey, accountId } = useAuth();
@@ -135,8 +135,8 @@ export function useRecovery() {
 			if (failed.has(org)) throw failed.get(org);
 		},
 		withdraw: recovery.withdrawAll,
-		stop: () => recovery.stopNext(ask),
+		stop: () => recovery.stopNext(askWithProof),
 		restore: (secret: string) =>
-			recovery.restoreAccess(unlocked(), ask, secret),
+			recovery.restoreAccess(unlocked(), askWithProof, secret),
 	};
 }

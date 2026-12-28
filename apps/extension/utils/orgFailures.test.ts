@@ -102,6 +102,20 @@ const ROUTES: {
 		route: 'PATCH, DELETE /vaults/<id>/grants/<id>',
 		codes: ['A-NATR', 'NF', 'O-LM', 'K-PR'],
 	},
+	{
+		route: '…/recovery-requests',
+		codes: [
+			...['RC-OFF', 'M-NF', 'RC-NW', 'RC-NK', 'RC-NH', 'K-NF', 'NF'],
+			...['RL', 'A-NATR', 'M-SL', 'K-PR'],
+		],
+	},
+	{
+		...{ route: 'POST /recovery-requests/<id>/approve', form: 'release' },
+		codes: ['RC-GONE', 'RC-SELF', 'NF', 'A-NATR', 'M-SL', 'K-PR'],
+	},
+	{ route: 'PUT, DELETE /keys/me/next', codes: ['K-VER', 'NF', 'K-PR'] },
+	{ route: 'POST /keys/me/restore', codes: ['R-SET', 'NF', 'K-PR'] },
+	{ route: 'DELETE /orgs/<id>/membership-key', codes: ['M-KE', 'M-NF'] },
 	{ route: 'GET /vaults/<id>/grants', codes: ['K-NF', 'K-PR', 'NF'] },
 	{ route: 'all', codes: ['A-UA'] },
 ];

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Eye, KeyRound, Trash2 } from '@lucide/vue';
+	import { Eye, KeyRound, LifeBuoy, Trash2 } from '@lucide/vue';
 	import type { OrgDto } from '@wirelock/client';
 	import { Badge, Button, Field, Input } from '@wirecore/wirelayer-vue';
 	import ConfirmDialog from './ConfirmDialog.vue';
@@ -28,8 +28,14 @@
 
 	const { t } = useI18n();
 	const { stale } = useSync();
-	const { warnings, rename, setSeeAll, replaceOrgKey, replaceTeamKey } =
-		useOrg();
+	const {
+		warnings,
+		rename,
+		setSeeAll,
+		setRecovery,
+		replaceOrgKey,
+		replaceTeamKey,
+	} = useOrg();
 
 	const name = ref(props.org.name);
 	// Somebody else can have renamed it
@@ -113,6 +119,26 @@
 			done: t('orgSettings.saved'),
 		};
 	}
+	function askRecovery() {
+		const { id, recovery } = props.org;
+		asked.value = {
+			title: t(
+				recovery
+					? 'orgSettings.recoveryOffTitle'
+					: 'orgSettings.recoveryOnTitle'
+			),
+			texts: recovery
+				? [t('orgSettings.recoveryOffText')]
+				: [
+						t('orgSettings.recoveryHow'),
+						t('orgSettings.recoveryTake'),
+						t('orgSettings.recoveryAsks'),
+					],
+			submit: t(recovery ? 'orgSettings.off' : 'orgSettings.on'),
+			task: () => setRecovery(id, !recovery),
+			done: t('orgSettings.saved'),
+		};
+	}
 	function askOrgKey() {
 		const { id } = props.org;
 		asked.value = {
@@ -179,6 +205,36 @@
 				@click="askPolicy"
 			>
 				{{ t(seesAll ? 'orgSettings.off' : 'orgSettings.on') }}
+			</Button>
+		</SettingsRow>
+		<SettingsRow
+			:icon="LifeBuoy"
+			:title="t('orgSettings.recovery')"
+			:text="
+				t(
+					seesAll
+						? 'orgSettings.recoveryText'
+						: 'orgSettings.recoveryNeeds'
+				)
+			"
+		>
+			<Badge :variant="org.recovery ? 'success' : undefined">
+				{{ t(org.recovery ? 'orgSettings.isOn' : 'orgSettings.isOff') }}
+			</Badge>
+			<Button
+				variant="outline"
+				size="sm"
+				:disabled="!org.orgKey || (!seesAll && !org.recovery)"
+				:aria-label="
+					t(
+						org.recovery
+							? 'orgSettings.recoveryOffLabel'
+							: 'orgSettings.recoveryOnLabel'
+					)
+				"
+				@click="askRecovery"
+			>
+				{{ t(org.recovery ? 'orgSettings.off' : 'orgSettings.on') }}
 			</Button>
 		</SettingsRow>
 		<SettingsRow

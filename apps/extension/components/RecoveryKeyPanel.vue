@@ -15,6 +15,9 @@
 		recoveryKey: string;
 		replaced?: boolean;
 		resumed?: boolean;
+		// For a key which is not in use yet: what the button does then, and says
+		task?: () => Promise<unknown>;
+		submit?: string;
 	}>();
 
 	const { t, locale } = useI18n();
@@ -50,7 +53,7 @@
 		error.value = '';
 		busy.value = true;
 		try {
-			await acknowledgeRecoveryKey();
+			await (props.task ?? acknowledgeRecoveryKey)();
 		} catch {
 			// If the page locked meanwhile, the unlock screen replaces this one
 			error.value = 'recoveryKey.failed';
@@ -101,6 +104,7 @@
 		<p v-if="!replaced && resumed" class="text-pretty">
 			{{ t('recoveryKey.onlyThis') }}
 		</p>
+		<slot />
 		<Checkbox v-if="!replaced" v-model:checked="stored">
 			{{ t('recoveryKey.stored') }}
 		</Checkbox>
@@ -111,7 +115,9 @@
 			:disabled="!replaced && !stored"
 			@click="acknowledge"
 		>
-			{{ t(replaced ? 'recoveryKey.done' : 'recoveryKey.open') }}
+			{{
+				submit ?? t(replaced ? 'recoveryKey.done' : 'recoveryKey.open')
+			}}
 		</Button>
 	</div>
 </template>
