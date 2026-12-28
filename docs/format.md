@@ -152,14 +152,19 @@ private vaults to it. So:
   it and uses what the organisations share, but it asks before the old password.
 - The record that a device had itself stays beside those the server names, even if they have the
   same `keyId`. It goes, like `srv:old`, only once the user key of today has opened every private
-  vault and every membership key here. That the server stops calling something sealed to the old
-  key means nothing as long as the wrap is the same.
+  vault and every membership key here, tried one by one, also those which the server has and
+  which are not merged yet. What the server calls sealed to an old key decides nothing about
+  that: a mark that is known here stays as long as the wrap is the same, whatever number the
+  server names or leaves out.
 - Of the old records only those with a `keyId` below the active one count. `srv:mine` remembers
   the public key of each account that was in use here: under its `keyId` only that one counts.
 - For an old record that this device never had, the typed secret proves nothing: the server can
   make one that the login password opens. The device first opens the vaults that hang on it
-  without sealing anything, and shows their names and the number of their entries. Only if the
-  person knows them it goes on. If it opens none, it is not used, unless the membership keys that
+  without sealing anything, and shows their names, the number of their entries and up to five
+  titles of each. Only if the person knows them it goes on. The answer counts for that key and
+  exactly these wraps (`seen` in `srv:mine`): if the server adds one, the device seals nothing
+  and asks again. A membership key without `from` is then taken only if no other own one is
+  known here. If the record opens no vault, it is not used, unless the membership keys that
   hang on it are known here or were given back by an org key that the person has compared.
 - The active record keeps its `keyId`: with the same public key and another number it is refused.
 - A membership key with `from` counts as the own one only if its public key is the one known
@@ -168,11 +173,14 @@ private vaults to it. So:
 **What is left:** on the first sign-in on a new device the server can present any record that
 the typed password opens, as before. It cannot read private vaults with that, unless the person
 confirms a fingerprint that is not the right one. For an old record that the device never had,
-the person has only the names and the numbers to judge by. The server knows how many entries a
-vault has. It does not know the names, but it can guess a usual one. Whoever types the login
+the person has only the names, the numbers and the titles to judge by. The server knows how many
+entries a vault has. It does not know the names, but it can guess a usual one. Titles it cannot
+guess, but an empty vault has none, and nothing in it can be recognised. Whoever types the login
 password there and takes such a vault for the own one lets the server read what is saved in it
 later, and what is shared with the membership keys that hang on it. What the real old vaults
-hold stays closed even then.
+hold stays closed even then. A server that was restored from a backup can give the same `keyId`
+to another access than the one a device knows: the device does not take that one until the
+person signs out there and in again.
 
 The old secret opens the private vaults on the device at once and without the server. The old
 user key then waits in `srv:old`, sealed to the user key of today, until the server has taken

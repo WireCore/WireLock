@@ -344,8 +344,8 @@ test('asks on a new device before it takes the keys which came back', async () =
 	// This device has never had the old key, and the server could have made one up
 	const question = other.locator('[data-old-question]');
 	await expect(heading(question, 'Sind das deine Tresore?')).toBeFocused();
-	await expect(question.getByRole('listitem')).toHaveText([
-		'Privat: ein Eintrag',
+	await expect(question.locator('ul').first().locator('> li')).toHaveText([
+		/^\s*Privat: ein Eintrag\s*Privates\s*$/,
 	]);
 	await button(question, 'Nein').click();
 	await expect(other.getByText('Es wurde nichts übernommen.')).toBeVisible();
