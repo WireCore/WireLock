@@ -29,7 +29,7 @@ export {
 	toBase64Url,
 } from './bytes.ts';
 export { isDate, MAX_TIME } from './check.ts';
-export { isEnvelope, type UserKey } from './envelope.ts';
+export { isEnvelope, isUsable, type UserKey } from './envelope.ts';
 export { CoreError } from './errors.ts';
 export {
 	openItem,

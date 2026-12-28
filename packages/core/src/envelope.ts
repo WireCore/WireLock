@@ -137,6 +137,26 @@ export async function x25519(
 	return shared;
 }
 
+// The points of low order: an exchange with one is always zero, so nothing can be sealed
+// to it. 0, 1, p - 1, two of order 8, and p and p + 1 as other spellings of 0 and 1.
+const LOW_ORDER = new Set([
+	'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+	'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+	'7P_______________________________________38',
+	'4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuAA',
+	'X5yVvKNQjCSx0LFVnIPvWwREXMRYHI6G2CJO3dCfEVc',
+	'7f_______________________________________38',
+	'7v_______________________________________38',
+]);
+
+export function isUsable(publicKey: string): boolean {
+	const raw = fromBase64Url(publicKey);
+	if (raw.length !== 32) throw new CoreError('format');
+	// X25519 ignores the highest bit
+	raw[31]! &= 127;
+	return !LOW_ORDER.has(toBase64Url(raw));
+}
+
 // 32 bytes of HKDF-SHA256
 export async function hkdf(
 	ikm: Bytes,

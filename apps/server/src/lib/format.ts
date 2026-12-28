@@ -1,4 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import {
+	createPublicKey,
+	diffieHellman,
+	generateKeyPairSync,
+	randomBytes,
+} from 'node:crypto';
 import { z } from 'zod';
 
 // The forms of docs/format.md, as far as they show without a key. The server
@@ -52,7 +57,25 @@ const toUserKey = envelope('x25519a-hkdf-a256gcm', [32, NONCE]);
 const holdsPrivateKey = (text: string) =>
 	byteLength(text.split('.').at(-1)!) === 48 + TAG;
 
-export const publicKey = bytes(32);
+const { privateKey } = generateKeyPairSync('x25519');
+/// An exchange with a point of low order, in any spelling, is always zero, which OpenSSL
+/// refuses: nobody could seal anything to such a key.
+function isUsable(publicKey: string): boolean {
+	const key = { kty: 'OKP', crv: 'X25519', x: publicKey };
+	try {
+		diffieHellman({
+			privateKey,
+			publicKey: createPublicKey({ key, format: 'jwk' }),
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
+/// Every public key which is stored comes through here.
+export const publicKey = bytes(32).refine(isUsable);
+/// Of who has sealed something: the services compare it with the stored key.
+export const sender = bytes(32);
 /// The key of a vault of an organisation: 32 bytes, sealed to a public key.
 export const vaultKey = toUserKey.refine(
 	(text) => byteLength(text.split('.').at(-1)!) === 32 + TAG

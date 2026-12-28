@@ -7,7 +7,7 @@ import {
 	itemKey,
 	lineage,
 	memberProof,
-	publicKey,
+	sender as from,
 	sealedName,
 	teamId,
 	teamProof,
@@ -27,7 +27,7 @@ import { callerOf } from './orgKeys.route.js';
 const version = z.int().positive();
 const right = z.enum(RIGHTS);
 /// The sender by public key; the server checks that it is the caller's.
-const sent = { keyVersion: version, from: publicKey, wrap: vaultKey };
+const sent = { keyVersion: version, from, wrap: vaultKey };
 
 const memberGrant = z.strictObject({
 	granteeType: z.literal('member'),
@@ -65,7 +65,7 @@ const grantee = z.strictObject({
 	granteeType: z.literal('org'),
 	granteeId: z.string(),
 	keyId: version,
-	from: publicKey,
+	from,
 	wrap: vaultKey,
 });
 const renewed = z.strictObject({

@@ -518,6 +518,38 @@ const provisioner = {
 	),
 };
 
+// The points of low order, with every spelling a decoder takes for them: 0, 1 and p - 1,
+// two of order 8, then p and p + 1, each also with the highest bit, which X25519 ignores.
+// An exchange with one of them is always zero: node:crypto refuses it.
+const lowOrder = [
+	'00'.repeat(32),
+	`01${'00'.repeat(31)}`,
+	`ec${'ff'.repeat(30)}7f`,
+	'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+	'5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+	`ed${'ff'.repeat(30)}7f`,
+	`ee${'ff'.repeat(30)}7f`,
+].flatMap((hex) => {
+	const raw = Buffer.from(hex, 'hex');
+	const high = Buffer.from(raw);
+	high[31] |= 128;
+	return [raw, high].map((bytes) => {
+		const x = b64u(bytes);
+		const publicKey = createPublicKey({
+			key: { kty: 'OKP', crv: 'X25519', x },
+			format: 'jwk',
+		});
+		let isRefused = false;
+		try {
+			diffieHellman({ privateKey: sender.privateKey, publicKey });
+		} catch {
+			isRefused = true;
+		}
+		if (!isRefused) throw new Error(`Not of low order: ${x}`);
+		return x;
+	});
+});
+
 const plaintext = 'wl1 test vector';
 const vectors = {
 	kdf: {
@@ -551,6 +583,7 @@ const vectors = {
 			aad('wirelock/test', 'text', 7)
 		),
 	},
+	lowOrder,
 	account: {
 		id: accountId,
 		password,

@@ -23,6 +23,22 @@
 		"plaintext": "wl1 test vector",
 		"envelope": "wl1.x25519a-hkdf-a256gcm.uRkuwyU135l41FwIW4J9VU8EwK9MdL3KSXApbPLhozk.hNZCh_kE-ONR5atz._hX-rrsI3bcIUKsbN6aY0aH611jqkNg4tIGhUxHgQg"
 	},
+	"lowOrder": [
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+		"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+		"7P_______________________________________38",
+		"7P________________________________________8",
+		"4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuAA",
+		"4Ot6fDtBuK4WVuP68Z_EatoJjeucMrH9hmIFFl9JuIA",
+		"X5yVvKNQjCSx0LFVnIPvWwREXMRYHI6G2CJO3dCfEVc",
+		"X5yVvKNQjCSx0LFVnIPvWwREXMRYHI6G2CJO3dCfEdc",
+		"7f_______________________________________38",
+		"7f________________________________________8",
+		"7v_______________________________________38",
+		"7v________________________________________8"
+	],
 	"account": {
 		"id": "mvIRMpsvyC5e_pBgYscwCA",
 		"password": "Grüße, WireLock",

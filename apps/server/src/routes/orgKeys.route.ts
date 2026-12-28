@@ -6,6 +6,7 @@ import {
 	memberProof,
 	pins,
 	publicKey,
+	sender as from,
 	teamId,
 	vaultKey,
 	vouch,
@@ -18,9 +19,6 @@ import { requireMember } from '../services/OrgService.js';
 import * as renewals from '../services/RenewService.js';
 
 export const keyId = z.int().positive();
-/// The sender by public key; the server checks that it is the caller's.
-const from = publicKey;
-
 const membershipKey = z.strictObject({ keyId, publicKey, wrap });
 const newPins = z.strictObject({ revision: z.int().nonnegative(), pins });
 export const sent = z.strictObject({ keyId, from, wrap });

@@ -4,6 +4,7 @@ import {
 	hashOrgKey,
 	hashVaultKey,
 	importUserKey,
+	isUsable,
 	openAccess,
 	openAccount,
 	openBackup,
@@ -27,7 +28,13 @@ import {
 	readAccess,
 } from '../src/index.ts';
 import { fromBase64Url, fromUtf8, toBase64Url } from '../src/bytes.ts';
-import { importAesKey, open, openWith } from '../src/envelope.ts';
+import {
+	importAesKey,
+	open,
+	openWith,
+	sealTo,
+	x25519,
+} from '../src/envelope.ts';
 import { argon2 } from '../src/kdf.ts';
 import vectors from './vectors/vectors.json' with { type: 'json' };
 
@@ -287,5 +294,35 @@ describe('vectors', () => {
 		expect(
 			await openLineage(id, version, key, shared.sealedLineage)
 		).toEqual(lineage);
+	});
+
+	it('knows every public key to which nothing can be sealed', async () => {
+		const { lowOrder } = vectors;
+		expect(lowOrder).toHaveLength(14);
+		expect(new Set(lowOrder).size).toBe(14);
+		const own = await userKey();
+		const data = new Uint8Array(1);
+		for (const publicKey of lowOrder) {
+			expect(isUsable(publicKey)).toBe(false);
+			const raw = fromBase64Url(publicKey);
+			await expect(x25519(own.privateKey, raw)).rejects.toThrow('key');
+			await expect(sealTo(own, publicKey, data, data)).rejects.toThrow(
+				'key'
+			);
+		}
+		// Those beside them, and the other spellings of small numbers
+		for (const [first, rest, last] of [
+			[2, 0, 0],
+			[0xeb, 0xff, 0x7f],
+			[0xef, 0xff, 0x7f],
+			[0xff, 0xff, 0xff],
+		] as const) {
+			const raw = new Uint8Array(32).fill(rest);
+			raw[0] = first;
+			raw[31] = last;
+			expect(isUsable(toBase64Url(raw))).toBe(true);
+			await x25519(own.privateKey, raw);
+		}
+		expect(isUsable(own.publicKey)).toBe(true);
 	});
 });

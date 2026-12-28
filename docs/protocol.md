@@ -664,7 +664,10 @@ client adds the names it knows, and must accept actions it does not know.
 What the keys are for and who seals what for whom is in
 [format.md](format.md#organisations-and-teams). The server stores public keys and
 envelopes, and checks their form, the rights and the key ids. It cannot check that an
-envelope opens.
+envelope opens. A public key to which
+[nothing can be sealed](format.md#envelopes) is `V-IP` in every route, or its owner would stop
+each renewal in which they are a recipient. A client which is shown one all the same pins it
+nowhere, sends nothing for it, and names whose it is.
 
 All these routes need a [proof of possession](#proof-of-possession) of the same session
 that is at most 10 minutes old, else `K-PR`, and keys of the account, else `K-NF`. They

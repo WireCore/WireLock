@@ -37,6 +37,11 @@ The recipient computes the same `ikm` as
 `X25519(recipient_private, epk) || X25519(recipient_private, sender_public)`.
 An envelope is rejected if either half is all zeros.
 
+**A public key of low order** makes every half with it all zeros, so nothing can be sealed to it.
+There are seven such values, 14 with the highest bit, which X25519 ignores; the test vectors have
+them all. No client makes one, seals anything to one or pins one, whoever names it, and the server
+stores none.
+
 Apart from the recipient, only the holder of the sender's private key can make
 an envelope which opens. The expected sender comes from trusted context,
 **never from the record**. For the user's own vault keys and the pending
