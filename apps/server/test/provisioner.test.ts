@@ -7,6 +7,7 @@ import { askOrgKey } from '../src/services/KeyRequestService.js';
 import { transaction } from '../src/services/KeyService.js';
 import { ageSessions, auth } from './helpers/auth.js';
 import { dump, resetDb } from './helpers/db.js';
+import { besideIt } from './helpers/locks.js';
 import { inject } from './helpers/http.js';
 import {
 	addOrgKey,
@@ -663,6 +664,17 @@ describe('the end', () => {
 			where: { teamId: id('later') },
 		});
 		expect(stale).toBe(true);
+	});
+
+	it('with the organisation waits for what it does at that moment', async () => {
+		await prisma.vault.deleteMany();
+		const prov = await running();
+		await besideIt(prov.id, org, async () =>
+			expect(
+				await result(call('DELETE', `orgs/${org}`, ann.headers))
+			).toBe(204)
+		);
+		expect(await prisma.user.count({ where: { id: prov.id } })).toBe(0);
 	});
 
 	it('takes an unused access too', async () => {

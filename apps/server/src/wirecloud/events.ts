@@ -8,7 +8,7 @@ import { record } from '../services/AuditService.js';
 import { suspendedOf } from '../services/access.js';
 import { inTurn, transaction } from '../services/KeyService.js';
 import { cancelEnds, endMembers, setRole } from '../services/OrgService.js';
-import { end } from '../services/ServiceAccountService.js';
+import { end, lockProvisioner } from '../services/ServiceAccountService.js';
 import { dropTeam, leaveTeam } from '../services/TeamService.js';
 import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
 import {
@@ -222,6 +222,7 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 				);
 				return members;
 			};
+			await lockProvisioner(tx, organizationId);
 			await lockAll();
 			// Waits for sign-ins that name it; later ones see the mark.
 			await lockOrg(tx, organizationId);

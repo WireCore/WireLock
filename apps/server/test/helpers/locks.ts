@@ -1,5 +1,6 @@
 import { expect, vi } from 'vitest';
 import prisma from '../../src/database.js';
+import { lockOrg } from '../../src/wirecloud/access.js';
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -76,4 +77,27 @@ export async function beside<T>(
 		{ isolationLevel: 'ReadCommitted' }
 	);
 	return { answer: await answer, waited };
+}
+
+/// Runs `end`, which ends a provisioner, while that is in the middle of a request: it has
+/// its own keys and wants the organisation next. Both get through, or the database ends
+/// one of them.
+export async function besideIt(
+	userId: string,
+	organizationId: string,
+	end: () => Promise<void>
+): Promise<void> {
+	let ended!: Promise<void>;
+	await prisma.$transaction(
+		async (tx) => {
+			await tx.$queryRaw`
+				SELECT userId FROM UserKeys WHERE userId = ${userId} FOR UPDATE`;
+			ended = end();
+			ended.catch(() => undefined);
+			await blocked(1);
+			await lockOrg(tx, organizationId);
+		},
+		{ isolationLevel: 'ReadCommitted', timeout: 20_000 }
+	);
+	await ended;
 }

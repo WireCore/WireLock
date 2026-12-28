@@ -21,7 +21,7 @@ import {
 	keepHolder,
 } from './KeyRequestService.js';
 import { inTurn, transaction } from './KeyService.js';
-import { end } from './ServiceAccountService.js';
+import { end, lockProvisioner } from './ServiceAccountService.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -68,9 +68,11 @@ export const change = <T>(
 	organizationId: string,
 	roles: string[] | undefined,
 	work: (tx: Tx, actor: MemberWithKeys) => Promise<T>,
-	targetId?: string
+	targetId?: string,
+	before?: (tx: Tx, organizationId: string) => Promise<void>
 ): Promise<T> =>
 	write(userId, async (tx) => {
+		await before?.(tx, organizationId);
 		const target =
 			targetId && (await find(tx, { organizationId }, targetId));
 		if (target) await lockUser(tx, target.userId);
@@ -106,22 +108,29 @@ export const rename = (userId: string, organizationId: string, name: string) =>
 /// With its members, teams and invitations; the log stays. 409 `O-VE` while there is
 /// a vault with a grant. One without any can be opened by nobody and goes along.
 export const remove = (userId: string, organizationId: string) =>
-	change(userId, organizationId, ['owner'], async (tx, actor) => {
-		const { organizationId: id } = actor;
-		// The rows of the vaults need no lock before it: who writes into one shares
-		// that of the organisation.
-		const vaults = await tx.vault.count({
-			where: {
-				organizationId: id,
-				name: { not: null },
-				grants: { some: {} },
-			},
-		});
-		if (vaults) throw new ApiError(409, 'O-VE');
-		await end(tx, id, userId);
-		await tx.organization.delete({ where: { id } });
-		await record(tx, id, userId, 'org.delete');
-	});
+	change(
+		userId,
+		organizationId,
+		['owner'],
+		async (tx, actor) => {
+			const { organizationId: id } = actor;
+			// The rows of the vaults need no lock before it: who writes into one shares
+			// that of the organisation.
+			const vaults = await tx.vault.count({
+				where: {
+					organizationId: id,
+					name: { not: null },
+					grants: { some: {} },
+				},
+			});
+			if (vaults) throw new ApiError(409, 'O-VE');
+			await end(tx, id, userId);
+			await tx.organization.delete({ where: { id } });
+			await record(tx, id, userId, 'org.delete');
+		},
+		undefined,
+		lockProvisioner
+	);
 
 export async function members(userId: string, organizationId: string) {
 	await requireMember(prisma, userId, organizationId);

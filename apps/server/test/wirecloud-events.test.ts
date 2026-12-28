@@ -40,6 +40,7 @@ import {
 import { resetDb } from './helpers/db.js';
 import type { AdminTokenChanges } from './helpers/fakeWireCloud.js';
 import { inject } from './helpers/http.js';
+import { besideIt } from './helpers/locks.js';
 import { epochsOf, id, item, post, send, sealed } from './helpers/sync.js';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 
@@ -550,6 +551,15 @@ describe('a provisioner', () => {
 			await prisma.session.count({ where: { userId: memberId } })
 		).toBe(1);
 		expect(token).toEqual(expect.any(String));
+	});
+
+	it('goes with the company after what it does at that moment', async () => {
+		const id = await addProvisioner();
+		const gone = event('org.deleted', { company: 'c1' });
+		await besideIt(id, await localId('company', 'c1'), async () =>
+			expect((await deliver([gone])).json()).toEqual(APPLIED)
+		);
+		expect(await prisma.user.count({ where: { id } })).toBe(0);
 	});
 
 	it('goes with the company', async () => {
