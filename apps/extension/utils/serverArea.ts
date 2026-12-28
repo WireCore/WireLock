@@ -96,8 +96,10 @@ export const offeredItem = storage.defineItem<KeysDto>(`local:${OFFERED}`);
 export const oldKeysItem = storage.defineItem<
 	{ keyId: number; publicKey: string; sealed: string }[]
 >(`local:${OLD}`);
+// `seen`: the account was never in use here. The user has recognised it by these vaults, and
+// nothing else which hangs on it counts: `hangingOn`.
 export const mineItem = storage.defineItem<
-	{ keyId: number; publicKey: string }[]
+	{ keyId: number; publicKey: string; seen?: string[] }[]
 >(`local:${MINE}`, { fallback: [] });
 export const trustedItem = storage.defineItem<string>(`local:${TRUSTED}`);
 

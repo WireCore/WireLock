@@ -3,7 +3,6 @@
 // if a secret opens it.
 import {
 	ApiError,
-	oldKeysIn,
 	onServer,
 	type OrgDto,
 	type Replica,
@@ -17,8 +16,8 @@ import {
 	openAccount,
 	openPins,
 	openRecovery,
-	openVault,
 	openVaultKey,
+	openVaultName,
 	releaseMembershipKey,
 	wrapMembershipKey,
 	wrapVaultKey,
@@ -26,7 +25,8 @@ import {
 	type UserKey,
 } from '@wirelock/core';
 import type { Compared, Opened } from '../composables/useAuth';
-import { keepOldKeys, readOldKeys, type OldKey } from './oldKeys';
+import { titleOf } from './items';
+import { keepOldKeys, readOldKeys, seenIn, type OldKey } from './oldKeys';
 import { asking } from './orgKeys';
 import { openItems, type OpenVaults } from './open';
 import { openOrg } from './orgVaults';
@@ -166,15 +166,20 @@ async function rewrap(
 
 // The own membership key, still sealed to the old key. If an org key has sealed it, only
 // the one known here counts, from the org key which is known here, or which the user has
-// compared: else the old password would make any key that of the person.
+// compared: else the old password would make any key that of the person. So would an old key
+// which was never in use here, `isAsked`: no other one than the known one hangs on that.
 async function membershipKey(
 	{ id, key }: OrgDto,
 	state: OrgState | undefined,
 	userId: string,
-	old: UserKey
+	old: UserKey,
+	isAsked: boolean
 ): Promise<KeyPair | null> {
 	const pair = await openOwn(id, key!, userId, old);
 	const { from, publicKey } = key!;
+	const known = state?.own?.publicKey ?? publicKey;
+	if (pair && from === undefined && isAsked && known !== publicKey)
+		throw new StorageError('notCompared');
 	if (!pair || from === undefined || state?.released === from) return pair;
 	const pins =
 		state?.own?.publicKey === publicKey && state.pins
@@ -185,23 +190,67 @@ async function membershipKey(
 	return pair;
 }
 
+function unmarked(
+	record: StoredRecord | null,
+	keyId: number
+): StoredRecord | null {
+	if (record?.sealed !== keyId) return record;
+	const next = { ...record };
+	delete next.sealed;
+	return next;
+}
+
 const needsOld = ({ resting, key }: OrgDto, keyId: number) =>
 	!resting && key?.userKeyId === keyId;
 
+// What the server has sealed to the old key `keyId`, as far as is known here, and what it has
+// never heard of. `seal` changes with whatever could be sealed anew.
+const hangingOn = (now: Replica, keyId: number) =>
+	[...now.records].flatMap(([name, here]) => {
+		if (!name.startsWith(VAULT)) return [];
+		const id = vaultId(name);
+		const isSent = now.vaults.has(id);
+		const there = isSent ? onServer(now, name) : here;
+		if (there?.sealed !== keyId) return [];
+		const keys = [there.key, here?.key];
+		return [
+			{
+				id,
+				isSent,
+				keys,
+				name: there.name,
+				seal: [id, ...keys].join(' '),
+			},
+		];
+	});
+
+// Of a key which was never in use here: whether anything was not shown to the user
+const hasUnseen = (now: Replica, keyId: number, seen?: string[]) =>
+	!!seen && hangingOn(now, keyId).some(({ seal }) => !seen.includes(seal));
+
 // Their wraps stay the same, so the next sync would take them for still sealed to the old
-// key: but that one has not opened them
+// key: but that one has not opened them. Deletes nothing: `dropOldKeys`.
 const withoutMark =
 	(keyId: number, ids: Set<string>) =>
-	({ records, orgs }: Replica): ReplicaPatch => ({
+	({ records, marks, orgs }: Replica): ReplicaPatch => ({
 		records: new Map(
-			[...records].flatMap(([name, record]) => {
-				if (!name.startsWith(VAULT) || !ids.has(vaultId(name)))
-					return [];
-				if (record?.sealed !== keyId) return [];
-				const next: StoredRecord = { ...record };
-				delete next.sealed;
-				return [[name, next] as const];
-			})
+			[...records].flatMap(([name, record]) =>
+				name.startsWith(VAULT) && ids.has(vaultId(name))
+					? [[name, unmarked(record, keyId)] as const]
+					: []
+			)
+		),
+		marks: new Map(
+			[...marks].flatMap(([name, mark]) =>
+				name.startsWith(VAULT) && ids.has(vaultId(name))
+					? [
+							[
+								name,
+								{ ...mark, base: unmarked(mark.base, keyId) },
+							] as const,
+						]
+					: []
+			)
 		),
 		orgs: orgs.map((org) => {
 			if (!ids.has(org.id) || !needsOld(org, keyId)) return org;
@@ -220,12 +269,18 @@ const taken = new Map<number, string>();
 async function restore(
 	opened: Opened,
 	ask: Ask,
-	{ keyId, key: old }: OldKey,
+	{ keyId, key: old, seen }: OldKey,
 	isLater = false
 ): Promise<void> {
 	const store = createReplicaStore();
 	const { userKey } = opened;
-	const { records, vaults } = await store.read();
+	const before = await store.read();
+	const { records, vaults } = before;
+	// `restoreAccess` asks
+	const check = (now: Replica) => {
+		if (hasUnseen(now, keyId, seen)) throw new StorageError('notCompared');
+	};
+	check(before);
 	// With everything deleted there, only what is here counts
 	const { stopped } = await statusItem.getValue();
 	// The server has never heard of these
@@ -247,13 +302,8 @@ async function restore(
 	for (let attempt = isLater ? 3 : 1; ; attempt++) {
 		if (!isLater) await syncInUse();
 		const now = await store.read();
-		const sealed = [...now.vaults.keys()].flatMap((id) => {
-			const there = onServer(now, VAULT + id);
-			const here = now.records.get(VAULT + id)?.key;
-			return there?.sealed === keyId
-				? [{ id, keys: [there.key, here] }]
-				: [];
-		});
+		check(now);
+		const sealed = hangingOn(now, keyId).filter(({ isSent }) => isSent);
 		const orgs = now.orgs.filter((org) => needsOld(org, keyId));
 		if (sealed.length + orgs.length === 0) return;
 		const set = JSON.stringify([
@@ -284,7 +334,9 @@ async function restore(
 						({ id }) => id === org.memberId
 					)!.userId;
 				const { keyId, wrap: before } = org.key!;
-				const key = await membershipKey(org, state, userId, old);
+				const key = await membershipKey(
+					...([org, state, userId, old, !!seen] as const)
+				);
 				isOpen ||= !!key;
 				if (!key) damaged.add(org.id);
 				if (!key) return { orgId: org.id, keyId, wrap: before };
@@ -294,8 +346,9 @@ async function restore(
 				return { orgId: org.id, keyId, wrap };
 			})
 		);
-		// Then it is rather the key which is wrong
-		if (!isOpen) throw new CoreError('decrypt');
+		// Nothing here is for the server. Only what is damaged is left: the answer to an
+		// earlier try was lost.
+		if (!isOpen) return store.apply(withoutMark(keyId, damaged));
 		try {
 			await prove(old, await currentLogin(), keyId);
 			await ask('POST', 'keys/me/restore', {
@@ -335,22 +388,35 @@ const restoreAll = (
 		return isDone;
 	});
 
-// What an old key could still be needed for
+// What an old key could still be needed for: also as the server has it, and the membership
+// keys which changes that wait were sealed over
 const partsOf = ({ records, marks, orgs, kept, sealed }: Replica) => ({
 	vaults: [...records].flatMap(([name, record]) => {
-		const vault = record ?? marks.get(name)?.base;
-		return name.startsWith(VAULT) && vault && vault.org === undefined
-			? [{ id: vaultId(name), vault }]
+		const { base, theirs } = marks.get(name) ?? {};
+		return name.startsWith(VAULT)
+			? [record ?? base, theirs?.record, theirs?.server?.record].flatMap(
+					(vault) =>
+						vault && vault.org === undefined
+							? [{ id: vaultId(name), vault }]
+							: []
+				)
 			: [];
 	}),
-	members: orgs.flatMap(({ id, key }) => (key ? [{ id, key }] : [])),
-	kept: [...kept.keys()],
+	members: [
+		...orgs.map(({ id, key }) => ({ id, key, isKept: false })),
+		...[...kept.values()].flatMap(({ grants }) =>
+			grants.map(({ org: id, member: key }) => ({
+				...{ id, key, isKept: true },
+			}))
+		),
+	].flatMap(({ key, ...one }) => (key ? [{ ...one, key }] : [])),
 	sealed,
 });
 
 // The old keys and the own records of them go only once the key in use has opened every
-// private vault and every membership key here: a mark which is missing says nothing, as it
-// comes from the server.
+// private vault and every membership key here. A mark says nothing, whether it is there or
+// not: it comes from the server. The records which that has named go when it does not name
+// them any more.
 async function dropOldKeys({ accountId, userKey }: Opened): Promise<void> {
 	const store = createReplicaStore();
 	const now = await store.read();
@@ -360,38 +426,30 @@ async function dropOldKeys({ accountId, userKey }: Opened): Promise<void> {
 	const { states } = await readOrgs();
 	const areOpen = await Promise.all([
 		...vaults.map(
-			async ({ id, vault: { account, key, sealed } }) =>
+			async ({ id, vault: { account, key } }) =>
 				account !== accountId ||
-				sealed !== undefined ||
 				!!(await rewrap(id, [key], userKey, userKey))
 		),
-		...members.map(async ({ id, key }) => {
-			if (key.userKeyId !== undefined) return true;
+		...members.map(async ({ id, key, isKept }) => {
 			const { own, userId } = states.get(id) ?? {};
-			return (
-				!!userId &&
-				own?.publicKey === key.publicKey &&
-				!!(await openOwn(id, key, userId, userKey))
-			);
+			const isOwn = own?.publicKey === key.publicKey;
+			if (!userId || (!isKept && !isOwn)) return false;
+			// `openKept` takes the one of today
+			if (isKept && isOwn) return true;
+			return !!(await openOwn(id, key, userId, userKey));
 		}),
 	]);
 	if (areOpen.includes(false)) return;
-	const needed = oldKeysIn(now);
-	const isNeeded = ({ keyId }: { keyId: number }) => needed.has(keyId);
 	let isSame = false;
 	await store.apply((later) => {
 		isSame =
 			JSON.stringify(partsOf(later)) === JSON.stringify(partsOf(now));
-		const sealed = later.sealed.filter(isNeeded);
+		const sealed = later.sealed.filter(({ own }) => !own);
 		return isSame && sealed.length < later.sealed.length ? { sealed } : {};
 	});
 	// Else after the next sync
 	if (!isSame || !stored) return;
-	await withItemsLock(async () => {
-		const left = ((await oldKeysItem.getValue()) ?? []).filter(isNeeded);
-		if (left.length === 0) await oldKeysItem.removeValue();
-		else if (left.length < stored.length) await oldKeysItem.setValue(left);
-	});
+	await withItemsLock(() => oldKeysItem.removeValue());
 }
 
 let triedAt: number | undefined;
@@ -416,29 +474,95 @@ export async function restoreLater(
 // which the login password opens, but it does not know what is in the vaults of the person.
 export interface OldQuestion {
 	publicKey: string;
-	vaults: { name: string; size: number }[];
+	// `titles`: of some entries. Nothing of it is stored or logged.
+	vaults: { name: string; size: number; titles: string[] }[];
+	// What the answer counts for: `hangingOn`
+	seen: string[];
 }
+export type OldAnswer = Compared & Pick<OldQuestion, 'seen'>;
+const MAX_TITLES = 5;
 
-// Reseals nothing
+// Those of `now` which the key opens, one without a readable name as well: it would be sealed
+// anew all the same. Reseals nothing.
 async function vaultsOf(
+	now: Replica,
 	{ keyId, key }: OldKey,
 	opened: Opened
 ): Promise<OldQuestion['vaults']> {
 	const records = await readRecords(serverArea);
 	const open: OpenVaults = new Map();
-	for (const [id, vault] of records.vaults)
-		if (vault.account === opened.accountId && vault.sealed === keyId)
-			await openVault(id, vault, key).then(
-				(one) => open.set(id, one),
-				() => {}
-			);
+	for (const { id, keys, name } of hangingOn(now, keyId))
+		for (const wrap of keys) {
+			if (!wrap || open.has(id)) continue;
+			const grant = { from: key.publicKey, key: wrap, version: 1 };
+			const found = await openVaultKey(id, grant, key).catch(() => null);
+			if (!found) continue;
+			const { key: own } = found;
+			const label = openVaultName(id, 1, own, name!).catch(() => '');
+			open.set(id, { key: own, name: await label });
+		}
 	const { items } = await openItems(records, open, opened);
-	return [...open].map(([id, { name }]) => ({
-		name,
-		size: items.filter(
-			({ vaultId: v, type }) => v === id && type !== 'unreadable'
-		).length,
-	}));
+	return [...open].map(([id, { name }]) => {
+		const own = items.flatMap((item) =>
+			item.vaultId === id && item.type !== 'unreadable' ? [item] : []
+		);
+		const titles = own.map(titleOf).filter(Boolean).slice(0, MAX_TITLES);
+		return { name, size: own.length, titles };
+	});
+}
+
+// Without vaults there is nothing to ask: `old.seen` has all which it opens
+async function questionOf(old: OldKey, opened: Opened): Promise<OldQuestion> {
+	const { keyId, key, seen } = old;
+	const now = await createReplicaStore().read();
+	return {
+		publicKey: key.publicKey,
+		vaults: hasUnseen(now, keyId, seen)
+			? await vaultsOf(now, old, opened)
+			: [],
+		seen: hangingOn(now, keyId).map(({ seal }) => seal),
+	};
+}
+
+// What an old secret has still to be entered for, because no key here can hand it over: the
+// private vaults which the server has for one of another recovery, or which were not shown
+// yet. The device may be able to read them all the same.
+export async function missingVaults(): Promise<string[]> {
+	const { stopped } = await statusItem.getValue();
+	if (stopped) return [];
+	const now = await createReplicaStore().read();
+	const held = (await oldKeysItem.getValue()) ?? [];
+	const mine = await mineItem.getValue();
+	const isUsable = (keyId: number) =>
+		held.some(
+			({ keyId: one, publicKey }) =>
+				one === keyId && !hasUnseen(now, keyId, seenIn(mine, publicKey))
+		);
+	return [...now.vaults.keys()].filter((id) => {
+		const keyId = onServer(now, VAULT + id)?.sealed;
+		return keyId !== undefined && !isUsable(keyId);
+	});
+}
+
+// Whether something is still to be handed over: also a vault whose new wrap does not open
+async function isLeft({ userKey }: Opened): Promise<boolean> {
+	const { stopped } = await statusItem.getValue();
+	if (stopped) return false;
+	const now = await createReplicaStore().read();
+	const areLeft = await Promise.all(
+		[...now.vaults.keys()].map(async (id) => {
+			const there = onServer(now, VAULT + id);
+			if (there?.sealed !== undefined) return true;
+			return (
+				now.records.get(VAULT + id)?.sealed !== undefined &&
+				!(await rewrap(id, [there?.key], userKey, userKey))
+			);
+		})
+	);
+	return (
+		areLeft.includes(true) ||
+		now.orgs.some(({ resting, key }) => !resting && key?.userKeyId)
+	);
 }
 
 // Whether what hangs on an old key besides vaults speaks for it: only membership keys which
@@ -454,7 +578,9 @@ async function isVouchedFor({ keyId, key }: OldKey): Promise<boolean> {
 			if (!state?.userId) return false;
 			if (from === undefined && state.own?.publicKey !== publicKey)
 				return false;
-			return membershipKey(org, state, state.userId, key).then(
+			return membershipKey(
+				...([org, state, state.userId, key, true] as const)
+			).then(
 				(pair) => !!pair,
 				() => false
 			);
@@ -466,16 +592,17 @@ async function isVouchedFor({ keyId, key }: OldKey): Promise<boolean> {
 // Opens what was sealed before a recovery with the master password or the recovery key of
 // that time. The private vaults are open on this device at once, and the server gets them
 // with it. `here`: that has not worked yet, and `restoreLater` goes on. `wrong`: it opens
-// none of the old records. `missing`: there are none. With an `OldQuestion` nothing has
-// happened yet: call it again with one more of `answers`. `refused`: they are not the
-// vaults of the user. `nothing`: only a record which nothing speaks for.
+// none of the old records. `missing`: there are none. With an `OldQuestion` nothing in it was
+// sealed yet: call it again with one more of `answers`. `refused`: they are not the vaults of
+// the user. `nothing`: only a record which nothing speaks for. `more`: another old secret is
+// needed too.
 export async function restoreAccess(
 	opened: Opened,
 	ask: Ask,
 	secret: string,
-	answers: Compared[] = []
+	answers: OldAnswer[] = []
 ): Promise<
-	| ('done' | 'here' | 'wrong' | 'missing' | 'refused' | 'nothing')
+	| ('done' | 'here' | 'more' | 'wrong' | 'missing' | 'refused' | 'nothing')
 	| OldQuestion
 > {
 	// It hands the private vaults to the account which is open
@@ -511,22 +638,37 @@ export async function restoreAccess(
 	const taken: OldKey[] = [];
 	let isRefused = false;
 	for (const old of found) {
-		const { publicKey } = old.key;
-		const answer = answers.find((one) => one.publicKey === publicKey);
-		if (answer && !answer.isMine) {
+		const { keyId, key } = old;
+		const { publicKey } = key;
+		const known = ownOf(keyId).find((one) => one.publicKey === publicKey);
+		// In use here once: nobody else can have sealed anything to it
+		if (known && !known.seen) {
+			taken.push(old);
+			continue;
+		}
+		const said = answers.filter((one) => one.publicKey === publicKey);
+		if (said.some(({ isMine }) => !isMine)) {
 			isRefused = true;
 			continue;
 		}
-		if (!answer && ownOf(old.keyId).length === 0) {
-			const vaults = await vaultsOf(old, opened);
-			if (vaults.length > 0) return { publicKey, vaults };
-			if (!(await isVouchedFor(old))) continue;
-		}
-		taken.push(old);
+		const before = [known, ...said].flatMap((one) => one?.seen ?? []);
+		const isNew = !known && said.length === 0;
+		const question = await questionOf({ ...old, seen: before }, opened);
+		if (question.vaults.length > 0) return question;
+		if (isNew && !(await isVouchedFor(old))) continue;
+		// Only what is damaged can be new in it
+		taken.push({ ...old, seen: question.seen });
 	}
 	if (taken.length === 0) return isRefused ? 'refused' : 'nothing';
 	await keepOldKeys(opened, taken);
-	return (await restoreAll(opened, ask)) ? 'done' : 'here';
+	const isDone = await restoreAll(opened, ask);
+	// Its sync can have brought more
+	for (const old of taken) {
+		const question = await questionOf(old, opened);
+		if (question.vaults.length > 0) return question;
+	}
+	if ((await missingVaults()).length > 0) return 'more';
+	return isDone && !(await isLeft(opened)) ? 'done' : 'here';
 }
 
 // Gives a member the membership key again, for exactly the user key which was compared.

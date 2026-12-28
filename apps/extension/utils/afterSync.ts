@@ -619,8 +619,17 @@ async function unsealVault(
 	const isNamedHere = record.name !== there.name;
 	const wasNamedThere = mark?.base?.name !== there.name;
 	const { revision } = target;
+	const next: Mark | undefined = isNamedHere
+		? {
+				...{ revision, base: there },
+				...(wasNamedThere && { theirs: target }),
+			}
+		: undefined;
 	const records = new Map([...now.records, [vault, record]]);
-	const needed = oldKeysIn({ ...now, records });
+	const marks = new Map(now.marks);
+	if (next) marks.set(vault, next);
+	else marks.delete(vault);
+	const needed = oldKeysIn({ ...now, records, marks });
 	return {
 		records: new Map([[vault, record]]),
 		// The own ones: `dropOldKeys`
@@ -629,17 +638,7 @@ async function unsealVault(
 				own || keyId !== mine.sealed || needed.has(keyId)
 		),
 		revisions: new Map([[vault, revision]]),
-		marks: new Map([
-			[
-				vault,
-				isNamedHere
-					? {
-							...{ revision, base: there },
-							...(wasNamedThere && { theirs: target }),
-						}
-					: undefined,
-			],
-		]),
+		marks: new Map([[vault, next]]),
 	};
 }
 
@@ -743,8 +742,11 @@ export async function mergeAll(
 	opened: Opened
 ): Promise<void> {
 	const { marks } = await store.read();
+	// What the server has sealed to an old key needs that, and no choice: `missingVaults`
 	const open = [...marks].flatMap(([key, { theirs }]) =>
-		theirs ? [key] : []
+		theirs && (theirs.server ?? theirs).record?.sealed === undefined
+			? [key]
+			: []
 	);
 	for (const key of open) {
 		const id = key.slice(VAULT.length);

@@ -9,6 +9,17 @@ import { withItemsLock } from './vault';
 export interface OldKey {
 	keyId: number;
 	key: UserKey;
+	// As in `mineItem`
+	seen?: string[];
+}
+
+// Of one which `mineItem` does not know nothing was shown
+export function seenIn(
+	mine: { publicKey: string; seen?: string[] }[],
+	publicKey: string
+): string[] | undefined {
+	const found = mine.find((one) => one.publicKey === publicKey);
+	return found ? found.seen : [];
 }
 
 export async function readOldKeys({
@@ -16,10 +27,11 @@ export async function readOldKeys({
 	userKey,
 }: Opened): Promise<OldKey[]> {
 	const stored = (await oldKeysItem.getValue()) ?? [];
+	const mine = await mineItem.getValue();
 	const found = await Promise.all(
 		stored.map(({ keyId, publicKey, sealed }) =>
 			openOldKey(accountId, keyId, publicKey, sealed, userKey).then(
-				(key) => [{ keyId, key }],
+				(key) => [{ keyId, key, seen: seenIn(mine, publicKey) }],
 				// Of another recovery since
 				() => []
 			)
@@ -42,15 +54,21 @@ export async function keepOldKeys(
 		// `removeCopy` must not be undone
 		if ((await copyAccountId()) !== accountId)
 			throw new StorageError('locked');
+		// From now on only this one counts for its number, so it comes first. One which was in use here stays
+		// without `seen`.
+		const mine = await mineItem.getValue();
+		const news = keys
+			.map(({ keyId, key: { publicKey }, seen }) => ({
+				...{ keyId, publicKey, seen },
+			}))
+			.filter(({ seen }) => seen);
+		const rest = mine.filter(
+			(one) => !news.some(({ keyId }) => keyId === one.keyId)
+		);
+		await mineItem.setValue([...rest, ...news]);
 		const others = ((await oldKeysItem.getValue()) ?? []).filter(
 			({ publicKey }) => !added.some((one) => one.publicKey === publicKey)
 		);
 		await oldKeysItem.setValue([...others, ...added]);
-		// From now on only this one counts for its number
-		const mine = await mineItem.getValue();
-		const news = keys
-			.map(({ keyId, key: { publicKey } }) => ({ keyId, publicKey }))
-			.filter(({ keyId }) => !mine.some((one) => one.keyId === keyId));
-		await mineItem.setValue([...mine, ...news]);
 	});
 }

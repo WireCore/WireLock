@@ -1,6 +1,6 @@
 // The way back into the own account with the help of an admin, and what every other device
 // of the person says to it: `utils/recovery.ts`
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import type { KeysDto } from '@wirelock/client';
 import { fingerprint } from '@wirelock/core';
 import * as recovery from '../utils/recovery';
@@ -13,13 +13,15 @@ import {
 	trustedItem,
 	type NextAccess,
 } from '../utils/serverArea';
-import { useAuth, type Compared } from './useAuth';
+import { useAuth } from './useAuth';
+import { useItems } from './useItems';
 import { askWithProof, useOrg } from './useOrg';
 import { useServer } from './useServer';
 
 const { userKey, accountId } = useAuth();
 const { status, start: startServer } = useServer();
 const { start: startOrgs, orgs } = useOrg();
+const { lockedVaults } = useItems();
 
 // docs/protocol.md: so long the server keeps a request
 const DAYS_MS = 7 * 24 * 60 * 60_000;
@@ -41,6 +43,8 @@ const _offered = shallowRef<KeysDto | null>(null);
 const _trusted = ref<string | null>(null);
 // The `keyId` of the old keys which are here
 const _held = shallowRef<number[]>([]);
+// `missingVaults`
+const _missing = shallowRef<string[]>([]);
 let started: Promise<void> | undefined;
 
 async function load() {
@@ -56,6 +60,11 @@ async function load() {
 	hold(await oldKeysItem.getValue());
 	await startServer();
 	await startOrgs();
+	const look = async () => (_missing.value = await recovery.missingVaults());
+	watch([_held, lockedVaults, () => status.value.syncedAt], () =>
+		look().catch(report)
+	);
+	await look();
 }
 const start = (): Promise<void> => (started ??= load());
 
@@ -177,7 +186,11 @@ export function useRecovery() {
 			await trustedItem.setValue(publicKey);
 		},
 		isHeld,
-		isOpenHere: computed(() => _held.value.length > 0),
+		// Also where the vaults can be read already
+		missing: _missing,
+		isOpenHere: computed(
+			() => _held.value.length > 0 && _missing.value.length === 0
+		),
 		// Only of the key which this device has made
 		print: async () =>
 			_next.value && (await fingerprint(_next.value.record.publicKey)),
@@ -192,7 +205,7 @@ export function useRecovery() {
 		withdraw: recovery.withdrawAll,
 		stop: () => recovery.stopNext(askWithProof),
 		// `answers`: to the questions which it has returned
-		restore: (secret: string, answers?: Compared[]) =>
+		restore: (secret: string, answers?: recovery.OldAnswer[]) =>
 			recovery.restoreAccess(unlocked(), askWithProof, secret, answers),
 	};
 }

@@ -17,7 +17,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import OrgFailure from './org/OrgFailure.vue';
 	import AccessCompare from '@@/components/AccessCompare.vue';
-	import { useAuth, type Compared } from '@@/composables/useAuth';
+	import { useAuth } from '@@/composables/useAuth';
 	import { useItems } from '@@/composables/useItems';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useRecovery } from '@@/composables/useRecovery';
@@ -26,7 +26,7 @@
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
-	import type { OldQuestion } from '@@/utils/recovery';
+	import type { OldAnswer, OldQuestion } from '@@/utils/recovery';
 	import { report } from '@@/utils/report';
 	import { syncInUse } from '@@/utils/syncRunner';
 	import { notify } from '@@/utils/toast';
@@ -38,7 +38,7 @@
 	const { login } = useServer();
 	const { lockedVaults, closedVaults } = useItems();
 	const { orgs, warnings } = useOrg();
-	const { start, restore, isTrusted, trust, isHeld } = useRecovery();
+	const { start, restore, isTrusted, trust, isHeld, missing } = useRecovery();
 	onMounted(start);
 
 	const count = computed(() => closedVaults.value.length);
@@ -52,7 +52,9 @@
 	);
 	// Open here with the old key, and the server does not have them yet
 	const isHere = computed(
-		() => lockedVaults.value.length > count.value && count.value === 0
+		() =>
+			lockedVaults.value.length > count.value &&
+			count.value + missing.value.length === 0
 	);
 	// Their keys keep the server from taking anything
 	const asks = computed(() =>
@@ -85,14 +87,14 @@
 	const question = shallowRef<OldQuestion>();
 	const heading = useTemplateRef<HTMLElement>('heading');
 	const input = useTemplateRef<{ focus(): void }>('input');
-	let answers: Compared[] = [];
+	let answers: OldAnswer[] = [];
 	function leaveQuestion() {
 		question.value = undefined;
 		answers = [];
 	}
 	function answer(isMine: boolean) {
-		const { publicKey } = question.value!;
-		answers = [...answers, { publicKey, isMine }];
+		const { publicKey, seen } = question.value!;
+		answers = [...answers, { publicKey, seen, isMine }];
 		return submit();
 	}
 	async function submit() {
@@ -115,6 +117,7 @@
 					['missing', 'access.oldMissing'],
 					['refused', 'access.askRefused'],
 					['nothing', 'access.oldNothing'],
+					['more', 'access.oldMore'],
 				]).get(result)!;
 				await nextTick();
 				input.value?.focus();
@@ -163,7 +166,7 @@
 		</div>
 	</Alert>
 	<Alert
-		v-if="count > 0 || names.length > 0"
+		v-if="count + missing.length + names.length > 0"
 		status="info"
 		:title="t('access.oldTitle')"
 		data-old-access
@@ -190,11 +193,26 @@
 			<p class="text-pretty">{{ t('access.askText') }}</p>
 			<ul class="list-disc ps-5">
 				<li
-					v-for="({ name, size }, i) in question.vaults"
+					v-for="({ name, size, titles }, i) in question.vaults"
 					:key="i"
 					class="wrap-anywhere"
 				>
-					{{ t('access.askVault', { name, n: size }, size) }}
+					{{
+						t(
+							size > 0 ? 'access.askVault' : 'access.askEmpty',
+							{ name: name || t('access.askNoName'), n: size },
+							size
+						)
+					}}
+					<ul v-if="titles.length > 0" class="text-muted">
+						<li
+							v-for="(title, n) in titles"
+							:key="n"
+							class="truncate"
+						>
+							{{ title }}
+						</li>
+					</ul>
 				</li>
 			</ul>
 			<p class="text-pretty">{{ t('access.askWarning') }}</p>
@@ -216,6 +234,15 @@
 			<p v-if="count > 0" class="text-pretty">
 				{{ t('access.oldText', { n: count }, count) }}
 				{{ t('access.oldStays') }}
+			</p>
+			<p v-else-if="missing.length > 0" class="text-pretty">
+				{{
+					t(
+						'access.missingText',
+						{ n: missing.length },
+						missing.length
+					)
+				}}
 			</p>
 			<p v-if="names.length > 0" class="text-pretty wrap-anywhere">
 				{{ t('access.oldOrgs', { orgs: listOf(names) }) }}
