@@ -44,6 +44,7 @@ describe('database', () => {
 			'Member.id',
 			'MembershipKey.memberId',
 			'OrgKeyGrant.memberId',
+			'Provisioner.memberId',
 			'RecoveryRequest.memberId',
 			'ResetAccount.accountId',
 			'UserKeys.accountId',
