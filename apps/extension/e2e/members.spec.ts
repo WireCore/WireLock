@@ -257,6 +257,9 @@ test('confirms an admin with the fingerprint, and removes them later', async () 
 	// Whose turn it is, where only the warnings are too
 	await askForSync(bob.page);
 	await bob.page.evaluate(() => (location.hash = 'keys'));
+	await expect(
+		bob.page.getByRole('heading', { name: 'Schlüssel prüfen', exact: true })
+	).toBeFocused();
 	await expect(bob.page.getByRole('main')).toContainText(
 		'Lies ihm dafür deinen Fingerabdruck vor.'
 	);

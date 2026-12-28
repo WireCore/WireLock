@@ -1,4 +1,4 @@
-import { onUnmounted, shallowRef, type Ref } from 'vue';
+import { nextTick, onUnmounted, shallowRef, type Ref } from 'vue';
 import type { Kind, ReadableItem } from '../types/items';
 import type { askBookmarks } from '../utils/browserBookmarks';
 import { folderPath } from '../utils/items';
@@ -69,7 +69,12 @@ export function usePageNavigation(
 			'',
 			section.value ? `#${section.value}` : location.pathname
 		);
-		show(() => {}, wanted, false);
+		// Nobody clicked here: without this the focus stays where it was before
+		const focusHeading = async () => {
+			await nextTick();
+			document.querySelector<HTMLElement>('main h1')?.focus();
+		};
+		show(() => void focusHeading(), wanted, false);
 	}
 	window.addEventListener('hashchange', followHash);
 	if (location.hash === '#signin') followHash();

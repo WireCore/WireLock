@@ -205,9 +205,15 @@ test('follows the address, also after unlocking and with back and forward', asyn
 
 	await all().click();
 	await expect(page).toHaveURL(/app\.html$/);
-	// Only the hash changes, as when the popup opens the settings
-	await page.evaluate(() => (location.hash = 'settings'));
-	await expect(settings()).toBeVisible();
+	// Only the hash changes, as when the popup opens a section. Its heading has the
+	// focus then, not the button for the view that was there before.
+	for (const [name, title] of [
+		['trash', 'Papierkorb'],
+		['settings', 'Einstellungen'],
+	]) {
+		await page.evaluate((hash) => (location.hash = hash), name);
+		await expect(heading(title)).toBeFocused();
+	}
 
 	await lock();
 	await unlock(PASSWORD);
