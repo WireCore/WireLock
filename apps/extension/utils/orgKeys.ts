@@ -511,8 +511,8 @@ async function runOrg(
 	const known = await openKnown(org, state, opened, pass.vaults);
 	if (typeof known === 'string') {
 		const { keyId, publicKey, from } = org.key;
-		// For the click
-		if (known === 'pins' || known === 'released')
+		// For the click, and for `dropFalseMarks`
+		if (['pins', 'released', 'sealed'].includes(known))
 			await saveState(opened, org.id, state);
 		if (known === 'released')
 			return warn({ reason: known, key: { keyId, publicKey: from! } });

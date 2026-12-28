@@ -9,6 +9,7 @@ import {
 	type ReplicaPatch,
 	type SealedKeys,
 	type StoredRecord,
+	type Theirs,
 } from '@wirelock/client';
 import {
 	CoreError,
@@ -452,6 +453,74 @@ async function dropOldKeys({ accountId, userKey }: Opened): Promise<void> {
 	await withItemsLock(() => oldKeysItem.removeValue());
 }
 
+// What the server says is sealed to an old key, and yet opens with the one in use, which has
+// also sealed it: only whoever has that key can have done so. One false answer would else
+// close it for good, since a mark stays with its wrap. Sends nothing.
+async function dropFalseMarks({ userKey }: Opened): Promise<void> {
+	const store = createReplicaStore();
+	const now = await store.read();
+	const { states } = await readOrgs();
+	const own = new Set<string>();
+	for (const { id, vault } of partsOf(now).vaults)
+		if (
+			vault.sealed !== undefined &&
+			(await rewrap(id, [vault.key], userKey, userKey))
+		)
+			own.add(vault.key!);
+	for (const { id, key } of now.orgs) {
+		const userId = states.get(id)?.userId;
+		if (key?.userKeyId === undefined || key.from || !userId) continue;
+		if (await openOwn(id, key, userId, userKey)) own.add(key.wrap);
+	}
+	if (own.size === 0) return;
+	const isFalse = (record?: StoredRecord | null) =>
+		record?.sealed !== undefined && own.has(record.key ?? '');
+	const clean = (record: StoredRecord | null) => {
+		if (!record || !isFalse(record)) return record;
+		const next = { ...record };
+		delete next.sealed;
+		return next;
+	};
+	const cleanSide = ({ server, ...side }: Theirs): Theirs => ({
+		...{ ...side, record: clean(side.record) },
+		...(server && { server: cleanSide(server) }),
+	});
+	await store.apply(({ records, marks, orgs }) => ({
+		records: new Map(
+			[...records].flatMap(([name, record]) =>
+				isFalse(record) ? [[name, clean(record)] as const] : []
+			)
+		),
+		marks: new Map(
+			[...marks].flatMap(([name, mark]) =>
+				[
+					mark.base,
+					mark.theirs?.record,
+					mark.theirs?.server?.record,
+				].some(isFalse)
+					? [
+							[
+								name,
+								{
+									...{ ...mark, base: clean(mark.base) },
+									...(mark.theirs && {
+										theirs: cleanSide(mark.theirs),
+									}),
+								},
+							] as const,
+						]
+					: []
+			)
+		),
+		orgs: orgs.map((org) => {
+			if (!org.key || !own.has(org.key.wrap)) return org;
+			const key = { ...org.key };
+			delete key.userKeyId;
+			return { ...org, key };
+		}),
+	}));
+}
+
 let triedAt: number | undefined;
 // After a sync, as long as an old key or a record of one is here. Only once for each: what
 // changes here in between does not change the answer.
@@ -462,6 +531,9 @@ export async function restoreLater(
 	const { syncedAt, owner, keys } = await statusItem.getValue();
 	if (syncedAt === undefined || syncedAt === triedAt || keys) return;
 	triedAt = syncedAt;
+	await navigator.locks.request('wirelock-restore', () =>
+		dropFalseMarks(opened)
+	);
 	if (!(await oldKeysItem.getValue()))
 		return navigator.locks.request('wirelock-restore', () =>
 			dropOldKeys(opened)

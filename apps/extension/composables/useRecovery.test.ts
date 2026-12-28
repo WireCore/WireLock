@@ -901,6 +901,64 @@ describe('a server which lies', () => {
 		});
 	});
 
+	describe('marks once what the key in use opens, and corrects itself', () => {
+		const falsely = async (mark: (isWrong: boolean) => void) => {
+			await work(ben);
+			await ben.on(() => runSync());
+			for (const isWrong of [true, false]) {
+				mark(isWrong);
+				await ben.on(() => runSync());
+			}
+		};
+
+		it('a vault: it opens again, and nothing is sent', async () => {
+			await falsely((isWrong) => {
+				const vault = vaultOf(ben);
+				if (isWrong) vault.sealed = 5;
+				else delete vault.sealed;
+				vault.seq++;
+			});
+			const { key, revision } = vaultOf(ben);
+			await opened(
+				ben,
+				async (page, help) => {
+					await vi.waitFor(async () => {
+						await page.store.load();
+						expect(page.store.lockedVaults.value).toEqual([]);
+						expect(help.missing.value).toEqual([]);
+					});
+					expect(await readPending()).toEqual({});
+				},
+				PASSWORD
+			);
+			expect(vaultOf(ben)).toMatchObject({ key, revision });
+		});
+
+		it('a membership key: its vaults open again', async () => {
+			await falsely((isWrong) => {
+				const { key } = org.members.get('ben')!;
+				if (isWrong) key!.userKeyId = 5;
+				else delete key!.userKeyId;
+				org.touch();
+			});
+			org.writes.length = 0;
+			await opened(
+				ben,
+				async () => {
+					await vi.waitFor(async () => {
+						const { orgs } = await createReplicaStore().read();
+						expect(orgs[0].key).not.toHaveProperty('userKeyId');
+					});
+				},
+				PASSWORD
+			);
+			await work(ben);
+			expect(await warnings(ben)).toEqual([]);
+			expect(await shown(ben)).toEqual(inTeam);
+			expect(org.writes).toEqual([]);
+		});
+	});
+
 	it('adds a vault after the answer: that one is shown first, too', async () => {
 		const { accountId } = ben.server.data.data.keys!;
 		const { userKey } = ben.opened;
