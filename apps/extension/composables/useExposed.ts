@@ -1,13 +1,15 @@
 // The entries to look at after somebody has lost the access to a vault of an
 // organisation: those with the same content since. Only for who manages the vault.
 import { computed, shallowRef, watch } from 'vue';
+import { ApiError } from '@wirelock/client';
 import { isDate, openTicked, sealTicked, type Ticked } from '@wirelock/core';
 import type { Bookmark, Note } from '../types/items';
 import { byOrder } from '../utils/items';
+import { readVaults } from '../utils/orgKeys';
 import { StorageError, VAULT, type AnyVault } from '../utils/records';
 import { report } from '../utils/report';
 import { serverArea } from '../utils/serverArea';
-import { writeBeside } from '../utils/sharedKeys';
+import { isLost, writeBeside } from '../utils/sharedKeys';
 import { _exposed, _items, _trash, _vaults } from './itemStore';
 import { useAuth, type Opened } from './useAuth';
 import { useOrg } from './useOrg';
@@ -114,6 +116,8 @@ const vaults = computed(() => {
 		const done = new Set(mine?.at === at ? mine.ids : []);
 		const list: ExposedEntry[] = [];
 		let closed = 0;
+		// The server can have done it without an answer
+		let isUnclear = false;
 		for (const [entry, { isHere, editedAt }] of entries) {
 			const { item, isTrashed = false } = all.get(entry) ?? {};
 			if (!item || item.type === 'unreadable') closed++;
@@ -132,7 +136,20 @@ const vaults = computed(() => {
 			entries: list.sort((a, b) => byOrder(a.item, b.item)),
 			open: closed + list.filter(({ state }) => state === 'open').length,
 			// For everybody, but only the exit which shows here
-			clear: () => useOrg().clearExposure(id, at),
+			clear: async () => {
+				try {
+					await useOrg().clearExposure(id, at);
+				} catch (error) {
+					const isGone =
+						isUnclear &&
+						error instanceof ApiError &&
+						error.code === 'S-CF' &&
+						(await readVaults()).get(id)?.exposedAt === undefined;
+					if (isGone) return;
+					isUnclear ||= isLost(error);
+					throw error;
+				}
+			},
 		};
 	});
 });

@@ -2,7 +2,7 @@
 // the key of a team or the organisation, and with these the key of the vault. What
 // is opened stays in memory only and is opened anew each time, as with private
 // vaults: without the user key nothing is left.
-import { ApiError, INVALID, type OrgDto } from '@wirelock/client';
+import { ApiError, INVALID, Unreachable, type OrgDto } from '@wirelock/client';
 import {
 	openAnchors,
 	openMembershipKey,
@@ -107,6 +107,12 @@ export const isRefusal = (error: unknown): error is ApiError =>
 	error instanceof ApiError &&
 	error.status < 500 &&
 	!['A-UA', 'RL', INVALID].includes(error.code);
+
+// The server can have done it all the same
+export const isLost = (error: unknown): boolean =>
+	error instanceof Unreachable ||
+	(error instanceof ApiError &&
+		(error.status >= 500 || error.code === INVALID));
 
 // A request with the login whose copy is here
 export type Ask = <T = unknown>(

@@ -264,6 +264,32 @@ describe('"done"', () => {
 		});
 	});
 
+	it('for all is done although the answer was lost', async () => {
+		await put('Old', T);
+		expose(T + 5);
+		await work(ann);
+		await onPage(ann, async () => {
+			const own = await view();
+			const [{ clear }] = own.vaults.value;
+			const { intercept } = ann.server;
+			ann.server.intercept = (call) => {
+				const answer = intercept(call);
+				return call.path.endsWith('/exposure')
+					? new Response(null, { status: 503 })
+					: answer;
+			};
+			await expect(clear()).rejects.toThrow('unreachable');
+			ann.server.intercept = intercept;
+			expect(vaultOf().exposedAt).toBeUndefined();
+			await clear();
+			// Somebody has gone since: that one is still to look at
+			const { useSync } = await import('./useSync');
+			expose(T + 9);
+			await useSync().refresh();
+			await expect(clear()).rejects.toMatchObject({ code: 'S-CF' });
+		});
+	});
+
 	it('for all needs the exit which was shown', async () => {
 		await put('Old', T);
 		expose(T + 5);
