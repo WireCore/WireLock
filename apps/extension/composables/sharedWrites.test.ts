@@ -161,6 +161,21 @@ describe('who may write', () => {
 	});
 });
 
+it('offers nothing of a vault which does not open to be deleted one by one', async () => {
+	await onPage(ann, async ({ store }) => {
+		expect(find({ store } as Page, N)).toBeDefined();
+		// As with a key which the user has not accepted yet
+		const key = `srv:wl1:vault:${id}`;
+		const { [key]: vault } = await browser.storage.local.get(key);
+		await browser.storage.local.set({
+			[key]: { ...(vault as object), key: 'broken' },
+		});
+		await store.load();
+		expect(store.vaults.value.map((one) => one.id)).not.toContain(id);
+		expect(store.items.value).toEqual([]);
+	});
+});
+
 it('who may only read changes nothing at all', async () => {
 	org.items.get(N)!.t = 5;
 	org.items.get(N)!.seq = org.vaults.get(id)!.seq + 1;

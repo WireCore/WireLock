@@ -100,10 +100,12 @@ export async function openItems(
 			const account = records.vaults.get(record.v)?.account;
 			if (account !== undefined && account !== opened.accountId)
 				return null;
-			// Of a private vault from before a recovery which is still closed: it shows as
-			// a whole, and nobody may delete what is in it one by one
+			// Of a private vault from before a recovery which is still closed, or one of an
+			// organisation whose key does not open yet: it shows as a whole, and nobody may
+			// delete what is in it one by one
+			const vault = records.vaults.get(record.v);
 			if (
-				records.vaults.get(record.v)?.sealed !== undefined &&
+				(vault?.sealed !== undefined || isShared(vault)) &&
 				!vaults.has(record.v)
 			)
 				return null;
