@@ -784,6 +784,8 @@
 		"lostVault": "The server no longer has the vault “{name}”.",
 		"lostVaultText": "What is in it no longer syncs. Move what you want to keep to another vault. Then delete this vault here.",
 		"lostClosedText": "It does not open here, so you cannot move anything out of it. What was only in it is lost. You can delete it here.",
+		"lostSealed": "The server no longer has a locked vault",
+		"lostSealedText": "What is here of it is kept, also what was never sent. Your old master password or your old recovery key opens it. After that you can move it to another vault.",
 		"lostAccess": "You no longer have access to a shared vault",
 		"lostAccessShort": "No more access to a shared vault, {n} change waiting | No more access to a shared vault, {n} changes waiting",
 		"lostAccessText": "It has disappeared from this device. | It has disappeared from this device. {n} change of yours was not on the server yet. It stays here, encrypted, until you have access again. | It has disappeared from this device. {n} changes of yours were not on the server yet. They stay here, encrypted, until you have access again.",

@@ -48,6 +48,7 @@
 		putOffAccess,
 		toCheck,
 		vault,
+		lostClosed,
 		dismissReturned,
 		uploadVaults,
 		waiting,
@@ -209,8 +210,12 @@
 				};
 			}
 			case 'oldKey':
-				return props.checking
-					? undefined
+				if (props.checking) return undefined;
+				return lostClosed.value.length > 0
+					? {
+							title: t('sync.lostSealed'),
+							text: t('sync.lostSealedText'),
+						}
 					: { title: t('sync.oldKey'), text: t('sync.oldKeyText') };
 			case 'recovered':
 				return {

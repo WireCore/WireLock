@@ -68,7 +68,7 @@ function create() {
 		warnings,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
-	const { closedVaults } = useItems();
+	const { vaults, closedVaults } = useItems();
 	const { start: startRecovery, alarm, isOpenHere } = useRecovery();
 	void startRecovery();
 
@@ -155,6 +155,22 @@ function create() {
 		};
 	});
 
+	// The old access still opens these, and what was never sent is only here
+	const lostClosed = computed(() =>
+		lostVaults.value.filter((id) => closedVaults.value.includes(id))
+	);
+	// One which does not open may do so once the keys of the organisations are settled
+	const lostHere = computed(() => {
+		const isSettled = warnings.value.every(
+			({ reason }) => reason === 'confirm'
+		);
+		return lostVaults.value.filter(
+			(id) =>
+				!closedVaults.value.includes(id) &&
+				(isSettled || vaults.value.some((vault) => vault.id === id))
+		);
+	});
+
 	// The one which matters most: first what keeps everything from getting
 	// through, then a whole vault, then single entries. A conflict comes before a refused
 	// one, as it can be solved at once.
@@ -177,7 +193,7 @@ function create() {
 			return 'failing';
 		if (keys === 'older') return 'older';
 		if (toConfirm.value.length > 0) return 'returned';
-		if (lostVaults.value.length > 0) return 'lostVault';
+		if (lostHere.value.length > 0) return 'lostVault';
 		if (toCheck.value.keys.length > 0) return 'keys';
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
@@ -186,7 +202,7 @@ function create() {
 		if (
 			((codes.includes('S-SL') && !isOpenHere.value) ||
 				closedVaults.value.length > 0) &&
-			isNew(['oldKey'])
+			isNew(['oldKey', ...lostClosed.value])
 		)
 			return 'oldKey';
 		if (undone.length > 0) return 'undone';
@@ -227,7 +243,10 @@ function create() {
 			...checks.map((warning) => JSON.stringify(warning)),
 		]);
 		if (value === 'oldKey')
-			later.value = new Set([...later.value, 'oldKey']);
+			later.value = new Set([
+				...later.value,
+				...['oldKey', ...lostClosed.value],
+			]);
 		if (value === 'lostAccess') await dismiss('lost');
 		else if (value === 'undone' || value === 'unmoved')
 			await dismiss(value);
@@ -249,7 +268,7 @@ function create() {
 		notice.value === 'returned'
 			? toConfirm.value[0]
 			: notice.value === 'lostVault'
-				? lostVaults.value[0]
+				? lostHere.value[0]
 				: undefined
 	);
 
@@ -272,6 +291,7 @@ function create() {
 		putOffAccess,
 		toCheck,
 		vault,
+		lostClosed,
 		dismissReturned,
 		uploadVaults,
 		waiting,

@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createApi } from '@wirelock/client';
 import {
 	PASSWORD,
 	launchExtension,
@@ -13,6 +14,7 @@ import {
 } from './helpers';
 import {
 	LOGIN_PASSWORD,
+	Line,
 	ServerAccount,
 	ServerOrg,
 	ageSessions,
@@ -445,6 +447,93 @@ test('takes a new access of another device only after the comparison', async () 
 	await openOld(second);
 	await inMenu(second, /^Alle Einträge/);
 	await expect(row(second, 'Privates')).toBeVisible();
+});
+
+test('leads to the old access when another device has deleted a closed vault', async () => {
+	const { bob, annPage, bobPage } = await begin();
+	await bob.add([note('Privates')]);
+	await bob.addVaults(1);
+	// A device with a line of its own
+	const line = await Line.open();
+	const away = Object.assign(Object.create(bob) as ServerAccount, { line });
+	people.push(away);
+	const second = await open(away);
+	await unlock(second);
+	await synced(second, () =>
+		expect(row(second, 'Privates')).toBeVisible({ timeout: 1_000 })
+	);
+	line.cut();
+	await inMenu(second, /^Privat /);
+	await second.locator('[data-new]').click();
+	const form = dialogOf(second);
+	await form
+		.getByLabel('Art des Eintrags')
+		.getByText('Notiz', { exact: true })
+		.click();
+	await field(form, 'Titel').fill('Nie gesendet');
+	await button(form, 'Speichern').click();
+	await expect(row(second, 'Nie gesendet')).toBeVisible();
+	await button(second, 'Sperren').click();
+
+	await button(bobPage, 'Sperren').click();
+	const told = await askForHelp(bobPage);
+	await release(annPage, bob.email, told);
+	const token = await bob.signIn();
+	const api = createApi(bob.line.origin, async () => token);
+	const { accountId, vaultId: id } = bob;
+	const { vaults } = await api.sync({ accountId, keys: 0, vaults: {} });
+	const other = vaults.find((one) => one.id !== id)!.id;
+	const { epoch, seq, revision } = vaults.find((one) => one.id === id)!;
+	const [result] = await api.changes({
+		epochs: { [id]: epoch },
+		changes: [{ kind: 'deleteVault', id, revision, seq }],
+	});
+	expect(result).toMatchObject({ ok: true });
+
+	line.mend();
+	await away.useToken(second, token);
+	await second.reload();
+	await synced(second, () =>
+		expect(button(second, 'Passwort dafür vergessen?')).toBeVisible({
+			timeout: 1_000,
+		})
+	);
+	await field(second, 'Master-Passwort').fill(NEW_PASSWORD);
+	await second.keyboard.press('Enter');
+	const compare = second.locator('[data-compare]');
+	await compare.getByText('Auf dem anderen Gerät stehen dieselben').click();
+	await button(compare, 'Neuen Zugang übernehmen').click();
+	await expect(button(second, 'Sperren')).toBeVisible();
+	const notice = second.locator('[data-notice]');
+	await synced(second, () =>
+		expect(notice).toContainText('gibt es auf dem Server nicht mehr', {
+			timeout: 1_000,
+		})
+	);
+	await expect(notice).not.toContainText('verloren');
+	await expect(button(notice, 'Tresor löschen')).toHaveCount(0);
+	await button(notice, 'Alten Zugang eingeben').click();
+	await openOld(second);
+
+	// What was never sent is still there, and can be moved out of it
+	await inMenu(second, /^Privat /);
+	await expect(row(second, 'Nie gesendet')).toBeVisible();
+	await expect(notice).toContainText('Verschiebe, was du behalten willst');
+	await row(second, 'Nie gesendet').click();
+	await button(
+		second.getByRole('complementary', { name: 'Eintrag' }),
+		'Verschieben'
+	).click();
+	const move = dialogOf(second);
+	await move.getByLabel('Tresor').selectOption({ label: 'Tresor 0' });
+	await button(move, 'Verschieben').click();
+	await expect(move).toHaveCount(0);
+	await synced(second, async () => {
+		const { vaults: now } = await api.sync({
+			...{ accountId, keys: 0, vaults: {} },
+		});
+		expect(now.find((one) => one.id === other)!.items).toHaveLength(1);
+	});
 });
 
 test('asks again when the new password is forgotten too', async () => {

@@ -232,6 +232,29 @@ describe('a vault', () => {
 		}
 	);
 
+	it('which does not open is not called gone while a key could still open it', async () => {
+		const { notice, vault, lostClosed, seen } = await open();
+		const { _vaults, _closed } = await import('./itemStore');
+		const { orgReportItem } = await import('../utils/orgKeys');
+		const id = await vaultId();
+		_vaults.value = [];
+		await setStatus({ lostVaults: [id] });
+		await vi.waitFor(() => expect(notice.value).toBe('lostVault'));
+		// A key of an organisation is not settled
+		const warnings = [{ org: 'o', reason: 'sealed' as const }];
+		await orgReportItem.setValue({ stale: [], waiting: [], warnings });
+		await vi.waitFor(() => expect(notice.value).toBe('keys'));
+		await seen();
+		expect(notice.value).toBeUndefined();
+		// Sealed to the user key from before a recovery
+		_closed.value = [id];
+		expect(notice.value).toBe('oldKey');
+		expect(vault.value).toBeUndefined();
+		expect(lostClosed.value).toEqual([id]);
+		await seen();
+		expect(notice.value).toBeUndefined();
+	});
+
 	it('which is back is told until the user has seen it', async () => {
 		const { notice, dismissReturned } = await open();
 		const id = await vaultId();
