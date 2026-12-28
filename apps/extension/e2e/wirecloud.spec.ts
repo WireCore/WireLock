@@ -161,7 +161,13 @@ async function setUp(): Promise<string> {
 		.click();
 	await button('WireLock öffnen').click();
 	await expect(button('Sperren')).toBeVisible();
-	await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+	// The question about the key of an organisation can be there at once
+	await expect(
+		page
+			.getByText('Synchron', { exact: true })
+			.or(page.getByText('Schlüssel prüfen', { exact: true }))
+			.first()
+	).toBeVisible();
 	return key;
 }
 async function unlock(password = PASSWORD) {
@@ -1019,7 +1025,14 @@ test.describe('with a vault from the server', () => {
 		await synced(() => expect(accept).toBeVisible({ timeout: 1_000 }));
 		await accept.click();
 		await expect(accept).toHaveCount(0);
-		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		// The own key is there for the admins only after the pass over the keys
+		const isRecoverable = () =>
+			page.evaluate(async () => {
+				const { 'srv:orgs': orgs } =
+					await chrome.storage.local.get('srv:orgs');
+				return (orgs as { recoverable?: boolean }[])[0].recoverable;
+			});
+		await synced(async () => expect(await isRecoverable()).toBe(true));
 		await button('Sperren').click();
 
 		await button('Recovery-Key verwenden').click();
