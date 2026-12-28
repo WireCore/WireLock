@@ -15,7 +15,7 @@ on a fix and credit you in the release notes unless you prefer otherwise.
 ## Scope
 
 In scope is this repository: the browser extension and how it encrypts, stores
-and reveals data, and the server in `apps/server`. What a server sees, its known
+and reveals data, the server in `apps/server` and the provisioner in `apps/cli`. What a server sees, its known
 limits and what a malicious one could do are in
 [docs/security-notes.md](docs/security-notes.md).
 
@@ -57,6 +57,10 @@ implemented in `packages/core`.
   while it is locked or at the first sign-in on a new device. Changing the master
   password or the recovery key needs a sign-in which is at most 10 minutes old,
   and a proof that the device holds your user key.
+- In an organisation, each member, the organisation and each team have an X25519 key pair of
+  their own. The key of a shared vault is sealed to those who have access, on the device of
+  the person who shares it, and proves who has sealed it. The server never has a key. When
+  somebody loses the access, the vault gets a new key.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -102,6 +106,10 @@ These are known; a report that goes beyond them is welcome.
   go on only if the device where you asked shows the same one in its settings. If you confirm
   a wrong one and then enter your old master password, somebody else could read your private
   vaults.
+- **In an organisation, a public key is trusted at first sight** unless people compare
+  fingerprints, the server says who is in a team, and who leaves may know what they could read.
+  Admins see all vaults of the organisation by default. All limits of sharing are in
+  [docs/security-notes.md](docs/security-notes.md#vaults-of-an-organisation).
 - In the browser cloud, account changes made on two devices before they have
   synced can undo each other, for example a new recovery key on one and a new password on the other:
   the account is one record, and the browser keeps only one version of it. After

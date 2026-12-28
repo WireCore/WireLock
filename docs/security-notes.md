@@ -43,6 +43,14 @@ In the database, and so in every backup:
   that two accounts have restored the same backup, but not what is in it.
   Restoring with "Keep both" gives random IDs instead, and a move to a server
   stops if an ID is taken there,
+- **of an organisation**: its name and those of its teams, who is a member with which
+  role, who is in which team, **who shares which vault with whom** and with which right,
+  the public keys of all of them, who has which key, which vault was exposed when, and who
+  has asked for a recovery. Never the name of a vault or anything in it,
+- **the log of an organisation**: who did what and when, from members, keys and grants to
+  each entry that is created, changed or deleted, with ids and no names or contents
+  ([list](protocol.md#the-log)). Owners and admins can read it. An event is deleted after
+  90 days. Nothing notes who has read an entry,
 - the encrypted account record: the public key, and the user key wrapped with the
   master password and with the recovery key. Whoever has it can try master
   passwords offline, slowed down by Argon2id. A long master password is the
@@ -117,6 +125,63 @@ of the server, valid for 60 seconds and once, and only for the extension that st
 sign-in. For that, the server sets its only cookie, for 10 minutes. The extension accepts
 no other way back than its own address.
 
+## Vaults of an organisation
+
+Vaults are shared by keys: each vault key is encrypted to the public keys of those who have
+access. How to use this is in [organisations.md](organisations.md), how it works in
+[format.md](format.md#organisations-and-teams). Private vaults are not concerned by anything
+here.
+
+### Keys of other people
+
+The server hands out the public keys. **WireLock trusts a key that it sees for the first time**,
+remembers it, and asks if it is another one later. So a server that lies from the beginning can
+name a key of its own, unless people [compare fingerprints](organisations.md#compare-fingerprints).
+
+- **Comparing protects only the person who compares.** Another member can still trust a wrong key.
+- WireLock insists on it before it gives somebody the key of the organisation, encrypts something for
+  the organisation, or gives a renewed vault key to somebody who was named by the server alone.
+- **"Compared" speaks for the key, not for the role.** The server says who is an admin. If it calls
+  somebody one whose key was compared for another reason, they get the key of the organisation. It
+  takes the server and that person together.
+- **Who has had the key of the organisation can, together with the server, vouch for another one**, and the
+  devices take that as its successor. So a former admin stays a risk if the server helps them.
+- **On trust, too:** the first key of a vault that a device sees, everything that a new device sees for the
+  first time, and on a new device a team key that the server calls missing: that device then makes another
+  one.
+
+### Keys of teams
+
+Whoever is in a team gets its key from the devices of the others **without a question**. The server says who is
+in the team. So **a server that invents a member of a team reaches the vaults of this team**, those of no
+other. With a [provisioner](provisioner.md#what-you-trust-it-with) that works also at night. There is the
+other direction as well: for a new team, or as a renewed key, a server can hand the provisioner a key that
+it has made itself, and read what is encrypted to it from then on. Vaults that must not depend on that are
+better shared with single people whose keys were compared.
+
+### After somebody has left
+
+- They may know everything they could read. No encryption takes that back.
+- **New entries stay readable with the old key until it is renewed**, which a device of somebody who manages
+  the vault does. The person needs the stored data for that, for example from the server or a backup. With
+  WireCloud it takes [up to 48 hours](wirecloud.md#what-a-change-in-wirecloud-does) longer.
+- **A renewal does not encrypt the contents anew**, only the keys of the entries. An entry that was not
+  saved since keeps its own key: who has kept that can still open this version of it.
+- After leaving and joining again, the server could show a person their own key from before as the current one.
+  Nobody else ever had it, except those who hold the key of the organisation, if recovery was switched on.
+- A server can go on naming somebody who was removed as one of those with access. Only the device that
+  took it away notices, and gives the vault no new key until that is settled.
+
+### Those with special keys
+
+- **Who holds the key of the organisation** (owners, admins, the provisioner) can open every vault that is
+  encrypted for the organisation. By default these are all of them.
+- **With recovery switched on**, they can also get at the membership key of every member, and with a copy of the
+  database without anybody noticing: [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key).
+  It is off by default.
+- **Who has the key file of the provisioner and access to the stored data** can open every vault of the
+  organisation.
+
 ## Limits against guessing
 
 - Requests are limited per client address, on the sign-in routes to 20 per
@@ -185,6 +250,13 @@ It **can**:
   your account takes over only the access it asked for itself. For any other it shows a
   fingerprint to compare, also before it asks for your old master password. A device that has
   just signed in for the first time knows nothing to compare the account with until then,
+- **withhold what belongs to an organisation**: leave out a member, a vault or a key, call somebody
+  removed who is not, or close a vault on a device by naming a wrong key for it. WireLock then
+  waits or asks, and what is on the device and was not sent stays there,
+- make devices fetch all vaults again and again. In a vault of an organisation, a member with the
+  right to edit can bring that about too. It costs time and traffic, not data,
+- give wrong times, so that the list of entries [to change after an
+  exit](organisations.md#when-somebody-leaves) is incomplete,
 - see everything listed above.
 
 So a server is no backup. Make an encrypted backup file in the extension from time
