@@ -226,8 +226,10 @@ better shared with single people whose keys were compared.
 Or if someone has taken it over. It **cannot**:
 
 - read entries, names, the master password or the recovery key,
-- change the content of an entry, or put vaults or entries of its own among
-  yours which open: they are bound to their ID, their vault and your key,
+- change the content of an entry, or put vaults or entries of its own among your
+  private ones which open: they are bound to their ID, their vault and your key. In an
+  organisation, somebody it has invented could share a vault with you, like any other
+  member,
 - change the code of the extension, which does not come from the server.
 
 It **can**:

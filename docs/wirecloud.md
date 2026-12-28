@@ -246,7 +246,7 @@ with the master password.
 | Private access is taken                              | Without a company, all sessions of the person end.                                                                                                           |
 | An account is suspended                              | All sessions of the person end at once, and the memberships rest. Later, they sign in again and have all back.                                               |
 | An account is deleted                                | All sessions of the person end at once, and they leave all companies.                                                                                        |
-| New access                                           | Counts from the next sign-in.                                                                                                                                |
+| New access, or a higher role through another grant   | Counts from the next sign-in. The higher role also comes with the comparison below.                                                                          |
 | Once a day, or by the `resync` of an administrator   | Everything is compared for the companies that use the server: who is no longer listed loses the access as above, and roles are set.                          |
 
 **The 48 hours.** When a company stops using the server, WireCloud first takes the access of

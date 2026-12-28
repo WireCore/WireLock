@@ -80,8 +80,9 @@ leave it: nothing is lost, only the vault or person in question waits.
 Remove the person under **Members**, or take away the access to one vault under **Sharing**. In a
 server with WireCloud, do it [there](wirecloud.md#what-a-change-in-wirecloud-does).
 
-1. **At once** the person reaches nothing any more on the server, and their open device drops the vaults
-   at its next sync.
+1. **At once** the person reaches nothing any more on the server, and their device drops the vaults
+   at its next sync. A device that does not sync any more keeps its copy. With WireCloud that is the
+   usual case, as the sign-in ends too.
 2. **All open invitations are withdrawn** if it was an owner or admin, who may have seen the codes. Invite
    those people again.
 3. **The keys are renewed** by themselves, as soon as somebody who may do that has WireLock open: owners
