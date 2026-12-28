@@ -348,7 +348,9 @@ test('asks on a new device before it takes the keys which came back', async () =
 		/^\s*Privat: ein Eintrag\s*Privates\s*$/,
 	]);
 	await button(question, 'Nein').click();
-	await expect(other.getByText('Es wurde nichts übernommen.')).toBeVisible();
+	await expect(
+		other.getByText('Seit deinem Nein wurde nichts übernommen.')
+	).toBeVisible();
 	await expect(secret).toBeFocused();
 	await secret.press('Enter');
 	await button(question, 'Ja, das sind meine').click();

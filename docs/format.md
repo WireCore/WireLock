@@ -174,8 +174,9 @@ private vaults to it. So:
 the typed password opens, as before. It cannot read private vaults with that, unless the person
 confirms a fingerprint that is not the right one. For an old record that the device never had,
 the person has only the names, the numbers and the titles to judge by. The server knows how many
-entries a vault has. It does not know the names, but it can guess a usual one. Titles it cannot
-guess, but an empty vault has none, and nothing in it can be recognised. Whoever types the login
+entries a vault has. It does not know the names or titles, but it can guess common ones, such as
+those of websites which many people save. An empty vault has no titles, and nothing in it can be
+recognised. Whoever types the login
 password there and takes such a vault for the own one lets the server read what is saved in it
 later, and what is shared with the membership keys that hang on it. What the real old vaults
 hold stays closed even then. A server that was restored from a backup can give the same `keyId`
