@@ -47,7 +47,7 @@
 		const isOver = ({ usedAt, expiresAt }: OrgInvite) =>
 			!!usedAt || new Date(expiresAt).getTime() <= Date.now();
 		const found = await invites(props.org.id);
-		open.value = found.filter((invite) => !isOver(invite));
+		open.value = found.filter((one) => !isOver(one));
 	}
 	async function read() {
 		try {
@@ -141,7 +141,7 @@
 				if (!(error instanceof ApiError && error.code === 'NF'))
 					throw error;
 			});
-			open.value = open.value?.filter((invite) => invite.id !== id);
+			open.value = open.value?.filter((one) => one.id !== id);
 			notify({ title: t('orgInvite.withdrawn'), type: 'success' });
 			await nextTick();
 			emit('left');
@@ -311,27 +311,27 @@
 					<tbody>
 						<!-- Not the code: that is shown once -->
 						<tr
-							v-for="invite in open"
-							:key="invite.id"
+							v-for="one in open"
+							:key="one.id"
 							class="border-line border-b"
 						>
-							<td :class="cell">{{ invite.email }}</td>
+							<td :class="cell">{{ one.email }}</td>
 							<td :class="cell">
-								{{ t(`org.${invite.role}`) }}
+								{{ t(`org.${one.role}`) }}
 							</td>
-							<td :class="cell">{{ day(invite.expiresAt) }}</td>
+							<td :class="cell">{{ day(one.expiresAt) }}</td>
 							<td class="py-1.5 text-right whitespace-nowrap">
 								<Button
 									variant="text"
 									size="sm"
 									class="text-danger"
-									:loading="busy === invite.id"
+									:loading="busy === one.id"
 									:aria-label="
 										t('orgInvite.withdrawOf', {
-											email: invite.email,
+											email: one.email,
 										})
 									"
-									@click="take(invite)"
+									@click="take(one)"
 								>
 									{{ t('orgInvite.withdraw') }}
 								</Button>

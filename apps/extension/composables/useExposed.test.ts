@@ -104,9 +104,9 @@ describe('the entries after an exit', () => {
 			const [vault] = own.vaults.value;
 			expect(vault).toMatchObject({ name: 'Team', at: T + 5, closed: 1 });
 			expect(vault.open).toBe(6);
-			expect(
-				vault.entries.filter(({ isTrashed }) => isTrashed)
-			).toHaveLength(1);
+			expect(vault.entries.filter(({ inTrash }) => inTrash)).toHaveLength(
+				1
+			);
 		});
 	});
 

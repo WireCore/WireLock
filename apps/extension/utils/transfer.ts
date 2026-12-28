@@ -312,7 +312,7 @@ interface Placed {
 // what does not open. Without `now` nothing in the trash counts as expired.
 export function planRestore(
 	content: BackupContent,
-	current: {
+	here: {
 		vaults: Vault[];
 		items: ReadableItem[];
 		trash: Trashed[];
@@ -322,7 +322,7 @@ export function planRestore(
 	mode: OnDuplicate,
 	now?: number
 ): RestorePlan {
-	const plan: RestorePlan = {
+	const result: RestorePlan = {
 		vaults: [],
 		items: [],
 		trash: [],
@@ -332,7 +332,7 @@ export function planRestore(
 		kept: 0,
 		skipped: 0,
 	};
-	const taken = new Set(current.takenIds);
+	const taken = new Set(here.takenIds);
 	const savedIds = new Set(
 		content.vaults.flatMap((vault) => [
 			vault.id,
@@ -367,12 +367,12 @@ export function planRestore(
 			const found = find(id);
 			if (found !== undefined) return found;
 			// Its own one may be free by now, or did not fit
-			if (n > 0 && !current.takenIds.has(id)) return undefined;
+			if (n > 0 && !here.takenIds.has(id)) return undefined;
 		}
 	}
 
 	// By id, else by name one which no other vault of the backup has by id
-	const known = new Set(current.vaults.map((vault) => vault.id));
+	const known = new Set(here.vaults.map((vault) => vault.id));
 	const vaultIds = new Map(
 		content.vaults.map((vault) => [
 			vault.id,
@@ -380,7 +380,7 @@ export function planRestore(
 		])
 	);
 	const byId = new Set(vaultIds.values());
-	const others = current.vaults.filter((vault) => !byId.has(vault.id));
+	const others = here.vaults.filter((vault) => !byId.has(vault.id));
 	function vaultFor(vault: BackupContent['vaults'][number]): string {
 		const stored = vaultIds.get(vault.id);
 		if (stored) return stored;
@@ -388,7 +388,7 @@ export function planRestore(
 		const at = others.findIndex((other) => other.name.trim() === name);
 		if (at >= 0) return others.splice(at, 1)[0].id;
 		const id = freeId(vault.id);
-		plan.vaults.push({ id, name });
+		result.vaults.push({ id, name });
 		return id;
 	}
 
@@ -407,14 +407,14 @@ export function planRestore(
 					fits.type !== 'tag' &&
 					isExpired(item.t, now))
 			) {
-				plan.skipped++;
+				result.skipped++;
 				return [];
 			}
 			return [{ id: item.id, content: fits, t: item.t }];
 		}),
 	}));
 
-	const storedTags = new Map(current.tags.map((tag) => [tag.id, tag]));
+	const storedTags = new Map(here.tags.map((tag) => [tag.id, tag]));
 	const savedTags = new Map(
 		parts.flatMap(({ all }) =>
 			all.filter(isSaved('tag')).map((tag) => [tag.id, tag])
@@ -429,7 +429,7 @@ export function planRestore(
 		if (found) return found;
 		let finder = finders.get(vaultId);
 		if (!finder)
-			finders.set(vaultId, (finder = tagFinder(current.tags, vaultId)));
+			finders.set(vaultId, (finder = tagFinder(here.tags, vaultId)));
 		found =
 			findStored(id, (at) =>
 				storedTags.get(at)?.vaultId === vaultId ? at : undefined
@@ -449,11 +449,11 @@ export function planRestore(
 			if (mode !== 'replace' || !stored || coloured.has(stored.id))
 				continue;
 			coloured.add(stored.id);
-			if (stored.color !== color) plan.tags.push({ ...stored, color });
+			if (stored.color !== color) result.tags.push({ ...stored, color });
 		}
 
-	const active = new Map(current.items.map((i) => [i.id, i]));
-	const deleted = new Map(current.trash.map((i) => [i.id, i]));
+	const active = new Map(here.items.map((i) => [i.id, i]));
+	const deleted = new Map(here.trash.map((i) => [i.id, i]));
 	// The entry of the store which has the same id, wherever it is now. One in
 	// the trash only is the same if it was deleted at the same time.
 	const sameId = ({ id, content, t }: Saved) =>
@@ -507,12 +507,12 @@ export function planRestore(
 		)
 	);
 
-	const waiting = current.items.filter(isWaiting).map((i) => i.id);
+	const waiting = here.items.filter(isWaiting).map((i) => i.id);
 
 	// Where everything is after the restore. An entry of the store may name a
 	// folder which is missing there, and which the backup brings back.
 	const parents = new Map(
-		[...current.items, ...current.trash].map((i) => [i.id, i.parentId])
+		[...here.items, ...here.trash].map((i) => [i.id, i.parentId])
 	);
 	function isInside(
 		start: string | null,
@@ -544,12 +544,12 @@ export function planRestore(
 				: folder;
 		};
 		const namesAt = folderNames(
-			current.items,
+			here.items,
 			vaultId,
 			new Set([...(mode === 'replace' ? claimed : []), ...waiting])
 		);
 		const byUrl = Map.groupBy(
-			current.items.filter(
+			here.items.filter(
 				(i): i is Bookmark =>
 					i.type === 'bookmark' && i.vaultId === vaultId
 			),
@@ -572,13 +572,13 @@ export function planRestore(
 					),
 				];
 			const entry = item.type === 'folder' ? 0 : 1;
-			if (stored && isUnchanged(stored, item)) plan.kept += entry;
+			if (stored && isUnchanged(stored, item)) result.kept += entry;
 			else {
-				if (stored) plan.replaced += entry;
-				else plan.added += entry;
+				if (stored) result.replaced += entry;
+				else result.added += entry;
 				parents.set(item.id, item.parentId);
-				if (t === undefined) plan.items.push(item);
-				else plan.trash.push({ ...item, deletedAt: t });
+				if (t === undefined) result.items.push(item);
+				else result.trash.push({ ...item, deletedAt: t });
 			}
 		};
 		// Never into another vault: one which went there keeps its place
@@ -650,10 +650,10 @@ export function planRestore(
 			} else if (isActive && mode === 'replace') {
 				claimed.add(same.id);
 				replace(item, same, parentId);
-			} else plan.kept++;
+			} else result.kept++;
 		}
 	}
 
-	for (const { created } of finders.values()) plan.tags.push(...created);
-	return plan;
+	for (const { created } of finders.values()) result.tags.push(...created);
+	return result;
 }

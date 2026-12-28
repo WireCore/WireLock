@@ -238,8 +238,8 @@ export interface MoveProgress {
 
 // Ends the wait, not what was begun
 function sleep(seconds: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(resolve, seconds * 1000);
+	return new Promise((done, reject) => {
+		const timer = setTimeout(done, seconds * 1000);
 		signal?.addEventListener('abort', () => {
 			clearTimeout(timer);
 			reject(signal.reason as Error);
@@ -307,8 +307,8 @@ export function connect(login: Login, signal?: AbortSignal) {
 	return {
 		sync: (known: Parameters<typeof api.sync>[0]) =>
 			ask(() => api.sync(known)),
-		changes: (request: Parameters<typeof api.changes>[0]) =>
-			ask(() => api.changes(request)),
+		changes: (body: Parameters<typeof api.changes>[0]) =>
+			ask(() => api.changes(body)),
 	};
 }
 type Server = ReturnType<typeof connect>;
@@ -805,18 +805,18 @@ async function moveLocked(
 	let store = createReplicaStore();
 	const sending = {
 		...server,
-		changes: async (request: Parameters<Server['changes']>[0]) => {
+		changes: async (body: Parameters<Server['changes']>[0]) => {
 			checkConfirmed(move, await store.read());
-			const isRemoval = request.changes.some(({ kind }) =>
+			const isRemoval = body.changes.some(({ kind }) =>
 				['deleteItem', 'deleteVault'].includes(kind)
 			);
 			const results = await server.changes({
-				...request,
+				...body,
 				// Not once another device uses the account
 				...(isRemoval && { keys: move.revision }),
 			});
 			const taken = results.filter(
-				({ ok }, i) => ok && request.changes.at(i)!.kind === 'item'
+				({ ok }, i) => ok && body.changes.at(i)!.kind === 'item'
 			);
 			show({
 				done: Math.min(progress.total, progress.done + taken.length),

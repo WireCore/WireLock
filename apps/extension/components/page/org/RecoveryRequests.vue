@@ -54,14 +54,12 @@
 	);
 
 	const rows = computed(() =>
-		requests.value.map((request) => {
-			const person = people.value.find(
-				({ id }) => id === request.memberId
-			);
+		requests.value.map((one) => {
+			const person = people.value.find(({ id }) => id === one.memberId);
 			return {
-				request,
+				one,
 				email: person?.name ? person.email : undefined,
-				name: memberName(person) || request.memberId.slice(0, 8),
+				name: memberName(person) || one.memberId.slice(0, 8),
 			};
 		})
 	);
@@ -94,8 +92,8 @@
 	>
 		<ul class="flex flex-col gap-3">
 			<li
-				v-for="{ request, name, email } in rows"
-				:key="request.id"
+				v-for="{ one, name, email } in rows"
+				:key="one.id"
 				class="flex flex-wrap items-center justify-between gap-2"
 			>
 				<div class="min-w-0 flex-[1_1_240px] wrap-anywhere">
@@ -104,7 +102,7 @@
 					</p>
 					<p class="text-muted text-[13px]">
 						<template v-if="email">{{ email }} · </template>
-						{{ t('recovery.since', { date: day(request.since) }) }}
+						{{ t('recovery.since', { date: day(one.since) }) }}
 					</p>
 				</div>
 				<div class="flex gap-2">
@@ -112,7 +110,7 @@
 						size="sm"
 						variant="soft"
 						:aria-label="t('recovery.checkOf', { name })"
-						@click="opened = { id: request.id, name }"
+						@click="opened = { id: one.id, name }"
 					>
 						{{ t('recovery.check') }}
 					</Button>
@@ -120,7 +118,7 @@
 						size="sm"
 						variant="text"
 						:aria-label="t('recovery.denyOf', { name })"
-						@click="denied = { id: request.id, name }"
+						@click="denied = { id: one.id, name }"
 					>
 						{{ t('recovery.deny') }}
 					</Button>

@@ -103,18 +103,17 @@ const _asked = computed(() => {
 		...mine.filter(({ org }) => !others.some((one) => one.org === org)),
 		...others,
 	];
-	return all.map((request): Asked => {
-		const org = orgs.value.find(({ id }) => id === request.org);
+	return all.map((one): Asked => {
+		const org = orgs.value.find(({ id }) => id === one.org);
 		const stateOf = (): AskState => {
 			// No sync since
-			if (open.has(request.id) || syncedAt <= request.at)
-				return 'waiting';
-			if (Date.now() - request.at >= DAYS_MS) return 'expired';
+			if (open.has(one.id) || syncedAt <= one.at) return 'waiting';
+			if (Date.now() - one.at >= DAYS_MS) return 'expired';
 			if (!org || org.resting) return 'left';
 			return org.recovery ? 'denied' : 'off';
 		};
-		const name = org?.name ?? request.org.slice(0, 8);
-		return { ...request, name, state: stateOf() };
+		const name = org?.name ?? one.org.slice(0, 8);
+		return { ...one, name, state: stateOf() };
 	});
 });
 
@@ -150,9 +149,9 @@ const _alarm = computed(() => {
 		...{ since: next.since, publicKey: next.publicKey },
 		isOwn: isOwn(next.publicKey),
 		orgs: (requests ?? []).map(
-			(request) =>
-				orgs.value.find(({ id }) => id === request.org)?.name ??
-				request.org.slice(0, 8)
+			(one) =>
+				orgs.value.find(({ id }) => id === one.org)?.name ??
+				one.org.slice(0, 8)
 		),
 	};
 });

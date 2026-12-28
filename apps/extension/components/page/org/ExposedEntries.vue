@@ -35,15 +35,15 @@
 	const rows = computed(() =>
 		props.vault.entries
 			.slice(0, limit.value)
-			.map(({ item, isTrashed, state, editedAt }) => ({
-				...{ item, state, isTrashed, title: titleOf(item) },
+			.map(({ item, inTrash, state, editedAt }) => ({
+				...{ item, state, inTrash, title: titleOf(item) },
 				about: [
 					item.type === 'bookmark' && shortUrl(item.url),
 					editedAt !== undefined &&
 						t('exit.edited', {
 							date: longDate(editedAt, locale.value),
 						}),
-					isTrashed && t('exit.trashed'),
+					inTrash && t('exit.trashed'),
 				]
 					.filter(Boolean)
 					.join(', '),
@@ -97,7 +97,7 @@
 		</Alert>
 		<ul v-if="rows.length > 0" ref="list">
 			<li
-				v-for="{ item, title, about, state, isTrashed } in rows"
+				v-for="{ item, title, about, state, inTrash } in rows"
 				:key="item.id"
 				class="border-line flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2"
 			>
@@ -112,7 +112,7 @@
 				</div>
 				<div class="ml-auto flex flex-wrap items-center gap-3">
 					<Button
-						v-if="!isTrashed"
+						v-if="!inTrash"
 						variant="text"
 						size="sm"
 						:aria-label="t('exit.showOf', { title })"

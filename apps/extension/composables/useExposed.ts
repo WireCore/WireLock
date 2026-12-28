@@ -18,7 +18,7 @@ import { useOrg } from './useOrg';
 export type ExposedState = 'open' | 'here' | 'done';
 export interface ExposedEntry {
 	item: Bookmark | Note;
-	isTrashed: boolean;
+	inTrash: boolean;
 	state: ExposedState;
 	editedAt?: number;
 }
@@ -107,8 +107,8 @@ const vaults = computed(() => {
 	if (_exposed.value.length === 0) return [];
 	const all = new Map(
 		[
-			..._items.value.map((item) => ({ item, isTrashed: false })),
-			..._trash.value.map((item) => ({ item, isTrashed: true })),
+			..._items.value.map((item) => ({ item, inTrash: false })),
+			..._trash.value.map((item) => ({ item, inTrash: true })),
 		].map((one) => [one.item.id, one])
 	);
 	return _exposed.value.map(({ id, org, at, entries }) => {
@@ -119,11 +119,11 @@ const vaults = computed(() => {
 		// The server can have done it without an answer
 		let isUnclear = false;
 		for (const [entry, { isHere, editedAt }] of entries) {
-			const { item, isTrashed = false } = all.get(entry) ?? {};
+			const { item, inTrash = false } = all.get(entry) ?? {};
 			if (!item || item.type === 'unreadable') closed++;
 			else if (item.type !== 'folder')
 				list.push({
-					...{ item, isTrashed },
+					...{ item, inTrash },
 					editedAt: isDate(editedAt) ? editedAt : undefined,
 					state: isHere ? 'here' : done.has(entry) ? 'done' : 'open',
 				});

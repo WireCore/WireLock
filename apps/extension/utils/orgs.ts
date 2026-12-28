@@ -285,8 +285,8 @@ export const giveUpKey = (ask: Ask, org: string) =>
 
 // The members to whom somebody still has to pass on the org key
 export const withoutOrgKey = async (ask: Ask, org: string): Promise<string[]> =>
-	(await listRequests(ask, org)).flatMap((request) =>
-		request.kind === 'org_key' ? [request.memberId] : []
+	(await listRequests(ask, org)).flatMap((one) =>
+		one.kind === 'org_key' ? [one.memberId] : []
 	);
 
 // As the server says it, which proves nothing. Undefined: nobody is known.

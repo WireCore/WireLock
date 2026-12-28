@@ -97,14 +97,14 @@ function unlocked() {
 }
 
 // With the login whose copy is here, else nothing: the organisations are of that one
-const ask: Ask = async (...request) => {
+const ask: Ask = async (...args) => {
 	const opened = unlocked();
 	const { owner } = await statusItem.getValue();
 	return asking(
 		opened,
 		owner ?? ownerOf(await currentLogin()),
 		() => userKey.value === opened.userKey
-	)(...request);
+	)(...args);
 };
 // Not by its short name: the auto-imports of WXT would take every `ask` elsewhere for it
 export { ask as askWithProof };
@@ -685,10 +685,8 @@ const vaultsWithTeam = async (org: string, team: string) =>
 
 // The members of a team who still wait for its key, as far as this person sees it
 const waitingFor = async (org: string, team: string): Promise<string[]> =>
-	(await requests.listRequests(ask, org)).flatMap((request) =>
-		request.kind === 'team_key' && request.teamId === team
-			? [request.memberId]
-			: []
+	(await requests.listRequests(ask, org)).flatMap((one) =>
+		one.kind === 'team_key' && one.teamId === team ? [one.memberId] : []
 	);
 
 // Of others in the organisation who have lost their access, for the holders of its key
@@ -793,8 +791,7 @@ export function useOrg() {
 		setRecovery,
 		recoveries,
 		release,
-		deny: (request: string) =>
-			following(requests.denyRecovery(ask, request)),
+		deny: (id: string) => following(requests.denyRecovery(ask, id)),
 		askAgain,
 		giveUpKey,
 		provisioner: (id: string) => readProvisioner(ask, id),
@@ -821,7 +818,7 @@ export function useOrg() {
 		invites: (id: string) => requests.listOrgInvites(ask, id),
 		invite: (id: string, body: Parameters<typeof requests.invite>[2]) =>
 			requests.invite(ask, id, body),
-		withdraw: (id: string, invite: string) =>
-			requests.withdraw(ask, id, invite),
+		withdraw: (id: string, inviteId: string) =>
+			requests.withdraw(ask, id, inviteId),
 	};
 }
