@@ -56,7 +56,8 @@ export async function askOrgKey(
 }
 
 /// Requests for the org, while managers see all vaults, a grant for every vault and the
-/// key of every team that it does not have.
+/// key of every team that it does not have. Also for a closed vault: somebody who can
+/// manage it may come back.
 export async function askForOrg(tx: Tx, organizationId: string): Promise<void> {
 	const orgKey = await tx.orgKey.findUnique({ where: { organizationId } });
 	if (!orgKey?.adminsSeeAll) return;
@@ -64,7 +65,7 @@ export async function askForOrg(tx: Tx, organizationId: string): Promise<void> {
 		where: {
 			organizationId,
 			name: { not: null },
-			grants: { none: { granteeType: 'org' } },
+			grants: { none: { granteeType: 'org', wrap: { not: '' } } },
 		},
 		select: { id: true },
 	});
@@ -228,8 +229,10 @@ export async function openRequests(
 		switch (kind) {
 			case 'org_key':
 				return holds && target && mayHold(target);
-			case 'vault_org':
-				return access.get(vaultId)?.right === 'manage';
+			case 'vault_org': {
+				const own = access.get(vaultId);
+				return own?.right === 'manage' && own.grant?.wrap !== '';
+			}
 			case 'team_key':
 				return (
 					team?.keyId === keyId &&

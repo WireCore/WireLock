@@ -178,7 +178,7 @@ const isShared: Check = (value) =>
 
 const hasVault = has({
 	id: isId,
-	key: isToUserKey,
+	key: (value) => value === '' || isToUserKey(value),
 	name: isSymmetric,
 	revision: isCount,
 	seq: isCount,
@@ -190,7 +190,8 @@ const hasVault = has({
 } satisfies Record<keyof VaultDto, Check>);
 const isVault: Check = (value) => {
 	if (!hasVault(value)) return false;
-	const { id, items, shared } = value as VaultDto;
+	const { id, key, items, shared } = value as VaultDto;
+	if (key === '' && !shared) return false;
 	return items.every(
 		({ v, kv }) => v === id && (kv === undefined) === (shared === undefined)
 	);

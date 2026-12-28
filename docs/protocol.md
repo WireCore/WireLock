@@ -635,6 +635,7 @@ interface AuditEvent {
 | `teamkey.renew`      | `{ teamId, keyId }`                         | the actor renewed the key of a team, for all in it                            |
 | `teamkey.give`       | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
 | `teamkey.lose`       | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
+| `teamkey.unopened`   | `{ teamId, granteeType, granteeId }`        | the wrap of a member or the org did not open when the actor renewed a key     |
 | `vault.create`       | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
 | `vault.rename`       | `{ vaultId }`                               | it got another name                                                           |
 | `vault.renew`        | `{ vaultId, version }`                      | the actor gave it a new key                                                   |
@@ -643,6 +644,7 @@ interface AuditEvent {
 | `grant.give`         | grantee, `right`                            | somebody got access to a vault                                                |
 | `grant.change`       | grantee, `from`, `to`                       | a member or team got another right                                            |
 | `grant.withdraw`     | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
+| `grant.unopened`     | grantee                                     | the same for the wrap in a grant, which went, or stays without one            |
 | `entry.create`       | `{ vaultId, entryId }`                      | an entry is new                                                               |
 | `entry.change`       | the same                                    | it was changed                                                                |
 | `entry.trash`        | the same                                    | it was put into the trash                                                     |
@@ -780,7 +782,10 @@ vault, and nothing tells them of it but `vault.create` in the log.
 `team_key` asks for the key of a team for everyone in it who has a membership key but no wrap
 of the current team key: when they come into the team, when they make a membership key and when
 the team gets a key. Whoever has the team key fulfils them: with a wrap for themselves, or with
-the one for the org if they hold the org key. `team_org` asks for a wrap for the org for every
+the one for the org if they hold the org key. The server cannot see whether that wrap
+is any good. If it is not, the member has no access and the request is gone: the next
+renewal of their membership key asks again, and so does taking them out of the team and adding them
+again. `team_org` asks for a wrap for the org for every
 team key without one: at the same moments, for a team that gets a key. Only who has
 a wrap of the team key for themselves fulfils them. For all others both are `A-NATR`.
 
@@ -937,6 +942,8 @@ interface Sent {
 type ForMember = Sent & { memberId: Id; keyId: number };
 type OfTeam = Sent & { teamId: string; keyId: number };
 type OfVault = Sent & { vaultId: Id; keyVersion: number };
+// `wrap` null: the old one does not open
+type OrNull<T extends Sent> = Omit<T, 'wrap'> & { wrap: string | null };
 type ForGrantee = Sent & {
 	granteeType: 'member' | 'team' | 'org';
 	granteeId: string;
@@ -950,9 +957,9 @@ interface RenewedMembershipKey {
 	wrap: string; // the new key, to the user key
 	pinsRevision: number; // the known one
 	pins: string; // sealed anew
-	org?: Sent & { keyId: number }; // the own wrap of the org key, exactly if the person holds it
-	teams: OfTeam[]; // the own wraps of team keys
-	vaults: (OfVault & { proof: string })[]; // the own grants
+	org?: OrNull<Sent> & { keyId: number }; // the own wrap of the org key, exactly if the person has one
+	teams: OrNull<OfTeam>[]; // the own wraps of team keys
+	vaults: (OrNull<OfVault> & { proof?: string })[]; // the own grants; no `proof` exactly with null
 	vouches: NewVouch[];
 }
 interface RenewedOrgKey {
@@ -960,8 +967,8 @@ interface RenewedOrgKey {
 	publicKey: string;
 	grants: ForMember[]; // all owners and admins with a membership key, and
 	// the provisioner if it has the current one
-	teams: OfTeam[]; // the team keys that have a wrap for the org
-	vaults: OfVault[]; // the vaults that have a grant for the org
+	teams: OrNull<OfTeam>[]; // the team keys that have a wrap for the org
+	vaults: OrNull<OfVault>[]; // the vaults that have a grant for the org, without closed ones
 	vouches: NewVouch[];
 	// the recovery wraps, sealed to the new key; `wrap` null: the old one did not open, and it
 	// goes, with a request for it. Missing: none
@@ -973,7 +980,7 @@ interface RenewedTeamKey {
 	// everybody in the team with a membership key, and the org if there is an org key and
 	// `adminsSeeAll` is on
 	grants: ForGrantee[]; // never 'team'
-	vaults: OfVault[]; // the vaults that are shared with the team
+	vaults: OrNull<OfVault>[]; // the vaults that are shared with the team, without closed ones
 }
 interface RenewedVault {
 	epoch: Id;
@@ -1066,6 +1073,26 @@ one, it compares it with the last one that it has accepted:
 - **`from`** is the current membership key of the caller, else `V-IP`; in
   `membership-key/renew` it is the new one. All rights stay as they are, and no request can name
   another one.
+- **`wrap: null`** says that the old wrap does not open, so that a useless one, whoever made it,
+  cannot stop the renewal of a key. It is an answer like the others: the entry belongs to the
+  exact set. A client sends it only while it holds the current key that the wrap is for, in the
+  case of the org key also [confirmed](format.md#organisations-and-teams), and that key does not
+  open the wrap. It never does so because it lacks a key, has an old one, or has not settled a
+  warning about it: then the renewal waits. A wrap that opens to something unexpected is no null
+  either. The server cannot check it, but whoever may renew the key could also withdraw
+  the access or seal garbage.
+    - **The own wrap of the org key** goes, and a request `org_key` takes its place. If
+      nobody else holds the key, any manager can replace it as [above](#keys-of-an-organisation).
+    - **A wrap of a team key** goes, and a request takes its place: `team_key` for a member,
+      `team_org` for the org. The team key is stale then. If nobody holds it any more, `PUT …/keys`
+      replaces it.
+    - **A grant** goes if somebody else can manage the vault. For the org the request `vault_org`
+      takes its place. A person or a team has to be given access anew.
+    - **A closed vault** is what is left if nobody else can: the grant stays with its right, but
+      without a wrap. Sync gives its vault out with `key: ''`. It counts neither as a manager nor
+      in later renewals. The others with a grant keep theirs. Who has `manage` by it can delete the
+      vault, but not fulfil `vault_org`. The vault opens again as soon as somebody who
+      can open and manage it gives the org a new wrap, by the request or by renewing the vault.
 - What was wrapped for the old key goes, and so do the requests for it. Whoever only waited for
   the key has it afterwards. Vaults that have other wraps get a higher `revision` and `seq`.
 - **A new membership key** can be made at any time, at most 10 times an hour in each
@@ -1509,7 +1536,7 @@ interface SyncAnswer {
 	keys?: KeysDto | null;
 	vaults: {
 		id: Id;
-		key: string;
+		key: string; // '': an org vault that is closed for the person, see "Renewing keys"
 		name: string;
 		revision: number;
 		seq: number; // reached with this answer

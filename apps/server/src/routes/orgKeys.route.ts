@@ -30,21 +30,26 @@ const orgKey = sent.extend({
 	keyId: keyId.default(1),
 	publicKey,
 });
-/// The wraps of current keys of teams and vaults for a renewed key
-const teams = z.array(sent.extend({ teamId }));
+/// The wraps of current keys of teams and vaults for a renewed key; null: the old one did
+/// not open
+const teams = z.array(sent.extend({ teamId, wrap: wrap.nullable() }));
 const vault = z.strictObject({
 	vaultId: id,
 	keyVersion: keyId,
 	from,
-	wrap: vaultKey,
+	wrap: vaultKey.nullable(),
 });
 export const vaults = z.array(vault);
 const renewedMembershipKey = membershipKey.extend({
 	pinsRevision: z.int().nonnegative(),
 	pins,
-	org: sent.optional(),
+	org: sent.extend({ wrap: wrap.nullable() }).optional(),
 	teams,
-	vaults: z.array(vault.extend({ proof: memberProof })),
+	vaults: z.array(
+		vault
+			.extend({ proof: memberProof.optional() })
+			.refine(({ wrap, proof }) => !proof === (wrap === null))
+	),
 	vouches,
 });
 const renewedOrgKey = z.strictObject({

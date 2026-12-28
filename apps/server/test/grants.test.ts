@@ -537,7 +537,7 @@ describe('sharing', () => {
 				granteeId: id('gone'),
 				right: 'read',
 				from: '',
-				wrap: '',
+				wrap: 'wrap',
 				keyVersion: 1,
 			},
 		});
@@ -616,7 +616,7 @@ describe('sharing', () => {
 				granteeId: org,
 				right: 'manage',
 				from: olga.key,
-				wrap: '',
+				wrap: 'wrap',
 				keyVersion: 1,
 			},
 		});
@@ -626,7 +626,7 @@ describe('sharing', () => {
 				keyId: 1,
 				memberId: adam.id,
 				from: olga.key,
-				wrap: '',
+				wrap: 'wrap',
 			},
 		});
 		expect(await put(adam)).toBe('404 NF');
@@ -683,7 +683,7 @@ describe('the last one who can manage a vault', () => {
 				granteeId: org,
 				right: 'manage',
 				from: mia.key,
-				wrap: '',
+				wrap: 'wrap',
 				keyVersion: 1,
 			},
 		});
@@ -714,7 +714,7 @@ describe('the last one who can manage a vault', () => {
 				granteeId: org,
 				right: 'manage',
 				from: mia.key,
-				wrap: '',
+				wrap: 'wrap',
 				keyVersion: 1,
 			},
 		});
@@ -980,7 +980,7 @@ describe('requests for the org', () => {
 							granteeId: olga.id,
 							right: 'manage',
 							from: olga.key,
-							wrap: '',
+							wrap: 'wrap',
 							keyVersion: 1,
 						},
 					},

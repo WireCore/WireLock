@@ -248,15 +248,25 @@ export async function reach(
 		for (const id of people.get(grantee)!) {
 			const best = reached.get(id)!;
 			const other = best.get(grant.vaultId);
-			if (!other || compare(access, other) < 0)
-				best.set(grant.vaultId, access);
+			best.set(grant.vaultId, other ? both(access, other) : access);
 		}
 	}
 	return reached;
 }
 
+/// Whether there is a wrap: not in a closed vault, whose last one did not open.
+const isOpen = ({ grant }: Access) => grant?.wrap !== '';
+
 const compare = (a: Access, b: Access) =>
-	rank(b.right) - rank(a.right) || WAYS.indexOf(a.via) - WAYS.indexOf(b.via);
+	Number(isOpen(b)) - Number(isOpen(a)) ||
+	rank(b.right) - rank(a.right) ||
+	WAYS.indexOf(a.via) - WAYS.indexOf(b.via);
+
+/// The better way, with the higher right of the two.
+function both(a: Access, b: Access): Access {
+	const best = compare(a, b) < 0 ? a : b;
+	return { ...best, right: allows(a.right, b.right) ? a.right : b.right };
+}
 
 /// Every vault the person has access to, private and of organisations, or only those
 /// of `vaultIds`. Deleted ones too: they had it. `members`: the active ones, if the
@@ -363,7 +373,8 @@ export async function changeAccess(
 					!(after.holding.has(memberId) && after.openable.has(id))
 				)
 					lost.add(id);
-		for (const [id, { right, via, grant }] of vaults) {
+		for (const [id, access] of vaults) {
+			const { right, via, grant } = access;
 			const now = left?.get(id);
 			if (!now) lost.add(id);
 			else if (
@@ -373,7 +384,8 @@ export async function changeAccess(
 				now.grant?.granteeId !== grant?.granteeId
 			)
 				changed.add(id);
-			if (right === 'manage' && now?.right !== 'manage')
+			const manages = now?.right === 'manage' && isOpen(now);
+			if (right === 'manage' && isOpen(access) && !manages)
 				unmanaged.add(id);
 		}
 	}
@@ -385,13 +397,22 @@ export async function changeAccess(
 	if (refuse) await keepManager(tx, [...unmanaged]);
 }
 
-/// 409 `O-LM` with those of these vaults that nobody can manage: neither a member,
-/// resting or not, nor a team by a member with its key, nor the organisation by
-/// somebody who holds the org key. All of them only if they can open their own key.
+/// 409 `O-LM` with those of these vaults that nobody can manage.
 export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
+	const left = await unmanagedOf(tx, vaultIds);
+	if (left.length) throw new ApiError(409, 'O-LM', { vaultIds: left });
+}
+
+/// Those of these vaults that nobody can manage: neither a member, resting or not, nor a
+/// team by a member with its key, nor the organisation by somebody who holds the org key.
+/// All of them only with a wrap, and if they can open their own key.
+export async function unmanagedOf(
+	tx: Tx,
+	vaultIds: string[]
+): Promise<string[]> {
 	const vaults = await tx.vault.findMany({
 		where: { id: { in: vaultIds }, name: { not: null } },
-		include: { grants: { where: { right: 'manage' } } },
+		include: { grants: { where: { right: 'manage', wrap: { not: '' } } } },
 		orderBy: { id: 'asc' },
 	});
 	const ids = vaults.flatMap((vault) => vault.grants.map((g) => g.granteeId));
@@ -405,16 +426,16 @@ export async function keepManager(tx: Tx, vaultIds: string[]): Promise<void> {
 	const organizationId = vaults[0]?.organizationId;
 	if (organizationId && (await holders(tx, organizationId)).length)
 		able.add(granteeOf('org', organizationId));
-	const left = vaults.filter(
-		(vault) =>
-			!vault.grants.some(
-				(g) =>
-					g.keyVersion === vault.keyVersion &&
-					able.has(granteeOf(g.granteeType, g.granteeId))
-			)
-	);
-	if (left.length)
-		throw new ApiError(409, 'O-LM', { vaultIds: left.map(({ id }) => id) });
+	return vaults
+		.filter(
+			(vault) =>
+				!vault.grants.some(
+					(g) =>
+						g.keyVersion === vault.keyVersion &&
+						able.has(granteeOf(g.granteeType, g.granteeId))
+				)
+		)
+		.map(({ id }) => id);
 }
 
 /// Takes all grants of a member or team. Call it in `changeAccess`, if somebody

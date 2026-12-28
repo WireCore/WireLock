@@ -915,7 +915,7 @@ describe('the reading of a person with 20 org vaults', () => {
 				granteeId: to,
 				right: 'read',
 				from: '',
-				wrap: '',
+				wrap: 'wrap',
 				keyVersion: 1,
 			})),
 		});

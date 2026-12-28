@@ -144,6 +144,11 @@ describe('errors', () => {
 
 // The server is not trusted
 describe('the form of an answer', () => {
+	it('may leave out the key of a shared vault, which is closed', async () => {
+		const closed = { ...answer, vaults: [{ ...orgVault, key: '' }] };
+		expect(await answering(closed).sync(known)).toEqual(closed);
+	});
+
 	it.each<[string, unknown]>([
 		['nothing', null],
 		['no vaults', { ...answer, vaults: undefined }],
@@ -189,6 +194,10 @@ describe('the form of an answer', () => {
 			]
 		),
 		['a vault key', { ...answer, vaults: [{ ...vault, key: name }] }],
+		[
+			'a private vault without its key',
+			{ ...answer, vaults: [{ ...vault, key: '' }] },
+		],
 		['a vault name', { ...answer, vaults: [{ ...vault, name: '' }] }],
 		[
 			'a vault nobody asked for is not full',

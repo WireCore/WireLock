@@ -301,9 +301,8 @@ async function dropOldKey(
 	await changeAccess(tx, left, work, { mark: 'stale', refuse: false });
 	const ofOrg = { granteeType: 'org', granteeId: organizationId };
 	await tx.teamKeyGrant.deleteMany({ where: ofOrg });
-	// Those of a deleted one still tell who has to hear of it.
-	const living = { name: { not: null } };
-	await tx.vaultGrant.deleteMany({ where: { ...ofOrg, vault: living } });
+	// Not of a closed vault or a deleted one: they still tell who has to hear of it.
+	await tx.vaultGrant.deleteMany({ where: { ...ofOrg, wrap: { not: '' } } });
 	await tx.keyRequest.deleteMany({
 		where: { organizationId, kind: { in: ORG_KINDS } },
 	});
@@ -557,7 +556,14 @@ async function giveVault(
 		granteeId: organizationId,
 		right: 'manage',
 	};
-	await tx.vaultGrant.create({ data: { ...data, keyVersion, from, wrap } });
+	const { right, ...grantee } = data;
+	const sent = { right, keyVersion, from, wrap };
+	await tx.vaultGrant.upsert({
+		where: { vaultId_granteeType_granteeId: grantee },
+		create: { ...grantee, ...sent },
+		// A closed vault
+		update: sent,
+	});
 	await touch(tx, [vaultId]);
 	await record(tx, organizationId, caller.userId, 'grant.give', data);
 }
@@ -619,8 +625,8 @@ async function dropOrgGrants(
 	const where = {
 		granteeType: 'org',
 		granteeId: organizationId,
-		// Those of a deleted one still tell who has to hear of it.
-		vault: { name: { not: null } },
+		// Not of a closed vault or a deleted one: they still tell who has to hear of it.
+		wrap: { not: '' },
 	};
 	const grants = await tx.vaultGrant.findMany({ where });
 	const ids = grants.map(({ vaultId }) => vaultId);

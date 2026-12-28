@@ -13,6 +13,7 @@ import {
 	requireRight,
 	teamWraps,
 	touch,
+	unmanagedOf,
 	vaultsOfTeams,
 	type MemberWithKeys,
 } from './access.js';
@@ -57,11 +58,17 @@ type Tx = Prisma.TransactionClient;
 
 /// `keyId`: of the membership key it was made for
 type ForMember = Sent & { memberId: string; keyId: number };
+/// `wrap` null: the old one did not open.
+type Rewrapped = Omit<Sent, 'wrap'> & { wrap: string | null };
 /// `keyId`: of the key of the team, which stays
-type OfTeam = Sent & { teamId: string; keyId: number };
+type OfTeam = Rewrapped & { teamId: string; keyId: number };
 /// `keyVersion`: of the key of the vault, which stays
 /// `proof`: only with the own grants of a member
-type OfVault = Sent & { vaultId: string; keyVersion: number; proof?: string };
+type OfVault = Rewrapped & {
+	vaultId: string;
+	keyVersion: number;
+	proof?: string;
+};
 /// The recovery wrap of a member. `wrap` null: the old one did not open.
 interface Recovery {
 	memberId: string;
@@ -108,7 +115,7 @@ function requireNext(sent: number, next: number): void {
 }
 
 /// 400 `V-IP` unless all wraps name this public key as their sender.
-function requireFrom(publicKey: string, sent: Sent[]): void {
+function requireFrom(publicKey: string, sent: Pick<Sent, 'from'>[]): void {
 	if (sent.some(({ from }) => from !== publicKey))
 		throw new ApiError(400, 'V-IP');
 }
@@ -118,11 +125,15 @@ interface Grantee {
 	granteeId: string;
 }
 
-/// The wraps in all living vaults of one grantee, with the lineage of the vault key, for a
-/// team also with the proofs
+/// The wraps in all living vaults of one grantee, except in closed ones, with the lineage
+/// of the vault key, for a team also with the proofs
 async function grantsOf(tx: Tx, grantee: Grantee) {
 	const grants = await tx.vaultGrant.findMany({
-		where: { ...grantee, vault: { name: { not: null } } },
+		where: {
+			...grantee,
+			wrap: { not: '' },
+			vault: { name: { not: null } },
+		},
 		include: { vault: { select: { lineage: true } } },
 	});
 	return grants.map((grant) => {
@@ -136,9 +147,12 @@ async function grantsOf(tx: Tx, grantee: Grantee) {
 }
 
 /// Replaces these wraps of one grantee, who keeps the right to each vault, and a team also
-/// the proof: it is not about the key of the team.
+/// the proof: it is not about the key of the team. A grant whose wrap did not open goes if
+/// somebody else can manage the vault and give a new one. Else it stays without a wrap: the
+/// vault is closed, but whoever has the grant still sees it and can delete it.
 async function rewrapGrants(
 	tx: Tx,
+	{ organizationId, userId }: MemberWithKeys,
 	grantee: Grantee,
 	current: Awaited<ReturnType<typeof grantsOf>>,
 	sent: OfVault[]
@@ -151,16 +165,28 @@ async function rewrapGrants(
 		data: sent.map((one) => ({
 			proof: old.get(one.vaultId)!.proof,
 			...one,
+			wrap: one.wrap ?? '',
 			...grantee,
 			right: old.get(one.vaultId)!.right,
 		})),
 	});
+	const unopened = sent
+		.filter(({ wrap }) => wrap === null)
+		.map((one) => one.vaultId);
+	if (!unopened.length) return;
+	const closed = await unmanagedOf(tx, unopened);
+	const gone = { in: unopened.filter((id) => !closed.includes(id)) };
+	await tx.vaultGrant.deleteMany({ where: { ...grantee, vaultId: gone } });
+	const data = unopened.map((vaultId) => ({ vaultId, ...grantee }));
+	await record(tx, organizationId, userId, 'grant.unopened', data);
 }
 
 /// Replaces the wraps of the current team keys for one grantee; `current` are those that
-/// they have.
+/// they have. One that did not open goes, and the key is stale then: perhaps nobody else
+/// has it.
 async function rewrapTeams(
 	tx: Tx,
+	{ organizationId, userId }: MemberWithKeys,
 	grantee: Grantee,
 	current: Pick<OfTeam, 'teamId' | 'keyId'>[],
 	sent: OfTeam[]
@@ -168,8 +194,18 @@ async function rewrapTeams(
 	requireSet<Omit<OfTeam, keyof Sent>>(sent, current, teamKeyOf);
 	await tx.teamKeyGrant.deleteMany({ where: grantee });
 	await tx.teamKeyGrant.createMany({
-		data: sent.map((one) => ({ ...one, ...grantee })),
+		data: sent.flatMap(({ wrap, ...one }) =>
+			wrap === null ? [] : [{ ...one, ...grantee, wrap }]
+		),
 	});
+	const data = sent
+		.filter(({ wrap }) => wrap === null)
+		.map(({ teamId }) => ({ teamId, ...grantee }));
+	await markTeams(
+		tx,
+		data.map(({ teamId }) => teamId)
+	);
+	await record(tx, organizationId, userId, 'teamkey.unopened', data);
 }
 
 /// Runs `work` after the proof, while nobody changes something of the organisation, with
@@ -237,7 +273,7 @@ const oldWrap = ({
 	publicKey,
 	from,
 	wrap,
-}: OfTeam & { publicKey: string }) => ({
+}: Sent & { teamId: string; keyId: number; publicKey: string }) => ({
 	teamId,
 	keyId,
 	publicKey,
@@ -361,7 +397,10 @@ async function vaultSet(tx: Tx, member: MemberWithKeys, vaultId: string) {
 				? members.find(({ memberId }) => memberId === granteeId)
 				: granteeType === 'team'
 					? teams.find(({ teamId }) => teamId === granteeId)
-					: organization.orgKey;
+					: // Only that of a closed vault is left while it gets no others.
+						organization.orgKey?.adminsSeeAll
+						? organization.orgKey
+						: undefined;
 		const proof = grant.proof ?? undefined;
 		return key ? [{ granteeType, granteeId, right, proof, key }] : [];
 	});
@@ -431,7 +470,7 @@ export const renewMembershipKey = (
 		pinsRevision: number;
 		pins: string;
 		/// The own wrap of the org key
-		org?: Sent & { keyId: number };
+		org?: Rewrapped & { keyId: number };
 		teams: OfTeam[];
 		vaults: OfVault[];
 		vouches: SentVouch[];
@@ -478,13 +517,21 @@ export const renewMembershipKey = (
 			(one) => [one.keyId]
 		);
 		await tx.orgKeyGrant.deleteMany({ where: { memberId } });
-		if (org)
+		if (org?.wrap)
 			await tx.orgKeyGrant.create({
-				data: { ...org, organizationId, memberId },
+				data: { ...org, wrap: org.wrap, organizationId, memberId },
 			});
 		const grantee = { granteeType: 'member', granteeId: memberId } as const;
-		await rewrapTeams(tx, grantee, set.teams, teams);
-		await rewrapGrants(tx, grantee, set.vaults, vaults);
+		await rewrapTeams(tx, member, grantee, set.teams, teams);
+		await rewrapGrants(tx, member, grantee, set.vaults, vaults);
+		// For those that did not open
+		await askOrgKey(tx, organizationId, memberId);
+		await askTeamKeys(tx, organizationId, { memberId });
+		if (org?.wrap === null)
+			await record(tx, organizationId, caller.userId, 'orgkey.lose', {
+				memberId,
+				keyId: org.keyId,
+			});
 		await storeVouches(tx, member, key.vouches, {
 			subject: memberId,
 			keyId,
@@ -546,8 +593,8 @@ export const renewOrgKey = (
 			granteeType: 'org',
 			granteeId: organizationId,
 		} as const;
-		await rewrapTeams(tx, grantee, set.teams, teams);
-		await rewrapGrants(tx, grantee, set.vaults, vaults);
+		await rewrapTeams(tx, member, grantee, set.teams, teams);
+		await rewrapGrants(tx, member, grantee, set.vaults, vaults);
 		await touch(
 			tx,
 			set.vaults.map(({ vaultId }) => vaultId)
@@ -623,7 +670,7 @@ export async function renewTeamKey(
 		await tx.keyRequest.deleteMany({ where: { organizationId, teamId } });
 		await askTeamKeys(tx, organizationId, { teamId });
 		const grantee = { granteeType: 'team', granteeId: teamId } as const;
-		await rewrapGrants(tx, grantee, set.vaults, vaults);
+		await rewrapGrants(tx, member, grantee, set.vaults, vaults);
 		await touch(
 			tx,
 			set.vaults.map(({ vaultId }) => vaultId)
@@ -740,6 +787,16 @@ export const renewVault = (
 				seq: vault.seq + items.length + 1,
 			},
 		});
+		// It stays open for a closed vault, which this opens again.
+		if (grants.some(({ granteeType }) => granteeType === 'org'))
+			await tx.keyRequest.deleteMany({
+				where: {
+					organizationId,
+					kind: 'vault_org',
+					memberId: '',
+					vaultId,
+				},
+			});
 		const data = { vaultId, version };
 		await record(tx, organizationId, userId, 'vault.renew', data);
 	});

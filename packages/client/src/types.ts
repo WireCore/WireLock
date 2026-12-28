@@ -212,6 +212,7 @@ export interface VaultState {
 
 export interface VaultDto extends VaultState {
 	id: string;
+	// Empty: a shared one is closed, the wrap for this person did not open and is gone
 	key: string;
 	name: string;
 	revision: number;

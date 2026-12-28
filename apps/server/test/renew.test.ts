@@ -935,6 +935,250 @@ describe('renewing the key of a team', () => {
 	});
 });
 
+describe('a wrap that does not open', () => {
+	/// Answers these with null, by the name of the vault or team.
+	const without = (body: Over, ...names: string[]) => {
+		const answer = (list: string, key: string) =>
+			((body[list] ?? []) as Over[]).map((one) =>
+				names.some((name) => one[key] === id(name))
+					? { ...one, wrap: null, proof: undefined }
+					: one
+			);
+		return {
+			...body,
+			teams: body.teams && answer('teams', 'teamId'),
+			vaults: answer('vaults', 'vaultId'),
+		};
+	};
+	const grantsOf = async (name: string) =>
+		(
+			await prisma.vaultGrant.findMany({
+				where: { vaultId: id(name) },
+				orderBy: { granteeType: 'asc' },
+			})
+		).map((g) => [g.granteeType, g.right, g.wrap === '' ? 'closed' : 'ok']);
+	const requests = async () =>
+		(await prisma.keyRequest.findMany({ orderBy: { kind: 'asc' } }))
+			.filter(({ kind }) => kind !== 'org_key')
+			.map((r) => [r.kind, short(r.vaultId || r.teamId), r.keyId]);
+	const vaultsOf = async (who: Member) => {
+		const { vaults, lostVaults } = await new Device(who).page();
+		return {
+			keys: vaults.flatMap((v) =>
+				v.shared
+					? [
+							[
+								short(v.id),
+								v.shared.right,
+								v.shared.via,
+								v.key !== '',
+							],
+						]
+					: []
+			),
+			lost: lostVaults,
+		};
+	};
+
+	it('of the org is asked for again where somebody else has it', async () => {
+		await addOrgKey(olga);
+		await newTeam(adam, 'u', [], true);
+		await newVault(mia, 'v');
+		await newVault(olga, 'w', true);
+		// She answers the request with something: the server cannot tell what it is.
+		const { id: request } = await prisma.keyRequest.findFirstOrThrow({
+			where: { kind: 'vault_org' },
+		});
+		const { from, wrap: planted } = orgGrant(mia);
+		const answer = { keyId: 1, keyVersion: 1, from, wrap: planted };
+		const path = `key-requests/${request}/fulfill`;
+		expect(await result(call('POST', path, mia.headers, answer))).toBe(204);
+		const names = {
+			teams: ['u'],
+			vaults: ['v', 'w'],
+		};
+		const body = await orgBody(olga, [olga, adam], [adam, mia], names);
+		// The answer null is one too: the sets stay exact.
+		const { vaults } = without(body, 'v');
+		const left = { ...body, vaults: vaults.slice(1) };
+		expect(await postOrg(olga, left)).toBe('409 R-SET');
+		expect(await postOrg(olga, without(body, 'v', 'u'))).toBe(204);
+
+		expect(await orgKeyOf()).toMatchObject({ keyId: 2, stale: false });
+		expect(await grantsOf('v')).toEqual([['member', 'manage', 'ok']]);
+		expect(await grantsOf('w')).toEqual([
+			['member', 'manage', 'ok'],
+			['org', 'manage', 'ok'],
+		]);
+		expect(
+			await prisma.teamKeyGrant.count({ where: { granteeType: 'org' } })
+		).toBe(0);
+		expect(await requests()).toEqual([
+			['team_org', 'u', 2],
+			['vault_org', 'v', 2],
+		]);
+		const ofOrg = { granteeType: 'org', granteeId: org };
+		expect(
+			(await logOf(org, 'grant.unopened', 'teamkey.unopened')).map(
+				({ data }) => data
+			)
+		).toEqual(
+			expect.arrayContaining([
+				{ vaultId: id('v'), ...ofOrg },
+				{ teamId: id('u'), ...ofOrg },
+			])
+		);
+	});
+
+	it('of a vault that only the org manages leaves it closed', async () => {
+		await addOrgKey(olga, adam);
+		await newVault(adam, 'v', true);
+		expect(await share(adam, 'v', mia, 'read')).toBe(204);
+		expect(await removeMember(olga, adam)).toBe(204);
+		const body = await orgBody(olga, [olga], [mia], { vaults: ['v'] });
+		expect(await postOrg(olga, without(body, 'v'))).toBe(204);
+
+		expect(await grantsOf('v')).toEqual([
+			['member', 'read', 'ok'],
+			['org', 'manage', 'closed'],
+		]);
+		expect(await vaultsOf(olga)).toMatchObject({
+			keys: [['v', 'manage', 'org', false]],
+		});
+		expect(await vaultsOf(mia)).toMatchObject({
+			keys: [['v', 'read', 'member', true]],
+		});
+		// Nobody can answer the request, and nobody hears of it.
+		expect((await orgOf(olga)).requests ?? 0).toBe(0);
+		// It holds up nothing: the next renewal does not name it.
+		const next = await orgBody(olga, [olga], [mia]);
+		expect(await postOrg(olga, next)).toBe(204);
+		expect(await grantsOf('v')).toContainEqual(['org', 'manage', 'closed']);
+		// The policy does not take it from the list either.
+		expect(await setPolicy(olga, false)).toBe(204);
+		const { revision, seq, epoch } = await vaultOf('v');
+		const change = { kind: 'deleteVault', id: id('v'), revision, seq };
+		const epochs = { [id('v')]: epoch };
+		expect(await codeOf({ ...mia, epochs }, change)).toEqual(['A-NATR']);
+		expect(await codeOf({ ...olga, epochs }, change)).toEqual(['ok']);
+		expect((await vaultOf('v')).name).toBeNull();
+	});
+
+	it('is healed by who can manage the vault after all', async () => {
+		await addOrgKey(olga, adam);
+		await newVault(adam, 'v', true);
+		// She may read it, and manages it as an owner.
+		expect(await share(adam, 'v', olga, 'read')).toBe(204);
+		expect(await removeMember(olga, adam)).toBe(204);
+		const body = await orgBody(olga, [olga], [mia], { vaults: ['v'] });
+		expect(await postOrg(olga, without(body, 'v'))).toBe(204);
+		expect(await vaultsOf(olga)).toMatchObject({
+			keys: [['v', 'manage', 'member', true]],
+		});
+		expect((await orgOf(olga)).requests).toBe(1);
+		const request = await prisma.keyRequest.findFirstOrThrow({
+			where: { kind: 'vault_org' },
+		});
+		const answer = {
+			keyId: 2,
+			keyVersion: (await vaultOf('v')).keyVersion,
+			from: olga.key,
+			wrap: wrap(48),
+		};
+		const path = `key-requests/${request.id}/fulfill`;
+		expect(await result(call('POST', path, olga.headers, answer))).toBe(
+			204
+		);
+		expect(await grantsOf('v')).toContainEqual(['org', 'manage', 'ok']);
+	});
+
+	it('does not count as a manager', async () => {
+		await addOrgKey(olga, adam);
+		await newVault(adam, 'v', true);
+		expect(await removeMember(olga, adam)).toBe(204);
+		const body = await orgBody(olga, [olga], [mia], { vaults: ['v'] });
+		expect(await postOrg(olga, without(body, 'v'))).toBe(204);
+		// `mia` manages it again, as after coming back with an old key.
+		await prisma.vaultGrant.create({
+			data: {
+				...{ vaultId: id('v'), granteeType: 'member' },
+				...{ granteeId: mia.id, right: 'manage', from: mia.key },
+				...{ wrap: wrap(48), keyVersion: 1 },
+			},
+		});
+		expect(await withdraw(mia, 'v', mia)).toBe('409 O-LM');
+	});
+
+	it('of a team or a member goes, or stays closed', async () => {
+		await addOrgKey(olga);
+		await newTeam(olga, 't', [mia], true);
+		await newVault(olga, 'v', true);
+		await newVault(olga, 'only', false);
+		await shareTeam(olga, 'v', 't', 'write');
+		await shareTeam(olga, 'only', 't', 'manage');
+		expect(await withdraw(olga, 'only', olga)).toBe(204);
+		const team = await teamBody(
+			olga,
+			't',
+			[olga, mia, 'org'],
+			['v', 'only']
+		);
+		expect(await postTeamKey(olga, 't', without(team, 'v', 'only'))).toBe(
+			204
+		);
+		expect(await grantsOf('v')).toEqual([
+			['member', 'manage', 'ok'],
+			['org', 'manage', 'ok'],
+		]);
+		expect(await grantsOf('only')).toContainEqual([
+			'team',
+			'manage',
+			'closed',
+		]);
+
+		await newVault(olga, 'w', true);
+		expect(await share(olga, 'w', mia, 'write')).toBe(204);
+		const holds = { teams: ['t'], vaults: ['w'] };
+		const own = await membershipBody(mia, holds, [olga, adam]);
+		expect(await postMembership(mia, without(own, 't', 'w'))).toBe(204);
+		expect((await vaultsOf(mia)).keys).toEqual([]);
+		// The key of the team is asked for again.
+		expect(await requests()).toContainEqual(['team_key', 't', 2]);
+		expect(await grantsOf('w')).toEqual([
+			['member', 'manage', 'ok'],
+			['org', 'manage', 'ok'],
+		]);
+	});
+
+	it('of the org key ends in a new request, or in a new key', async () => {
+		await addOrgKey(olga, adam);
+		const renew = async (who: Member, others: Member[]) => {
+			const body = await membershipBody(who, { org: true }, others);
+			const org = { ...(body.org as object), wrap: null };
+			return postMembership(who, { ...body, org });
+		};
+		const others = [olga, mia];
+		expect(await renew(adam, others)).toBe(204);
+		const where = { memberId: adam.id };
+		expect(await prisma.orgKeyGrant.count({ where })).toBe(0);
+		expect(await prisma.keyRequest.findMany({ where })).toMatchObject([
+			{ kind: 'org_key', keyId: 1 },
+		]);
+		await readVouches(olga);
+		expect(await renew(olga, [adam, mia])).toBe(204);
+		const next = { publicKey: base64(32), keyId: 2 };
+		const own = { from: adam.key, wrap: wrap() };
+		expect(
+			await result(
+				call('PUT', `orgs/${org}/keys`, adam.headers, {
+					...next,
+					...own,
+				})
+			)
+		).toBe(204);
+	});
+});
+
 describe('renewing a vault', () => {
 	const items = () => prisma.item.findMany({ orderBy: { id: 'asc' } });
 
