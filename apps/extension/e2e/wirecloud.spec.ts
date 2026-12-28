@@ -13,7 +13,7 @@ import {
 	openPopup,
 	readRecoveryKey,
 } from './helpers';
-import { Line, ageSessions, endToken, signIn } from './server';
+import { Line, ageSessions, endToken, signIn, sql } from './server';
 
 // The page's extension API, only used inside `evaluate`.
 declare const chrome: typeof import('wxt/browser').browser;
@@ -788,7 +788,8 @@ test.describe('with a vault from the server', () => {
 				private_access: true,
 				memberships: [
 					{
-						...{ ...company, tool_role: 'owner', teams: [] },
+						...{ ...company, tool_role: 'owner' },
+						teams: [{ id: crypto.randomUUID(), name: 'Technik' }],
 						plan: { key: 'team', limits: { vaults: 1 } },
 					},
 				],
@@ -832,7 +833,7 @@ test.describe('with a vault from the server', () => {
 		await expect(page.getByText('Zu viel')).toHaveCount(0);
 
 		await tab('Teams');
-		await expect(page.getByText('Hier ist noch kein Team.')).toBeVisible();
+		await expect(button('Team Technik ansehen')).toBeVisible();
 		await expect(button('Team anlegen')).toHaveCount(0);
 
 		await tab('Einstellungen');
@@ -845,6 +846,53 @@ test.describe('with a vault from the server', () => {
 		await expect(
 			page.locator('[data-event]').filter({ hasText: 'beigetreten' })
 		).toContainText('Server');
+
+		// The key of a team does not come from there: once nobody has it, replacing it is
+		// the only thing which one can do
+		await tab('Teams');
+		const team = page.locator('[data-team]');
+		const ids = await page.evaluate(async () => {
+			const { 'srv:orgs': orgs } =
+				await chrome.storage.local.get('srv:orgs');
+			const [{ id, teams }] = orgs as {
+				id: string;
+				teams: { id: string }[];
+			}[];
+			return { org: id, team: teams[0].id };
+		});
+		await sql(
+			`INSERT INTO TeamKey (teamId, keyId, publicKey, stale) VALUES ('${ids.team}', 1, '${'A'.repeat(43)}', 1)`
+		);
+		await expect(async () => {
+			await askForSync();
+			await expect(team).toContainText('wird erneuert', {
+				timeout: 1_000,
+			});
+		}).toPass({ timeout: 20_000 });
+		// As if this had begun two days ago
+		await page.evaluate(async ({ org, team: id }) => {
+			const since = Date.now() - 2 * 24 * 60 * 60_000;
+			const stale = [
+				{ ...{ org, id, since }, kind: 'team', reason: 'right' },
+			];
+			await chrome.storage.local.set({
+				'srv:orgReport': { warnings: [], waiting: [], stale },
+			});
+		}, ids);
+		await expect(team.getByRole('button')).toHaveText([
+			'Ersetzen',
+			'Ansehen',
+		]);
+		await expect(button('Team anlegen')).toHaveCount(0);
+		await button('Team Technik ansehen').click();
+		await expect(dialog()).toContainText(person.email);
+		await expect(dialog().getByRole('button')).toHaveCount(2);
+		await expect(dialog().getByRole('textbox')).toHaveCount(0);
+		await inDialog('Schließen').last().click();
+		await team.getByRole('button', { name: /ersetzen/i }).click();
+		await dialog().getByRole('button', { name: 'Ersetzen' }).click();
+		await expect(dialog()).toBeHidden();
+		await expect(team).toContainText('aktuell');
 	});
 
 	test('signs in again after 12 hours, from the popup', async () => {
