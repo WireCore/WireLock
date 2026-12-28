@@ -79,6 +79,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | `wirelock/pins/v1`                | userId, orgId                                                             | pins (JSON), to the own membership key                |
 | `wirelock/vault-anchors/v1`       | userId, orgId                                                             | anchors (JSON), to the own membership key             |
 | `wirelock/exposure-ticked/v1`     | accountId                                                                 | entries ticked off (JSON), to the own user key        |
+| `wirelock/old-user-key/v1`        | accountId, keyId of the old key                                           | old user key (pkcs8), to the user key of today        |
 
 Key ids and versions are whole numbers from 1 to 2^32-1; anything else is
 rejected. `itemKeyVersion`, `schemaVersion` and the version of a backup are 1.
@@ -135,10 +136,36 @@ Private vaults cannot be read by any of this: they are sealed to the user key, w
 nobody else gets. After a recovery they stay closed until the old master password or the
 old recovery key opens the old record.
 
-The device that asks keeps the new record in `srv:next`: nothing in it opens without the new
-master password or recovery key. A new record that the server names waits in `srv:offered`, and
-counts only once a secret that the user types opens it. The pins and the anchors on a device open
-again with the membership key. What is in `srv:ticked` does not, and counts as empty.
+**What the server names is never better than what a device already has.** Whoever works with
+the server could make up a new record, and the old password, once typed, would then seal the
+private vaults to it. So:
+
+- The device that asks keeps the new record in `srv:next`: nothing in it opens without the new
+  master password or recovery key. Without a question it takes over only exactly this one:
+  public key, `keyId` and both wraps.
+- Any other new record waits in `srv:offered`. A secret that opens it is not enough: the device
+  shows the fingerprint of its public key, and the person compares it with the device that made
+  the record, which shows that of its account in the settings. Until then the old record counts.
+- `srv:trusted` is the public key that this device made or that was compared on it. The old
+  password or recovery key is asked for only if it is the one of the active record. A device
+  that has just signed in for the first time knows nothing to compare the record with: it opens
+  it and uses what the organisations share, but it asks before the old password.
+- The record that a device had itself stays beside those the server names, even if they have the
+  same `keyId`, until nothing here is sealed to it. The typed secret is tried on all of them.
+- A membership key with `from` counts as the own one only if its public key is the one known
+  here and `from` is the pinned org key. Anything else asks first.
+
+**What is left:** on the first sign-in on a new device the server can present any record that
+the typed password opens, as before. It cannot read private vaults with that, unless the person
+confirms a fingerprint that is not the right one.
+
+The old secret opens the private vaults on the device at once and without the server. The old
+user key then waits in `srv:old`, sealed to the user key of today, until the server has taken
+the new wraps. Until then these vaults can only be read. A wrap that is damaged is sent back as
+it is: the server wants the exact set, and one vault must not close the others.
+
+The pins and the anchors on a device open again with the membership key. What is in
+`srv:ticked` does not, and counts as empty.
 
 A membership key that ever had such a wrap has to be renewed when somebody who held the
 org key goes, also if recovery was switched off meanwhile.

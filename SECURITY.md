@@ -97,6 +97,11 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
+- If an admin gives you a new access, somebody else could be behind it. WireLock takes over
+  by itself only what this device asked for. On any other device it first shows a fingerprint:
+  go on only if the device where you asked shows the same one in its settings. If you confirm
+  a wrong one and then enter your old master password, somebody else could read your private
+  vaults.
 - In the browser cloud, account changes made on two devices before they have
   synced can undo each other, for example a new recovery key on one and a new password on the other:
   the account is one record, and the browser keeps only one version of it. After

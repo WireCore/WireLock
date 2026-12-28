@@ -181,6 +181,10 @@ It **can**:
 - try master passwords offline against the wrapped key,
 - send answers so large that the extension runs out of memory and stops: it reads
   them without a limit. What is stored on the device stays,
+- claim that an admin has given you a new access, with a key of its own. A device that knows
+  your account takes over only the access it asked for itself. For any other it shows a
+  fingerprint to compare, also before it asks for your old master password. A device that has
+  just signed in for the first time knows nothing to compare the account with until then,
 - see everything listed above.
 
 So a server is no backup. Make an encrypted backup file in the extension from time

@@ -1366,8 +1366,8 @@ renewal of the org key carries it over, with the new `orgKeyId`.
 
 **What the old user key still seals** is there but closed:
 
-- **Private vaults** come with `sealed`, the `keyId` of their key. A device neither opens nor
-  drops them. They count for the limits. Any [change](#post-apiv1changes) in them is `S-SL`,
+- **Private vaults** come with `sealed`, the `keyId` of their key. A device drops
+  none of them, and opens them only to read, with the old key. They count for the limits. Any [change](#post-apiv1changes) in them is `S-SL`,
   only deleting the vault is possible.
 - **Membership keys in other organisations** come with `userKeyId`. There the person can ask for
   recovery too, now for the active key, and nothing but this membership key changes then. Or
