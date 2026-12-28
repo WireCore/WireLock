@@ -1625,6 +1625,16 @@ describe('a membership key which is still sealed to the old key', () => {
 		expect(await shown(ben)).toEqual(inTeam);
 	});
 
+	it('asks for the other old access where only the key of an organisation still needs it', async () => {
+		const { wrap } = org.members.get('ann')!.key!;
+		Object.assign(org.members.get('ben')!.key!, { userKeyId: 5, wrap });
+		org.touch();
+		await opened(ben, async (_, help) => {
+			await runSync();
+			expect(await help.restore(PASSWORD)).toBe('more');
+		});
+	});
+
 	// Released once before, and the password of that time was lost as well
 	const releasedBefore = async (isKnown: boolean) => {
 		const orgKey = await ann.on(

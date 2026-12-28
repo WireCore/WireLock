@@ -596,6 +596,17 @@ async function questionOf(old: OldKey, opened: Opened): Promise<OldQuestion> {
 	};
 }
 
+// Whether a membership key waits for an old key which is not here
+async function isKeyMissing(): Promise<boolean> {
+	const held = (await oldKeysItem.getValue()) ?? [];
+	return (await createReplicaStore().read()).orgs.some(
+		(org) =>
+			!org.resting &&
+			org.key?.userKeyId !== undefined &&
+			!held.some(({ keyId }) => needsOld(org, keyId))
+	);
+}
+
 // What an old secret has still to be entered for, because no key here can hand it over: the
 // private vaults which the server has for one of another recovery, or which were not shown
 // yet. The device may be able to read them all the same.
@@ -739,7 +750,8 @@ export async function restoreAccess(
 		const question = await questionOf(old, opened);
 		if (question.vaults.length > 0) return question;
 	}
-	if ((await missingVaults()).length > 0) return 'more';
+	if ((await missingVaults()).length > 0 || (await isKeyMissing()))
+		return 'more';
 	return isDone && !(await isLeft(opened)) ? 'done' : 'here';
 }
 
