@@ -65,12 +65,14 @@
 		}).format(at);
 	const state = computed(() => {
 		const now = found.value;
-		const hidden = unproven.value.includes(props.org.id) && {
-			badge: t('provisioner.key'),
-			text: t('provisioner.unproven'),
-		};
+		const isHidden = unproven.value.includes(props.org.id);
 		// The server may also not answer here
-		if (now === undefined) return hidden || {};
+		if (now === undefined && !isHidden) return {};
+		if (now === undefined)
+			return {
+				badge: t('provisioner.key'),
+				text: t('provisioner.unproven'),
+			};
 		if (!now) return { badge: t('provisioner.none') };
 		if (now.expiresAt !== null)
 			return {
@@ -84,12 +86,12 @@
 				variant: 'warn' as const,
 			};
 		if (!now.hasKey)
-			return (
-				hidden || {
-					badge: t('provisioner.key'),
-					text: t('provisioner.keyText'),
-				}
-			);
+			return {
+				badge: t('provisioner.key'),
+				text: t(
+					isHidden ? 'provisioner.unproven' : 'provisioner.keyText'
+				),
+			};
 		return {
 			badge: t('provisioner.runs'),
 			text:
