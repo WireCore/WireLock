@@ -493,7 +493,9 @@ membership key at once. With the setup it sends
 with 32 bytes. Only who has the secret can make it, so a server which puts a key of its own in
 place of that of the provisioner has no tag for it. The device keeps the secret for at most 24
 hours, sealed from the user key to itself, and compares: with the right tag the public key counts
-as confirmed there, because the person has carried the secret over. For everybody else it is a key
+as confirmed there, because the person has carried the secret over. With a wrong or missing one
+nothing is sealed to that key and no click accepts it. The device then keeps the secret longer, so
+that it still knows after a day that this is not its provisioner. For everybody else it is a key
 like any other, to compare by its fingerprint.
 
 ### After an exit

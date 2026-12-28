@@ -8,6 +8,9 @@ This page describes a server with accounts of its own. A server can also sign pe
 in through WireCloud: read [wirecloud.md](wirecloud.md) as well, before the first
 start.
 
+If new members of a team should get its key while no admin is online, there is a small service for
+that: [provisioner.md](provisioner.md).
+
 `docker-compose.prod.yml` starts two containers: `wirelock`, the server, and
 `mariadb`, its database. The server listens on `127.0.0.1:8100` only. A reverse
 proxy on the same machine adds TLS.
