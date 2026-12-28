@@ -210,8 +210,15 @@ test('goes on after the browser has ended the background', async () => {
 		});
 	const stop = async () => {
 		expect(await running()).toBe(1);
+		// Not by looking for it again and again: the next event wakes it at once
+		const ended = new Promise<void>((resolve) =>
+			session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+				if (versions.some((v) => v.runningStatus === 'stopped'))
+					resolve();
+			})
+		);
 		await session.send('ServiceWorker.stopAllWorkers');
-		await expect.poll(running).toBe(0);
+		await ended;
 	};
 
 	await stop();
