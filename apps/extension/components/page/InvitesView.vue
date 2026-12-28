@@ -211,7 +211,7 @@
 		<p v-else-if="invites?.length === 0" class="text-muted">
 			{{ t('invites.none') }}
 		</p>
-		<div v-else-if="invites" class="overflow-x-auto">
+		<div v-else-if="invites" class="relative overflow-x-auto">
 			<table class="w-full min-w-[640px] text-left">
 				<thead class="text-muted text-[13px]">
 					<tr class="border-line border-b">

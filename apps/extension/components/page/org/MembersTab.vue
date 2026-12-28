@@ -180,7 +180,7 @@
 					{{ t('member.found', { n: found.length }, found.length) }}
 				</p>
 			</div>
-			<div class="overflow-x-auto">
+			<div class="relative overflow-x-auto">
 				<table class="w-full min-w-[560px] text-left">
 					<thead class="text-muted text-[13px]">
 						<tr class="border-line border-b">
@@ -288,7 +288,7 @@
 			<p v-if="open.length === 0" class="text-muted">
 				{{ t('orgInvite.none') }}
 			</p>
-			<div v-else class="overflow-x-auto">
+			<div v-else class="relative overflow-x-auto">
 				<table class="w-full min-w-[560px] text-left">
 					<thead class="text-muted text-[13px]">
 						<tr class="border-line border-b">

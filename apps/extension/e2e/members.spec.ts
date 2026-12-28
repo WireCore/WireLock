@@ -214,6 +214,15 @@ test('withdraws an invitation, whose code is worth nothing then', async () => {
 	const code = await (await ServerOrg.of(ann.who)).invite(bob.who.email);
 	await inMenu(ann.page, /^Alle Einträge/);
 	await inMenu(ann.page, 'Organisation');
+	// The table scrolls in a small window, not the page
+	await expect(memberRow(ann.page, bob.who.email)).toBeVisible();
+	await ann.page.setViewportSize({ width: 400, height: 860 });
+	await expect
+		.poll(() =>
+			ann.page.evaluate(() => document.documentElement.scrollWidth)
+		)
+		.toBe(400);
+	await ann.page.setViewportSize({ width: 1440, height: 900 });
 	await button(
 		ann.page,
 		`Einladung für ${bob.who.email} zurückziehen`

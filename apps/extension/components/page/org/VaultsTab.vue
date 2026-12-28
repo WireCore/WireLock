@@ -77,7 +77,7 @@
 		<p v-else-if="ids.length === 0" class="text-muted">
 			{{ t('orgVault.none') }}
 		</p>
-		<div v-else class="overflow-x-auto">
+		<div v-else class="relative overflow-x-auto">
 			<table class="w-full min-w-[560px] text-left">
 				<thead class="text-muted text-[13px]">
 					<tr class="border-line border-b">
