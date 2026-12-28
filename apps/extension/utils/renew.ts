@@ -439,9 +439,9 @@ async function renewOwn(place: Place): Promise<void> {
 	const { publicKey } = record;
 	const forOrg = async ({
 		keyId,
-		publicKey: current,
+		publicKey: orgPublicKey,
 	}: Pick<Recipient, 'keyId' | 'publicKey'>) => {
-		const pair = pairOf(keys.org, { publicKey: current }, org.id);
+		const pair = pairOf(keys.org, { publicKey: orgPublicKey }, org.id);
 		const wrap = await wrapOrgKey(
 			...([org.id, keyId, org.memberId, pair, key, publicKey] as const)
 		);
@@ -466,13 +466,15 @@ async function renewOwn(place: Place): Promise<void> {
 async function renewOrg(place: Place): Promise<void> {
 	const { pass, org, known, keys } = place;
 	const { key: me } = known;
-	const { keyId: current } = org.orgKey!;
+	// Not `current`: the build would take that for the one of `itemStore.ts`, and import it
+	// here, in a circle
+	const { keyId: oldKeyId } = org.orgKey!;
 	const old = keys.org!;
 	const path = `orgs/${inUrl(org.id)}/keys/renew`;
 	const set = await pass.ask('GET', path, undefined, isOrgKeySet);
 	const { keyId, recoveries } = set;
 	if (
-		keyId <= current ||
+		keyId <= oldKeyId ||
 		!set.grants.some(({ memberId }) => memberId === org.memberId)
 	)
 		throw new Stop('behind');
@@ -509,7 +511,7 @@ async function renewOrg(place: Place): Promise<void> {
 					const found = await openRecovery(
 						...([
 							org.id,
-							current,
+							oldKeyId,
 							memberId,
 							of,
 							wrap,
