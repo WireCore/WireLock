@@ -902,8 +902,11 @@ sealed a key of a team to the organisation. **For a new team, or as a renewed ke
 server can then read what is sealed to that key later, but nothing from before. The devices of
 people take a key of a team only from somebody whose key they have pinned.
 
-A client gives a member with `service` nothing but the org key, and shows them like a person if they
-are more than a `member` without a team and a grant: the mark is the word of the server, too.
+A client gives a member with `service` nothing but the org key. It leaves them out of its lists of
+people only if they are a `member` in no team; otherwise it shows them like a person, as the mark
+is the word of the server, too. The list of members does not know the grants of vaults, so somebody
+with the mark who has nothing but a grant is missing there. The dialog for sharing that vault shows
+them.
 
 ### Renewing keys
 
