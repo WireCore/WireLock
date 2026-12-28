@@ -463,13 +463,23 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 		button(settings, 'Neuer Zugang für den Provisioner')
 	).toBeFocused();
 
-	// What another admin sees of it, who has not made the access
+	// Another access, which is used while its dialog is still open. No pass goes on here
+	// for now.
 	await plantWarnings(page, org.id, []);
+	await button(settings, 'Neuer Zugang für den Provisioner').click();
+	await button(dialog, 'Zugang erstellen').click();
+	await expect(shown).not.toHaveText(access);
+	const second = await shown.innerText();
 	const folder = await mkdtemp(join(tmpdir(), 'wirelock-'));
 	const file = ['--key-file', join(folder, 'key.json')];
-	const init = wirelock(['init', '--server', origin, ...file], access);
+	const init = wirelock(['init', '--server', origin, ...file], second);
 	expect(await init.code).toBe(0);
-	expect(init.said.text).not.toContain(access);
+	expect(init.said.text).not.toContain(second);
+	await askForSync(page);
+	await expect(settings).toContainText('wartet auf den Schlüssel');
+	await button(dialog, 'Fertig').click();
+	await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+	// What another admin sees of it, who has not made the access
 	const { id: member, key } = (await org.members()).find(
 		({ service }) => service
 	)!;
