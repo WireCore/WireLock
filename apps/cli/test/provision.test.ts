@@ -379,7 +379,9 @@ describe('a request beside the handing out', () => {
 
 	it.each([
 		['no answer', 'lost' as const],
+		['401', { status: 401, body: { code: 'A-UA' } }],
 		['429', { status: 429, body: { code: 'RL' } }],
+		['K-PR', { status: 403, body: { code: 'K-PR' } }],
 	])('holds up nobody if clearing up gets %s', async (_, answer) => {
 		const [ben, cat] = [await server.person(), await server.person()];
 		const { team } = await server.addTeam(ben, cat);
@@ -398,6 +400,9 @@ describe('a request beside the handing out', () => {
 		// One is enough to know
 		const tries = server.log.filter((line) => /^(DELETE|PUT) /.test(line));
 		expect(tries).toHaveLength(1);
+		await pass();
+		const about = lines.filter((line) => line.startsWith('Not cleared up'));
+		expect(about).toHaveLength(1);
 		server.answer = () => undefined;
 		await pass();
 		expect([server.vouches, server.own!.from]).toEqual([[], key.publicKey]);

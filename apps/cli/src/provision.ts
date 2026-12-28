@@ -136,6 +136,14 @@ export async function createProvisioner({
 	const pinTo = (subject: string, pin: Pins[string]) =>
 		pinAll({ [subject]: pin });
 
+	const tellFailure = (what: string, error: unknown) => {
+		const reason = reasonOf(error);
+		tellOnce(
+			what,
+			`${what}. ${reason[0]!.toUpperCase()}${reason.slice(1)}. It is tried again.`
+		);
+	};
+
 	// For what may fail without holding up the rest: it comes again with the next pass.
 	// `what` is told, once as long as it goes on.
 	async function attempt(
@@ -147,11 +155,7 @@ export async function createProvisioner({
 			return 'done';
 		} catch (error) {
 			if (endsPass(error)) throw error;
-			const reason = reasonOf(error);
-			tellOnce(
-				what,
-				`${what}. ${reason[0]!.toUpperCase()}${reason.slice(1)}. It is tried again.`
-			);
+			tellFailure(what, error);
 			return error instanceof Unreachable ? 'silent' : 'refused';
 		}
 	}
@@ -168,6 +172,7 @@ export async function createProvisioner({
 			mayClearUp = (await attempt(what, send(...request))) !== 'silent';
 		} catch (error) {
 			if (!(error instanceof ApiError)) throw error;
+			tellFailure(what, error);
 			mayClearUp = false;
 		}
 	}
