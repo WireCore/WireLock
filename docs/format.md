@@ -135,6 +135,11 @@ Private vaults cannot be read by any of this: they are sealed to the user key, w
 nobody else gets. After a recovery they stay closed until the old master password or the
 old recovery key opens the old record.
 
+The device that asks keeps the new record in `srv:next`: nothing in it opens without the new
+master password or recovery key. A new record that the server names waits in `srv:offered`, and
+counts only once a secret that the user types opens it. The pins and the anchors on a device open
+again with the membership key. What is in `srv:ticked` does not, and counts as empty.
+
 A membership key that ever had such a wrap has to be renewed when somebody who held the
 org key goes, also if recovery was switched off meanwhile.
 
@@ -384,7 +389,7 @@ After that it is the anchor. In any other case the vault is closed, and nothing 
 key, until the person accepts exactly this key. If it is in the lineage of the anchor, the server
 has gone back to an older state, as after a restored backup. That takes the click as well: a
 server can bring it about at any time. If the list of anchors is there but does not open, as after
-a recovery of the account, each vault that was in it takes a click.
+giving up the membership key, each vault that was in it takes a click.
 
 What this does not tell:
 
