@@ -462,6 +462,17 @@ test('leads to the old access when another device has deleted a closed vault', a
 	await synced(second, () =>
 		expect(row(second, 'Privates')).toBeVisible({ timeout: 1_000 })
 	);
+	// It has to remember the key of the organisation, which comes after the sync. Else it
+	// asks about that key first.
+	const hasPins = () =>
+		second.evaluate(async () => {
+			const { 'srv:orgKeys': known } =
+				await chrome.storage.local.get('srv:orgKeys');
+			return Object.values(
+				(known ?? {}) as Record<string, { pins?: string }>
+			).some(({ pins }) => pins);
+		});
+	await expect.poll(hasPins, { timeout: 15_000 }).toBe(true);
 	line.cut();
 	await inMenu(second, /^Privat /);
 	await second.locator('[data-new]').click();

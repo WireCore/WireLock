@@ -236,6 +236,42 @@ describe('the whole way', () => {
 		expect(await shown(other)).toEqual(inTeam);
 	});
 
+	// The sync alone tells a device of an organisation. Only the pass over the keys after it
+	// remembers whose key that is, and it can be cut off in between.
+	it.each([
+		{ what: 'has remembered', hasLooked: true, reasons: [] },
+		{ what: 'has only synced', hasLooked: false, reasons: ['released'] },
+	])(
+		'asks on a device which $what the key of the organisation: $reasons',
+		async ({ hasLooked, reasons }) => {
+			const other = ben.otherDevice();
+			if (hasLooked) await work(other);
+			else await other.on(() => runSync());
+			await released();
+			// Its session is over
+			await other.on(async () => {
+				const { signIn } = await import('../test/server');
+				await signIn(other.server);
+			});
+			await opened(other, async () => {});
+			await work(other);
+			await work(other);
+			const [warning, ...more] = await warnings(other);
+			expect(more).toEqual([]);
+			expect(warning ? [warning.reason] : []).toEqual(reasons);
+			if (warning) {
+				// It is the right key all the same, and a yes ends the question
+				expect(warning.key!.publicKey).toBe(org.orgKey!.publicKey);
+				await opened(other, async () =>
+					(await viewOf()).accept(warning)
+				);
+				await work(other);
+			}
+			expect(await warnings(other)).toEqual([]);
+			expect(await shown(other)).toEqual(inTeam);
+		}
+	);
+
 	it('leaves the old password in use until the approval, and takes it back', async () => {
 		await askAs(ben);
 		await onPage(ben, async () => {
