@@ -14,7 +14,7 @@ import {
 	readAccess,
 } from '@wirelock/core';
 import { readKeyFile } from '../src/keyfile.ts';
-import { FakeServer, secretOf } from './server.ts';
+import { FakeServer } from './server.ts';
 
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
@@ -124,6 +124,8 @@ describe('init', () => {
 		fake.access = '';
 		const { code, output } = await init(text);
 		expect([code, output]).toEqual([1, expect.stringMatching(/24 hours/)]);
+		// Somebody else can have used it
+		expect(output).toContain('remove the provisioner');
 		expect(await readdir(folder)).toEqual([]);
 	});
 
@@ -144,18 +146,54 @@ describe('init', () => {
 			return route.endsWith('/setup') ? 'lost' : answer;
 		};
 		expect((await init(await fake.accessText())).code).toBe(0);
-		await rm(path);
-		await rm(`${path}.pins`);
-		// It has not
-		fake.access = secretOf();
-		fake.handle = (route, body, bearer) =>
-			route.endsWith('/setup') ? 'lost' : handle(route, body, bearer);
+	});
+
+	const kept = ['key.json', 'key.json.pins'];
+	it.each([
+		['no answer', 'lost', 'lost'],
+		['no answer, then 500', 'lost', 500],
+		['no answer, then PV-IV', 'lost', 'PV-IV'],
+		['500', 500, 'lost'],
+		['500 with a code', 'IE', 'lost'],
+		['a page of a proxy', 520, 520],
+		['403 of a proxy', 403, 500],
+	])(
+		'keeps the key if the access may have been used: %s',
+		async (_, first, then) => {
+			const { handle } = fake;
+			const say = (what: string | number) =>
+				what === 'lost'
+					? ('lost' as const)
+					: typeof what === 'string'
+						? {
+								status: what === 'IE' ? 500 : 403,
+								body: { code: what },
+							}
+						: { status: what, body: 'x' };
+			fake.handle = (route, ...rest) => {
+				if (!route.endsWith('/setup')) return say(then);
+				handle.call(fake, route, ...rest);
+				return say(first);
+			};
+			const { code, output } = await init(await fake.accessText());
+			expect(code).toBe(1);
+			expect(output).toContain('may have used the access');
+			expect(output).toContain('code 3');
+			expect(await readdir(folder)).toEqual(kept);
+			// It is the one which the server has
+			fake.handle = handle;
+			expect((await readKeyFile(path)).token).toBe(fake.token);
+		}
+	);
+
+	it.each([
+		[403, 'PV-IV'],
+		[400, 'V-IP'],
+		[429, 'RL'],
+	])('takes %s %s for a no', async (status, code) => {
+		fake.answer = () => ({ status, body: { code } });
 		expect((await init(await fake.accessText())).code).toBe(1);
 		expect(await readdir(folder)).toEqual([]);
-		// Nobody knows: the key stays
-		fake.handle = () => 'lost';
-		expect((await init(await fake.accessText())).code).toBe(1);
-		expect(await readdir(folder)).toEqual(['key.json', 'key.json.pins']);
 	});
 });
 

@@ -149,12 +149,30 @@ export class FakeServer {
 		};
 	}
 
+	// Another key for a team, made by the server and sealed by a key which nobody has
+	async swapTeamKey(team: TeamDto, keyId: number) {
+		const [pair, nobody] = [await createTeamKey(), await createOrgKey()];
+		team.key = { keyId, publicKey: pair.publicKey, stale: false };
+		team.org = {
+			from: nobody.publicKey,
+			wrap: await wrapTeamKey(
+				...([team.id, keyId] as const),
+				{ type: 'org', id: this.orgId },
+				...([pair, nobody, this.orgKey.pair.publicKey] as const)
+			),
+		};
+	}
+
+	firstTeamKey = 1;
 	async addTeam(...members: Person[]) {
 		const pair = await createTeamKey();
 		const team: TeamDto = {
 			...{ id: randomId(), name: 'Sales', own: null, org: null },
 			members: members.map(({ id }) => id),
-			key: { keyId: 1, publicKey: pair.publicKey, stale: false },
+			key: {
+				...{ keyId: this.firstTeamKey, stale: false },
+				publicKey: pair.publicKey,
+			},
 		};
 		this.pairs.set(team.id, pair);
 		await this.sealTeam(team);
@@ -166,7 +184,8 @@ export class FakeServer {
 		const request = {
 			...{ id: randomId(), kind: 'team_key', teamId: team.id },
 			...{ memberId: who.id, keyId: who.keyId },
-			...{ publicKey: who.key.publicKey, teamKeyId: 1, ...over },
+			...{ publicKey: who.key.publicKey },
+			...{ teamKeyId: team.key!.keyId, ...over },
 		} as KeyRequest;
 		this.requests.push(request);
 		return request;

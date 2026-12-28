@@ -1,6 +1,6 @@
 // What the provisioner keeps: its key file, which is written once, and the pins beside
 // it. Whoever has the key file can open what the organisation can: docs/provisioner.md.
-import { open, rename, unlink } from 'node:fs/promises';
+import { open, rename, rm, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Pins } from '@wirelock/core';
 
@@ -34,8 +34,9 @@ export class KeyFileError extends Error {}
 
 const pinsOf = (path: string) => `${path}.pins`;
 
-async function write(path: string, text: string, flag: 'w' | 'wx') {
-	const handle = await open(path, flag, 0o600);
+// Never into a file that is there
+async function write(path: string, text: string) {
+	const handle = await open(path, 'wx', 0o600);
 	try {
 		await handle.writeFile(text);
 		await handle.sync();
@@ -60,8 +61,8 @@ const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
 export async function createKeyFile(path: string, file: KeyFile) {
 	const text = JSON.stringify({ v: VERSION, ...file }, null, '\t') + '\n';
 	try {
-		await write(pinsOf(path), '{}\n', 'wx');
-		await write(path, text, 'wx').catch(async (error: unknown) => {
+		await write(pinsOf(path), '{}\n');
+		await write(path, text).catch(async (error: unknown) => {
 			await unlink(pinsOf(path));
 			throw error;
 		});
@@ -136,7 +137,9 @@ export async function readPins(path: string): Promise<Pins> {
 // The old list or the new one, whenever it ends
 export async function writePins(path: string, pins: Pins) {
 	const next = `${pinsOf(path)}.new`;
-	await write(next, JSON.stringify(pins) + '\n', 'w');
+	// Of one which was interrupted, with rights which nobody knows
+	await rm(next, { force: true });
+	await write(next, JSON.stringify(pins) + '\n');
 	await rename(next, pinsOf(path));
 	await syncFolder(path);
 }

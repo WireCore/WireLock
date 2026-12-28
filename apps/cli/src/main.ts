@@ -5,7 +5,7 @@ import { Writable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { ApiError, Unreachable, createCall } from '@wirelock/client';
+import { ApiError, createCall } from '@wirelock/client';
 import {
 	createOrgKey,
 	exportUserKey,
@@ -79,6 +79,10 @@ async function askForAccess(): Promise<Access> {
 	});
 }
 
+// With a code of the protocol, which a proxy does not have
+const isRefusal = ({ code, status }: ApiError) =>
+	status >= 400 && status < 500 && /^[A-Z]{1,2}(-[A-Z]{1,4})?$/.test(code);
+
 async function init(server: string, path: string) {
 	const origin = originOf(server);
 	const { orgId, memberId, token, secret, orgKeyHash } = await askForAccess();
@@ -98,32 +102,23 @@ async function init(server: string, path: string) {
 		tag: await provisionerTag(secret, orgId, memberId, publicKey),
 	};
 	try {
-		await call(
-			...(['POST', '/api/v1/service/setup', setup] as const),
-			anything
-		).catch(async (error: unknown) => {
-			if (!(error instanceof Unreachable)) throw error;
-			// It may have arrived
-			await startSession(file);
-		});
+		await call('POST', '/api/v1/service/setup', setup, anything);
 	} catch (error) {
-		if (error instanceof Unreachable)
+		// Only the server itself says for sure that it has not taken the access
+		if (error instanceof ApiError && isRefusal(error)) {
+			await removeKeyFile(path);
 			throw new Failure(
-				'The server does not answer, and may have used the access or not. Start `wirelock provision`: if it ends with code 3, delete the key file and its list of pins, and make a new access.'
+				error.code === 'PV-IV'
+					? 'The access does not work: it was used already, replaced by a newer one, or is older than 24 hours. If you have not used it, somebody else may have: remove the provisioner in the extension at once. Then make a new access.'
+					: `The server refuses the setup (${error.status}).`
 			);
-		await removeKeyFile(path);
-		const isWrong =
-			error instanceof Removed ||
-			(error instanceof ApiError && error.code === 'PV-IV');
-		if (isWrong)
+		}
+		// It may have arrived
+		await startSession(file).catch(() => {
 			throw new Failure(
-				'The access is wrong, used or older than 24 hours. Make a new one in the extension.'
+				'It is not known whether the setup has worked: the server may have used the access. The key file stays. Start `wirelock provision` with it. If that ends with code 3, remove the provisioner in the extension, delete the key file and its list of pins, and make a new access.'
 			);
-		if (error instanceof ApiError)
-			throw new Failure(
-				`The server refuses the setup (${error.status}).`
-			);
-		throw error;
+		});
 	}
 	tell('The provisioner is set up. Its key has the fingerprint');
 	tell(`  ${await fingerprint(publicKey)}`);

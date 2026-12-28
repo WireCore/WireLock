@@ -3,6 +3,7 @@
 // server can name anybody and anything, so only the pins of this program count.
 import {
 	ApiError,
+	INVALID,
 	ORG,
 	Unreachable,
 	canVouch,
@@ -42,14 +43,18 @@ type TeamRequest = Extract<KeyRequest, { kind: 'team_key' }>;
 const SESSION_MS = 8 * 60_000;
 const PAGE = 50;
 const MAX_WAIT_S = 5 * 60;
+// Requests in a row without any answer, before a pass ends
+const MAX_SILENT = 3;
 
 // The server knows this provisioner no more
 export class Removed extends Error {}
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- names the type
 export const anything = (value: unknown): value is unknown => true;
-const isToken = (value: unknown): value is { token: string } =>
-	typeof (value as { token?: unknown } | null)?.token === 'string';
+const isToken = (value: unknown): value is { token: string } => {
+	const token = (value as { token?: unknown } | null)?.token;
+	return typeof token === 'string' && /^[\x21-\x7e]{1,4096}$/.test(token);
+};
 const isChallenge = (
 	value: unknown
 ): value is { id: string; serverPublicKey: string; nonce: string } => {
@@ -58,6 +63,17 @@ const isChallenge = (
 	>;
 	return [id, serverPublicKey, nonce].every((x) => typeof x === 'string');
 };
+
+// Another request has no chance then, or not for now
+const endsPass = (error: unknown) =>
+	error instanceof ApiError
+		? [401, 429].includes(error.status) || error.code === 'K-PR'
+		: !(error instanceof Unreachable);
+// The code can be any text
+const reasonOf = (error: unknown) =>
+	error instanceof ApiError
+		? `the server refuses with ${/^[\w-]{1,20}$/.test(error.code) ? error.code : 'an unknown code'} (${error.status})`
+		: 'the server does not answer';
 
 // The token of a new session. `Removed` if the server does not know the provisioner.
 export async function startSession(
@@ -112,10 +128,33 @@ export async function createProvisioner({
 		told.set(about, line);
 	}
 
-	async function pinTo(subject: string, pin: Pins[string]) {
-		const next = { ...pins, [subject]: pin };
+	async function pinAll(some: Pins) {
+		const next = { ...pins, ...some };
 		await savePins(next);
 		pins = next;
+	}
+	const pinTo = (subject: string, pin: Pins[string]) =>
+		pinAll({ [subject]: pin });
+
+	// For what may fail without holding up the rest: it comes again with the next pass.
+	// `what` is told, once as long as it goes on.
+	let silent = 0;
+	async function attempt(what: string, task: Promise<unknown>) {
+		try {
+			await task;
+			silent = 0;
+			return true;
+		} catch (error) {
+			if (endsPass(error)) throw error;
+			silent = error instanceof Unreachable ? silent + 1 : 0;
+			if (silent >= MAX_SILENT) throw error;
+			const reason = reasonOf(error);
+			tellOnce(
+				what,
+				`${what}. ${reason[0]!.toUpperCase()}${reason.slice(1)}. It is tried again.`
+			);
+			return false;
+		}
 	}
 
 	async function enter() {
@@ -126,7 +165,9 @@ export async function createProvisioner({
 		const { id, serverPublicKey, nonce } = await call(
 			...(['POST', `${path}/challenge`, undefined, isChallenge] as const)
 		);
-		const tag = await proofTag(key, serverPublicKey, nonce);
+		const tag = await proofTag(key, serverPublicKey, nonce).catch(() => {
+			throw new ApiError(INVALID, 200);
+		});
 		await call('POST', path, { id, tag }, anything);
 	}
 
@@ -163,11 +204,8 @@ export async function createProvisioner({
 					isDone = true;
 				}
 			}
-			if (isDone)
-				await send(
-					'DELETE',
-					`${inOrg}/vouches/${encodeURIComponent(id)}`
-				);
+			const path = `${inOrg}/vouches/${encodeURIComponent(id)}`;
+			if (isDone) await attempt('Not cleared up', send('DELETE', path));
 		}
 	}
 
@@ -198,10 +236,41 @@ export async function createProvisioner({
 		const wrap = await wrapOrgKey(
 			...([orgId, keyId, memberId, pair, key, from] as const)
 		);
-		await send('PUT', `${inOrg}/keys/mine`, { keyId, from, wrap });
+		const path = `${inOrg}/keys/mine`;
+		await attempt(
+			'The key of the organisation is not stored again',
+			send('PUT', path, { keyId, from, wrap })
+		);
 	}
 
-	async function give(request: TeamRequest, orgKey: KeyPair) {
+	// Before anything is given out. A server can still make the key of a new team itself, or
+	// one with a higher number: docs/protocol.md, "The provisioner".
+	const teamPin = (id: string) => `team:${id}`;
+	async function pinTeams() {
+		const next = new Map<string, Pins[string]>();
+		for (const { id, key } of teams) {
+			if (!key) continue;
+			const { keyId, publicKey } = key;
+			const found = checkPin(pins, teamPin(id), key);
+			if (found === 'same') continue;
+			const pin = new Map(Object.entries(pins)).get(teamPin(id));
+			if (!pin || keyId > pin.keyId)
+				next.set(teamPin(id), { keyId, publicKey });
+			else
+				tellOnce(
+					`team ${id}`,
+					`Refused: the server names another key for team ${id} than before. An owner or admin has to look at it.`
+				);
+		}
+		if (next.size > 0) await pinAll(Object.fromEntries(next));
+	}
+
+	// `isSure` false: a vouch for another key of a member may be there
+	async function give(
+		request: TeamRequest,
+		orgKey: KeyPair,
+		isSure: boolean
+	) {
 		const { teamId, teamKeyId, memberId: to, keyId, publicKey } = request;
 		const team = teams.find(({ id }) => id === teamId);
 		if (
@@ -209,16 +278,20 @@ export async function createProvisioner({
 			!team.org ||
 			team.key.stale ||
 			team.key.keyId !== teamKeyId ||
+			checkPin(pins, teamPin(teamId), team.key) !== 'same' ||
 			!team.members.includes(to) ||
 			to === memberId
 		)
 			return;
 		const found = checkPin(pins, to, { keyId, publicKey });
-		if (found === 'changed')
-			return tellOnce(
-				`member ${to}`,
-				`Refused: member ${to} has another key than before. An owner or admin has to give it the key of the team.`
-			);
+		if (found === 'changed') {
+			if (isSure)
+				tellOnce(
+					`member ${to}`,
+					`Refused: member ${to} has another key than before. An owner or admin has to give it the key of the team.`
+				);
+			return;
+		}
 		const pair = await openTeamKey(
 			...([teamId, teamKeyId, { type: 'org', id: orgId }] as const),
 			...([team.org.wrap, orgKey, team.org.from] as const),
@@ -236,15 +309,16 @@ export async function createProvisioner({
 			...([pair, key, publicKey] as const)
 		).catch(() => null);
 		if (!wrap) return;
-		await send(
-			'POST',
-			`key-requests/${encodeURIComponent(request.id)}/fulfill`,
-			{ keyId, teamKeyId, from: key.publicKey, wrap }
+		const path = `key-requests/${encodeURIComponent(request.id)}/fulfill`;
+		const body = { keyId, teamKeyId, from: key.publicKey, wrap };
+		const isGiven = await attempt(
+			`Not given: the key of team ${teamId} to member ${to}`,
+			send('POST', path, body)
 		);
-		tell(`Gave member ${to} the key of team ${teamId}.`);
+		if (isGiven) tell(`Gave member ${to} the key of team ${teamId}.`);
 	}
 
-	async function giveAll(count: number, orgKey: KeyPair) {
+	async function giveAll(count: number, orgKey: KeyPair, isSure: boolean) {
 		let after = '';
 		// The list cannot be longer, whatever the server says
 		for (let seen = 0; seen < count; seen += PAGE) {
@@ -257,15 +331,7 @@ export async function createProvisioner({
 			for (const request of page) {
 				if (!isKnownRequest(request) || request.kind !== 'team_key')
 					continue;
-				await give(request, orgKey).catch((error: unknown) => {
-					// One which fails holds up no other: it comes again
-					if (
-						!(error instanceof ApiError) ||
-						[401, 429].includes(error.status) ||
-						error.code === 'K-PR'
-					)
-						throw error;
-				});
+				await give(request, orgKey, isSure);
 			}
 			if (page.length < PAGE) return;
 			after = `?after=${encodeURIComponent(page.at(-1)!.id)}`;
@@ -273,6 +339,7 @@ export async function createProvisioner({
 	}
 
 	async function pass() {
+		silent = 0;
 		await enter();
 		const { orgs } = await api.sync({
 			keys: 0,
@@ -294,21 +361,26 @@ export async function createProvisioner({
 				'org',
 				'Waiting for the key of the organisation: an owner or admin has to open WireLock.'
 			);
-		const vouches = org.vouches
-			? await call(
-					'GET',
-					`/api/v1/${inOrg}/vouches`,
-					undefined,
-					isVouches
-				)
-			: [];
+		let vouches: VouchDto[] = [];
+		let failure: unknown;
+		if (org.vouches)
+			try {
+				const path = `/api/v1/${inOrg}/vouches`;
+				vouches = await call('GET', path, undefined, isVouches);
+			} catch (error) {
+				if (endsPass(error)) throw error;
+				failure = error;
+			}
 		if (!Object.hasOwn(pins, ORG)) await pinOrgKey(orgKey, vouches);
 		await takeVouches(vouches);
+		// Perhaps one of them speaks for this key
+		if (failure && checkPin(pins, ORG, orgKey) !== 'same') throw failure;
 		const pair = await openOrg(orgKey);
 		if (!pair) return;
 		await adopt(orgKey, pair);
 		tellOnce('org', 'Ready: new members of a team get its key.');
-		if (org.requests) await giveAll(org.requests, pair);
+		await pinTeams();
+		if (org.requests) await giveAll(org.requests, pair, !failure);
 	}
 
 	return async () => {
@@ -344,16 +416,13 @@ export async function repeat(
 			if (error instanceof Removed) return;
 			const isServer = error instanceof ApiError;
 			if (!isServer && !(error instanceof Unreachable)) throw error;
-			const reason = isServer
-				? `the server refuses with ${/^[\w-]{1,20}$/.test(error.code) ? error.code : 'an unknown code'} (${error.status})`
-				: 'the server does not answer';
 			// A session which has just ended is no reason to wait longer
 			wait = Math.max(
 				Math.min(interval * 2 ** failures, MAX_WAIT_S),
 				isServer ? Math.min(error.retryAfter ?? 0, 3600) : 0
 			);
 			failures = Math.min(failures + 1, 10);
-			tell(`Next try in ${wait} seconds: ${reason}.`);
+			tell(`Next try in ${wait} seconds: ${reasonOf(error)}.`);
 		}
 		await sleep(wait);
 	}

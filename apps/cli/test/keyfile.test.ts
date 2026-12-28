@@ -9,7 +9,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	KeyFileError,
 	createKeyFile,
@@ -18,6 +18,13 @@ import {
 	writePins,
 	type KeyFile,
 } from '../src/keyfile.ts';
+
+const { rename } = vi.hoisted(() => ({ rename: vi.fn() }));
+vi.mock('node:fs/promises', async (original) => {
+	const real = await original<typeof import('node:fs/promises')>();
+	rename.mockImplementation(real.rename);
+	return { ...real, rename };
+});
 
 const file: KeyFile = {
 	...{ server: 'https://lock.example.com', orgId: 'o', memberId: 'm' },
@@ -103,5 +110,23 @@ describe('the pins', () => {
 		expect(await readPins(path)).toEqual(pins);
 		await writePins(path, {});
 		expect(await readPins(path)).toEqual({});
+	});
+
+	it('are the old ones, whole, if new ones cannot be written', async () => {
+		await createKeyFile(path, file);
+		await writePins(path, pins);
+		rename.mockRejectedValueOnce(new Error('no'));
+		await expect(writePins(path, {})).rejects.toThrow('no');
+		expect(await readPins(path)).toEqual(pins);
+		await writePins(path, {});
+		expect(await readPins(path)).toEqual({});
+	});
+
+	it('do not take over the rights of what was left behind', async () => {
+		await createKeyFile(path, file);
+		await writeFile(`${path}.pins.new`, 'x');
+		await chmod(`${path}.pins.new`, 0o644);
+		await writePins(path, pins);
+		expect(await readPins(path)).toEqual(pins);
 	});
 });

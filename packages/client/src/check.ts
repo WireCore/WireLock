@@ -61,8 +61,10 @@ const list =
 		Array.isArray(value) && value.every(ok);
 
 const isString: Check = (value) => typeof value === 'string';
-// Of an organisation or a team, whose ids have no fixed form
-const isName: Check = (value) => isString(value) && value !== '';
+// Ids which are not made by a client: of an organisation, a team, an account or a request.
+// Nothing which says something else in a log or a path.
+const isName: Check = (value) =>
+	typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
 const isBoolean: Check = (value) => typeof value === 'boolean';
 const isTrue: Check = (value) => value === true;
 const isCount: Check = (value) =>

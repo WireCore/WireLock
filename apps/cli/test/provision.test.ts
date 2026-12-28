@@ -275,6 +275,211 @@ describe('what a hostile server asks for', () => {
 	});
 });
 
+describe('a request beside the handing out', () => {
+	const failing = {
+		'500': () => ({ status: 500, body: { code: 'IE' } }),
+		'409': () => ({ status: 409, body: { code: 'O-VER' } }),
+		'no answer': () => 'lost' as const,
+		'a page of a proxy': () => ({ status: 520, body: 'x' }),
+		'another shape': () => ({ status: 200, body: { surprise: true } }),
+	};
+	it.each(['500', '409', 'no answer', 'a page of a proxy'] as const)(
+		'holds up nobody if it fails with %s',
+		async (what) => {
+			const ben = await server.person();
+			const { team } = await server.addTeam(ben);
+			await pass();
+			await server.renewOrgKey();
+			server.answer = (route) =>
+				/^(DELETE|PUT) /.test(route) ? failing[what]() : undefined;
+			server.ask(team, ben);
+			await pass();
+			expect(server.given).toHaveLength(1);
+			// Tried again
+			server.answer = () => undefined;
+			await pass();
+			expect([server.vouches, server.own!.from]).toEqual([
+				[],
+				key.publicKey,
+			]);
+		}
+	);
+
+	it.each(['500', 'no answer', 'another shape'] as const)(
+		'is also the list of vouches: %s',
+		async (what) => {
+			const [ben, cat] = [await server.person(), await server.person()];
+			const { team } = await server.addTeam(ben, cat);
+			server.ask(team, ben);
+			await pass();
+			// Cat has another key than before, and the vouch for it does not come
+			const next = await createOrgKey();
+			await server.vouchFor(ben.id, 2, next.publicKey, ben.key);
+			server.answer = (route) =>
+				route.includes('/vouches') ? failing[what]() : undefined;
+			server.ask(team, ben, { keyId: 2, publicKey: next.publicKey });
+			server.ask(team, cat);
+			await pass();
+			expect(server.given).toHaveLength(2);
+			expect(isRefused()).toEqual([]);
+			server.answer = () => undefined;
+			await pass();
+			expect(server.given).toHaveLength(3);
+		}
+	);
+
+	it('gives nothing with an org key nobody could vouch for so far', async () => {
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		await pass();
+		await server.renewOrgKey();
+		server.ask(team, ben);
+		server.answer = (route) =>
+			route.includes('/vouches')
+				? { status: 500, body: { code: 'IE' } }
+				: undefined;
+		await expect(pass()).rejects.toThrow('IE');
+		expect([server.given, isRefused()]).toEqual([[], []]);
+		server.answer = () => undefined;
+		await pass();
+		expect(server.given).toHaveLength(1);
+	});
+
+	it.each([
+		[401, 'A-UA'],
+		[429, 'RL'],
+		[403, 'K-PR'],
+	])('ends the pass with %s', async (status, code) => {
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		await pass();
+		await server.vouchFor(ben.id, 2, key.publicKey, key);
+		await server.giveOrgKey();
+		server.ask(team, ben);
+		for (const route of ['GET /api/v1/orgs/org-1/vouches', 'PUT ']) {
+			server.answer = (now) =>
+				now.startsWith(route) ? { status, body: { code } } : undefined;
+			await expect(pass()).rejects.toThrow(code);
+			expect(server.given).toEqual([]);
+		}
+	});
+
+	it('ends the pass if the server is gone', async () => {
+		const people = await Promise.all(
+			Array.from({ length: 9 }, () => server.person())
+		);
+		const { team } = await server.addTeam(...people);
+		for (const who of people) server.ask(team, who);
+		server.answer = (route) =>
+			route.endsWith('/fulfill') ? 'lost' : undefined;
+		await expect(pass()).rejects.toThrow(Unreachable);
+		const tries = server.log.filter((line) => line.endsWith('/fulfill'));
+		expect(tries).toHaveLength(3);
+	});
+
+	it('is told once if the server keeps refusing it', async () => {
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		server.ask(team, ben);
+		server.answer = (route) =>
+			route.endsWith('/fulfill')
+				? { status: 409, body: { code: 'T-VER' } }
+				: undefined;
+		await pass();
+		await pass();
+		expect(lines).toEqual([
+			'Ready: new members of a team get its key.',
+			`Not given: the key of team ${team.id} to member ${ben.id}. The server refuses with T-VER (409). It is tried again.`,
+		]);
+	});
+});
+
+describe('the key of a team', () => {
+	const swap = async (keyId: number) => {
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		server.ask(team, ben);
+		await pass();
+		const cat = await server.person();
+		team.members.push(cat.id);
+		await server.swapTeamKey(team, keyId);
+		server.ask(team, cat, { teamKeyId: keyId });
+		await pass();
+		await pass();
+		return { team, cat };
+	};
+
+	it.each([
+		['another one under the same number', 2],
+		['one from before', 1],
+	])('is refused and told once: %s', async (_, keyId) => {
+		server.firstTeamKey = 2;
+		const { team } = await swap(keyId);
+		expect(server.given).toHaveLength(1);
+		expect(isRefused()).toEqual([
+			`Refused: the server names another key for team ${team.id} than before. An owner or admin has to look at it.`,
+		]);
+	});
+
+	it('is pinned before anybody asks for it', async () => {
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		await pass();
+		await server.swapTeamKey(team, 1);
+		server.ask(team, ben);
+		await pass();
+		expect(server.given).toEqual([]);
+		expect(isRefused()).toHaveLength(1);
+	});
+
+	it('may be a renewed one', async () => {
+		await swap(2);
+		expect(server.given).toHaveLength(2);
+		expect(isRefused()).toEqual([]);
+	});
+
+	it('is read also by a list of pins from before', async () => {
+		const { keyId, pair } = server.orgKey;
+		pins = { org: { keyId, publicKey: pair.publicKey, confirmed: true } };
+		await start();
+		const ben = await server.person();
+		const { team } = await server.addTeam(ben);
+		server.ask(team, ben);
+		await pass();
+		expect(server.given).toHaveLength(1);
+		expect(pins).toHaveProperty([`team:${team.id}`, 'keyId'], 1);
+	});
+});
+
+describe('what has another form', () => {
+	it.each(['id of a team', 'id of a request', 'challenge', 'token'])(
+		'is no answer, and forges no line: %s',
+		async (what) => {
+			const ben = await server.person();
+			const { team } = await server.addTeam(ben);
+			const request = server.ask(team, ben);
+			const bad = 'x\nReady: \u001b[2J';
+			if (what === 'id of a team') team.id = bad;
+			if (what === 'id of a request') request.id = bad;
+			server.answer = (route) =>
+				what === 'token' && route.endsWith('/session')
+					? { status: 201, body: { token: bad } }
+					: what === 'challenge' && route.endsWith('/challenge')
+						? {
+								status: 201,
+								body: {
+									...{ id: 'x', nonce: 'x' },
+									serverPublicKey: 'A'.repeat(43),
+								},
+							}
+						: undefined;
+			await expect(pass()).rejects.toMatchObject({ code: 'invalid' });
+			expect(server.given).toEqual([]);
+			expect(lines.join()).not.toContain('\u001b');
+		}
+	);
+});
+
 describe('the session', () => {
 	it('is used again, and renewed before it ends', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
