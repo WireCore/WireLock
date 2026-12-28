@@ -621,9 +621,9 @@ async function unsealVault(
 	const { revision } = target;
 	// Else the next sync takes the conflict of two names for solved
 	const base =
-		wasNamedThere && mark?.base
-			? { ...there, name: mark.base.name }
-			: there;
+		!wasNamedThere || !mark
+			? there
+			: mark.base && { ...there, name: mark.base.name };
 	const next: Mark | undefined = isNamedHere
 		? {
 				...{ revision, base },
