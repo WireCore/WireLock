@@ -12,8 +12,8 @@ export interface QuickSave {
 }
 
 // What the background hands to the popup: a page, or that all tabs of a window are to
-// be saved. `windowId`: the popup may be in a window of its own.
-export type Waiting = QuickSave | { tabs: true; windowId?: number };
+// be saved
+export type Waiting = QuickSave | { tabs: true };
 
 export const TAKE_QUICK_SAVE = 'takeQuickSave';
 

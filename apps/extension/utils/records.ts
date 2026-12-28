@@ -78,9 +78,13 @@ export class StorageError extends Error {
 	// With `full`: the bytes which were missing, unless the browser refused
 	readonly missing?: number;
 
-	constructor(code: StorageErrorCode, missing?: number) {
+	// With `itemTooLarge`: the keys of these records, unless the browser refused
+	readonly keys?: string[];
+
+	constructor(code: StorageErrorCode, missing?: number, keys?: string[]) {
 		super(code);
 		this.missing = missing;
+		this.keys = keys;
 		this.name = 'StorageError';
 		this.code = code;
 	}
@@ -203,8 +207,15 @@ export const bytesOf = (data: Record<string, unknown>) =>
 
 async function checkQuota(set: Record<string, unknown>): Promise<void> {
 	const { sync } = browser.storage;
-	if (sizes(set).some((size) => size > SYNC_ITEM_QUOTA))
-		throw new StorageError('itemTooLarge');
+	const large = Object.entries(set).filter(
+		([key, value]) => bytesOf({ [key]: value }) > SYNC_ITEM_QUOTA
+	);
+	if (large.length > 0)
+		throw new StorageError(
+			'itemTooLarge',
+			undefined,
+			large.map(([key]) => key)
+		);
 	const keys = Object.keys(set);
 	const replaced = await sync.get<Record<string, unknown>>(keys);
 	const changesAccount =

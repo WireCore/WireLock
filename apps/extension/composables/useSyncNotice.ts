@@ -223,6 +223,11 @@ function create() {
 		return undefined;
 	});
 
+	// About a key: the sync itself works
+	const isAboutKeys = computed(() =>
+		['keys', 'released', 'compare', 'oldKey'].includes(notice.value ?? '')
+	);
+
 	// Whether the server has everything, also while there is nothing to tell
 	// Also what waits where the user has no access any more
 	const unsentCount = computed(
@@ -302,6 +307,7 @@ function create() {
 
 	return {
 		notice,
+		isAboutKeys,
 		alarm,
 		asksAccess,
 		putOffAccess,

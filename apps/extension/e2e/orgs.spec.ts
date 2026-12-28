@@ -371,7 +371,9 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 	const target = field(popup, 'Tresor');
 	await expect(target.locator('option')).toHaveCount(2);
 	await expect(target.locator('option:checked')).toHaveText('Zum Schreiben');
-	const reach = popup.getByText('Alle mit Zugriff auf „Zum Schreiben“');
+	const reach = popup.getByText(
+		'Alle mit Zugriff auf „Zum Schreiben“ können danach diesen Ordner mit seinen Tabs öffnen.'
+	);
 	await expect(reach).toBeVisible();
 	await target.selectOption({ index: 0 });
 	await expect(reach).toHaveCount(0);
@@ -413,6 +415,12 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 	await expect(row(two, 'Seite')).toBeHidden();
 	await two.getByRole('navigation').locator('[data-vault]').first().click();
 	await expect(row(two, 'Seite')).toBeVisible();
+	// Nor do tabs go elsewhere without a word
+	await button(saving, 'Tabs speichern').click();
+	await expect(field(saving, 'Tresor')).toHaveCount(0);
+	await expect(
+		saving.getByText('Dein neuer Ordner kommt in „Privat“.')
+	).toBeVisible();
 
 	// Nothing to take back either from what others threw away
 	await row(one, 'Erste').click();

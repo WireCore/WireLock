@@ -145,6 +145,19 @@ describe('items', () => {
 		]);
 	});
 
+	// Chrome gives the entries by their random ids
+	it('gives the urls in the order of the list', () => {
+		const items = [
+			bookmark('x', 'a', 3),
+			bookmark('y', 'a', 1),
+			folder('a'),
+			bookmark('z', 'a', 2),
+		];
+		expect(folderUrls(items, 'a')).toEqual(
+			['y', 'z', 'x'].map((id) => `https://${id}.example/`)
+		);
+	});
+
 	it('terminates on cyclic data', () => {
 		expect(descendantIds(cycle, 'a').sort()).toEqual(['a', 'b', 'x']);
 		expect(folderPath(cycle, 'a').map((f) => f.id)).toEqual(['a']);

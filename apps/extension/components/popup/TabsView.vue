@@ -20,8 +20,11 @@
 	import { domainOf, longDate } from '@@/utils/items';
 	import { report } from '@@/utils/report';
 
-	// `windowId`: the window whose tabs are meant, else the one of the popup
-	const props = defineProps<{ vaultId: string; windowId?: number }>();
+	const props = defineProps<{
+		vaultId: string;
+		// It is not where the default folder is: nothing can be saved there any more
+		isOther?: boolean;
+	}>();
 	const emit = defineEmits<{ back: []; saved: [count: number] }>();
 
 	const { t, locale } = useI18n();
@@ -49,19 +52,21 @@
 	const ticked = computed(() =>
 		(tabs.value ?? []).filter(({ id }) => !unticked.value.has(id))
 	);
+	const unread = ref(false);
+	// In a window of its own the popup is told which one is meant: `background.ts`
+	const source = new URLSearchParams(location.search).get('window');
 	onMounted(async () => {
-		tabs.value = await readTabs(props.windowId).catch((error: unknown) => {
+		try {
+			tabs.value = await readTabs(source ? Number(source) : undefined);
+		} catch (error) {
 			report(error);
-			return [];
-		});
+			unread.value = true;
+		}
 	});
 
-	// Who can read them there
-	const reach = computed(() => {
-		const to = vaults.value.find((v) => v.id === vault.value);
-		const n = ticked.value.length;
-		return to?.shared && t('place.reach', { n, to: to.name }, n);
-	});
+	const target = computed(() =>
+		vaults.value.find((v) => v.id === vault.value)
+	);
 
 	const busy = ref(false);
 	const failed = shallowRef<unknown>(null);
@@ -96,6 +101,9 @@
 	</header>
 	<form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
 		<div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
+			<Alert v-if="isOther && target" status="info">
+				{{ t('tabs.missing', { name: target.name }) }}
+			</Alert>
 			<Field :label="t('folder.new')">
 				<Input v-model="name" v-focus autocomplete="off" />
 			</Field>
@@ -108,20 +116,23 @@
 				/>
 			</Field>
 			<!-- Always there: a new live region is not announced -->
-			<div role="status" :class="{ 'sr-only': !reach }">
+			<div role="status" :class="{ 'sr-only': !target?.shared }">
 				<Alert
-					v-if="reach"
+					v-if="target?.shared"
 					status="warn"
 					:title="t('place.reachTitle')"
 				>
-					{{ reach }}
+					{{ t('tabs.reach', { name: target.name }) }}
 				</Alert>
 			</div>
 			<fieldset>
 				<legend class="pb-1 text-[13px] font-medium">
 					{{ t('tabs.inWindow') }}
 				</legend>
-				<p v-if="tabs?.length === 0" class="text-muted">
+				<Alert v-if="unread" status="danger">
+					{{ t('tabs.unread') }}
+				</Alert>
+				<p v-else-if="tabs?.length === 0" class="text-muted">
 					{{ t('tabs.none') }}
 				</p>
 				<Checkbox

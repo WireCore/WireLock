@@ -43,6 +43,7 @@
 	const { t } = useI18n();
 	const {
 		notice,
+		isAboutKeys,
 		alarm,
 		asksAccess,
 		putOffAccess,
@@ -310,9 +311,6 @@
 			notice.value ?? ''
 		)
 	);
-	const isCheck = computed(() =>
-		['keys', 'released', 'compare', 'oldKey'].includes(notice.value ?? '')
-	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
 	);
@@ -376,7 +374,7 @@
 				notice === 'noVaults' ||
 				isVault ||
 				isTold ||
-				isCheck ||
+				isAboutKeys ||
 				notice === 'recovered' ||
 				(!isPlain && !settings)
 			"
@@ -464,7 +462,7 @@
 			>
 				{{ t('common.lock') }}
 			</Button>
-			<template v-else-if="isCheck">
+			<template v-else-if="isAboutKeys">
 				<Button size="sm" variant="soft" @click="emit('keys')">
 					{{
 						t(

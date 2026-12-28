@@ -161,7 +161,7 @@ describe('a quick save', () => {
 	it('hands over that all tabs of the window are wanted, once', async () => {
 		choose(4, {}, { url: 'chrome://newtab/', windowId: 7 });
 		expect(openPopup).toHaveBeenCalledOnce();
-		expect(await ask()).toEqual([{ tabs: true, windowId: 7 }]);
+		expect(await ask()).toEqual([{ tabs: true }]);
 		expect(await ask()).toEqual([null]);
 	});
 
@@ -222,6 +222,25 @@ describe('a quick save', () => {
 		);
 		expect(await ask()).toEqual([{ ...PAGE, choose: false }]);
 	});
+
+	it.each([
+		['a page', 1, PAGE.url],
+		['all tabs', 4, PAGE.url],
+		['nothing', 1, 'chrome://newtab/'],
+	])(
+		'tells that window which one it was called from, also with %s',
+		async (_, item, url) => {
+			openPopup.mockRejectedValue(new Error('no window'));
+			choose(item, {}, { url, windowId: 7 });
+			await vi.waitFor(() =>
+				expect(createWindow).toHaveBeenCalledWith(
+					expect.objectContaining({
+						url: 'chrome-extension://id/popup.html?window=7',
+					})
+				)
+			);
+		}
+	);
 
 	it('leaves no trace in the storage, the menu or the console', async () => {
 		const log = vi.spyOn(console, 'error').mockImplementation(() => {});

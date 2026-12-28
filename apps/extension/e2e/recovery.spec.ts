@@ -329,6 +329,14 @@ test('asks on a new device before it takes the keys which came back', async () =
 	await expect(notice).toContainText(
 		'Das ist nach einer Wiederherstellung normal.'
 	);
+	const problem = other.getByText('Abgleich gestört');
+	await expect(
+		other.locator('header').getByText('Schlüssel prüfen')
+	).toBeVisible();
+	await expect(problem).toHaveCount(0);
+	await inMenu(other, 'Einstellungen');
+	await expect(other.getByText('verbunden', { exact: true })).toBeVisible();
+	await expect(problem).toHaveCount(0);
 
 	// The old password would hand over the private vaults: not before the characters of
 	// the device which made the access were looked at

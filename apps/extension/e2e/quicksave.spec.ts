@@ -383,21 +383,21 @@ test('other folder opens the form', async () => {
 	await expect(row(PAGE.title)).toBeFocused();
 });
 
-// Moves the vault there and leaves 100 bytes for entries
-const fillCloud = () =>
-	app.evaluate(async () => {
+// Moves the vault there and leaves `room` bytes for entries
+const fillCloud = (room = 100) =>
+	app.evaluate(async (room) => {
 		const { local, sync } = chrome.storage;
 		const vault = Object.entries(await local.get(null)).filter(([key]) =>
 			key.startsWith('wl1:')
 		);
 		await sync.set(Object.fromEntries(vault));
-		const free = 102_400 - 1_024 - 100 - (await sync.getBytesInUse(null));
+		const free = 102_400 - 1_024 - room - (await sync.getBytesInUse(null));
 		for (let left = free, i = 10; left > 0; left -= 8_000, i++)
 			await sync.set({
 				[`f${i}`]: 'x'.repeat(Math.max(0, Math.min(left, 8_000) - 5)),
 			});
 		await local.set({ savingMethod: 'browsercloud' });
-	});
+	}, room);
 
 test('keeps the input when the browser cloud is full', async () => {
 	await fillCloud();
@@ -473,16 +473,14 @@ test('saves the tabs of the window, and opens them again', async () => {
 		TABS.map((url) => new URL(url).host)
 	);
 	await button('Alle 3 Links in Tabs öffnen').click();
-	// As the browser says: these pages may be asked for before the route is there. It
-	// also decides beside which tab a new one goes.
+	// As the browser says: these pages may be asked for before the route is there
 	const opened = () =>
 		app.evaluate(async () =>
 			(await chrome.tabs.query({}))
 				.map(({ url, pendingUrl }) => pendingUrl || url)
 				.filter((url) => url?.startsWith('https:'))
-				.sort()
 		);
-	await expect.poll(opened).toEqual([...TABS].sort());
+	await expect.poll(opened).toEqual(TABS);
 });
 
 test('locked: saves all tabs after unlocking, from the context menu', async () => {
@@ -509,9 +507,50 @@ test('finds the tabs from a window of its own', async () => {
 	const opened = context.waitForEvent('page');
 	await chooseMenu('save-tabs', true);
 	popup = await opened;
-	await expect(popup.getByRole('checkbox')).toHaveCount(3);
+	const boxes = popup.getByRole('checkbox');
+	await expect(boxes).toHaveCount(3);
 	await button('Abbrechen').click();
 	await expect(heading('WireLock')).toBeFocused();
+	await button('Tabs speichern').click();
+	await expect(boxes).toHaveCount(3);
+	await popup.close();
+
+	// Also if it was opened for a page
+	const again = context.waitForEvent('page');
+	await chooseMenu('save-default', true);
+	popup = await again;
+	await expect(text('Gespeichert')).toBeVisible();
+	await button('Tabs speichern').click();
+	await expect(popup.getByRole('checkbox')).toHaveCount(3);
+});
+
+test('says when the tabs cannot be read', async () => {
+	await openPopup();
+	await popup.evaluate(() => {
+		chrome.tabs.query = () => Promise.reject(new Error('no'));
+	});
+	await button('Tabs speichern').click();
+	await expect(alertOf(popup)).toContainText(
+		'Die Tabs ließen sich nicht lesen.'
+	);
+	await expect(popup.getByText('gibt es keinen Tab')).toHaveCount(0);
+	await expect(button('0 Tabs speichern')).toBeDisabled();
+});
+
+test('names a tab which is too large for the browser cloud', async () => {
+	await fillCloud(20_000);
+	await openTabs();
+	const page = await context.newPage();
+	await page.goto(`https://a.example/?${'x'.repeat(9_000)}`);
+	await quickSave('save-tabs');
+	await button('4 Tabs speichern').click();
+	await expect(alertOf(popup)).toContainText('Ein Tab ist zu groß');
+	await expect(alertOf(popup).getByRole('listitem')).toHaveText([
+		'Page of a.example',
+	]);
+	await popup.getByRole('checkbox').last().press('Space');
+	await button('3 Tabs speichern').click();
+	await expect(text('3 Tabs gespeichert')).toBeVisible();
 });
 
 test('saves no folder without its tabs when the browser cloud is full', async () => {

@@ -2,6 +2,7 @@ import { randomId } from '@wirelock/core';
 import type { Bookmark, Folder } from '../types/items';
 import { readable, shortUrl } from '../utils/items';
 import { canSave } from '../utils/quickSave';
+import { ITEM, StorageError } from '../utils/records';
 import { urlKey } from '../utils/url';
 import { useItems } from './useItems';
 
@@ -11,6 +12,16 @@ export interface OpenTab {
 	url: string;
 	// In any open vault
 	isSaved: boolean;
+}
+
+// Each of these is more than the browser cloud takes for one entry
+export class LargeTabsError extends StorageError {
+	readonly tabs: OpenTab[];
+
+	constructor(tabs: OpenTab[]) {
+		super('itemTooLarge');
+		this.tabs = tabs;
+	}
 }
 
 // What can be saved of this window, or of the one with the id: each address once,
@@ -58,7 +69,15 @@ async function saveTabs(
 		// The lists sort by it
 		createdAt: now - tabs.length + i,
 	}));
-	await useItems().addAll([folder, ...bookmarks], []);
+	try {
+		await useItems().addAll([folder, ...bookmarks], []);
+	} catch (error) {
+		const keys = error instanceof StorageError ? error.keys : undefined;
+		const large = tabs.filter((_, i) =>
+			keys?.includes(ITEM + bookmarks.at(i)?.id)
+		);
+		throw large.length > 0 ? new LargeTabsError(large) : error;
+	}
 	return bookmarks.length;
 }
 

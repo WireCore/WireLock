@@ -97,7 +97,8 @@ describe('saveTabs', () => {
 		expect(writes[0]).toHaveLength(4);
 
 		await store.load();
-		const items = readable(store.items.value);
+		// In any order, as Chrome gives them by their random ids
+		const items = readable(store.items.value).reverse();
 		const [folder, ...more] = childrenOf(items, null);
 		expect(more).toEqual([]);
 		expect(folder).toMatchObject({ type: 'folder', name: 'Research' });
@@ -118,6 +119,22 @@ describe('saveTabs', () => {
 		).rejects.toMatchObject({ name: 'StorageError', code: 'full' });
 		expect(await vaultData('sync')).toEqual(before);
 		expect(store.items.value).toEqual([]);
+	});
+
+	it('names the tabs which are too large for the browser cloud', async () => {
+		const { store, saveTabs } = await open('browsercloud');
+		const [{ id: vaultId }] = store.vaults.value;
+		const large = openTab(4, `https://d.example/?${'x'.repeat(9_000)}`);
+		const before = await vaultData('sync');
+		await expect(
+			saveTabs([...THREE, large], 'Research', vaultId)
+		).rejects.toMatchObject({ code: 'itemTooLarge', tabs: [large] });
+		expect(await vaultData('sync')).toEqual(before);
+		// The folder itself is no tab
+		await expect(
+			saveTabs(THREE, 'x'.repeat(9_000), vaultId)
+		).rejects.not.toHaveProperty('tabs');
+		expect(await saveTabs(THREE, 'Research', vaultId)).toBe(3);
 	});
 
 	it('refuses a shared vault which is only for reading', async () => {

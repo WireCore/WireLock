@@ -137,13 +137,14 @@ function pathIn(folders: Map<string, Folder>, id: string | null): Folder[] {
 	return path;
 }
 
+// Also of the folders inside, in the order of the lists
 export function folderUrls(items: ReadableItem[], id: string): string[] {
 	const ids = new Set(descendantIds(items, id));
-	return items.flatMap((i) =>
-		i.type === 'bookmark' && i.parentId !== null && ids.has(i.parentId)
-			? [i.url]
-			: []
-	);
+	return items
+		.filter((i) => i.type === 'bookmark')
+		.filter((i) => i.parentId !== null && ids.has(i.parentId))
+		.sort(byOrder)
+		.map((i) => i.url);
 }
 
 const linesOf = (note: Note) =>

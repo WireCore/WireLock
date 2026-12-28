@@ -141,7 +141,7 @@
 		| { name: 'save'; page: Page; now: boolean }
 		// `same`: the entries with its address, the newest first
 		| { name: 'exists'; page: Page; now: boolean; same: Bookmark[] }
-		| { name: 'tabs'; windowId?: number }
+		| { name: 'tabs'; vaultId: string; isOther: boolean }
 		| { name: 'trash' }
 		| { name: 'filter' };
 	const view = ref<View>({ name: 'list' });
@@ -346,8 +346,7 @@
 		() => loaded.value && props.quickSave,
 		(waiting) => {
 			if (!waiting) return;
-			if ('tabs' in waiting)
-				view.value = { name: 'tabs', windowId: waiting.windowId };
+			if ('tabs' in waiting) askTabs();
 			// Never at once to where nobody has asked for
 			else askSave(waiting, !waiting.choose && !isDefaultGone.value);
 		}
@@ -404,9 +403,17 @@
 		view.value = { name: 'trash' };
 	}
 
+	// The place as it is now: the form keeps the vault with which it began
+	function askTabs() {
+		view.value = {
+			name: 'tabs',
+			vaultId: usualPlace.value.vaultId,
+			isOther: isOtherPlace(usualPlace.value, storedPlace.value),
+		};
+	}
 	function showTabs() {
 		left = 'tabs';
-		view.value = { name: 'tabs' };
+		askTabs();
 	}
 	async function tabsSaved(n: number) {
 		showList();
@@ -654,8 +661,8 @@
 
 		<TabsView
 			v-else-if="view.name === 'tabs'"
-			:vault-id="usualPlace.vaultId"
-			:window-id="view.windowId"
+			:vault-id="view.vaultId"
+			:is-other="view.isOther"
 			@back="showList"
 			@saved="tabsSaved"
 		/>

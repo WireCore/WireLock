@@ -35,7 +35,7 @@
 		useStorageMove();
 	const { accountId } = useAuth();
 	const { login } = useServer();
-	const { notice, unsentCount, isInSync } = useSyncNotice();
+	const { notice, isAboutKeys, unsentCount, isInSync } = useSyncNotice();
 
 	const isCloud = computed(() => props.savingMethod === 'browsercloud');
 	const place = computed(
@@ -134,7 +134,7 @@
 					{{ t('sync.offline') }}
 				</Badge>
 				<Badge
-					v-else-if="notice && notice !== 'conflict'"
+					v-else-if="notice && notice !== 'conflict' && !isAboutKeys"
 					variant="warn"
 				>
 					{{ t('sync.problem') }}

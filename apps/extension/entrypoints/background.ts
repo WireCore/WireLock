@@ -65,10 +65,16 @@ function takePending(): Waiting | null {
 const quickSave = (
 	title: string | undefined,
 	url: string | undefined,
-	choose: boolean
-) => handOver(canSave(url) ? { title: title || url, url, choose } : undefined);
+	choose: boolean,
+	windowId?: number
+) =>
+	handOver(
+		canSave(url) ? { title: title || url, url, choose } : undefined,
+		windowId
+	);
 
-async function handOver(waiting?: Waiting): Promise<void> {
+// `windowId`: where the user was
+async function handOver(waiting?: Waiting, windowId?: number): Promise<void> {
 	pending = waiting && { waiting, at: Date.now() };
 	try {
 		// Before anything else is awaited: Firefox wants the user's click
@@ -77,7 +83,9 @@ async function handOver(waiting?: Waiting): Promise<void> {
 		try {
 			await browser.windows.create({
 				type: 'popup',
-				url: browser.runtime.getURL('/popup.html'),
+				url:
+					browser.runtime.getURL('/popup.html') +
+					(windowId === undefined ? '' : `?window=${windowId}`),
 				width: 380,
 				height: 640,
 			});
@@ -113,15 +121,17 @@ export default defineBackground(() => {
 		const choose = info.menuItemId === MENU_CHOOSE;
 		void (
 			info.menuItemId === MENU_TABS
-				? handOver({ tabs: true, windowId: tab?.windowId })
+				? handOver({ tabs: true }, tab?.windowId)
 				: info.linkUrl
-					? quickSave(linkText, info.linkUrl, choose)
-					: quickSave(tab?.title, tab?.url, choose)
+					? quickSave(linkText, info.linkUrl, choose, tab?.windowId)
+					: quickSave(tab?.title, tab?.url, choose, tab?.windowId)
 		).catch(report);
 	});
 	browser.commands.onCommand.addListener((command, tab) => {
 		if (command === 'save-page')
-			void quickSave(tab?.title, tab?.url, false).catch(report);
+			void quickSave(tab?.title, tab?.url, false, tab?.windowId).catch(
+				report
+			);
 	});
 	browser.runtime.onMessage.addListener(
 		(message: { type?: string }, sender, sendResponse) => {

@@ -14,6 +14,7 @@
 	import { copyText } from '@@/utils/clipboard';
 	import { report } from '@@/utils/report';
 	import { useItems } from '@@/composables/useItems';
+	import { LargeTabsError } from '@@/composables/useTabs';
 	import { openPage } from '@@/utils/pages';
 	import { StorageError } from '@@/utils/records';
 	import { trashBytes } from '@@/utils/trash';
@@ -40,6 +41,9 @@
 	const { vaults } = useItems();
 	const code = computed(() =>
 		props.error instanceof StorageError ? props.error.code : undefined
+	);
+	const largeTabs = computed(() =>
+		props.error instanceof LargeTabsError ? props.error.tabs : []
 	);
 	const message = computed(() => {
 		if (code.value === 'itemTooLarge') return 'settings.itemLimit';
@@ -159,6 +163,16 @@
 				{{ t('storage.copyTyped') }}
 			</Button>
 		</div>
+		<template v-else-if="largeTabs.length > 0">
+			{{ t('tabs.tooLarge', { n: largeTabs.length }, largeTabs.length) }}
+			<ul class="mt-1 list-disc pl-5">
+				<li v-for="tab in largeTabs" :key="tab.id">
+					<span class="line-clamp-2 font-semibold wrap-anywhere">
+						{{ tab.title }}
+					</span>
+				</li>
+			</ul>
+		</template>
 		<template v-else>{{ t(message) }}</template>
 		<DiscardDialog v-model:open="asking" @discard="leave" />
 	</Alert>

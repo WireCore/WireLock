@@ -437,6 +437,10 @@
 		"inWindow": "Tabs in this window",
 		"known": "already saved",
 		"none": "There is no tab in this window which WireLock can save.",
+		"unread": "The tabs could not be read. Go back and try again.",
+		"missing": "You can no longer save to the vault of your default folder. Your new folder goes into “{name}”.",
+		"reach": "Everyone with access to “{name}” can open this folder with its tabs afterwards.",
+		"tooLarge": "A tab is too large. An entry in the browser cloud can be 8 KB at most. Nothing was saved. Untick it to save the rest: | {n} tabs are too large. An entry in the browser cloud can be 8 KB at most. Nothing was saved. Untick them to save the rest:",
 		"submit": "Save {n} tab | Save {n} tabs",
 		"saved": "{n} tab saved | {n} tabs saved"
 	},

@@ -437,6 +437,10 @@
 		"inWindow": "Tabs in diesem Fenster",
 		"known": "schon gespeichert",
 		"none": "In diesem Fenster gibt es keinen Tab, den WireLock speichern kann.",
+		"unread": "Die Tabs ließen sich nicht lesen. Geh zurück und versuch es noch einmal.",
+		"missing": "Im Tresor deines Standardordners kannst du nicht mehr speichern. Dein neuer Ordner kommt in „{name}“.",
+		"reach": "Alle mit Zugriff auf „{name}“ können danach diesen Ordner mit seinen Tabs öffnen.",
+		"tooLarge": "Ein Tab ist zu groß. In der Browsercloud darf ein Eintrag höchstens 8 KB haben. Es wurde nichts gespeichert. Nimm den Haken weg, dann geht der Rest: | {n} Tabs sind zu groß. In der Browsercloud darf ein Eintrag höchstens 8 KB haben. Es wurde nichts gespeichert. Nimm die Haken weg, dann geht der Rest:",
 		"submit": "{n} Tab speichern | {n} Tabs speichern",
 		"saved": "{n} Tab gespeichert | {n} Tabs gespeichert"
 	},
