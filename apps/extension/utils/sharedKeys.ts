@@ -20,6 +20,7 @@ import {
 	type Unsent,
 } from '@wirelock/client';
 import {
+	hashVaultKey,
 	isUsable,
 	openAnchors,
 	openMembershipKey,
@@ -36,7 +37,13 @@ import {
 	type UserKey,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { admit, isSameAnchor, nameAnchor, type KnownAnchors } from './anchors';
+import {
+	admit,
+	isSameAnchor,
+	nameAnchor,
+	type KnownAnchors,
+	type ShownKey,
+} from './anchors';
 import { StorageError, type AnyVault } from './records';
 import { report } from './report';
 import type { request } from './server';
@@ -80,6 +87,10 @@ export interface OrgState {
 	// Wraps which were here already when their sender got another key: they stay
 	// open until somebody renews them
 	former: string[];
+	// Wraps which the user has taken from somebody whom this device does not know. Only
+	// these, byte for byte: their sender is not trusted with anything else.
+	// shortcut: never cleared, matters only with thousands of such clicks
+	taken?: string[];
 }
 
 export const newState = (userId: string): OrgState => ({
@@ -95,7 +106,16 @@ export interface Known extends Omit<
 	key: KeyPair;
 	pins: Pins;
 	anchors: KnownAnchors;
+	// What opens, but comes from somebody unknown here, by id
+	strangers: { vaults: Map<string, Stranger>; teams: Map<string, Sent> };
+	// Vaults whose key was accepted, but does not open their name
+	wrong: Set<string>;
+	// Keys of members which are not the pinned ones: each has a warning of its own
+	disputed: Set<string>;
 }
+
+// `name`: what the sender has called the vault, if it opens
+export type Stranger = ShownKey & { sent: Sent; name?: string };
 
 // The vault keys which this device has accepted, sealed to the own key `own`, which may
 // have got a successor since. `ids`: of the vaults in it. If it does not open, they still
@@ -177,11 +197,13 @@ export async function saveKnown(
 	{ id }: OrgDto,
 	{ key, pins, ...known }: Known
 ): Promise<string> {
-	const { userId, own, revision, unsent, sides, managers, former } = known;
+	const { userId, own, revision, unsent, sides, managers } = known;
+	const { former, taken } = known;
 	const sealed = await sealPins(userId, id, pins, key);
 	await saveState(opened, id, {
 		...{ userId, own, pins: sealed, revision },
 		...{ unsent, sides, managers, former },
+		...(taken && { taken }),
 	});
 	return sealed;
 }
@@ -462,6 +484,9 @@ export async function openKnown(
 		...{ userId, managers, key, own: now },
 		anchors: { now: anchors.now, moved: new Map(), refused: new Map() },
 		former: isKnown || !isAccepted ? [...before.former] : [],
+		taken: isKnown || !isAccepted ? before.taken : undefined,
+		strangers: { vaults: new Map(), teams: new Map() },
+		...{ wrong: new Set(), disputed: new Set() },
 		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
 	};
 	for (const [subject, pin] of Object.entries(mine ?? {})) {
@@ -480,12 +505,13 @@ export async function openKnown(
 // Whether this device takes what `sent` holds from its sender. `subjects`: who may
 // send it, else every member.
 export const trusts = (
-	{ own, pins, former }: Known,
+	{ own, pins, former, taken }: Known,
 	{ from, wrap }: Sent,
 	subjects?: string[]
 ): boolean =>
 	from === own.publicKey ||
 	former.includes(wrap) ||
+	!!taken?.includes(wrap) ||
 	isPinned(pins, from, subjects);
 
 export interface Keys {
@@ -510,13 +536,17 @@ export async function openKeys(org: OrgDto, known: Known): Promise<Keys> {
 	async function take(
 		sent: Sent,
 		subjects: string[] | undefined,
-		open: () => Promise<KeyPair>
+		open: () => Promise<KeyPair>,
+		team?: string
 	): Promise<KeyPair | null> {
-		const opened = trusts(known, sent, subjects)
-			? await open().catch(() => null)
-			: null;
-		keys.isRefused ||= !opened;
-		return opened;
+		const isTrusted = trusts(known, sent, subjects);
+		const opened =
+			isTrusted || team ? await open().catch(() => null) : null;
+		if (isTrusted && opened) return opened;
+		if (opened && !known.disputed.has(sent.from))
+			known.strangers.teams.set(team!, sent);
+		else keys.isRefused = true;
+		return null;
 	}
 	const { orgKey } = org;
 	if (orgKey?.own && checkPin(pins, ORG, orgKey) === 'same') {
@@ -531,19 +561,24 @@ export async function openKeys(org: OrgDto, known: Known): Promise<Keys> {
 	for (const { id, key, own, org: forOrg } of org.teams ?? []) {
 		if (!key) continue;
 		const open = (type: 'member' | 'org', sent: Sent, recipient: KeyPair) =>
-			take(sent, undefined, () =>
-				openTeamKey(
-					...([id, key.keyId] as const),
-					{ type, id: type === 'org' ? org.id : org.memberId },
-					...([sent.wrap, recipient, sent.from] as const),
-					key.publicKey
-				)
+			take(
+				sent,
+				undefined,
+				() =>
+					openTeamKey(
+						...([id, key.keyId] as const),
+						{ type, id: type === 'org' ? org.id : org.memberId },
+						...([sent.wrap, recipient, sent.from] as const),
+						key.publicKey
+					),
+				id
 			);
 		const team = own && (await open('member', own, me));
 		if (team) keys.teams.set(id, team);
 		const passed = forOrg && keys.org;
 		const other = passed && (await open('org', forOrg, passed));
 		if (other) keys.forOrg.set(id, other);
+		if (team || other) known.strangers.teams.delete(id);
 	}
 	return keys;
 }
@@ -558,16 +593,32 @@ export async function openWrap(
 	known: Known
 ) {
 	const { from, wrap: key, version, lineage, name } = sent;
-	if (!trusts(known, sent)) return null;
+	const { strangers, wrong, disputed } = known;
 	try {
 		const vault = await openVaultKey(id, { from, key, version }, recipient);
+		if (!trusts(known, sent)) {
+			if (disputed.has(from)) return null;
+			strangers.vaults.set(id, {
+				...{ version, sent: { from, wrap: key } },
+				hash: await hashVaultKey(id, version, vault.raw),
+				name:
+					name &&
+					(await openVaultName(id, version, vault.key, name).catch(
+						() => undefined
+					)),
+			});
+			return null;
+		}
 		const found = { ...vault, name: '', version };
 		// First: a name which does not open must not hide a key that is refused
 		if (!(await admit(known.anchors, id, found, lineage))) return null;
 		if (name !== undefined) {
+			wrong.add(id);
 			found.name = await openVaultName(id, version, vault.key, name);
+			wrong.delete(id);
 			nameAnchor(known.anchors, id, found.name);
 		}
+		strangers.vaults.delete(id);
 		return found;
 	} catch {
 		return null;

@@ -71,7 +71,8 @@ import {
 
 // Why a key is still stale. `confirm`, `changed`: the user has to look at the keys in
 // `asks`. `unusable`: nothing can be sealed to those in `asks`, and nobody can be left out. `items`: the entries in `ids` do not open. `closed`: a wrap for this person
-// does not, or is from nobody known. `right`: this person may not renew it, or lacks
+// does not. `stranger`: it is from somebody whom this device does not know, and the user
+// has to say whether to take it, see `asks`. `right`: this person may not renew it, or lacks
 // a key for it. `unproven`: only the server says that a vault is shared with a team; in
 // `ids` the teams, for the key of a team the vaults. `withdrawn`: the server names those in
 // `ids` again, from whom this device has taken the vault away; for the key of a team the
@@ -80,7 +81,7 @@ import {
 // server was there. `refused`: the server does not take it, or what it says does not fit
 // each time.
 export type WaitReason =
-	| ('confirm' | 'changed' | 'unusable' | 'items' | 'closed')
+	| ('confirm' | 'changed' | 'unusable' | 'items' | 'closed' | 'stranger')
 	| (
 			| 'right'
 			| 'unproven'
@@ -379,22 +380,51 @@ interface OldVault extends Sent {
 
 // What to ask the user about a vault key which is not used until then
 export function askForKey(
-	{ anchors }: Known,
+	{ anchors, strangers }: Known,
 	id: string
-): Pick<OrgWarning, 'reason' | 'vault'> | undefined {
+): Pick<OrgWarning, 'reason' | 'vault' | 'sent'> | undefined {
 	const shown = anchors.refused.get(id);
-	if (!shown) return undefined;
-	const { isOlder, version, hash } = shown;
-	const reason = isOlder ? 'vaultOlder' : 'vaultKey';
-	return { reason, vault: { id, version, hash } };
+	const stranger = strangers.vaults.get(id);
+	if (shown) {
+		const { isOlder, version, hash } = shown;
+		const reason = isOlder ? 'vaultOlder' : 'vaultKey';
+		return { reason, vault: { id, version, hash } };
+	}
+	if (!stranger) return undefined;
+	const { version, hash, sent } = stranger;
+	return { reason: 'stranger', vault: { id, version, hash }, sent };
 }
+
+export function askForTeam(
+	{ strangers }: Known,
+	{ teams }: OrgDto,
+	id: string
+): Pick<OrgWarning, 'reason' | 'team' | 'sent'> | undefined {
+	const sent = strangers.teams.get(id);
+	const key = teams?.find((team) => team.id === id)?.key;
+	if (!sent || !key) return undefined;
+	const { keyId, publicKey } = key;
+	return { reason: 'stranger', team: { id, keyId, publicKey }, sent };
+}
+
+// The key `id` does not open here, and perhaps the user can settle why
+const notOpen = (
+	{ org }: Place,
+	id: string,
+	ask: Omit<OrgWarning, 'org'> | undefined
+) =>
+	new Stop(ask?.reason === 'stranger' ? 'stranger' : 'closed', {
+		ids: [id],
+		...(ask && { asks: [{ org: org.id, ...ask }] }),
+	});
 
 // `null`: the wrap does not open. Everything else which is wrong with it ends the renewal.
 async function openOld(
-	{ pass, org, known, keys }: Place,
+	place: Place,
 	{ vaultId, keyVersion: version, ...sent }: OldVault,
 	old: KeyPair
 ) {
+	const { pass, org, known, keys } = place;
 	const vault = pass.vaults.get(vaultId);
 	if (vault && vault.version !== version) throw new Stop('behind');
 	// The other way also for one which this person does not see
@@ -406,10 +436,7 @@ async function openOld(
 		const { from, wrap: key } = sent;
 		const opening = openVaultKey(vaultId, { from, key, version }, old);
 		if (!ask && !(await opens(opening))) return null;
-		throw new Stop('closed', {
-			ids: [vaultId],
-			...(ask && { asks: [{ org: org.id, ...ask }] }),
-		});
+		throw notOpen(place, vaultId, ask);
 	}
 	if (!(await saveAnchors(pass.opened, org.id, known)))
 		throw new Stop('behind');
@@ -485,6 +512,8 @@ const sealTeams = (
 				);
 				if (!(await opens(opening)))
 					return { ...basis, wrap: giveUp(place, grantee.type) };
+				const ask = askForTeam(place.known, place.org, teamId);
+				if (ask) throw notOpen(place, teamId, ask);
 			}
 			const team = pairOf(pair, { publicKey }, teamId);
 			return {
@@ -725,7 +754,7 @@ async function renewVault(place: Place, id: string): Promise<void> {
 	// Of the last finished sync: nothing between two pages of one is ever stored
 	const base = replica.vaults.get(id);
 	const old = await openShared(id, pass.vaults.get(id)!, known, keys);
-	if (!base || !old) throw new Stop('closed', { ids: [id] });
+	if (!base || !old) throw notOpen(place, id, askForKey(known, id));
 	const path = `vaults/${inUrl(id)}/renew`;
 	const { version, grants } = await ask('GET', path, undefined, isVaultSet);
 	if (version !== old.version + 1) throw new Stop('behind');
@@ -823,8 +852,10 @@ async function renewVault(place: Place, id: string): Promise<void> {
 
 // Why this device does not even ask
 function hindrance(place: Place, { kind, id }: StaleKey): Stop | undefined {
-	const { pass, org, keys } = place;
+	const { pass, org, known, keys } = place;
 	const isManager = org.role !== 'member';
+	const ask = kind === 'team' && askForTeam(known, org, id);
+	if (isManager && ask) return notOpen(place, id, ask);
 	const mayNot =
 		kind === 'org'
 			? !isManager || !org.orgKey?.own
@@ -855,7 +886,7 @@ function stateOf(
 	const vaults = kind === 'vault' ? [id] : ids;
 	return JSON.stringify([
 		...[key?.publicKey, orgKey?.publicKey, orgKey?.stale, vouches],
-		...[pinsRevision, teamsRevision],
+		...[pinsRevision, teamsRevision, known.taken?.length],
 		...vaults.map((one) => {
 			const { seq, epoch } = pass.replica.vaults.get(one) ?? {};
 			const { hash, withdrawn } = known.anchors.now.get(one) ?? {};
@@ -879,12 +910,15 @@ export async function renewStale(
 ): Promise<void> {
 	const place = { pass, org, known, keys };
 	// What was answered since is no question any more
-	const isOpenAsk = ({ member = ORG, reason, key, vault }: OrgWarning) =>
-		vault
+	const isOpenAsk = (ask: OrgWarning) => {
+		const { member = ORG, reason, key, vault, sent } = ask;
+		if (sent) return !known.taken?.includes(sent.wrap);
+		return vault
 			? known.anchors.now.get(vault.id)?.hash !== vault.hash
 			: reason === 'confirm'
 				? !isConfirmed(known.pins, member)
 				: checkPin(known.pins, member, key!) !== 'same';
+	};
 	const rewarn = ({ asks = [] }: StaleKey) =>
 		asks.filter(isOpenAsk).forEach(warn);
 	// Something was sent already, so what is known here is not what the server has

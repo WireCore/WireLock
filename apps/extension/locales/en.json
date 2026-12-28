@@ -1005,6 +1005,7 @@
 		"unusable": "Something is wrong with the key of a person or of the organisation: nothing can be encrypted with it. “Check” says whom it is about and what you can do.",
 		"items": "One entry cannot be opened. It is called “Unreadable entry” in the list or in the trash. Delete it for good, then this goes on. | {n} entries cannot be opened. They are called “Unreadable entry” in the list or in the trash. Delete them for good, then this goes on.",
 		"closed": "A key which is needed for this cannot be opened on this device.",
+		"stranger": "A key which is needed for this comes from somebody WireLock does not know. Under “Check” you decide whether it counts. Until then the renewal waits.",
 		"right": "Only somebody who may manage the vault and has the keys for it can do this. It happens by itself as soon as they open WireLock.",
 		"unproven": "It cannot be verified that a team really has access to a vault. Whoever may manage the vault has to share it with the team again, or take the access away.",
 		"unprovenTeams": "It cannot be verified that this team really has access to the vault: {names}. Whoever may manage the vault has to share it with the team again, or take the access away. | It cannot be verified that these teams really have access to the vault: {names}. Whoever may manage the vault has to share it with the teams again, or take the access away.",
@@ -1095,6 +1096,7 @@
 		"proof": "Name and address come from the server and prove nothing. Only the fingerprint counts.",
 		"accept": "Compared, accept",
 		"acceptVault": "Asked, accept",
+		"acceptStranger": "Accept anyway",
 		"makeNew": "Make a new key",
 		"accepted": "The key counts now",
 		"changed": "Meanwhile the server names something else. Nothing was accepted.",
@@ -1102,6 +1104,7 @@
 		"member": "A member",
 		"vaultLast": "This is about the vault last seen here as “{name}”",
 		"vaultUnknown": "WireLock does not know on this device what this vault is called. Its id begins with {id}.",
+		"vaultCalled": "Whoever made it calls it “{name}”. WireLock cannot check whether that is true.",
 		"vaultWaiting": "{n} change to this vault still waits to be sent here. | {n} changes to this vault still wait to be sent here.",
 		"actionOf": "{action}: {whose}",
 		"slow": "WireLock is still working on other keys. You can carry on, this key is accepted afterwards. Keep this window open until then."
@@ -1200,6 +1203,18 @@
 			"title": "A vault is closed",
 			"text": "The key which the organisation or a team got for this vault does not open it. Perhaps it was a mistake, perhaps it was on purpose. Nobody else manages the vault, so nobody can give a new key either. All other vaults and keys are not affected.",
 			"todo": "Under “Organisation” you find it in the list of vaults and can delete it. There you also see whether somebody can still read it."
+		},
+		"strangerVault": {
+			"title": "A vault comes from somebody WireLock does not know",
+			"text": "This device has never seen the person who passed on the key of this vault. Perhaps they have left the organisation already. Perhaps somebody at the server has slipped the vault in. Until you decide, it stays closed, and keys which need it are not renewed, not even that of the organisation.",
+			"todo": "Ask in the organisation who made this vault. If nobody knows it, delete it under “Organisation” in the list of vaults. Whoever manages it can do that.",
+			"result": "If you accept it, the vault opens, and the renewal goes on. Whoever made this key, perhaps somebody at the server, can read what is saved in this vault. Your answer only counts for this key. The person gets nothing by it."
+		},
+		"strangerTeam": {
+			"title": "The key of the team “{name}” comes from somebody WireLock does not know",
+			"text": "This device has never seen the person who passed on the key of this team. Perhaps they have left the organisation already. Perhaps somebody at the server has slipped it in. Until you decide, the team and the organisation get no new keys.",
+			"todo": "Ask somebody in the team whether the person was in it. If nobody needs the team, you can delete it under “Organisation” instead.",
+			"result": "If you accept it, the renewal goes on, and the team gets a new key. Whoever made the present one, perhaps somebody at the server, can read what is saved in the vaults of this team. Your answer only counts for this key. The person gets nothing by it."
 		},
 		"released": {
 			"title": "An admin has given you your key back",
@@ -1398,9 +1413,13 @@
 		"closed": "“{name}” does not open here.",
 		"closedKeys": "Perhaps it is because of a key: look under “Check keys”.",
 		"shut": "“{name}” is closed. The key by which you got it does not open it, and nobody else can give a new one.",
+		"stranger": "“{name}” stays closed, as its key comes from somebody WireLock does not know. Accept it under “Check keys”, or delete the vault.",
+		"wrong": "“{name}” cannot be read here. The key which this device has does not fit the vault. WireLock does not know whether others can open it.",
 		"deleteOf": "Delete vault: “{name}”",
 		"deleteShut": "Nobody in the organisation who may manage this vault can still open it. WireLock cannot bring back what is in it.",
 		"deleteShutPeople": "Nobody else has access to it either. | {names} still has their own access and loses it. Ask first whether something in it is needed. | These people still have their own access and lose it: {names}. Ask first whether something in it is needed.",
+		"deleteStranger": "The vault comes from somebody WireLock does not know, but there can be real entries in it. Under “Check keys” you can accept it instead.",
+		"deleteWrong": "This device cannot read the vault. Others can perhaps still open it: ask them before you delete it.",
 		"new": "New vault in “{org}”",
 		"created": "Vault created",
 		"withAdmins": "You manage it and share it with others afterwards. Owners and admins see all vaults of this organisation, this one too.",

@@ -46,7 +46,6 @@
 				(id): ClosedVault =>
 					details.value.find((vault) => vault.id === id) ?? {
 						...{ id, name: id.slice(0, 8) },
-						...{ isShut: false, mayDelete: false },
 					}
 			)
 	);
@@ -65,13 +64,18 @@
 	const chosen = shallowRef<{
 		vault: Vault;
 		action: string;
-		isShut?: boolean;
+		closed?: ClosedVault['closed'];
 	}>();
-	const drop = ({ id, name }: ClosedVault) =>
+	const drop = ({ id, name, closed }: ClosedVault) =>
 		(chosen.value = {
 			vault: { id, name, size: 0, shared: true },
-			...{ action: 'delete', isShut: true },
+			...{ action: 'delete', closed },
 		});
+	const REASONS = {
+		shut: 'orgVault.shut',
+		stranger: 'orgVault.stranger',
+		wrong: 'orgVault.wrong',
+	};
 	const isOpen = (action: string) => ({
 		open: chosen.value?.action === action,
 		'onUpdate:open': (value: boolean) => {
@@ -165,25 +169,28 @@
 						class="border-line border-b"
 					>
 						<td
-							:colspan="vault.mayDelete ? 3 : 4"
+							:colspan="vault.closed?.mayDelete ? 3 : 4"
 							:class="cell"
 							class="text-muted"
 						>
 							{{
 								t(
-									vault.isShut
-										? 'orgVault.shut'
+									vault.closed
+										? REASONS[vault.closed.state]
 										: 'orgVault.closed',
 									{ name: vault.name }
 								)
 							}}
 							{{
-								!vault.isShut && isAsked
+								!vault.closed && isAsked
 									? t('orgVault.closedKeys')
 									: ''
 							}}
 						</td>
-						<td v-if="vault.mayDelete" class="py-1.5 text-right">
+						<td
+							v-if="vault.closed?.mayDelete"
+							class="py-1.5 text-right"
+						>
 							<Button
 								size="sm"
 								variant="outline"
@@ -216,7 +223,7 @@
 				v-else
 				v-bind="isOpen('delete')"
 				:vault="chosen.vault"
-				:shut="chosen.isShut"
+				:closed="chosen.closed"
 				@deleted="deleted"
 			/>
 		</template>

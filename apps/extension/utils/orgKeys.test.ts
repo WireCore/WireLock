@@ -453,8 +453,8 @@ describe('trust', () => {
 		await share('Trap', bob, { 'member:bob': 'manage' }, stranger);
 		await work(bob);
 		expect(await shown(bob)).toEqual([]);
-		expect(await warnings(bob)).toEqual([
-			{ org: org.id, reason: 'sender' },
+		expect(await warnings(bob)).toMatchObject([
+			{ reason: 'stranger', sent: { from: stranger.publicKey } },
 		]);
 		expect(envelopes()).toEqual([]);
 	});

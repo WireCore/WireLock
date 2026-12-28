@@ -1005,6 +1005,7 @@
 		"unusable": "Mit dem Schlüssel einer Person oder der Organisation stimmt etwas nicht: Damit lässt sich nichts verschlüsseln. Unter „Prüfen“ steht, um wen es geht und was du tun kannst.",
 		"items": "Ein Eintrag lässt sich nicht öffnen. Er heißt in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche ihn endgültig, dann geht es weiter. | {n} Einträge lassen sich nicht öffnen. Sie heißen in der Liste oder im Papierkorb „Unlesbarer Eintrag“. Lösche sie endgültig, dann geht es weiter.",
 		"closed": "Auf diesem Gerät lässt sich ein Schlüssel nicht öffnen, der dafür nötig ist.",
+		"stranger": "Ein Schlüssel, der dafür nötig ist, kommt von jemandem, den WireLock nicht kennt. Unter „Prüfen“ entscheidest du, ob er gilt. Bis dahin wartet die Erneuerung.",
 		"right": "Das kann nur jemand, der den Tresor verwalten darf und die Schlüssel dafür hat. Es geht von selbst, sobald diese Person WireLock öffnet.",
 		"unproven": "Es lässt sich nicht prüfen, ob ein Team wirklich Zugriff auf einen Tresor hat. Wer den Tresor verwalten darf, muss ihn neu mit dem Team teilen oder ihm den Zugriff entziehen.",
 		"unprovenTeams": "Es lässt sich nicht prüfen, ob dieses Team wirklich Zugriff auf den Tresor hat: {names}. Wer den Tresor verwalten darf, muss ihn neu mit dem Team teilen oder ihm den Zugriff entziehen. | Es lässt sich nicht prüfen, ob diese Teams wirklich Zugriff auf den Tresor haben: {names}. Wer den Tresor verwalten darf, muss ihn neu mit den Teams teilen oder ihnen den Zugriff entziehen.",
@@ -1095,6 +1096,7 @@
 		"proof": "Name und Adresse kommen vom Server und beweisen nichts. Nur der Fingerabdruck zählt.",
 		"accept": "Verglichen, annehmen",
 		"acceptVault": "Nachgefragt, annehmen",
+		"acceptStranger": "Trotzdem annehmen",
 		"makeNew": "Neuen Schlüssel anlegen",
 		"accepted": "Der Schlüssel gilt jetzt",
 		"changed": "Inzwischen nennt der Server etwas anderes. Es wurde nichts angenommen.",
@@ -1102,6 +1104,7 @@
 		"member": "Ein Mitglied",
 		"vaultLast": "Um diesen Tresor geht es, zuletzt hier: „{name}“",
 		"vaultUnknown": "Wie dieser Tresor heißt, weiß WireLock auf diesem Gerät nicht. Seine Kennung beginnt mit {id}.",
+		"vaultCalled": "Wer ihn angelegt hat, nennt ihn „{name}“. Ob das stimmt, kann WireLock nicht prüfen.",
 		"vaultWaiting": "{n} Änderung an diesem Tresor wartet hier noch auf das Senden. | {n} Änderungen an diesem Tresor warten hier noch auf das Senden.",
 		"actionOf": "{action}: {whose}",
 		"slow": "WireLock arbeitet gerade noch an anderen Schlüsseln. Du kannst weitermachen, die Annahme folgt danach. Lass dieses Fenster so lange offen."
@@ -1200,6 +1203,18 @@
 			"title": "Ein Tresor ist geschlossen",
 			"text": "Der Schlüssel, den die Organisation oder ein Team für diesen Tresor bekommen hat, öffnet ihn nicht. Vielleicht war es ein Fehler, vielleicht Absicht. Niemand sonst verwaltet den Tresor, darum kann auch niemand einen neuen Schlüssel geben. Alle anderen Tresore und Schlüssel sind nicht betroffen.",
 			"todo": "Unter „Organisation“ findest du ihn in der Liste der Tresore und kannst ihn löschen. Dort steht auch, ob ihn noch jemand lesen kann."
+		},
+		"strangerVault": {
+			"title": "Ein Tresor kommt von jemandem, den WireLock nicht kennt",
+			"text": "Dieses Gerät hat die Person nie gesehen, die den Schlüssel dieses Tresors weitergegeben hat. Vielleicht hat sie die Organisation schon verlassen. Vielleicht hat auch jemand am Server den Tresor untergeschoben. Bis du dich entscheidest, bleibt er geschlossen, und Schlüssel, für die er gebraucht wird, werden nicht erneuert, auch nicht der der Organisation.",
+			"todo": "Frage in der Organisation nach, wer diesen Tresor angelegt hat. Kennt ihn niemand, lösche ihn unter „Organisation“ in der Liste der Tresore. Das kann, wer ihn verwaltet.",
+			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und die Erneuerung geht weiter. Wer diesen Schlüssel gemacht hat, vielleicht jemand am Server, kann lesen, was in diesem Tresor gespeichert ist. Deine Antwort gilt nur für diesen Schlüssel. Die Person bekommt dadurch nichts."
+		},
+		"strangerTeam": {
+			"title": "Der Schlüssel des Teams „{name}“ kommt von jemandem, den WireLock nicht kennt",
+			"text": "Dieses Gerät hat die Person nie gesehen, die den Schlüssel dieses Teams weitergegeben hat. Vielleicht hat sie die Organisation schon verlassen. Vielleicht hat auch jemand am Server ihn untergeschoben. Bis du dich entscheidest, bekommen das Team und die Organisation keine neuen Schlüssel.",
+			"todo": "Frage jemanden aus dem Team, ob die Person darin war. Braucht niemand das Team, kannst du es stattdessen unter „Organisation“ löschen.",
+			"result": "Wenn du ihn annimmst, geht die Erneuerung weiter, und das Team bekommt einen neuen Schlüssel. Wer den jetzigen gemacht hat, vielleicht jemand am Server, kann lesen, was in den Tresoren dieses Teams gespeichert ist. Deine Antwort gilt nur für diesen Schlüssel. Die Person bekommt dadurch nichts."
 		},
 		"released": {
 			"title": "Ein Admin hat dir deinen Schlüssel zurückgegeben",
@@ -1398,9 +1413,13 @@
 		"closed": "„{name}“ lässt sich hier nicht öffnen.",
 		"closedKeys": "Vielleicht liegt es an einem Schlüssel: Sieh unter „Schlüssel prüfen“ nach.",
 		"shut": "„{name}“ ist geschlossen. Der Schlüssel, mit dem du ihn bekommen hast, öffnet ihn nicht, und niemand sonst kann einen neuen geben.",
+		"stranger": "„{name}“ bleibt geschlossen, denn der Schlüssel kommt von jemandem, den WireLock nicht kennt. Nimm ihn unter „Schlüssel prüfen“ an oder lösche den Tresor.",
+		"wrong": "„{name}“ lässt sich hier nicht lesen. Der Schlüssel, den dieses Gerät hat, passt nicht zum Tresor. Ob andere ihn öffnen können, weiß WireLock nicht.",
 		"deleteOf": "Tresor löschen: „{name}“",
 		"deleteShut": "Niemand in der Organisation, der den Tresor verwalten darf, kann ihn noch öffnen. Was darin liegt, lässt sich mit WireLock nicht zurückholen.",
 		"deleteShutPeople": "Auch sonst hat niemand Zugriff darauf. | {names} hat noch einen eigenen Zugriff und verliert ihn. Frage vorher nach, ob etwas daraus gebraucht wird. | Noch einen eigenen Zugriff haben und verlieren: {names}. Frage vorher nach, ob etwas daraus gebraucht wird.",
+		"deleteStranger": "Der Tresor kommt von jemandem, den WireLock nicht kennt, kann aber echte Einträge enthalten. Unter „Schlüssel prüfen“ kannst du ihn stattdessen annehmen.",
+		"deleteWrong": "Dieses Gerät kann den Tresor nicht lesen. Andere können ihn vielleicht noch öffnen: Frage sie, bevor du ihn löschst.",
 		"new": "Neuer Tresor in „{org}“",
 		"created": "Tresor angelegt",
 		"withAdmins": "Du verwaltest ihn und teilst ihn danach mit anderen. Inhaber und Admins sehen alle Tresore dieser Organisation, auch diesen.",

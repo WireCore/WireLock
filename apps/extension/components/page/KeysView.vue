@@ -47,8 +47,10 @@
 			const list = warnings.value
 				.filter(({ org }) => org === id)
 				.map((warning) => {
-					const { member, reason, vault, key } = warning;
-					const about = [member, reason, vault?.id, !!key].join();
+					const { member, reason, vault, team, key } = warning;
+					const about = [
+						...[member, reason, vault?.id, team?.id, !!key],
+					].join();
 					const n = seen.get(about) ?? 0;
 					seen.set(about, n + 1);
 					return { id: `${about} ${n}`, warning };

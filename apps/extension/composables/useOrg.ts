@@ -14,6 +14,7 @@ import {
 	acceptOwn,
 	acceptPin,
 	acceptReleased,
+	acceptStranger,
 	acceptVaultKey,
 	asking,
 	changedOf,
@@ -134,12 +135,13 @@ async function takeCode(): Promise<string | undefined> {
 
 // Whether there is something which the user can let pass. An own key which is gone gets a
 // successor.
-export const canAccept = ({ reason, key, vault }: OrgWarning): boolean =>
-	reason === 'vaultKey' || reason === 'vaultOlder'
+export const canAccept = ({ reason, key, vault, sent }: OrgWarning): boolean =>
+	(reason === 'stranger' && !!sent) ||
+	(reason === 'vaultKey' || reason === 'vaultOlder'
 		? !!vault
 		: reason === 'own' ||
 			(!!key &&
-				['changed', 'confirm', 'pins', 'released'].includes(reason));
+				['changed', 'confirm', 'pins', 'released'].includes(reason)));
 
 // Lets pass exactly what `shown` names. `StorageError('changed')`: the server names
 // something else by now.
@@ -147,7 +149,8 @@ async function accept(shown: OrgWarning): Promise<void> {
 	const opened = unlocked();
 	const { org, reason, key, vault } = shown;
 	if (!canAccept(shown)) throw new StorageError('changed');
-	if (vault) await acceptVaultKey(opened, org, vault);
+	if (reason === 'stranger') await acceptStranger(opened, shown);
+	else if (vault) await acceptVaultKey(opened, org, vault);
 	else if (reason === 'own' || reason === 'pins')
 		await acceptOwn(opened, shown, key);
 	else if (reason === 'released') await acceptReleased(opened, shown, key!);
@@ -284,30 +287,31 @@ const vaultsHere = async (id: string): Promise<string[]> =>
 	);
 
 // Those on this device, or only of one organisation, which do not open. `name`: as it was
-// last read here, else the beginning of its id. `isShut`: nobody can open it any more with
-// the key which this person got it by. `mayDelete`: this person can still delete it.
+// last read here, else the beginning of its id. Without `closed` it can still open by itself.
 export interface ClosedVault {
 	id: string;
 	name: string;
-	isShut: boolean;
-	mayDelete: boolean;
+	closed?: sharing.Closed;
 }
 async function closedVaults(only?: string): Promise<ClosedVault[]> {
 	const open = new Set(useItems().vaults.value.map(({ id }) => id));
 	const closed = [...(await readVaults())].filter(
 		([id, { org }]) => org && (!only || org === only) && !open.has(id)
 	);
-	const names = new Map<string, string | undefined>();
-	for (const org of new Set(closed.map(([, vault]) => vault.org!))) {
-		const known = await readKnown(unlocked(), org);
-		if (known && typeof known !== 'string')
-			for (const [id, anchor] of known.anchors.now)
-				names.set(id, anchor?.name);
-	}
-	return closed.map(([id, { key, right }]) => ({
-		...{ id, name: names.get(id) || id.slice(0, 8), isShut: key === '' },
-		mayDelete: key === '' && right === 'manage',
-	}));
+	const found = new Map<
+		string,
+		Awaited<ReturnType<typeof sharing.readClosed>>
+	>();
+	for (const org of new Set(closed.map(([, vault]) => vault.org!)))
+		found.set(org, await sharing.readClosed(unlocked(), org));
+	return closed.map(([id, { org }]) => {
+		const { closed, names } = found.get(org!)!;
+		const why = closed.get(id);
+		return {
+			...{ id, name: names.get(id) ?? id.slice(0, 8) },
+			...(why && { closed: why }),
+		};
+	});
 }
 
 const AT_ONCE = 5;
@@ -357,13 +361,18 @@ async function vaultsWith(
 
 // For a warning about a vault: its name as this device has last read it, with a key which
 // it had accepted, and how many changes wait here for it
-async function vaultOf({ org, vault }: OrgWarning) {
+async function vaultOf({ org, vault, reason }: OrgWarning) {
 	if (!vault) return undefined;
 	const known = await readKnown(unlocked(), org);
 	const anchors =
 		known && typeof known !== 'string' ? known.anchors.now : undefined;
 	return {
 		name: anchors?.get(vault.id)?.name || undefined,
+		// From whom this device does not know
+		called:
+			reason === 'stranger'
+				? await sharing.nameByStranger(unlocked(), org, vault.id)
+				: undefined,
 		waiting: (await unsentIn({ vaults: [vault.id] })).length,
 	};
 }

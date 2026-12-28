@@ -32,6 +32,7 @@ import {
 	writeRecords,
 	type Records,
 } from '../utils/records';
+import { readClosed } from '../utils/orgVaults';
 import { report } from '../utils/report';
 import { may, mayMove } from '../utils/rights';
 import {
@@ -715,7 +716,12 @@ async function recordsIn(id: string): Promise<Map<string, string>> {
 // One which the server has no more goes also if it does not open here.
 // `LossError`, for one of an organisation: something in it cannot be sent, and is not in
 // `accepted`. That stays until the server has deleted the vault.
-async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
+// `closed`: the `stamp` of `readClosed` which the user was shown, for one that does not open.
+async function deleteVault(
+	id: string,
+	accepted: string[] = [],
+	closed?: string
+): Promise<void> {
 	const shown = await recordsIn(id);
 	const isOnServer = (await storedMethod()) === 'server';
 	const syncFirst = async () => {
@@ -728,13 +734,12 @@ async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
 		((await statusItem.getValue()).lostVaults ?? []).includes(id);
 	const check = async (state: State) => {
 		const isLost = await isLostNow();
-		const owner = state.records.vaults.get(id)?.account;
-		// Nobody can open it any more: see `closedVault`
-		const isShut =
-			owner === state.opened.accountId &&
-			state.records.vaults.get(id)?.key === '';
-		if (!isShut && (!isLost || owner !== state.opened.accountId))
-			ownVault(state, id);
+		const { account, org } = state.records.vaults.get(id) ?? {};
+		const isMine = account === state.opened.accountId;
+		if (isMine && org && !isLost && closed !== undefined) {
+			const now = (await readClosed(state.opened, org)).closed.get(id);
+			if (now?.stamp !== closed) throw new StorageError('changed');
+		} else if (!isLost || !isMine) ownVault(state, id);
 		let back = new Set<string>();
 		const unsent =
 			!isLost && managed(state, id)

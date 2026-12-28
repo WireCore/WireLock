@@ -31,14 +31,14 @@
 			!!hint.value &&
 			![
 				...['right', 'confirm', 'changed'],
-				...['unusable', 'unproven', 'withdrawn'],
+				...['unusable', 'stranger', 'unproven', 'withdrawn'],
 			].includes(hint.value.reason)
 	);
 
 	// What it waits for, if this person can settle that
 	const canCheck = computed(
 		() =>
-			['confirm', 'changed', 'unusable'].includes(
+			['confirm', 'changed', 'unusable', 'stranger'].includes(
 				hint.value?.reason ?? ''
 			) && warnings.value.some(({ org }) => org === hint.value!.org)
 	);

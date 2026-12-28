@@ -1079,7 +1079,11 @@ one, it compares it with the last one that it has accepted:
   case of the org key also [confirmed](format.md#organisations-and-teams), and that key does not
   open the wrap. It never does so because it lacks a key, has an old one, or has not settled a
   warning about it: then the renewal waits. A wrap that opens to something unexpected is no null
-  either. The server cannot check it, but whoever may renew the key could also withdraw
+  either. Nor is one that opens but comes from a sender without a pin, who has perhaps left: what is
+  in it may be honest. The client asks the person, and the renewal waits for the answer, as the sets
+  are exact. A yes counts for this one wrap, byte for byte, and with it for its vault or team,
+  version, key and sender. It is kept on the device only and pins nobody. The other way is to delete
+  the vault or the team. The server cannot check it, but whoever may renew the key could also withdraw
   the access or seal garbage.
     - **The own wrap of the org key** goes, and a request `org_key` takes its place. If
       nobody else holds the key, any manager can replace it as [above](#keys-of-an-organisation).
@@ -1089,7 +1093,7 @@ one, it compares it with the last one that it has accepted:
     - **A grant** goes if somebody else can manage the vault. For the org the request `vault_org`
       takes its place. A person or a team has to be given access anew.
     - **A closed vault** is what is left if nobody else can: the grant stays with its right, but
-      without a wrap. Sync gives its vault out with `key: ''`. It counts neither as a manager nor
+      without a wrap, also when the vault is renewed without the org. Sync gives its vault out with `key: ''`. It counts neither as a manager nor
       in later renewals. The others with a grant keep theirs. Who has `manage` by it can delete the
       vault, but not fulfil `vault_org`. The vault opens again as soon as somebody who
       can open and manage it gives the org a new wrap, by the request or by renewing the vault.

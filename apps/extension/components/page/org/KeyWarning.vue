@@ -33,7 +33,10 @@
 
 	const shown = shallowRef(props.warning);
 	const textOf = (warning: OrgWarning) =>
-		JSON.stringify([warning.key, warning.vault, warning.reason]);
+		JSON.stringify([
+			...[warning.key, warning.vault, warning.reason],
+			...[warning.team, warning.sent],
+		]);
 	const isOutdated = computed(
 		() => textOf(shown.value) !== textOf(props.warning)
 	);
@@ -60,7 +63,7 @@
 			// Without the name, its id shows
 			const found = await vaultOf(now).catch((error: unknown) => {
 				report(error);
-				return { name: undefined, waiting: 0 };
+				return { name: undefined, called: undefined, waiting: 0 };
 			});
 			if (now === shown.value) vault.value = found;
 		},
@@ -97,10 +100,25 @@
 				: member
 					? 'unusableMember'
 					: 'unusableOrg';
+		if (reason === 'stranger')
+			return shown.value.team ? 'strangerTeam' : 'strangerVault';
 		return reason === 'own' && !key ? 'ownGone' : reason;
 	});
-	const who = computed(() =>
-		props.service ? t('provisioner.name') : props.name || t('keys.member')
+	const team = computed(() => {
+		const { team, org: id } = shown.value;
+		const { teams } = orgs.value.find((one) => one.id === id) ?? {};
+		return (
+			team &&
+			(teams?.find((one) => one.id === team.id)?.name ??
+				team.id.slice(0, 8))
+		);
+	});
+	const who = computed(
+		() =>
+			team.value ??
+			(props.service
+				? t('provisioner.name')
+				: props.name || t('keys.member'))
 	);
 	const texts = computed(() => ({
 		title: t(`warning.${variant.value}.title`, { name: who.value }),
@@ -117,11 +135,13 @@
 			!shown.value.key === !prints.value.shown
 	);
 	const action = computed(() =>
-		shown.value.vault
-			? t('keys.acceptVault')
-			: shown.value.key
-				? t('keys.accept')
-				: t('keys.makeNew')
+		shown.value.reason === 'stranger'
+			? t('keys.acceptStranger')
+			: shown.value.vault
+				? t('keys.acceptVault')
+				: shown.value.key
+					? t('keys.accept')
+					: t('keys.makeNew')
 	);
 
 	// The own key does not open, and an admin can still give it back: only after a recovery
@@ -140,7 +160,7 @@
 		const { reason, member, vault: about, org } = shown.value;
 		const key = about
 			? (vault.value?.name ?? about.id.slice(0, 8))
-			: member
+			: member || team.value
 				? who.value
 				: t(['own', 'pins'].includes(reason) ? 'keys.own' : 'keys.org');
 		const name = orgs.value.find(({ id }) => id === org)?.name ?? '';
@@ -211,6 +231,9 @@
 									id: shown.vault.id.slice(0, 8),
 								})
 					}}
+				</p>
+				<p v-if="vault.called" class="wrap-anywhere">
+					{{ t('keys.vaultCalled', { name: vault.called }) }}
 				</p>
 				<p v-if="vault.waiting > 0">
 					{{

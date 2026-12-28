@@ -1309,6 +1309,7 @@ export class OrgServer {
 				({ v, k }) => v === id && k !== null
 			);
 			requireSet(sent.items, living, ['id'], ['k']);
+			const shut = vault.grants.get('org');
 			vault.grants = new Map(
 				sent.grants.map((one) => [
 					one.granteeType === 'org'
@@ -1324,6 +1325,8 @@ export class OrgServer {
 					},
 				])
 			);
+			if (shut?.wrap === '' && !vault.grants.has('org'))
+				vault.grants.set('org', shut);
 			for (const { id: item, k } of sent.items)
 				Object.assign(this.items.get(item)!, {
 					...{ k, kv: sent.version, seq: ++vault.seq },

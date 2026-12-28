@@ -29,6 +29,7 @@ import {
 	isRefusal,
 	openAll,
 	openKeys,
+	openShared,
 	readOrgs,
 	saveAnchors,
 	type Ask,
@@ -391,4 +392,71 @@ export async function takeAway(
 		throw error;
 	}
 	return isRemembered;
+}
+
+// Why a vault does not open here, if this person can delete it because of that, or
+// nobody can open it. `shut`: no key of theirs opens it. `stranger`: its key is from
+// somebody whom this device does not know, and the user is asked about it. `wrong`: its key opens, but not the vault.
+export interface Closed {
+	state: 'shut' | 'stranger' | 'wrong';
+	mayDelete: boolean;
+	// What this was found with. Of another one the user has seen nothing.
+	stamp: string;
+}
+
+// How the unknown sender of its key has called a vault. Not stored anywhere.
+export async function nameByStranger(
+	opened: Opened,
+	id: string,
+	vault: string
+): Promise<string | undefined> {
+	const org = (await readOrgs()).orgs.find((one) => one.id === id);
+	const known = await readKnown(opened, id);
+	const record = (await readVaults()).get(vault);
+	if (!org || !known || typeof known === 'string' || !record)
+		return undefined;
+	await openShared(vault, record, known, await openKeys(org, known));
+	return known.strangers.vaults.get(vault)?.name;
+}
+
+// Those of an organisation, by id. Any other one can still open by itself: with a sync, a
+// renewal, or an answer under "Check keys". With `names`: how all of them were called last.
+export async function readClosed(
+	opened: Opened,
+	id: string
+): Promise<{ closed: Map<string, Closed>; names: Map<string, string> }> {
+	const closed = new Map<string, Closed>();
+	const { warnings = [] } = (await orgReportItem.getValue()) ?? {};
+	const isAsked = (vault: string, wrap: string) =>
+		warnings.some(
+			(w) =>
+				w.reason === 'stranger' &&
+				w.vault?.id === vault &&
+				w.sent?.wrap === wrap
+		);
+	const names = new Map<string, string>();
+	const org = (await readOrgs()).orgs.find((one) => one.id === id);
+	const known = await readKnown(opened, id);
+	const isKnown = !!org && !!known && typeof known !== 'string';
+	const keys = isKnown && (await openKeys(org, known));
+	for (const [vault, record] of await readVaults()) {
+		if (record.org !== id) continue;
+		const { key, from, version, name, right } = record;
+		const mayDelete = right === 'manage';
+		let state: Closed['state'] | undefined;
+		if (key === '') state = 'shut';
+		else if (keys && mayDelete) {
+			await openShared(vault, record, known, keys);
+			const { strangers, wrong } = known;
+			if (strangers.vaults.has(vault) && isAsked(vault, key))
+				state = 'stranger';
+			else if (wrong.has(vault)) state = 'wrong';
+		}
+		const stamp = JSON.stringify([state, key, from, version, name]);
+		if (state) closed.set(vault, { state, mayDelete, stamp });
+	}
+	if (isKnown)
+		for (const [vault, anchor] of known.anchors.now)
+			if (anchor?.name) names.set(vault, anchor.name);
+	return { closed, names };
 }

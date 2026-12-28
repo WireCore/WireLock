@@ -186,6 +186,13 @@ better shared with single people whose keys were compared.
   the person has compared, or with the current key of the team or person. A server that names another
   key, an old one or none makes it wait or ask. But a server can damage the stored key itself, just as it can
   delete it.
+- **Of a vault from somebody unknown, WireLock asks what to do.** The keys that depend on it wait for the answer.
+  Whoever says yes takes a key that somebody unknown has made, perhaps the server, who can read what is
+  saved in that vault. The vault gets a new key at once, but an entry that was not saved since stays readable
+  with the old one. The answer counts for this one key only, and does not make its sender known. The same goes
+  for the key of a team, and then for all its vaults.
+- **An admin can keep giving another one a useless key of the organisation.** Each time the other device renews its
+  own key to get rid of it, at most 10 times an hour. It costs time, not data; remove the admin.
 - **Public keys to which nothing can be encrypted** are refused by the server and by WireLock.
 
 ### Those with special keys

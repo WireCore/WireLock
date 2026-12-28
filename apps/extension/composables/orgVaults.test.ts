@@ -1,13 +1,21 @@
 // New vaults of an organisation, and who gets access to one
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { createMembershipKey } from '@wirelock/core';
+import {
+	createMembershipKey,
+	createSharedVault,
+	createTeamKey,
+	openVaultKey,
+	wrapVaultKey,
+	type KeyPair,
+} from '@wirelock/core';
 import { closePages, type Page } from '../test/pages';
 import { Person, type OrgServer } from '../test/orgServer';
 import {
 	addTeam,
 	closeVault,
 	confirm,
+	keyOf as ownKey,
 	onPage,
 	setRight,
 	share as plantVault,
@@ -20,6 +28,7 @@ import { keepNull } from '../test/storage';
 import { readKnown } from '../utils/orgKeys';
 import { hintOf } from '../utils/renew';
 import { VAULT_KEYS } from '../utils/sharedKeys';
+import { runSync } from '../utils/syncRunner';
 
 let org: OrgServer;
 let ann: Person;
@@ -95,15 +104,17 @@ describe('a closed vault', () => {
 		shut('member:ann');
 		await onPage(ann, async ({ store }) => {
 			const own = await view();
-			const { runSync } = await import('../utils/syncRunner');
 			await runSync();
 			await store.load();
 			expect(store.vaults.value.some((v) => v.id === id)).toBe(false);
-			expect(await own.closedVaults(org.id)).toEqual([
-				{ id, name: 'Team', isShut: true, mayDelete: true },
-			]);
+			const [found, ...others] = await own.closedVaults(org.id);
+			expect(others).toEqual([]);
+			expect(found).toMatchObject({
+				...{ id, name: 'Team' },
+				closed: { state: 'shut', mayDelete: true },
+			});
 			expect(await own.closedVaults('another')).toEqual([]);
-			await store.deleteVault(id);
+			await store.deleteVault(id, [], found.closed!.stamp);
 			await runSync();
 			expect(await store.hasVaultRecord(id)).toBe(false);
 			expect(await own.closedVaults()).toEqual([]);
@@ -116,23 +127,172 @@ describe('a closed vault', () => {
 		vaultOf().grants.get('member:ann')!.wrap =
 			org.members.get('ben')!.key!.wrap;
 		org.touch();
-		for (const [person, code, isShut] of [
-			[ben, 'right', true],
-			[ann, 'noVault', false],
+		for (const [person, code, closed] of [
+			[ben, 'right', { state: 'shut', mayDelete: false }],
+			[ann, 'noVault', undefined],
 		] as const)
 			await onPage(person, async ({ store }) => {
 				const own = await view();
 				const { runSync } = await import('../utils/syncRunner');
 				await runSync();
 				await store.load();
-				expect(await own.closedVaults()).toEqual([
-					{ id, name: 'Team', isShut, mayDelete: false },
-				]);
-				await expect(store.deleteVault(id)).rejects.toMatchObject({
-					code,
-				});
+				const [found] = await own.closedVaults();
+				expect(found.name).toBe('Team');
+				if (closed) expect(found.closed).toMatchObject(closed);
+				else expect(found.closed).toBeUndefined();
+				await expect(
+					store.deleteVault(id, [], found.closed?.stamp)
+				).rejects.toMatchObject({ code });
 			});
 		expect(vaultOf().name).not.toBeNull();
+	});
+});
+
+describe('a vault which does not open', () => {
+	type Place = Awaited<ReturnType<typeof view>>;
+	// The key of the vault for Ann, sealed by whoever has `by`
+	async function reseal(by: KeyPair, raw?: Uint8Array<ArrayBuffer>) {
+		const me = await ownKey(ann);
+		const grant = vaultOf().grants.get('member:ann')!;
+		const { version } = vaultOf();
+		const old = { from: grant.from, key: grant.wrap, version };
+		const key = raw ?? (await openVaultKey(id, old, me)).raw;
+		grant.from = by.publicKey;
+		grant.wrap = await wrapVaultKey(id, version, key, by, me.publicKey);
+		org.touch();
+	}
+	const wrongKey = async () => (await createSharedVault('x', id)).raw;
+	// Ann has it from its first key on, or as on a device which has never opened it
+	const forget = () =>
+		ann.on(async () => {
+			await fakeBrowser.storage.local.remove(VAULT_KEYS);
+		});
+	const look = (task: (page: Page, own: Place) => Promise<void>) =>
+		onPage(ann, async (page) => {
+			const own = await view();
+			await page.store.load();
+			await task(page, own);
+		});
+	const stateNow = async () => {
+		let state: string | undefined = 'open';
+		await look(async (_, own) => {
+			const [found] = await own.closedVaults();
+			if (found) state = found.closed?.state;
+			if (found && state) expect(found.closed!.mayDelete).toBe(true);
+		});
+		return state;
+	};
+	beforeEach(() => {
+		// Else Ann has another way to it as the owner
+		vaultOf().grants.delete('org');
+	});
+
+	it('for its key is a wrong one: can be deleted', async () => {
+		await forget();
+		await reseal(await ownKey(ben), await wrongKey());
+		await work(ann);
+		expect(await stateNow()).toBe('wrong');
+		await look(async ({ store }, own) => {
+			const [{ closed }] = await own.closedVaults();
+			await store.deleteVault(id, [], closed!.stamp);
+			await runSync();
+		});
+		expect(vaultOf().name).toBeNull();
+	});
+
+	it('for the user is asked about a key from somebody unknown: can be deleted', async () => {
+		await reseal(await createTeamKey());
+		await work(ann);
+		expect(await stateNow()).toBe('stranger');
+		await look(async ({ store }, own) => {
+			const [{ closed }] = await own.closedVaults();
+			await store.deleteVault(id, [], closed!.stamp);
+			await runSync();
+		});
+		expect(vaultOf().name).toBeNull();
+	});
+
+	// Each of them can be an honest one
+	it.each<[string, () => Promise<void>, string[]]>([
+		[
+			'the user is asked about another key than before',
+			async () => reseal(await ownKey(ben), await wrongKey()),
+			['vaultKey'],
+		],
+		[
+			'its wrap does not open',
+			async () => {
+				vaultOf().grants.get('member:ann')!.wrap =
+					org.members.get('ben')!.key!.wrap;
+				org.touch();
+			},
+			[],
+		],
+		[
+			'its sender has another key than before',
+			async () => {
+				const evil = await createTeamKey();
+				org.members.get('ben')!.key!.publicKey = evil.publicKey;
+				await reseal(evil);
+			},
+			['changed', 'sender'],
+		],
+	])('for %s: cannot', async (_, change, reasons) => {
+		await change();
+		await work(ann);
+		expect((await warnings(ann)).map((w) => w.reason).sort()).toEqual(
+			reasons
+		);
+		expect(await stateNow()).toBeUndefined();
+		await look(({ store }) =>
+			expect(store.deleteVault(id, [], '')).rejects.toMatchObject({
+				code: 'changed',
+			})
+		);
+		expect(vaultOf().name).not.toBeNull();
+	});
+
+	it('for it was not looked at since the sync: cannot', async () => {
+		await reseal(await createTeamKey());
+		await ann.on(() => runSync());
+		const { readClosed } = await import('../utils/orgVaults');
+		const { closed } = await ann.on(() => readClosed(ann.opened, org.id));
+		expect([...closed]).toEqual([]);
+	});
+
+	it('is none while it opens and only waits for a new key', async () => {
+		markStale();
+		org.lie = (path, answer) =>
+			path.endsWith('/renew') ? { version: 9, grants: [] } : answer;
+		await work(ann);
+		expect((await stale(ann))!.map(({ kind }) => kind)).toEqual(['vault']);
+		expect(await stateNow()).toBe('open');
+	});
+
+	it('is not deleted if it opens again while the question is open', async () => {
+		await forget();
+		const { grants } = vaultOf();
+		const good = { ...grants.get('member:ann')! };
+		for (const spoil of [
+			async () => {
+				grants.get('member:ann')!.wrap = '';
+				org.touch();
+			},
+			async () => reseal(await createTeamKey()),
+		]) {
+			await spoil();
+			await work(ann);
+			await look(async ({ store }, own) => {
+				const [{ closed }] = await own.closedVaults();
+				expect(closed).toBeDefined();
+				grants.set('member:ann', { ...good });
+				org.touch();
+				await expect(
+					store.deleteVault(id, [], closed!.stamp)
+				).rejects.toMatchObject({ code: 'changed' });
+			});
+			expect(vaultOf().name).not.toBeNull();
+		}
 	});
 });
 

@@ -51,6 +51,7 @@ import {
 } from './provisioner';
 import {
 	askForKey,
+	askForTeam,
 	lacksOrgKey,
 	renewStale,
 	sealWaiting,
@@ -91,6 +92,7 @@ import {
 	type NotKnown,
 	type OrgState,
 	type PublicKey,
+	type Sent,
 } from './sharedKeys';
 import { statusItem, syncInUse } from './syncRunner';
 
@@ -105,12 +107,14 @@ export interface OrgWarning {
 	// can accept it. `failed`: the pass has ended with an error nobody has thought of, and
 	// begins again with the next sync. `vaultKey`: this vault has another key than the one
 	// this device has accepted, and it is closed until then; `vaultOlder`: one from
-	// before, as after a restored backup. `closedVault`: nobody can open it any more, but
+	// before, as after a restored backup. `stranger`: the key of this vault or team is from
+	// somebody whom this device does not know, and is not used until then. `closedVault`: nobody can open it any more, but
 	// this person can delete it. `forged`: the provisioner has not got its
 	// access from this device, though the server says so. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
 	reason:
 		| ('changed' | 'confirm' | 'sender' | 'unusable' | 'failed')
+		| 'stranger'
 		| ('vaultKey' | 'vaultOlder' | 'closedVault' | 'forged')
 		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
@@ -119,6 +123,9 @@ export interface OrgWarning {
 	key?: PublicKey;
 	// With `vaultKey` and `vaultOlder`, for `acceptVaultKey`
 	vault?: ShownKey & { id: string };
+	// With `stranger`, which has this or `vault`, and the wrap for `acceptStranger`
+	team?: PublicKey & { id: string };
+	sent?: Sent;
 }
 
 export interface OrgKeyReport {
@@ -637,6 +644,7 @@ async function runOrg(
 		const isUnusable = checkPin(pins, id, key) === 'unusable';
 		const reason = isUnusable ? 'unusable' : 'changed';
 		warn({ ...(id !== ORG && { member: id }), reason, key });
+		known.disputed.add(publicKey);
 		return false;
 	};
 	for (const { id, key } of members)
@@ -680,11 +688,29 @@ async function runOrg(
 		}
 
 	const keys = await openKeys(org, known);
-	if (keys.isRefused || wraps.some((sent) => !trusts(known, sent)))
-		warn({ reason: 'sender' });
 	const inside = [...pass.vaults].filter(([, { org: of }]) => of === org.id);
 	await openAll(org.id, inside, known, keys, opened);
 	for (const id of known.anchors.refused.keys()) warn(askForKey(known, id)!);
+	// Only who can renew the key: the others wait for them
+	const questions = [
+		...inside
+			.filter(([id, { right }]) => {
+				const isAsked = known.strangers.vaults.has(id);
+				return isAsked && right === 'manage';
+			})
+			.map(([id]) => askForKey(known, id)!),
+		...(isManager ? [...known.strangers.teams.keys()] : []).map((id) =>
+			askForTeam(known, org, id)!
+		),
+	];
+	questions.forEach(warn);
+	const isAsked = ({ wrap }: Sent) =>
+		questions.some(({ sent }) => sent?.wrap === wrap);
+	if (
+		keys.isRefused ||
+		wraps.some((sent) => !trusts(known, sent) && !isAsked(sent))
+	)
+		warn({ reason: 'sender' });
 	pass.hasChanged =
 		(await sealWaiting(pass, org, known, keys)) || pass.hasChanged;
 	for (const [vault, { key, version = 0, right }] of inside)
@@ -1117,6 +1143,30 @@ export const acceptVaultKey = (
 			if (name !== undefined) nameAnchor(anchors, vault, name);
 			if (!(await saveAnchors(opened, id, known)))
 				throw new StorageError('changed');
+		}
+	);
+
+// The user takes the key of a vault or a team from somebody whom this device does not know.
+// Only this wrap: with another key, version or sender it is another one, and the question
+// comes again. Whoever has sealed it is not remembered.
+export const acceptStranger = (
+	opened: Opened,
+	{ org: id, sent }: OrgWarning
+): Promise<void> =>
+	answer(
+		...([opened, id] as const),
+		(w) =>
+			w.reason === 'stranger' &&
+			w.sent?.wrap === sent?.wrap &&
+			w.sent?.from === sent?.from,
+		undefined,
+		async (org, before) => {
+			const known = await openKnown(
+				...([org, before, opened, await readVaults()] as const)
+			);
+			if (typeof known === 'string') throw new StorageError('locked');
+			known.taken = [...(known.taken ?? []), sent!.wrap];
+			await saveKnown(opened, org, known);
 		}
 	);
 

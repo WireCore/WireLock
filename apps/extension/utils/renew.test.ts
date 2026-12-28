@@ -1410,7 +1410,7 @@ describe('a hostile answer to a renewal gets nothing', () => {
 					},
 				],
 			}))
-		).toEqual({ reason: 'closed', asks: [] });
+		).toEqual({ reason: 'stranger', asks: [['org', 'stranger']] });
 		expect((await stale(ann))[0].ids).toEqual([idOf('unknown')]);
 	});
 

@@ -16,13 +16,13 @@
 	import { LossError } from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
 	import { memberName } from '@@/utils/orgs';
-	import { wayOf } from '@@/utils/orgVaults';
+	import { wayOf, type Closed } from '@@/utils/orgVaults';
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import type { Vault } from '@@/types/items';
 
-	// `shut`: nobody of the organisation can open it any more
-	const props = defineProps<{ vault: Vault; shut?: boolean }>();
+	// `closed`: it does not open here, and why
+	const props = defineProps<{ vault: Vault; closed?: Closed }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ deleted: [] }>();
 
@@ -56,7 +56,8 @@
 		const { org, grants, people: all } = await sharedWith(props.vault.id);
 		// The way over the organisation is the one which opens nothing
 		const ways = grants.filter(
-			({ granteeType }) => !props.shut || granteeType !== 'org'
+			({ granteeType }) =>
+				props.closed?.state !== 'shut' || granteeType !== 'org'
 		);
 		const left = all.filter(
 			(one) => one.id !== org.memberId && ways.some(wayOf(org, one))
@@ -69,7 +70,7 @@
 
 	async function prepare() {
 		await load();
-		const isHere = props.shut
+		const isHere = props.closed
 			? await hasVaultRecord(props.vault.id)
 			: vaults.value.some((v) => v.id === props.vault.id);
 		if (isLost.value || isHere) loaded.value = true;
@@ -96,13 +97,18 @@
 		{ immediate: true }
 	);
 
+	const REASONS = {
+		shut: 'orgVault.deleteShut',
+		stranger: 'orgVault.deleteStranger',
+		wrong: 'orgVault.deleteWrong',
+	};
 	const description = computed(() => {
 		if (!loaded.value) return undefined;
 		if (isLost.value)
 			return [t('vault.deleteLost'), t('delete.final')].join(' ');
-		if (props.shut)
+		if (props.closed)
 			return [
-				t('orgVault.deleteShut'),
+				t(REASONS[props.closed.state]),
 				people.value === undefined
 					? t('orgVault.deleteOthers')
 					: t(
@@ -168,12 +174,13 @@
 		failed.value = '';
 		busy.value = true;
 		try {
-			await deleteVault(props.vault.id, unsent.value).catch(
-				(error: unknown) => {
-					// Deleted elsewhere meanwhile: as good as done
-					if (!isCode(error, 'noVault')) throw error;
-				}
-			);
+			await deleteVault(
+				...([props.vault.id, unsent.value] as const),
+				props.closed?.stamp
+			).catch((error: unknown) => {
+				// Deleted elsewhere meanwhile: as good as done
+				if (!isCode(error, 'noVault')) throw error;
+			});
 			await finish();
 		} catch (error) {
 			if (error instanceof LossError) {

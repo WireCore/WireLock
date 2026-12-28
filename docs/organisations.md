@@ -118,6 +118,12 @@ mistake or on purpose:
   **Organisation → Vaults**, and WireLock says so under **Check keys**. Nobody in the organisation who
   manages it can open it, and WireLock cannot bring its contents back. If somebody still has access of their
   own, WireLock names them before you delete the vault: ask them first what they need from it.
+- **A vault or the key of a team comes from somebody WireLock does not know**, because they joined and
+  left before your device had seen them. Then WireLock asks under **Check keys**, and **until you answer,
+  the keys that depend on it are not renewed**, not even that of the organisation. Ask who made it. If you accept
+  it, it opens and gets a new key. If you do not want the vault, delete it in the list of vaults.
+- **A vault has a key that does not fit.** WireLock says so in the list of vaults, and whoever manages it can
+  delete it there. Ask the others first: perhaps it opens for them.
 - **A person has a key to which nothing can be encrypted.** WireLock names them, and nobody can share with
   them or renew keys that they should receive. Either they renew their key, or you remove them.
 - **Nobody holds the key of a team any more.** An owner or admin chooses **Replace** in the list of teams.

@@ -70,7 +70,8 @@ const templates: Record<string, string[]> = {
 		.flatMap((name) => [name, `${name}.result`])
 		.concat('twoKeys', 'orgGone', 'sender', 'closed', 'sealed', 'forged')
 		.concat('unusableMember', 'unusableOrg', 'unusableService', 'failed')
-		.concat('closedVault')
+		.concat('closedVault', 'strangerVault.result', 'strangerTeam.result')
+		.concat('strangerVault', 'strangerTeam')
 		.flatMap((name) =>
 			name.endsWith('.result')
 				? [name]
@@ -78,7 +79,15 @@ const templates: Record<string, string[]> = {
 		),
 	renewal: [
 		...['confirm', 'changed', 'unusable', 'items', 'closed'],
-		...['right', 'unproven', 'withdrawn', 'order', 'limit', 'failed'],
+		...[
+			'stranger',
+			'right',
+			'unproven',
+			'withdrawn',
+			'order',
+			'limit',
+			'failed',
+		],
 		'refused',
 	],
 	settings: ['system', 'light', 'dark'],

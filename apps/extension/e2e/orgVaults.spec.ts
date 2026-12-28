@@ -738,6 +738,68 @@ test('renews all keys although an admin has left a vault which nobody can open',
 	});
 });
 
+test('asks about vaults of somebody who has come and gone unseen, and goes on after both answers', async () => {
+	const { org, ann, others, pages } = await begin(2);
+	const [bob] = others;
+	const [one] = pages;
+	await org.makeAdmin(bob);
+	await org.confirm(bob);
+	await synced(one, async () =>
+		expect(!!(await bob.org(org.id)).orgKey?.own).toBe(true)
+	);
+	// The page of Ann does not see that Eve is there
+	ann.line.refuses = /\/sync$/;
+	const eve = await ServerAccount.create();
+	people.push(eve);
+	await org.add(eve);
+	await open(eve);
+	await expect
+		.poll(async () => !!(await eve.org(org.id)).key, { timeout: 15_000 })
+		.toBe(true);
+	const asEve = await org.as(eve);
+	const good = await asEve.share('Übergabe', 'Wichtig');
+	const bad = await asEve.share('Müll', 'Egal');
+	await org.remove(eve);
+	await org.remove(bob);
+	ann.line.refuses = undefined;
+
+	const check = button(one, 'Prüfen').first();
+	await synced(one, () => expect(check).toBeVisible({ timeout: 1_000 }));
+	await check.click();
+	const questions = one.locator('[data-warning]');
+	await synced(one, () =>
+		expect(questions).toHaveCount(2, { timeout: 1_000 })
+	);
+	await expect(questions.first()).toContainText(
+		'kommt von jemandem, den WireLock nicht kennt'
+	);
+	expect((await ann.org(org.id)).orgKey).toMatchObject({
+		...{ keyId: 1, stale: true },
+	});
+	const mine = questions.filter({ hasText: '„Übergabe“' });
+	await expect(mine).toContainText('kann lesen, was in diesem Tresor');
+	await button(mine, /^Trotzdem annehmen/).click();
+	await expect(questions).toHaveCount(1);
+
+	const name = bad.slice(0, 8);
+	await openTab(one, 'Tresore');
+	await button(one, `Tresor löschen: „${name}“`).click();
+	const dialog = dialogOf(one);
+	await expect(dialog).toContainText('kann aber echte Einträge enthalten');
+	await expect(dialog).not.toContainText('Niemand in der Organisation');
+	await dialog.getByRole('textbox').fill(name);
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(dialog).toBeHidden();
+
+	await synced(one, async () => {
+		const { orgKey } = await ann.org(org.id);
+		expect([orgKey!.keyId, orgKey!.stale]).toEqual([2, false]);
+		expect(await versionOf(ann, good)).toEqual([2, false]);
+	});
+	await inMenu(one, /^Übergabe/).click();
+	await expect(row(one, 'Wichtig')).toBeVisible();
+});
+
 test('finds somebody among 500 to share with', async () => {
 	const { org, others, pages } = await begin(2);
 	const [bob] = others;

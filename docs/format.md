@@ -227,7 +227,8 @@ membership key to itself.
 
 A record can name its sender (`from`), but that alone proves nothing: whoever
 stores it could name themselves. The caller has to compare the public key of
-the sender with its pin first, and passes only a pinned one. A vault key comes
+the sender with its pin first, and passes only a pinned one, or for a vault key or team key one wrap
+which the person has accepted [after a question](protocol.md#renewing-keys). A vault key comes
 as `{ from, key, version }`, where `from` is that public key.
 
 A new public key moves a pin without a question only if it comes from the sender
