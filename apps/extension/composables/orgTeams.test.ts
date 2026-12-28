@@ -509,6 +509,38 @@ describe('whoever takes their own access away', () => {
 		});
 	});
 
+	it('is not asked while another way lets them write', async () => {
+		const { grants } = org.vaults.get(vault)!;
+		await onPage(ann, async (page) => {
+			const own = await view();
+			cut(ann);
+			await change(page, vault);
+			const grant = grants.get('team:T')!;
+			grants.set('member:ann', { ...grant, right: 'read' });
+			const lost = await lossOf(own.leaveTeam(org.id, 'T'));
+			expect(lost).toHaveLength(1);
+			grants.set('member:ann', { ...grant, right: 'write' });
+			await own.leaveTeam(org.id, 'T');
+			expect(teamOf('T').members.has('ann')).toBe(false);
+			expect(await unsent()).toEqual(lost);
+		});
+	});
+
+	it('is not asked for a lower right with which they still write', async () => {
+		await onPage(ann, async (page) => {
+			const own = await view();
+			const [id] = [...org.vaults.keys()];
+			cut(ann);
+			await change(page, id);
+			const me = { type: 'member' as const, id: org.memberId('ann') };
+			setRight(org, id, 'ben', 'manage');
+			await own.changeRight(id, me, 'write');
+			expect(org.vaults.get(id)!.grants.get('member:ann')).toMatchObject({
+				right: 'write',
+			});
+		});
+	});
+
 	it('is asked when admins stop to see all vaults', async () => {
 		org.adminsSeeAll = true;
 		const of = await plantVault('Of all', ben, {
@@ -732,4 +764,78 @@ describe('a team from WireCloud, which comes without a key', () => {
 		await work(ann);
 		expect(made()).toHaveLength(25);
 	});
+
+	it('goes to others first if some were refused', async () => {
+		for (let n = 0; n < 24; n++) arrive(`R${n}`, 'ann');
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			/teams\/R1?\d\/keys$/.test((call as { path: string }).path)
+				? Response.json({ code: 'V-IP' }, { status: 400 })
+				: intercept(call);
+		// Ten are refused in each of the first two
+		for (let n = 0; n < 3; n++) {
+			await work(ann);
+			org.touch();
+		}
+		for (const n of [20, 21, 22, 23])
+			expect(teamOf(`R${n}`).key).toMatchObject({ keyId: 1 });
+		ann.server.intercept = intercept;
+		for (let n = 0; n < 2; n++) {
+			await work(ann);
+			org.touch();
+		}
+		expect([...org.teams.values()].every(({ key }) => key)).toBe(true);
+	});
+});
+
+describe('one request which fails', () => {
+	const ANSWERS: [string, () => Response][] = [
+		['500', () => Response.json({ code: 'X' }, { status: 500 })],
+		['no answer', () => new Response(null, { status: 503 })],
+		['nonsense', () => new Response('<html>')],
+	];
+	// `path`: for which the server fails
+	const failAt = (path: string, answer: () => Response) => {
+		const { intercept } = ann.server;
+		ann.server.intercept = (call) =>
+			(call as { path: string }).path.endsWith(path)
+				? answer()
+				: intercept(call);
+	};
+	const markStale = () => {
+		const [vault] = org.vaults.values();
+		vault.stale = true;
+		org.touch();
+		return vault;
+	};
+
+	it.each(ANSWERS)(
+		'for a new team holds up nothing else: %s',
+		async (_, answer) => {
+			const vault = markStale();
+			for (const id of ['T1', 'T2'])
+				org.teams.set(id, {
+					...{ id, members: new Set(['ann']), key: null },
+					wraps: new Map(),
+				});
+			failAt('teams/T1/keys', answer);
+			await work(ann);
+			expect(vault).toMatchObject({ stale: false, version: 2 });
+			expect(teamOf('T1').key).toBeNull();
+			expect(teamOf('T2').key).toMatchObject({ keyId: 1 });
+		}
+	);
+
+	it.each(ANSWERS)(
+		'for a key which others wait for holds up nothing else: %s',
+		async (_, answer) => {
+			await addTeam('T', ann, [ben, cem]);
+			const vault = markStale();
+			failAt('team_key-T-ben/fulfill', answer);
+			await work(ann);
+			expect(vault).toMatchObject({ stale: false, version: 2 });
+			expect(teamOf('T').wraps.has('ben')).toBe(false);
+			expect(teamOf('T').wraps.has('cem')).toBe(true);
+		}
+	);
 });

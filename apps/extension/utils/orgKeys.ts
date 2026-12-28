@@ -53,6 +53,7 @@ import {
 	readKeyed,
 } from './serverArea';
 import {
+	isLost,
 	isRefusal,
 	look,
 	movePin,
@@ -168,14 +169,37 @@ interface Pass extends RenewalPass {
 	last: OrgKeyReport | null;
 	// Teams which had a key: see `readKeyed`
 	keyed: Set<string>;
+	// Requests in a row without any answer
+	silent: number;
 }
 
-// An envelope or a public key for the server. False: refused, or enough for now.
+// As `refusalOf`, also `FAILED`: the server did not do it, or did not say so. That is for
+// another pass, and holds up nothing else. Without any answer several times in a row
+// this one ends.
+const FAILED = 'failed';
+const MAX_SILENT = 3;
+async function tryOnce(
+	pass: Pass,
+	task: Promise<unknown>
+): Promise<string | undefined> {
+	try {
+		const code = await refusalOf(task);
+		pass.silent = 0;
+		return code;
+	} catch (error) {
+		if (!isLost(error)) throw error;
+		pass.silent = error instanceof Unreachable ? pass.silent + 1 : 0;
+		if (pass.silent >= MAX_SILENT) throw error;
+		return FAILED;
+	}
+}
+
+// An envelope or a public key for the server. False: refused, or not for now.
 async function give(pass: Pass, path: string, body: object): Promise<boolean> {
 	if (pass.left === 0) return false;
 	pass.left--;
 	const method = path.endsWith('/fulfill') ? 'POST' : 'PUT';
-	const isTaken = !(await refusalOf(pass.ask(method, path, body)));
+	const isTaken = !(await tryOnce(pass, pass.ask(method, path, body)));
 	pass.hasChanged ||= isTaken;
 	return isTaken;
 }
@@ -384,8 +408,12 @@ async function fulfil(
 	}
 }
 
-// The first key for each team which comes from WireCloud. No vault is sealed to it before
-// the user shares one with the team.
+// By id of a team: how often it got no first key since this page has opened
+const misses = new Map<string, number>();
+
+// The first key for each team which comes from WireCloud. That shares no vault with it. But
+// one which is shared with it already, as a device without `readKeyed` can find it, is
+// sealed to this key when it is renewed.
 async function startTeams(
 	pass: Pass,
 	org: OrgDto,
@@ -395,8 +423,12 @@ async function startTeams(
 	const { orgKey, adminsSeeAll } = org;
 	const forOrg = orgToSeal(org, known.pins);
 	let left = MAX_TEAMS;
-	for (const { id, key, members } of org.teams ?? []) {
-		if (key || pass.keyed.has(id)) continue;
+	const missed = ({ id }: { id: string }) => misses.get(id) ?? 0;
+	const waiting = (org.teams ?? [])
+		.filter(({ id, key }) => !key && !pass.keyed.has(id))
+		.sort((a, b) => missed(a) - missed(b));
+	for (const team of waiting) {
+		const { id, members } = team;
 		const isIn = members.includes(org.memberId);
 		if (!isIn && !forOrg) {
 			// Nobody would have it. With this click the organisation can.
@@ -416,11 +448,15 @@ async function startTeams(
 		pass.left--;
 		const sealed = await sealNew({ org, known }, id, 1, isIn);
 		const path = `teams/${inUrl(id)}/keys`;
-		const code = await refusalOf(
+		const code = await tryOnce(
+			pass,
 			pass.ask('PUT', path, { keyId: 1, ...sealed })
 		);
 		// Somebody was faster: their key comes with the sync
-		if (code && !['T-KE', 'T-VER'].includes(code)) continue;
+		if (code && !['T-KE', 'T-VER'].includes(code)) {
+			misses.set(id, missed(team) + 1);
+			continue;
+		}
 		pass.keyed.add(id);
 		await writeBeside(pass.opened, () => noteKeyed(id));
 		pass.hasChanged = true;
@@ -566,8 +602,12 @@ async function runOrg(
 		if (Object.keys(known.unsent).length > 0)
 			await storePins(pass, org, known, before);
 	};
-	// Nothing else is sealed with it any more
-	if (isStale) return renew();
+	// Before what others wait for: somebody who has gone may still open what is stale. What
+	// it changes is not what is known here, so the rest is for the next pass.
+	const hadChanged = pass.hasChanged;
+	await renew();
+	// With a stale own key nothing else is sealed any more
+	if (isStale || (pass.hasChanged && !hadChanged)) return;
 	await adopt(pass, org, known, keys);
 	if (
 		org.recovery &&
@@ -589,9 +629,8 @@ async function runOrg(
 			if (wrap) await give(pass, `${path}/membership-key/recovery`, body);
 		}
 	}
-	if (isManager) await startTeams(pass, org, known, warn);
 	if (org.requests) await fulfil(pass, org, known, keys, members, warn);
-	await renew();
+	if (isManager) await startTeams(pass, org, known, warn);
 }
 
 // On this device first, then on the server for the others of the person. False:
@@ -651,7 +690,7 @@ async function runOrgKeys(
 		...{ opened, ask, isOpen, onProgress, last, tries },
 		...{ replica, vaults: vaultsIn(replica), left: MAX_SENT },
 		...{ report: { waiting: [], warnings: [] }, stale: new Map() },
-		...{ hasChanged: false, isOver: false },
+		...{ hasChanged: false, isOver: false, silent: 0 },
 		keyed: new Set([...(await readKeyed()), ...keyedIn(orgs)]),
 	};
 	// What was found before still counts

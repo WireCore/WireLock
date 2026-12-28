@@ -273,10 +273,13 @@ come from a pinned member.
 
 **A team from WireCloud comes without a key.** The device of an owner or admin makes the first
 one by itself, for the person if they are in the team, and for the organisation if it may seal
-to the org key as above. That gives nothing away: no vault is sealed to it before somebody
-shares one with the team. A device remembers which teams had a key. If the server names none for
+to the org key as above. That shares no vault with the team. A device remembers which teams had a
+key until the user signs out. If the server names none for
 such a team later, no other one is made by itself, only by a click, as for a key which nobody
-holds any more. A new device has no such memory: it would make one, and still seal no vault to it.
+holds any more. A new device, or one after signing out, has no such memory: if the server hides
+the key, it makes another one. The vaults which are shared with the team already are sealed to
+that at their next renewal, as the proof of a grant to a team names no key. An invented member
+of the team then reads them, just as with the real key: see above.
 
 ### Proofs of grants
 
