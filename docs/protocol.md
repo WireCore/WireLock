@@ -96,6 +96,10 @@ what this server is:
 | `RC-NH`   | 409    | nobody else could approve the request                                |
 | `RC-SELF` | 403    | nobody approves the own recovery                                     |
 | `RC-GONE` | 409    | the request is not what the admin has seen any more                  |
+| `PV-D36`  | 409    | a provisioner needs that managers see all vaults                     |
+| `PV-EX`   | 409    | the organisation has a provisioner already                           |
+| `PV-IV`   | 403    | the token of a provisioner is wrong, used or expired                 |
+| `PV-SVC`  | 403    | not for a provisioner                                                |
 | `T-LK`    | 409    | nobody would hold the key of these teams, see `teamIds`              |
 | `T-VG`    | 409    | the team still has these vaults, see `vaultIds`                      |
 | `T-KE`    | 409    | the team has a key already, which somebody holds                     |
@@ -143,6 +147,7 @@ a vault is [renewed](#renewing-keys).
 | `auth/wirecloud/start`, per client address | 20 per minute                             |
 | `auth/wirecloud/token`, per client address | 20 per minute                             |
 | `GET org-invites/…`, per client address    | 20 per minute                             |
+| Each `POST /service/…`, per client address | 20 per minute                             |
 | Two-factor codes per account               | 5 per minute; 10 wrong ones in a row lock |
 | Mailed codes tried per e-mail address      | 5 per minute, 3 per code                  |
 | Mails per e-mail address                   | 5 per hour                                |
@@ -506,6 +511,7 @@ interface MemberDto {
 	resting: boolean; // no access for now
 	ending: boolean; // rests, and ends within 48 hours; only in the mode `wirecloud`
 	key: { keyId: number; publicKey: string } | null; // null: none yet
+	service?: true; // the provisioner, no person: without a name and an address
 }
 
 interface InviteDto {
@@ -593,52 +599,55 @@ interface AuditEvent {
 }
 ```
 
-| `action`            | `data`                                      | What happened                                                                 |
-| ------------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `org.create`        | `{}`                                        | the organisation was created                                                  |
-| `org.rename`        | `{}`                                        | it got another name                                                           |
-| `org.delete`        | `{}`                                        | it was deleted                                                                |
-| `org.suspend`       | `{}`                                        | WireCloud suspended it                                                        |
-| `org.resume`        | `{}`                                        | WireCloud ended that                                                          |
-| `invite.create`     | `{ inviteId, role, teamId? }`               | somebody was invited                                                          |
-| `invite.delete`     | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
-| `member.join`       | `{ memberId, inviteId, role }`              | the actor joined; from WireCloud with `userId` instead of `inviteId`          |
-| `member.role`       | `{ memberId, userId, from, to }`            | a member got another role                                                     |
-| `member.leave`      | `{ memberId, role }`                        | the actor left                                                                |
-| `member.remove`     | `{ memberId, userId, role }`                | a member was removed                                                          |
-| `member.key`        | `{ memberId, keyId }`                       | the actor made a membership key                                               |
-| `member.renew`      | `{ memberId, keyId }`                       | the actor renewed their membership key                                        |
-| `orgkey.create`     | `{ keyId }`                                 | the actor made the org key, or another one after nobody held it               |
-| `orgkey.renew`      | `{ keyId }`                                 | the actor renewed it, for all managers                                        |
-| `orgkey.give`       | `{ memberId, keyId }`                       | the actor gave a member the org key                                           |
-| `orgkey.lose`       | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
-| `policy.change`     | `{ adminsSeeAll?, recovery? }`              | what was switched on or off: managers see all vaults, recovery                |
-| `recovery.request`  | `{ memberId, keyId }`                       | the actor asked for their membership key                                      |
-| `recovery.withdraw` | `{ memberId }`                              | they withdrew it, also by a new record, cancelling it, `mine` or `restore`    |
-| `recovery.deny`     | `{ memberId }`                              | the actor denied it to a member                                               |
-| `recovery.approve`  | `{ memberId, keyId }`                       | the actor gave a member the membership key again                              |
-| `team.create`       | `{ teamId, keyId? }`                        | the actor made a team with its first key; from WireCloud without one          |
-| `team.rename`       | `{ teamId }`                                | it got another name                                                           |
-| `team.delete`       | `{ teamId }`                                | it was deleted                                                                |
-| `team.add`          | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
-| `team.remove`       | `{ teamId, memberId }`                      | a member was taken out of it or left it; not when they leave the organisation |
-| `teamkey.create`    | `{ teamId, keyId }`                         | the actor made a key for a team that had none, or none that somebody held     |
-| `teamkey.renew`     | `{ teamId, keyId }`                         | the actor renewed the key of a team, for all in it                            |
-| `teamkey.give`      | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
-| `teamkey.lose`      | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
-| `vault.create`      | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
-| `vault.rename`      | `{ vaultId }`                               | it got another name                                                           |
-| `vault.renew`       | `{ vaultId, version }`                      | the actor gave it a new key                                                   |
-| `vault.cleared`     | `{ vaultId }`                               | the actor noted that nothing is left to do after somebody's exit              |
-| `vault.delete`      | `{ vaultId }`                               | it was deleted with its entries, which have no events of their own            |
-| `grant.give`        | grantee, `right`                            | somebody got access to a vault                                                |
-| `grant.change`      | grantee, `from`, `to`                       | a member or team got another right                                            |
-| `grant.withdraw`    | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
-| `entry.create`      | `{ vaultId, entryId }`                      | an entry is new                                                               |
-| `entry.change`      | the same                                    | it was changed                                                                |
-| `entry.trash`       | the same                                    | it was put into the trash                                                     |
-| `entry.restore`     | the same                                    | it was taken out of the trash, or brought back after its deletion             |
-| `entry.delete`      | the same                                    | it was deleted for good, not by the 30 days                                   |
+| `action`             | `data`                                      | What happened                                                                 |
+| -------------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `org.create`         | `{}`                                        | the organisation was created                                                  |
+| `org.rename`         | `{}`                                        | it got another name                                                           |
+| `org.delete`         | `{}`                                        | it was deleted                                                                |
+| `org.suspend`        | `{}`                                        | WireCloud suspended it                                                        |
+| `org.resume`         | `{}`                                        | WireCloud ended that                                                          |
+| `invite.create`      | `{ inviteId, role, teamId? }`               | somebody was invited                                                          |
+| `invite.delete`      | `{ inviteId }`                              | an invitation was withdrawn, also by joining or because a manager went        |
+| `member.join`        | `{ memberId, inviteId, role }`              | the actor joined; from WireCloud with `userId` instead of `inviteId`          |
+| `member.role`        | `{ memberId, userId, from, to }`            | a member got another role                                                     |
+| `member.leave`       | `{ memberId, role }`                        | the actor left                                                                |
+| `member.remove`      | `{ memberId, userId, role }`                | a member was removed                                                          |
+| `member.key`         | `{ memberId, keyId }`                       | the actor made a membership key                                               |
+| `member.renew`       | `{ memberId, keyId }`                       | the actor renewed their membership key                                        |
+| `orgkey.create`      | `{ keyId }`                                 | the actor made the org key, or another one after nobody held it               |
+| `orgkey.renew`       | `{ keyId }`                                 | the actor renewed it, for all managers                                        |
+| `orgkey.give`        | `{ memberId, keyId }`                       | the actor gave a member the org key                                           |
+| `orgkey.lose`        | `{ memberId, keyId }`                       | a member lost it: another role, gone, or the account reset                    |
+| `policy.change`      | `{ adminsSeeAll?, recovery? }`              | what was switched on or off: managers see all vaults, recovery                |
+| `provisioner.create` | `{ memberId }`                              | the actor made an access for a provisioner                                    |
+| `provisioner.setup`  | `{ memberId, keyId }`                       | the provisioner, which is the actor, used it and made its key                 |
+| `provisioner.remove` | `{ memberId }`                              | it was removed, or its unused access withdrawn                                |
+| `recovery.request`   | `{ memberId, keyId }`                       | the actor asked for their membership key                                      |
+| `recovery.withdraw`  | `{ memberId }`                              | they withdrew it, also by a new record, cancelling it, `mine` or `restore`    |
+| `recovery.deny`      | `{ memberId }`                              | the actor denied it to a member                                               |
+| `recovery.approve`   | `{ memberId, keyId }`                       | the actor gave a member the membership key again                              |
+| `team.create`        | `{ teamId, keyId? }`                        | the actor made a team with its first key; from WireCloud without one          |
+| `team.rename`        | `{ teamId }`                                | it got another name                                                           |
+| `team.delete`        | `{ teamId }`                                | it was deleted                                                                |
+| `team.add`           | `{ teamId, memberId }`                      | a member came into the team, also by an invitation                            |
+| `team.remove`        | `{ teamId, memberId }`                      | a member was taken out of it or left it; not when they leave the organisation |
+| `teamkey.create`     | `{ teamId, keyId }`                         | the actor made a key for a team that had none, or none that somebody held     |
+| `teamkey.renew`      | `{ teamId, keyId }`                         | the actor renewed the key of a team, for all in it                            |
+| `teamkey.give`       | `{ teamId, granteeType, granteeId, keyId }` | the actor gave a member or the org the key of the team                        |
+| `teamkey.lose`       | `{ teamId, memberId, keyId }`               | a member lost it: out of the team, gone, or the account reset                 |
+| `vault.create`       | `{ vaultId }`                               | the actor made a vault, which they manage                                     |
+| `vault.rename`       | `{ vaultId }`                               | it got another name                                                           |
+| `vault.renew`        | `{ vaultId, version }`                      | the actor gave it a new key                                                   |
+| `vault.cleared`      | `{ vaultId }`                               | the actor noted that nothing is left to do after somebody's exit              |
+| `vault.delete`       | `{ vaultId }`                               | it was deleted with its entries, which have no events of their own            |
+| `grant.give`         | grantee, `right`                            | somebody got access to a vault                                                |
+| `grant.change`       | grantee, `from`, `to`                       | a member or team got another right                                            |
+| `grant.withdraw`     | grantee                                     | a grant was withdrawn or given up, or went with the member or the keys        |
+| `entry.create`       | `{ vaultId, entryId }`                      | an entry is new                                                               |
+| `entry.change`       | the same                                    | it was changed                                                                |
+| `entry.trash`        | the same                                    | it was put into the trash                                                     |
+| `entry.restore`      | the same                                    | it was taken out of the trash, or brought back after its deletion             |
+| `entry.delete`       | the same                                    | it was deleted for good, not by the 30 days                                   |
 
 A grantee is `{ vaultId, granteeType, granteeId }`, see
 [Vaults of an organisation](#vaults-of-an-organisation). A change that is sent again and
@@ -747,12 +756,13 @@ type KeyRequest =
   org key but [cannot open it](#keys-of-an-organisation) for now: who accepts the loss replaces
   the org key first. Only if nobody has it at all, both are left out. The team keys and vaults
   are [`stale`](#vaults-of-an-organisation) then.
+  A [provisioner](#the-provisioner) needs this policy and is removed with it.
 - **The policy** `recovery` begins as `false` and needs `adminsSeeAll`: what would leave it on
   without that is `RC-D36`, so both are switched off in one request. Switching it off deletes
   all recovery wraps and requests. See [Recovery](#recovery).
 
-**Requests.** `org_key` asks for the org key for every manager who has a membership key but
-not the org key: when the org key is made, when a manager makes a membership key and when a
+**Requests.** `org_key` asks for the org key for every manager, and the
+[provisioner](#the-provisioner), who has a membership key but not the org key: when the org key is made, when a manager makes a membership key and when a
 member becomes a manager. Whoever holds the org key fulfils them. `vault_org` asks for a
 grant for the org for every vault without one: when the org key is made or renewed, when the
 policy is switched on, and when a vault is made without a grant for the org. Whoever has
@@ -826,6 +836,63 @@ a wrap of the team key for themselves fulfils them. For all others both are `A-N
   refused, so an org key can be left that nobody holds. Until another one replaces it nothing
   is wrapped for it: what the org would receive is `R-ORD`.
 
+### The provisioner
+
+A small service that gives new members of a team its key while no owner or admin is online. It
+holds the org key, so it could open every vault of the organisation, and runs where the
+organisation trusts the machine. What it is given and how it proves its key is in
+[format.md](format.md#the-access-of-a-provisioner), how to run it in
+[provisioner.md](provisioner.md). An organisation has at most one, in both modes.
+
+| Route                             | For               | Body and answer                                                                                    |
+| --------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------- |
+| `GET /orgs/<id>/provisioner`      | managers          | 200 `Provisioner`, or `null` without one                                                           |
+| `POST /orgs/<id>/provisioner` ¹   | managers          | `{ memberId }`, made by the client; 201 `{ token }`, `O-NK`, `PV-D36`, `PV-EX`                     |
+| `DELETE /orgs/<id>/provisioner` ¹ | managers          | 204, `NF` without one; also takes an unused access                                                 |
+| `POST /service/setup`             | who has the token | no session; `{ token, newToken, key: { publicKey, wrap }, tag }`; 204, `PV-IV`                     |
+| `POST /service/session`           | who has the token | no session; `{ token }`, the `newToken` of the setup; 201 `{ token }` for `authorization`, `PV-IV` |
+
+¹ With a session younger than 10 minutes, else `A-RA`.
+
+```ts
+interface Provisioner {
+	memberId: Id;
+	expiresAt: number | null; // of the access, in ms; null: it is set up
+	tag: string | null; // from the setup
+	seenAt: number | null; // when its last session began
+}
+```
+
+- **The access** works once and for 24 hours. A new one replaces one that is not used yet. It names
+  the current org key, so a renewal of that takes an unused one too. The server stores only the
+  SHA-256 of a token, and answers the same for one that is unknown, used or too old.
+- **The setup** makes an account without an address or a password, and a membership with `role`
+  `member` and `service`. Its one key pair is user key and membership key, both with `keyId` 1;
+  `wrap` is the private key sealed to itself. If the answer is lost, `POST /service/session` with
+  `newToken` tells whether it worked.
+- **The org key** comes with an `org_key` request like that of a new admin. Whoever fulfils it
+  compares the key first: with the `tag`, where the secret of the access is, else by its
+  fingerprint.
+- **A session** lasts 10 minutes, and a new one ends the one before. The token alone opens nothing:
+  each session needs a [proof](#proof-of-possession) of the key, also for `sync`, and a new one
+  once that is 10 minutes old.
+- **It reaches only** `POST /keys/me/proof/challenge`, `POST /keys/me/proof`, `POST /sync`, `PUT
+/orgs/<id>/keys/mine`, `GET /orgs/<id>/key-requests`, `POST /key-requests/<id>/fulfill`, `GET
+/orgs/<id>/vouches` and `DELETE /orgs/<id>/vouches/<id>`. Everything else is `PV-SVC`. `sync`
+  gives it its organisation with the keys and teams, but no `keys`, vaults or entries.
+- **It gives team keys only.** Other requests are neither listed nor counted for it, and
+  `PV-SVC` if it tries.
+- **It counts for nothing**: not as a holder of a key (`O-LK`, `T-LK`, `O-LM`), a member of the
+  plan or the limit, or somebody who could approve a recovery. It cannot get a role, a team or a
+  grant (`NF`), nor be removed like a member. WireCloud knows nothing of it: the events leave it
+  alone, except for `org.deleted`.
+- **Removing it**, and switching `adminsSeeAll` off, ends its sessions at once and deletes its
+  account. The org key, the team keys and the vaults it could open are stale then, but not exposed.
+
+**Accepted:** which people are in a team is what the server says. If it invents one and puts them
+into a team, they get the key of that team, from a provisioner also at night. A provisioner wraps
+only for keys that match its own pins, so nobody's key can be replaced by another.
+
 ### Renewing keys
 
 Whoever is gone may have kept every key they had. So what is `stale` gets a new key, in **one
@@ -873,7 +940,8 @@ interface RenewedMembershipKey {
 interface RenewedOrgKey {
 	keyId: number;
 	publicKey: string;
-	grants: ForMember[]; // all owners and admins with a membership key
+	grants: ForMember[]; // all owners and admins with a membership key, and
+	// the provisioner if it has the current one
 	teams: OfTeam[]; // the team keys that have a wrap for the org
 	vaults: OfVault[]; // the vaults that have a grant for the org
 	vouches: NewVouch[];

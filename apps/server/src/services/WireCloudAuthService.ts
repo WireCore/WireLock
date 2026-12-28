@@ -249,23 +249,29 @@ export async function redeem(
 				found.challenge !== s256(verifier)
 			)
 				return null;
-			// better-auth writes the session through `tx`.
-			const scope = { tx, role: null, created: false };
-			const { headers, response } = await registration.run(scope, () =>
-				authLog.run(log, () =>
-					auth.api.startSession({
-						body: { userId },
-						returnHeaders: true,
-					})
-				)
-			);
-			const token = headers.get('set-auth-token');
-			if (!token) throw new Error('no token');
-			return { id: userId, email: response.email, token };
+			return { id: userId, ...(await sessionTokenOf(tx, userId, log)) };
 		}));
 	// Only now: thrown above, it would bring the code back.
 	if (!session) throw new ApiError(401, 'WC-CD');
 	return session;
+}
+
+/// A new session of this account, `token` as in `set-auth-token`.
+export async function sessionTokenOf(
+	tx: Tx,
+	userId: string,
+	log: FastifyBaseLogger
+): Promise<{ email: string; token: string }> {
+	// better-auth writes the session through `tx`.
+	const scope = { tx, role: null, created: false };
+	const { headers, response } = await registration.run(scope, () =>
+		authLog.run(log, () =>
+			auth.api.startSession({ body: { userId }, returnHeaders: true })
+		)
+	);
+	const token = headers.get('set-auth-token');
+	if (!token) throw new Error('no token');
+	return { email: response.email, token };
 }
 
 export const clearSignIns = () =>

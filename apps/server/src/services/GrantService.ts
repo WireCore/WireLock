@@ -202,7 +202,7 @@ export const share = (
 		const where = { id: granteeId, organizationId };
 		if (granteeType === 'member') {
 			const target = await tx.member.findUnique({
-				where: { ...where, endsAt: null },
+				where: { ...where, endsAt: null, service: false },
 				include: { membershipKey: true },
 			});
 			if (!target) throw new ApiError(404, 'NF');

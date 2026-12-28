@@ -6,14 +6,38 @@ const FRESH_MS = 10 * 60_000;
 
 type SignedIn = typeof auth.$Infer.Session;
 
-/// Who sends the request, by its signed bearer token only; cookies never count.
+/// How long a session of a provisioner counts, whatever the other sessions do
+const SERVICE_MS = 10 * 60_000;
+/// All that a provisioner can ask for with its session. A list of what is allowed, so that
+/// a route which is added later is closed to it.
+const SERVICE_ROUTES = new Set([
+	'POST /api/v1/keys/me/proof/challenge',
+	'POST /api/v1/keys/me/proof',
+	'POST /api/v1/sync',
+	'PUT /api/v1/orgs/:id/keys/mine',
+	'GET /api/v1/orgs/:id/vouches',
+	'DELETE /api/v1/orgs/:id/vouches/:vouchId',
+	'GET /api/v1/orgs/:id/key-requests',
+	'POST /api/v1/key-requests/:id/fulfill',
+]);
+
+/// Who sends the request, by its signed bearer token only; cookies never count. 403
+/// `PV-SVC` for a provisioner outside of `SERVICE_ROUTES`.
 export async function sessionOf(
 	request: FastifyRequest
 ): Promise<SignedIn | null> {
 	const { authorization } = request.headers;
 	if (!authorization) return null;
 	const headers = new Headers({ authorization });
-	return authLog.run(request.log, () => auth.api.getSession({ headers }));
+	const found = await authLog.run(request.log, () =>
+		auth.api.getSession({ headers })
+	);
+	if (found?.user.role !== 'service') return found;
+	if (Date.now() - found.session.createdAt.getTime() >= SERVICE_MS)
+		return null;
+	const route = `${request.method} ${request.routeOptions.url}`;
+	if (!SERVICE_ROUTES.has(route)) throw new ApiError(403, 'PV-SVC');
+	return found;
 }
 
 export async function requireSession(

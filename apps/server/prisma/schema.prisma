@@ -62,7 +62,8 @@ model User {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
   twoFactorEnabled Boolean        @default(false)
-  /// Not better-auth's: `admin` for the instance admin, null for the others.
+  /// Not better-auth's: `admin` for the instance admin, `service` for a provisioner, null
+  /// for the others.
   role             String?        @db.VarChar(16)
   /// May use WireLock without a company. Only in the mode `wirecloud`.
   privateAccess    Boolean        @default(false)
@@ -300,6 +301,24 @@ model Organization {
   orgKey    OrgKey?
   requests  KeyRequest[]
   vaults    Vault[]
+  provisioner Provisioner?
+}
+
+/// The service that gives new members the keys of their teams: its access, and once that
+/// is used, what its sessions need. A `User` and a `Member` of its own come with the setup.
+model Provisioner {
+  organizationId String       @id
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Also its `User.id`. The device that asks for the access chooses it.
+  memberId       String       @unique @db.Char(22)
+  /// SHA-256 of the token of the access, later of the one for its sessions
+  tokenHash      Bytes        @unique @db.Binary(32)
+  /// Of the access; null once that is used
+  expiresAt      DateTime?
+  /// See docs/format.md, "The access of a provisioner"
+  tag            String?      @db.VarChar(64)
+  /// When its last session began
+  seenAt         DateTime?
 }
 
 model Member {
@@ -311,6 +330,9 @@ model Member {
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// `owner`, `admin` or `member`
   role           String       @db.VarChar(16)
+  /// The provisioner: with the role `member`, but no person. It can hold the org key, and
+  /// counts for nothing else.
+  service        Boolean      @default(false)
   /// Set: the membership rests and gives no access.
   restingAt      DateTime?
   /// Set: WireCloud has taken the access, and the membership ends then with its keys. It

@@ -1,5 +1,5 @@
 import { Prisma } from '../generated/prisma/client.js';
-import type { VaultGrant } from '../generated/prisma/client.js';
+import type { Member, VaultGrant } from '../generated/prisma/client.js';
 import { env } from '../lib/env.js';
 import { ApiError } from '../lib/errors.js';
 import { clockRevision } from '../lib/revision.js';
@@ -46,12 +46,20 @@ export type MemberWithKeys = Prisma.MemberGetPayload<{
 	include: typeof WITH_KEYS;
 }>;
 
-/// The current org key with the member's own wrap, null for who is no manager or
+/// Who may have the org key: managers, and the provisioner.
+export const mayHold = ({ role, service }: Pick<Member, 'role' | 'service'>) =>
+	service || MANAGERS.includes(role);
+export const MAY_HOLD = {
+	OR: [{ role: { in: MANAGERS } }, { service: true }],
+} satisfies Prisma.MemberWhereInput;
+
+/// The current org key with the member's own wrap, null for who may not hold it or
 /// has none.
-export function heldKey({ role, orgKeyGrants, organization }: MemberWithKeys) {
+export function heldKey(member: MemberWithKeys) {
+	const { orgKeyGrants, organization } = member;
 	const { orgKey } = organization;
 	const own = orgKeyGrants.find(({ keyId }) => keyId === orgKey?.keyId);
-	return orgKey && own && MANAGERS.includes(role) ? { ...orgKey, own } : null;
+	return orgKey && own && mayHold(member) ? { ...orgKey, own } : null;
 }
 
 /// Those of these memberships whose key the person can open, also while they rest. After a
@@ -68,7 +76,8 @@ export async function canOpen(tx: Tx, ids: string[]): Promise<Set<string>> {
 	return new Set(found.map(({ memberId }) => memberId));
 }
 
-/// Who holds the current org key (`canOpen`), also while the membership rests.
+/// Who holds the current org key (`canOpen`), also while the membership rests. Not the
+/// provisioner: nobody can do anything with the key there.
 export async function holders(
 	tx: Tx,
 	organizationId: string
@@ -76,7 +85,11 @@ export async function holders(
 	const orgKey = await tx.orgKey.findUnique({ where: { organizationId } });
 	if (!orgKey) return [];
 	const grants = await tx.orgKeyGrant.findMany({
-		where: { organizationId, keyId: orgKey.keyId },
+		where: {
+			organizationId,
+			keyId: orgKey.keyId,
+			member: { service: false },
+		},
 		select: { memberId: true },
 	});
 	return [
@@ -247,7 +260,7 @@ const compare = (a: Access, b: Access) =>
 
 /// Every vault the person has access to, private and of organisations, or only those
 /// of `vaultIds`. Deleted ones too: they had it. `members`: the active ones, if the
-/// caller has them.
+/// caller has them. None for a provisioner: what it could open is up to `reach`.
 export async function accessible(
 	tx: Tx,
 	userId: string,
@@ -255,7 +268,8 @@ export async function accessible(
 	members?: MemberWithKeys[]
 ): Promise<Map<string, Access>> {
 	members ??= await activeMembers(tx, userId);
-	const reached = await reach(tx, members, vaultIds);
+	const people = members.filter(({ service }) => !service);
+	const reached = await reach(tx, people, vaultIds);
 	// Each is of another organisation, and so are its vaults.
 	const access = new Map([...reached.values()].flatMap((of) => [...of]));
 	const own = await tx.vault.findMany({

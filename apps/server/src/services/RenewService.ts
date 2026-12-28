@@ -270,8 +270,15 @@ async function orgSet(tx: Tx, member: MemberWithKeys) {
 			where: {
 				member: {
 					organizationId,
-					role: { in: MANAGERS },
 					endsAt: null,
+					OR: [
+						{ role: { in: MANAGERS } },
+						// Not one that nobody has given the key yet
+						{
+							service: true,
+							orgKeyGrants: { some: { keyId: held.keyId } },
+						},
+					],
 				},
 			},
 			select: { memberId: true, keyId: true, publicKey: true },
@@ -570,6 +577,10 @@ export const renewOrgKey = (
 		}
 		await tx.keyRequest.deleteMany({
 			where: { ...where, kind: { in: ORG_KINDS } },
+		});
+		// It names the old key, and who has no membership key yet gets no vouch.
+		await tx.provisioner.deleteMany({
+			where: { ...where, expiresAt: { not: null } },
 		});
 		await askOrgKey(tx, organizationId);
 		await askForOrg(tx, organizationId);

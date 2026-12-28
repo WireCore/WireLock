@@ -334,7 +334,7 @@ export const addMember = (userId: string, teamId: string, memberId: string) =>
 		teamId,
 		MANAGERS,
 		async (tx, { organizationId }) => {
-			const where = { id: memberId, organizationId };
+			const where = { id: memberId, organizationId, service: false };
 			const target = await tx.member.findUnique({ where });
 			if (!target) throw new ApiError(404, 'NF');
 			await enterTeam(tx, target, teamId, userId);

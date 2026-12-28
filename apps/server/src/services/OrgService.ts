@@ -21,6 +21,7 @@ import {
 	keepHolder,
 } from './KeyRequestService.js';
 import { inTurn, transaction } from './KeyService.js';
+import { end } from './ServiceAccountService.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -117,6 +118,7 @@ export const remove = (userId: string, organizationId: string) =>
 			},
 		});
 		if (vaults) throw new ApiError(409, 'O-VE');
+		await end(tx, id, userId);
 		await tx.organization.delete({ where: { id } });
 		await record(tx, id, userId, 'org.delete');
 	});
@@ -135,6 +137,8 @@ export async function members(userId: string, organizationId: string) {
 		id,
 		userId,
 		...user,
+		// No person: there is nobody to call or write to.
+		...(member.service && { email: '', service: true }),
 		role,
 		resting: member.restingAt !== null,
 		ending: member.endsAt !== null,
@@ -293,7 +297,7 @@ const find = (
 	tx: Tx,
 	{ organizationId }: Pick<Member, 'organizationId'>,
 	id: string
-) => tx.member.findUnique({ where: { id, organizationId } });
+) => tx.member.findUnique({ where: { id, organizationId, service: false } });
 
 /// After these were removed or became a member: a manager has seen every open code
 /// and could come back with one or let others in, so all are withdrawn.
@@ -401,7 +405,7 @@ export const accept = (user: { id: string; email: string }, code: string) =>
 		await lockOrg(tx, organizationId);
 		if (!(await invites.useOf(tx, inviteId)))
 			throw new ApiError(403, 'I-IV');
-		const where = { organizationId };
+		const where = { organizationId, service: false };
 		if (await tx.member.count({ where: { ...where, userId: user.id } }))
 			throw new ApiError(409, 'O-MB');
 		if ((await tx.member.count({ where })) >= MAX_MEMBERS)

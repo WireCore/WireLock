@@ -245,7 +245,8 @@ export async function create(
 	return inTurn(userId, () => transaction(work));
 }
 
-const ifTaken = (status: number, code: string) => (error: unknown) => {
+/// Another error for a row that exists already
+export const ifTaken = (status: number, code: string) => (error: unknown) => {
 	const taken =
 		error instanceof Prisma.PrismaClientKnownRequestError &&
 		error.code === 'P2002';

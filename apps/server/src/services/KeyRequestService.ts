@@ -1,11 +1,12 @@
 import { Prisma, type Member } from '../generated/prisma/client.js';
 import { ApiError } from '../lib/errors.js';
-import { MANAGERS } from '../wirecloud/access.js';
 import {
 	canOpen,
 	heldKey,
 	heldWraps,
 	holders,
+	mayHold,
+	MAY_HOLD,
 	memberIdsOf,
 	orgWraps,
 	teamWraps,
@@ -24,8 +25,8 @@ type OfMember = Pick<Member, 'id' | 'organizationId'>;
 /// The kinds of requests that are about the org key, by its `keyId`
 export const ORG_KINDS = ['org_key', 'vault_org', 'team_org'];
 
-/// Requests the org key for every manager with a membership key who does not hold
-/// it, or only for the member `id`. Nothing happens before there is one.
+/// Requests the org key for everybody who may hold it (`mayHold`), has a membership key and
+/// does not hold it, or only for the member `id`. Nothing happens before there is one.
 export async function askOrgKey(
 	tx: Tx,
 	organizationId: string,
@@ -36,9 +37,9 @@ export async function askOrgKey(
 	const { keyId } = orgKey;
 	const members = await tx.member.findMany({
 		where: {
+			...MAY_HOLD,
 			id,
 			organizationId,
-			role: { in: MANAGERS },
 			membershipKey: { isNot: null },
 			orgKeyGrants: { none: { keyId } },
 		},
@@ -130,11 +131,11 @@ export async function askTeamKeys(
 	});
 }
 
-/// Who may still get the org key: managers with a membership key, unless it is about to
+/// Who may still get the org key (`mayHold`), with a membership key, unless it is about to
 /// end. Their requests stay, for the case that it does not.
 export const canReceive = {
+	...MAY_HOLD,
 	endsAt: null,
-	role: { in: MANAGERS },
 	membershipKey: { isNot: null },
 };
 
@@ -171,7 +172,7 @@ export async function openTeams(
 /// key if they hold it, for the org if they manage the vault or have a wrap of the team
 /// key, for the key of a team if they can open it. None for the org while its key is
 /// stale: nothing new is wrapped for it. Nor any for who cannot open the own membership
-/// key. `access`: that of the person.
+/// key. A provisioner has only those for the key of a team. `access`: that of the person.
 export async function openRequests(
 	tx: Tx,
 	member: MemberWithKeys,
@@ -191,6 +192,7 @@ export async function openRequests(
 		where: {
 			organizationId,
 			id: { gt: after },
+			...(member.service && { kind: 'team_key' }),
 			OR: [
 				{
 					kind: { in: orgKey?.stale ? ['org_key'] : ORG_KINDS },
@@ -209,8 +211,7 @@ export async function openRequests(
 			id: { in: found.map((r) => r.memberId) },
 		},
 		select: {
-			id: true,
-			role: true,
+			...{ id: true, role: true, service: true },
 			user: {
 				select: {
 					teamMembers: {
@@ -226,7 +227,7 @@ export async function openRequests(
 		const team = teams.get(teamId);
 		switch (kind) {
 			case 'org_key':
-				return holds && target && MANAGERS.includes(target.role);
+				return holds && target && mayHold(target);
 			case 'vault_org':
 				return access.get(vaultId)?.right === 'manage';
 			case 'team_key':
@@ -258,7 +259,7 @@ export async function keepHolder(
 	if (!orgKey) return;
 	const { keyId } = orgKey;
 	const grants = await tx.orgKeyGrant.findMany({
-		where: { organizationId, keyId },
+		where: { organizationId, keyId, member: { service: false } },
 	});
 	if (grants.length !== 1 || grants[0]!.memberId !== id) return;
 	const wraps = await orgWraps(tx, organizationId);

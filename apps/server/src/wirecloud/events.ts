@@ -8,6 +8,7 @@ import { record } from '../services/AuditService.js';
 import { suspendedOf } from '../services/access.js';
 import { inTurn, transaction } from '../services/KeyService.js';
 import { cancelEnds, endMembers, setRole } from '../services/OrgService.js';
+import { end } from '../services/ServiceAccountService.js';
 import { dropTeam, leaveTeam } from '../services/TeamService.js';
 import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
 import {
@@ -224,6 +225,7 @@ async function apply(tx: Tx, event: Event): Promise<void> {
 			await lockAll();
 			// Waits for sign-ins that name it; later ones see the mark.
 			await lockOrg(tx, organizationId);
+			await end(tx, organizationId, null);
 			// Who came in meanwhile, too. Only here people are locked after the company.
 			for (const some of chunks(await lockAll())) {
 				await endMembers(tx, some, null, false);
@@ -448,8 +450,10 @@ async function applySnapshot(tx: Tx, event: Snapshot): Promise<void> {
 	);
 
 	const resumedIds = new Set(resumed.map(({ id }) => id));
+	// WireCloud knows nothing of a provisioner.
+	const where = { service: false };
 	const changesNow = async () =>
-		(await tx.member.findMany()).flatMap((member) => {
+		(await tx.member.findMany({ where })).flatMap((member) => {
 			const roles = wanted.get(member.organizationId);
 			// The end of a suspension clears it.
 			const ends =

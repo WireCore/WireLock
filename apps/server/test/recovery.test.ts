@@ -530,6 +530,11 @@ describe('a request', () => {
 		});
 		expect(await requestsFor(adam)).toEqual([request]);
 		expect(await orgIn(adam)).toMatchObject({ recoveryRequests: 1 });
+		await prisma.member.update({
+			where: { id: adam.id },
+			data: { service: true },
+		});
+		expect(await orgIn(adam)).not.toHaveProperty('recoveryRequests');
 		expect(await orgIn(mia)).not.toHaveProperty('recoveryRequests');
 	});
 

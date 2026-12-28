@@ -185,10 +185,11 @@ export const request = (
 	});
 
 /// The open requests of others that this member can approve, with all that it takes.
-/// None for who does not hold the org key, or cannot open the own membership key.
+/// None for who does not hold the org key, or cannot open the own membership key, and none
+/// for a provisioner.
 export async function openRecoveries(tx: Tx, member: MemberWithKeys) {
 	const orgKey = heldKey(member);
-	if (!orgKey?.recovery) return [];
+	if (!orgKey?.recovery || member.service) return [];
 	if (!(await canOpen(tx, [member.id])).size) return [];
 	const requests = await tx.recoveryRequest.findMany({
 		where: {

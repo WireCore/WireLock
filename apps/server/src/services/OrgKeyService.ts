@@ -13,6 +13,7 @@ import {
 	changeAccess,
 	heldKey,
 	keepManager,
+	mayHold,
 	holders,
 	memberIdsOf,
 	requireRight,
@@ -39,6 +40,7 @@ import {
 import { requireMember } from './OrgService.js';
 import { withdrawAll } from './RecoveryService.js';
 import { requireNew, requireRenewed } from './recipients.js';
+import { end, lockProvisioner } from './ServiceAccountService.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -63,14 +65,16 @@ export interface SentTo extends Sent {
 const MAX_REQUESTS = 50;
 
 /// Runs `work` after the proof, while the organisation is locked, with the
-/// membership of the caller (see `requireMember`).
+/// membership of the caller (see `requireMember`). `before`: locks what comes before it.
 export const changeOrg = <T>(
 	{ userId, sessionId }: Caller,
 	organizationId: string,
 	roles: string[] | undefined,
-	work: (tx: Tx, member: MemberWithKeys) => Promise<T>
+	work: (tx: Tx, member: MemberWithKeys) => Promise<T>,
+	before?: (tx: Tx, organizationId: string) => Promise<void>
 ): Promise<T> =>
 	withProof(userId, sessionId, async (tx) => {
+		await before?.(tx, organizationId);
 		await lockOrg(tx, organizationId);
 		return work(tx, await requireMember(tx, userId, organizationId, roles));
 	});
@@ -355,8 +359,9 @@ export const adoptOrgKey = (
 	organizationId: string,
 	{ keyId, from, wrap }: Sent & { keyId: number }
 ): Promise<void> =>
-	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
+	changeOrg(caller, organizationId, undefined, async (tx, member) => {
 		const { id: memberId, organizationId } = member;
+		if (!mayHold(member)) throw new ApiError(403, 'A-NATR');
 		await requireSender(tx, member, { from, wrap });
 		const orgKey = await tx.orgKey.findUnique({
 			where: { organizationId },
@@ -438,6 +443,8 @@ export const fulfill = (
 		if (!found) throw new ApiError(404, 'NF');
 		await lockOrg(tx, found.organizationId);
 		const caller = await requireMember(tx, userId, found.organizationId);
+		if (caller.service && found.kind !== 'team_key')
+			throw new ApiError(403, 'PV-SVC');
 		if (found.kind === 'vault_org')
 			await giveVault(tx, caller, found, sent);
 		else if (found.kind === 'org_key')
@@ -557,34 +564,47 @@ async function giveVault(
 
 /// `adminsSeeAll`: whether managers see all vaults: grants for the org are requested or
 /// taken. `recovery`: whether they can give a member the membership key again; needs the
-/// first one, 409 `RC-D36`. Both come with the org key: 409 `O-NK` before.
+/// first one, 409 `RC-D36`. So does a provisioner, which ends without it. Both come with
+/// the org key: 409 `O-NK` before.
 export const setPolicy = (
 	caller: Caller,
 	organizationId: string,
 	policy: { adminsSeeAll?: boolean; recovery?: boolean }
 ): Promise<void> =>
-	changeOrg(caller, organizationId, MANAGERS, async (tx, member) => {
-		const { organizationId, organization } = member;
-		const { orgKey } = organization;
-		if (!orgKey) throw new ApiError(409, 'O-NK');
-		const {
-			adminsSeeAll = orgKey.adminsSeeAll,
-			recovery = orgKey.recovery,
-		} = policy;
-		if (recovery && !adminsSeeAll) throw new ApiError(409, 'RC-D36');
-		const changed = {
-			...(adminsSeeAll !== orgKey.adminsSeeAll && { adminsSeeAll }),
-			...(recovery !== orgKey.recovery && { recovery }),
-		};
-		if (!Object.keys(changed).length) return;
-		await tx.orgKey.update({ where: { organizationId }, data: changed });
-		if (changed.adminsSeeAll) await askForOrg(tx, organizationId);
-		if (changed.adminsSeeAll === false) await dropOrgGrants(tx, orgKey);
-		if (changed.recovery === false)
-			await dropRecoveries(tx, organizationId);
-		const { userId } = caller;
-		await record(tx, organizationId, userId, 'policy.change', changed);
-	});
+	changeOrg(
+		caller,
+		organizationId,
+		MANAGERS,
+		async (tx, member) => {
+			const { organizationId, organization } = member;
+			const { orgKey } = organization;
+			if (!orgKey) throw new ApiError(409, 'O-NK');
+			const {
+				adminsSeeAll = orgKey.adminsSeeAll,
+				recovery = orgKey.recovery,
+			} = policy;
+			if (recovery && !adminsSeeAll) throw new ApiError(409, 'RC-D36');
+			const changed = {
+				...(adminsSeeAll !== orgKey.adminsSeeAll && { adminsSeeAll }),
+				...(recovery !== orgKey.recovery && { recovery }),
+			};
+			if (!Object.keys(changed).length) return;
+			await tx.orgKey.update({
+				where: { organizationId },
+				data: changed,
+			});
+			if (changed.adminsSeeAll) await askForOrg(tx, organizationId);
+			if (changed.adminsSeeAll === false) {
+				await end(tx, organizationId, caller.userId);
+				await dropOrgGrants(tx, orgKey);
+			}
+			if (changed.recovery === false)
+				await dropRecoveries(tx, organizationId);
+			const { userId } = caller;
+			await record(tx, organizationId, userId, 'policy.change', changed);
+		},
+		policy.adminsSeeAll === false ? lockProvisioner : undefined
+	);
 
 /// Takes the grants of the org, its wraps of team keys and the requests for both. The
 /// keys are stale then, but not exposed: those who had them are still managers. 409

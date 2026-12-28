@@ -1,6 +1,7 @@
 import { cloud } from './helpers/cloudEnv.js';
 import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
+import type { FastifyBaseLogger } from 'fastify';
 import {
 	afterAll,
 	afterEach,
@@ -13,6 +14,7 @@ import {
 import prisma from '../src/database.js';
 import { buildApp } from '../src/server.js';
 import { transaction } from '../src/services/KeyService.js';
+import * as provisioners from '../src/services/ServiceAccountService.js';
 import { lockUser } from '../src/wirecloud/access.js';
 import { clearEvents } from '../src/wirecloud/events.js';
 import { bearerOf, userOf } from './helpers/auth.js';
@@ -42,6 +44,7 @@ import { epochsOf, id, item, post, send, sealed } from './helpers/sync.js';
 import vectors from '../../../packages/core/test/vectors/vectors.json' with { type: 'json' };
 
 const DAY = 86_400_000;
+const log = { error: vi.fn() } as unknown as FastifyBaseLogger;
 
 beforeEach(async () => {
 	resetEvents();
@@ -501,6 +504,61 @@ describe('membership.snapshot', () => {
 		expect(await apply(bad)).toEqual(REJECTED);
 		expect(await access('a')).toEqual(['c1:member:t1,t2']);
 		expect(await access('b')).toEqual(['c1:member:t1,t2']);
+	});
+});
+
+describe('a provisioner', () => {
+	/// That of company c1, whose owner is `a`, with the org key.
+	async function addProvisioner() {
+		const { userId } = await newPerson('a', [
+			company('c1', { tool_role: 'owner' }),
+		]);
+		const organizationId = await localId('company', 'c1');
+		const orgKey = { keyId: 1, publicKey: 'org' };
+		await prisma.orgKey.create({ data: { organizationId, ...orgKey } });
+		const memberId = id('provisioner');
+		const token = await provisioners.create(
+			userId,
+			organizationId,
+			memberId
+		);
+		await provisioners.setup({
+			...{ token, newToken: 'new', tag: 'tag' },
+			key: { publicKey: vectors.account.record.publicKey, wrap: '' },
+		});
+		const grant = { keyId: 1, memberId, from: 'a', wrap: '' };
+		await prisma.orgKeyGrant.create({ data: { organizationId, ...grant } });
+		return memberId;
+	}
+
+	it('is left alone by the list of WireCloud, which does not know it', async () => {
+		const memberId = await addProvisioner();
+		const token = await provisioners.startSession('new', log);
+		const listed = snapshot([['c1', 'a', 'owner']], {
+			companies: [{ company: 'c1' }],
+		});
+		const empty = snapshot([], { companies: [{ company: 'c1' }] });
+		expect((await deliver([listed, empty])).json()).toEqual({
+			...APPLIED,
+			applied: 2,
+		});
+		const where = { id: memberId };
+		expect(await prisma.member.findUnique({ where })).toMatchObject({
+			...{ restingAt: null, endsAt: null, role: 'member' },
+		});
+		expect(
+			await prisma.session.count({ where: { userId: memberId } })
+		).toBe(1);
+		expect(token).toEqual(expect.any(String));
+	});
+
+	it('goes with the company', async () => {
+		const id = await addProvisioner();
+		const gone = event('org.deleted', { company: 'c1' });
+		expect((await deliver([gone])).json()).toEqual(APPLIED);
+		expect(await prisma.member.count()).toBe(0);
+		expect(await prisma.provisioner.count()).toBe(0);
+		expect(await prisma.user.count({ where: { id } })).toBe(0);
 	});
 });
 

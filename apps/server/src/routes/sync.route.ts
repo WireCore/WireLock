@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import prisma from '../database.js';
 import { change, id } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { apply } from '../services/ChangeService.js';
+import { requireProof } from '../services/KeyProofService.js';
 import { sync } from '../services/SyncService.js';
 
 const count = z.int().nonnegative();
@@ -27,8 +29,13 @@ const outbox = z.strictObject({
 
 export function registerSyncRoutes(app: FastifyInstance): void {
 	app.post('/api/v1/sync', async (request) => {
-		const { user } = await requireSession(request);
-		return sync(user.id, known.parse(request.body));
+		const { user, session } = await requireSession(request);
+		const body = known.parse(request.body);
+		if (user.role !== 'service') return sync(user.id, body);
+		// Without its key its token says nothing about the organisation.
+		await requireProof(prisma, session.id, 1);
+		// It has no record: its key is not under a password.
+		return { ...(await sync(user.id, body)), keys: undefined };
 	});
 
 	app.post(

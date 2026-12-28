@@ -10,7 +10,12 @@ import { register } from '../services/InstanceService.js';
 
 type Check = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
-const email = z.email().max(255).toLowerCase();
+const email = z
+	.email()
+	.max(255)
+	.toLowerCase()
+	// The accounts of provisioners: they get no mail and no password.
+	.refine((address) => !address.endsWith('@service.invalid'));
 const text = z.string();
 const twoFactorCode = z.strictObject({ code: text });
 const ownPassword = z.strictObject({ password: text });
@@ -109,6 +114,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 	const needsMail: Check = async (_request, reply) =>
 		env.SMTP_HOST ? undefined : reply.send({ success: true });
 
+	/// To the session of a provisioner, by `sessionOf`
+	const closed = async (request: FastifyRequest) =>
+		void (await sessionOf(request));
+
 	function post(
 		path: string,
 		body: z.ZodType<object | null | undefined>,
@@ -125,6 +134,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 				bodyLimit: 16 * 1024,
 				config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
 				preHandler: [
+					closed,
 					async (request) => {
 						request.body = body.parse(request.body);
 					},
@@ -159,8 +169,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 	app.get(
 		'/api/auth/get-session',
 		{ exposeHeadRoute: false },
-		async (request, reply) =>
-			answer(reply, await call(request, 'get-session'))
+		async (request, reply) => {
+			await closed(request);
+			return answer(reply, await call(request, 'get-session'));
+		}
 	);
 	post('sign-out', z.strictObject({}).nullish());
 	// The others are for own accounts.
