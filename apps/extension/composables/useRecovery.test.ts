@@ -135,6 +135,13 @@ const yes = (question: unknown) => [
 const vaultOf = (person: Person) =>
 	[...person.server.data.data.vaults.values()].find((v) => v.key !== null)!;
 
+it('gives nothing back to somebody whom the server marks as a service', async () => {
+	await askAs(ben);
+	const [request] = await listed();
+	org.members.get('ben')!.service = true;
+	await expect(release(request)).rejects.toMatchObject({ code: 'NF' });
+});
+
 describe('the whole way', () => {
 	it('gives the shared vaults back, and the private ones with the old password', async () => {
 		await onPage(ben, async (page) => {
@@ -1414,10 +1421,20 @@ describe('a vault which was renamed here and on the device with the recovery', (
 	it.each([
 		['once', NEW_PASSWORD],
 		['twice, and this device has missed the first time', third],
-	])('keeps both names until somebody chooses: %s', async (_, last) => {
+		['once, with a name from a restored backup', NEW_PASSWORD],
+	])('keeps both names until somebody chooses: %s', async (how, last) => {
 		const other = ben.otherDevice();
 		await work(other);
 		await onPage(ben, (page) => renameOn(page, 'Here'));
+		// As `resealVault` leaves it: nobody knows the name from before
+		if (how.includes('backup'))
+			await ben.on(() =>
+				createReplicaStore().apply((now) => {
+					const key = `wl1:vault:${vaultOf(ben).id}`;
+					const mark = { ...now.marks.get(key)!, base: null };
+					return { marks: new Map([[key, mark]]) };
+				})
+			);
 		const recoverOn = async (old: string, password: string) => {
 			await askAs(other, password);
 			const [request] = await listed();

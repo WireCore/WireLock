@@ -9,10 +9,10 @@ import {
 	type KeyPair,
 } from '@wirelock/core';
 import { OrgServer, Person, ROBOT, idOf } from '../test/orgServer';
-import { confirm, warnings, work } from '../test/orgSteps';
+import { addTeam, confirm, share, warnings, work } from '../test/orgSteps';
 import { closePages } from '../test/pages';
 import { keepNull } from '../test/storage';
-import { acceptPin, asking, noteMembers } from './orgKeys';
+import { acceptPin, asking, noteMembers, orgReportItem } from './orgKeys';
 import { listMembers } from './orgs';
 import { removeProvisioner, startProvisioner } from './provisioner';
 import { ownerOf, currentLogin } from './server';
@@ -50,6 +50,11 @@ const stored = (person = ann) =>
 	person.on(async () =>
 		JSON.stringify(await browser.storage.local.get(null))
 	);
+const noted = () =>
+	ann.on(async () => {
+		const all = await browser.storage.local.get(null);
+		return Reflect.get(all, `srv:access:${org.id}`) as object;
+	});
 const isGiven = () => org.orgKey!.wraps.has(ROBOT);
 const robot = () => org.members.get(ROBOT)!;
 const about = (reason: string, key = robot().key!, member = robot().id) => ({
@@ -106,10 +111,11 @@ describe('the device which has made the access', () => {
 		await work(ann);
 		expect(await warnings(ann)).toEqual([]);
 		expect((await opens(pair)).publicKey).toBe(org.orgKey!.publicKey);
-		expect(await stored()).not.toContain('srv:access:');
+		// The secret has done its work
+		expect(Object.keys(await noted())).toEqual(['memberId', 'key']);
 	});
 
-	it.each(['another key', 'no tag', 'another member'])(
+	it.each(['another key', 'no tag'])(
 		'gives nothing if the server names %s, however long it does',
 		async (what) => {
 			vi.useFakeTimers({ toFake: ['Date'] });
@@ -117,8 +123,6 @@ describe('the device which has made the access', () => {
 			const isKey = what === 'another key';
 			await org.setUp(await start(), isKey ? publicKey : undefined);
 			if (what === 'no tag') org.provisioner!.tag = null;
-			if (what === 'another member')
-				org.provisioner!.memberId = idOf('other');
 			for (const wait of [0, 2 * DAY]) {
 				later(wait);
 				await work(ann);
@@ -165,23 +169,118 @@ describe('the device which has made the access', () => {
 		}
 	);
 
-	it('asks nobody while the server does not say what the tag is', async () => {
+	it('waits, however long the server does not say what the tag is, and says so', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
 		await org.setUp(await start());
 		org.lie = (path, answer) =>
 			path.endsWith('/provisioner') ? 'nothing' : answer;
+		for (const wait of [0, 2 * DAY]) {
+			later(wait);
+			await work(ann);
+			expect(await warnings(ann)).toEqual([]);
+			expect(isGiven()).toBe(false);
+			const report = await ann.on(() => orgReportItem.getValue());
+			expect(report?.unproven).toEqual([org.id]);
+		}
+		org.lie = (_, answer) => answer;
+		later(1000);
 		await work(ann);
-		expect(await warnings(ann)).toEqual([]);
-		expect(isGiven()).toBe(false);
+		expect(isGiven()).toBe(true);
+		const report = await ann.on(() => orgReportItem.getValue());
+		expect(report?.unproven).toEqual([]);
 	});
 
-	it('forgets the secret after 24 hours, and asks then as the others', async () => {
+	it('asks nothing for a renewal while it still waits', async () => {
+		await org.setUp(await start());
+		org.lie = (path, answer) =>
+			path.endsWith('/provisioner') ? 'nothing' : answer;
+		org.orgKey!.stale = true;
+		org.orgKey!.wraps.set(ROBOT, { from: 'x', wrap: 'x' });
+		await work(ann);
+		expect(await warnings(ann)).toEqual([]);
+	});
+
+	it('recognises it also after somebody else has given it the key', async () => {
+		await start().then((access) => org.setUp(access));
+		org.orgKey!.wraps.set(ROBOT, { from: 'x', wrap: 'x' });
+		await work(ann);
+		expect(Object.keys(await noted())).toEqual(['memberId', 'key']);
+	});
+
+	it('does not take the right key for a wrong one after another one', async () => {
+		const pair = await org.setUp(await start());
+		const { publicKey } = await createOrgKey();
+		for (const key of [publicKey, pair.publicKey]) {
+			robot().key!.publicKey = key;
+			await ann.on(async () => {
+				const list = await listMembers(await askOf(ann), org.id);
+				const read = async () => list;
+				await noteMembers(ann.opened, org.id, list, read);
+			});
+		}
+		expect(await warnings(ann)).toEqual([]);
+	});
+
+	it('recognises it also days later', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		await org.setUp(await start());
-		later(DAY + 1);
+		later(5 * DAY);
 		await work(ann);
-		expect(await warnings(ann)).toEqual([about('confirm')]);
-		expect(await stored()).not.toContain('srv:access:');
+		expect(await warnings(ann)).toEqual([]);
+		expect(isGiven()).toBe(true);
 	});
+
+	it.each(['another one', 'none'])(
+		'asks like the others once the server names %s as the provisioner',
+		async (what) => {
+			await org.setUp(await start());
+			if (what === 'none') org.provisioner = null;
+			else org.provisioner!.memberId = idOf('other');
+			await work(ann);
+			expect(await warnings(ann)).toEqual([about('confirm')]);
+			expect(isGiven()).toBe(false);
+			expect(await noted()).toBeUndefined();
+		}
+	);
+
+	it('forgets an access which the server has not any more', async () => {
+		await start();
+		org.provisioner = null;
+		await work(ann);
+		expect(await noted()).toBeUndefined();
+	});
+
+	describe.each(['with its mark', 'without its mark', 'as an admin'])(
+		'after it was proven, %s',
+		(what) => {
+			it('offers no click on another key', async () => {
+				await org.setUp(await start());
+				await work(ann);
+				expect(isGiven()).toBe(true);
+				const { publicKey } = await createOrgKey();
+				robot().key!.publicKey = publicKey;
+				org.orgKey!.wraps.delete(ROBOT);
+				if (what !== 'with its mark') delete robot().service;
+				if (what === 'as an admin') robot().role = 'admin';
+				// Named by the list of members first, then by a pass
+				await ann.on(async () => {
+					const list = await listMembers(await askOf(ann), org.id);
+					const read = async () => list;
+					await noteMembers(ann.opened, org.id, list, read);
+				});
+				expect(await warnings(ann)).toEqual([about('forged')]);
+				await work(ann);
+				expect(await warnings(ann)).toEqual([about('forged')]);
+				expect(isGiven()).toBe(false);
+				// Nor by what a renewal names
+				org.orgKey!.stale = true;
+				org.orgKey!.wraps.set(ROBOT, { from: 'x', wrap: 'x' });
+				await work(ann);
+				const all = await warnings(ann);
+				expect(all.map(({ reason }) => reason)).toEqual(['forged']);
+			});
+		}
+	);
 
 	it('knows only the newest access', async () => {
 		const first = await start();
@@ -248,4 +347,57 @@ it('ends with its access, also if an answer was lost', async () => {
 	expect(org.members.has(ROBOT)).toBe(false);
 	expect(await stored()).not.toContain('srv:access:');
 	await remove();
+});
+
+describe('somebody whom the server marks as a service', () => {
+	const invent = async () => {
+		const eve = await join('eve');
+		await work(eve);
+		org.members.get('eve')!.service = true;
+		return eve;
+	};
+	const given = () =>
+		org.writes.filter(({ path }) => path.includes('team_key-'));
+
+	it('gets no key of a team, nor a renewed one', async () => {
+		await addTeam('team', ann, []);
+		await invent();
+		org.teams.get('team')!.members.add('eve');
+		await work(ann);
+		expect(given()).toEqual([]);
+		// Nor is anybody asked to give them that of the organisation
+		expect(await warnings(ann)).toEqual([]);
+		// The server names them among those who have the key
+		const { teams } = org;
+		const team = teams.get('team')!;
+		const { publicKey } = team.key!;
+		team.wraps.set('eve', { from: 'x', wrap: 'x' });
+		team.key!.stale = true;
+		await work(ann);
+		expect(team.key!.publicKey).toBe(publicKey);
+	});
+
+	it('gets no vault, nor its next key', async () => {
+		await invent();
+		const id = await share('Vault', ann, { 'member:ann': 'manage' });
+		await work(ann);
+		const { key } = org.members.get('eve')!;
+		const to = { type: 'member' as const, id: org.memberId('eve') };
+		await expect(
+			ann.on(async () => {
+				const { share } = await import('./orgVaults');
+				await share(
+					...([ann.opened, await askOf(ann), id, to] as const),
+					...(['read', key!] as const)
+				);
+			})
+		).rejects.toMatchObject({ code: 'NF' });
+		const vault = org.vaults.get(id)!;
+		const { from, wrap } = vault.grants.get('member:ann')!;
+		vault.grants.set('member:eve', { from, wrap, right: 'read' });
+		vault.stale = true;
+		await work(ann);
+		await confirm(ann);
+		expect(vault.version).toBe(1);
+	});
 });

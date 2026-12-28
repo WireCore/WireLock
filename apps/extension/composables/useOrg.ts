@@ -31,6 +31,7 @@ import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { StorageError } from '../utils/records';
 import {
+	isOnlyService,
 	readProvisioner,
 	removeProvisioner,
 	startProvisioner,
@@ -247,18 +248,31 @@ async function everyone(id: string): Promise<MemberDto[]> {
 		.finally(() => (noting = undefined));
 	return list;
 }
+const orgOf = async (id?: string) =>
+	(await readOrgs()).orgs.find((one) => one.id === id);
 // Without the provisioner, which is no person
-const members = async (id: string): Promise<MemberDto[]> =>
-	(await everyone(id)).filter(({ service }) => !service);
+async function members(id: string): Promise<MemberDto[]> {
+	const list = await everyone(id);
+	const org = await orgOf(id);
+	return list.filter((one) => !isOnlyService(org, one));
+}
 
 // Who has access to a vault, as the server says it
 async function sharedWith(vault: string) {
 	const id = (await readVaults()).get(vault)?.org;
-	const org = (await readOrgs()).orgs.find((one) => one.id === id);
+	const org = await orgOf(id);
 	if (!org) throw new StorageError('noVault');
 	// One after the other: the first may need a new proof
 	const grants = await requests.listGrants(ask, vault);
-	return { org, grants, people: await members(org.id) };
+	const isNamed = (id: string) =>
+		grants.some(
+			(one) => one.granteeType === 'member' && one.granteeId === id
+		);
+	// The provisioner has no grant of its own
+	const people = (await everyone(org.id)).filter(
+		(one) => isNamed(one.id) || !isOnlyService(org, one)
+	);
+	return { org, grants, people };
 }
 export type SharedWith = Awaited<ReturnType<typeof sharedWith>>;
 
@@ -389,9 +403,13 @@ async function sendFirst(
 
 // The others in an organisation, and those of them who have its key as far as this
 // person can see it: only its holders are told who still waits for it
-async function othersIn({ id, memberId, orgKey }: OrgDto) {
+async function othersIn(org: OrgDto) {
+	const { id, memberId, orgKey } = org;
 	const others = (await requests.listMembers(ask, id)).filter(
-		(member) => member.id !== memberId && !member.ending && !member.service
+		(member) =>
+			member.id !== memberId &&
+			!member.ending &&
+			!isOnlyService(org, member)
 	);
 	const managers = others.filter(({ role, key }) => role !== 'member' && key);
 	const waiting =

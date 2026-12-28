@@ -112,6 +112,43 @@ describe('a provisioner', () => {
 		});
 	});
 
+	it.each(['an admin', 'in a team', 'with a grant'])(
+		'is no way to hide a person: %s',
+		async (what) => {
+			await addTeam('team', ann, []);
+			const member = org.members.get('ben')!;
+			member.service = true;
+			org.vaults.get(id)!.grants.delete('member:ben');
+			if (what === 'an admin') member.role = 'admin';
+			if (what === 'in a team') org.teams.get('team')!.members.add('ben');
+			await work(ann);
+			await onPage(ann, async () => {
+				const own = await view();
+				const isShown = async () =>
+					(await own.members(org.id)).some(
+						(one) => one.id === member.id
+					);
+				if (what === 'with a grant') {
+					expect(await isShown()).toBe(false);
+					const { from, wrap } = org.vaults
+						.get(id)!
+						.grants.get('member:ann')!;
+					org.vaults.get(id)!.grants.set('member:ben', {
+						from,
+						wrap,
+						right: 'read',
+					});
+					const { people } = await own.sharedWith(id);
+					expect(people.map((one) => one.id)).toContain(member.id);
+					return;
+				}
+				expect(await isShown()).toBe(true);
+				// It counts like a person, too
+				expect(await own.lonely()).toMatchObject([{ isSure: true }]);
+			});
+		}
+	);
+
 	it('is gone after a removal whose answer was lost', async () => {
 		await onPage(ann, async () => {
 			const own = await view();

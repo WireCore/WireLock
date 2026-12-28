@@ -7,6 +7,7 @@ import {
 	INVALID,
 	Unreachable,
 	entriesOf,
+	isMembers,
 	isMembershipKeySet,
 	isOrgKeySet,
 	isTeamKeySet,
@@ -271,6 +272,22 @@ function check({ org, known }: Place, recipients: Recipient[]): void {
 		throw new Stop(isChanged ? 'changed' : 'confirm', { asks });
 	}
 	if (isNew) throw new Stop('new');
+}
+
+// The provisioner has the key of the organisation, and gets no other. The server wants all
+// of them, so nobody can be left out.
+async function checkServices(
+	{ pass, org }: Place,
+	grants: { granteeType: string; granteeId: string }[]
+): Promise<void> {
+	const ids = grants
+		.filter(({ granteeType }) => granteeType === 'member')
+		.map(({ granteeId }) => granteeId);
+	if (ids.every((id) => id === org.memberId)) return;
+	const path = `orgs/${inUrl(org.id)}/members`;
+	const members = await pass.ask('GET', path, undefined, isMembers);
+	if (members.some(({ id, service }) => service && ids.includes(id)))
+		throw new Stop('refused');
 }
 
 const asMembers = (
@@ -553,6 +570,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	};
 	await checkWithdrawn();
 	check(place, set.grants.map(recipientOf(org)));
+	await checkServices(place, set.grants);
 	// Whoever has the new key of the team opens all of these
 	const unproven: string[] = [];
 	for (const one of set.vaults) {
@@ -667,6 +685,7 @@ async function renewVault(place: Place, id: string): Promise<void> {
 	}
 	if (unproven.length > 0) throw new Stop('unproven', { ids: unproven });
 	check(place, recipients);
+	await checkServices(place, grants);
 
 	const { key, raw } = await createSharedVault(old.name, id);
 	const from = { vault: id, version: old.version, key: old.key };

@@ -21,6 +21,7 @@
 	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
 	import { memberName, waitsForOrgKey } from '@@/utils/orgs';
+	import { isOnlyService } from '@@/utils/provisioner';
 	import { report } from '@@/utils/report';
 
 	const { t } = useI18n();
@@ -88,6 +89,12 @@
 	const personIn = (org: string, member?: string) =>
 		people.value.get(org)?.find(({ id }) => id === member);
 
+	function isService(org: string, member?: string) {
+		const person = personIn(org, member);
+		const own = orgs.value.find(({ id }) => id === org);
+		return !!person && isOnlyService(own, person);
+	}
+
 	// The view with the button is gone
 	const heading = useTemplateRef<HTMLElement>('heading');
 	async function keepFocus() {
@@ -139,7 +146,7 @@
 				:key="about"
 				:warning="warning"
 				:name="memberName(personIn(id, warning.member))"
-				:service="personIn(id, warning.member)?.service"
+				:service="isService(id, warning.member)"
 				@accepted="keepFocus"
 			/>
 			<Alert v-if="waits" status="info" :title="t('org.waiting')">

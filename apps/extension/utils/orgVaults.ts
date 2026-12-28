@@ -204,7 +204,8 @@ export async function checkMembers(
 			(w) => w.org === org.id && w.member === id && w.reason === 'changed'
 		);
 		const member = list.find((one) => one.id === id);
-		if (!member) throw new ApiError('NF', 404);
+		// The provisioner gets nothing like a person
+		if (!member || member.service) throw new ApiError('NF', 404);
 		if (
 			isAsked ||
 			member.key?.keyId !== key?.keyId ||

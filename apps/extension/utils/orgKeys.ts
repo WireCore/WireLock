@@ -41,7 +41,14 @@ import type { Opened } from '../composables/useAuth';
 import { moveAnchor, nameAnchor, type ShownKey } from './anchors';
 import { sealNew } from './orgSettings';
 import { orgToSeal } from './orgVaults';
-import { checkProvisioner, forgetAccess, readProvisioner } from './provisioner';
+import {
+	checkProvisioner,
+	isForged,
+	isOnlyService,
+	noteProven,
+	readNote,
+	readProvisioner,
+} from './provisioner';
 import {
 	askForKey,
 	renewStale,
@@ -115,6 +122,8 @@ export interface OrgKeyReport {
 	// Organisations in which somebody else still has to pass on a key
 	waiting: string[];
 	warnings: OrgWarning[];
+	// Those whose server does not say yet whether the provisioner is that of this device
+	unproven?: string[];
 }
 
 // `at`: the sync it belongs to, as `syncedAt`
@@ -315,7 +324,7 @@ async function sealFor(
 		if (
 			!keys.org ||
 			orgKeyId !== org.orgKey?.keyId ||
-			(member?.role === 'member' && !member.service)
+			(member?.role === 'member' && !isOnlyService(org, member))
 		)
 			return null;
 		const wrap = await wrapOrgKey(
@@ -337,6 +346,8 @@ async function sealFor(
 		const wrap = await wrapVaultKey(vaultId, keyVersion, open.raw, me, to);
 		return { keyId, keyVersion, from, wrap };
 	}
+	// The provisioner has the key of the organisation, and needs no other
+	if (member?.service) return null;
 	const { teamId, teamKeyId } = request;
 	const team = org.teams?.find(({ id }) => id === teamId);
 	const pair = keys.teams.get(teamId) ?? keys.forOrg.get(teamId);
@@ -485,7 +496,16 @@ async function runOrg(
 	const stale = staleIn(org, pass.vaults, pass.keyed, last?.stale);
 	pass.stale.set(org.id, stale);
 	const path = `orgs/${inUrl(org.id)}`;
-	const warn = (warning: Omit<OrgWarning, 'org'>) => {
+	let note = await readNote(org.id);
+	const warn = (found: Omit<OrgWarning, 'org'>) => {
+		const { member, key, reason } = found;
+		const isOwn = !!member && member === note?.memberId;
+		// As long as this device can still recognise it, there is nothing to ask
+		if (isOwn && reason === 'confirm' && note?.sealed) return;
+		const warning: typeof found =
+			reason === 'changed' && isOwn && key && isForged(note, member, key)
+				? { ...found, reason: 'forged' }
+				: found;
 		const text = JSON.stringify({ org: org.id, ...warning });
 		if (!report.warnings.some((other) => JSON.stringify(other) === text))
 			report.warnings.push({ org: org.id, ...warning });
@@ -562,6 +582,7 @@ async function runOrg(
 		known.managers.length === 0 ||
 		wasWarned ||
 		org.vouches ||
+		note?.sealed ||
 		(org.requests && !isStale) ||
 		(orgKey?.own && orgKey.own.from !== me.publicKey) ||
 		wraps.some((sent) => !trusts(known, sent))
@@ -576,9 +597,7 @@ async function runOrg(
 	const { done, refused } = await takeVouches(pass, org, known, members);
 	const seen = new Set(Object.keys(pins));
 	const service = await checkProvisioner(
-		opened,
-		org.id,
-		members,
+		...([opened, org.id, note, members] as const),
 		async () => {
 			let found: ProvisionerDto | null | undefined;
 			const read = readProvisioner(ask, org.id);
@@ -589,6 +608,8 @@ async function runOrg(
 			return found;
 		}
 	);
+	note = await readNote(org.id);
+	if (service?.result === 'unknown') report.unproven!.push(org.id);
 	// Neither remembered nor accepted with a click, whatever the server names
 	const held = service?.result === 'proven' ? undefined : service?.id;
 	if (service?.result === 'proven')
@@ -636,7 +657,10 @@ async function runOrg(
 	}
 
 	if (!(await storePins(pass, org, known, before))) return;
-	if (service && !held) await forgetAccess(org.id);
+	if (service && !held) {
+		await noteProven(opened, org.id, service);
+		note = await readNote(org.id);
+	}
 	for (const id of done)
 		if (pass.left > 0) {
 			pass.left--;
@@ -762,13 +786,16 @@ async function runOrgKeys(
 	const pass: Pass = {
 		...{ opened, ask, isOpen, onProgress, last, tries },
 		...{ replica, vaults: vaultsIn(replica), left: MAX_SENT },
-		...{ report: { waiting: [], warnings: [] }, stale: new Map() },
+		...{
+			report: { waiting: [], warnings: [], unproven: [] },
+			stale: new Map(),
+		},
 		...{ hasChanged: false, isOver: false, silent: 0 },
 		keyed: new Set([...(await readKeyed()), ...keyedIn(orgs)]),
 	};
 	// What was found before still counts
 	const keepLast = (org: OrgDto) => {
-		const { warnings, waiting } = pass.report;
+		const { warnings, waiting, unproven = [] } = pass.report;
 		if (!pass.stale.has(org.id))
 			pass.stale.set(
 				org.id,
@@ -782,6 +809,10 @@ async function runOrgKeys(
 			warnings: [
 				...warnings.filter((w) => w.org !== org.id),
 				...(last?.warnings.filter((w) => w.org === org.id) ?? []),
+			],
+			unproven: [
+				...unproven.filter((id) => id !== org.id),
+				...(last?.unproven?.filter((id) => id === org.id) ?? []),
 			],
 		};
 	};
@@ -1093,15 +1124,22 @@ export const noteMembers = (
 		// The next pass stores them on the server
 		if (isNew.length > 0) await saveKnown(opened, org, known);
 		if (changedOf(known, members).length === 0) return;
-		const found = changedOf(known, await read()).map(
-			({ id: member, key }) => ({
-				...{ org: id, member, reason: 'changed' as const, key: key! },
-			})
+		const note = await readNote(id);
+		const found = changedOf(known, await read()).flatMap(
+			({ id: member, key }) => {
+				const isWrong = isForged(note, member, key!);
+				// Of the provisioner only the next pass knows more
+				if (member === note?.memberId && !isWrong) return [];
+				const reason = isWrong
+					? ('forged' as const)
+					: ('changed' as const);
+				return [{ org: id, member, reason, key: key! }];
+			}
 		);
 		if (found.length === 0) return;
 		const isNoted = (w: OrgWarning) =>
 			w.org === id &&
-			w.reason === 'changed' &&
+			(w.reason === 'changed' || w.reason === 'forged') &&
 			!!w.key &&
 			found.some(({ member }) => member === w.member);
 		await store(opened, {

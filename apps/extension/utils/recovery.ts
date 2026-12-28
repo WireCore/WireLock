@@ -774,7 +774,9 @@ export async function approve(
 		throw new ApiError('RC-GONE', 409);
 	if (!keys.org) throw new StorageError('closed');
 	const people = await requests.listMembers(ask, id);
-	const userId = people.find((one) => one.id === memberId)?.userId;
+	const userId = people.find(
+		(one) => one.id === memberId && !one.service
+	)?.userId;
 	if (!userId) throw new ApiError('NF', 404);
 	const pair = await openRecovery(
 		...([id, shown.orgKeyId, memberId, membershipKeyId] as const),

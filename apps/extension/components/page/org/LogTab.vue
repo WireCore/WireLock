@@ -21,6 +21,7 @@
 	import { GROUPS, LOGGED, wordsOf, type Words } from '@@/utils/orgLog';
 	import { memberName, type LogEvent } from '@@/utils/orgs';
 	import { readLog } from '@@/utils/orgSettings';
+	import { isOnlyService } from '@@/utils/provisioner';
 	import { report } from '@@/utils/report';
 
 	const props = defineProps<{ org: OrgDto }>();
@@ -39,7 +40,9 @@
 	const ALL = '';
 	const SERVER = 'server';
 	const nameOf = (person?: MemberDto) =>
-		person?.service ? t('provisioner.name') : memberName(person);
+		person && isOnlyService(props.org, person)
+			? t('provisioner.name')
+			: memberName(person);
 	const who = ref(ALL);
 	const group = ref(ALL);
 	const days = ref('90');

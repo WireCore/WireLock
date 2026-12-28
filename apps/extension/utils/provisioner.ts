@@ -5,6 +5,7 @@ import {
 	ApiError,
 	isProvisioner,
 	type MemberDto,
+	type OrgDto,
 	type ProvisionerDto,
 } from '@wirelock/client';
 import {
@@ -20,31 +21,35 @@ import { openOrg, orgToSeal } from './orgVaults';
 import { StorageError } from './records';
 import { writeBeside, type Ask, type PublicKey } from './sharedKeys';
 
-const DAY = 24 * 60 * 60_000;
-
-// `refused`: the server has named another key. Then it does not get old, or the user
-// would be asked to compare that one.
+// Of the newest access which this device has made. `sealed`: its secret, until the
+// provisioner is proven, however long that takes. `key`: that of the proven one, which
+// never changes, so another one is not its own.
 interface Note {
 	memberId: string;
-	sealed: string;
-	at: number;
-	refused?: true;
+	sealed?: string;
+	key?: PublicKey;
 }
 const noteKey = (org: string) => `srv:access:${org}`;
-export const forgetAccess = (org: string) =>
+const forgetAccess = (org: string) =>
 	browser.storage.local.remove(noteKey(org));
-
-async function readNote(org: string): Promise<Note | undefined> {
+export async function readNote(org: string): Promise<Note | undefined> {
 	const key = noteKey(org);
-	const stored: unknown = Reflect.get(
-		await browser.storage.local.get(key),
-		key
-	);
-	const note = stored as Note | undefined;
-	if (!note || note.refused || Date.now() - note.at < DAY) return note;
-	await forgetAccess(org);
-	return undefined;
+	const stored: unknown = await browser.storage.local.get(key);
+	return Reflect.get(stored as object, key) as Note | undefined;
 }
+const writeNote = (opened: Opened, org: string, note: Note) =>
+	writeBeside(opened, async () => ({ [noteKey(org)]: note }));
+
+// The provisioner is a member with nothing but the key of the organisation, and no
+// person. Whoever the server marks as one and who reaches more is shown like all others:
+// the mark must hide nobody.
+export const isOnlyService = (
+	org: Pick<OrgDto, 'teams'> | undefined,
+	member: Pick<MemberDto, 'id' | 'role' | 'service'>
+): boolean =>
+	!!member.service &&
+	member.role === 'member' &&
+	!org?.teams?.some(({ members }) => members.includes(member.id));
 
 const path = (org: string) => `orgs/${encodeURIComponent(org)}/provisioner`;
 const isToken = (value: unknown): value is { token: string } =>
@@ -72,8 +77,7 @@ export async function startProvisioner(
 		orgKey.publicKey
 	);
 	const sealed = await sealAccess(id, memberId, secret, opened.userKey);
-	const note: Note = { memberId, sealed, at: Date.now() };
-	await writeBeside(opened, async () => ({ [noteKey(id)]: note }));
+	await writeNote(opened, id, { memberId, sealed });
 	return text;
 }
 
@@ -82,37 +86,58 @@ export async function removeProvisioner(ask: Ask, id: string): Promise<void> {
 	await forgetAccess(id);
 }
 
+// The provisioner has shown that it has the access of this device
+export const noteProven = (
+	opened: Opened,
+	org: string,
+	{ id: memberId, key: { keyId, publicKey } }: { id: string; key: PublicKey }
+) => writeNote(opened, org, { memberId, key: { keyId, publicKey } });
+
+const isSame = (a: PublicKey, b: PublicKey) =>
+	a.keyId === b.keyId && a.publicKey === b.publicKey;
+
+// Whether another key is named for the provisioner which this device has recognised
+export const isForged = (
+	note: Note | undefined,
+	id: string,
+	key: PublicKey
+): boolean => !!note?.key && note.memberId === id && !isSame(note.key, key);
+
 // `proven`: the member has got the access which this device has made. `forged`: the server
 // says so, but it has not. `unknown`: until the next pass, as `read` got no answer.
-// Undefined: this device cannot tell.
+// Undefined: there is nothing to tell, or this device cannot.
 export async function checkProvisioner(
 	opened: Opened,
 	id: string,
+	note: Note | undefined,
 	members: MemberDto[],
 	read: () => Promise<ProvisionerDto | null | undefined>
 ): Promise<
 	| { id: string; key: PublicKey; result: 'proven' | 'forged' | 'unknown' }
 	| undefined
 > {
-	const note = await readNote(id);
-	const member = members.find((one) => one.id === note?.memberId);
-	if (!note || !member?.key) return undefined;
+	if (!note) return undefined;
 	const { memberId, sealed } = note;
-	// Not after a recovery
+	const key = members.find((one) => one.id === memberId)?.key;
+	if (!sealed)
+		return key && isForged(note, memberId, key)
+			? { id: memberId, key, result: 'forged' }
+			: undefined;
 	const secret = await openAccess(
 		...([id, memberId, sealed, opened.userKey] as const)
 	).catch(() => null);
-	if (!secret) return undefined;
-	const { key } = member;
-	const about = { id: memberId, key };
-	const found = await read();
-	if (found === undefined) return { ...about, result: 'unknown' };
+	const found = secret === null ? null : await read();
+	if (found === undefined)
+		return key ? { id: memberId, key, result: 'unknown' } : undefined;
+	// After a recovery it does not open, and another provisioner is not that of this device
+	if (secret === null || found?.memberId !== memberId) {
+		await forgetAccess(id);
+		return undefined;
+	}
+	if (!key) return undefined;
 	const tag = await provisionerTag(
 		...([secret, id, memberId, key.publicKey] as const)
 	);
-	if (found?.memberId === memberId && found.tag === tag)
-		return { ...about, result: 'proven' };
-	const refused: Note = { ...note, refused: true };
-	await writeBeside(opened, async () => ({ [noteKey(id)]: refused }));
-	return { ...about, result: 'forged' };
+	const result = found.tag === tag ? 'proven' : 'forged';
+	return { id: memberId, key, result };
 }
