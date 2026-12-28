@@ -1496,6 +1496,7 @@
 		"startText": "Der Zugang gilt bis {date}. Benutze ihn auf dem Server, auf dem der Provisioner laufen soll.",
 		"key": "wartet auf den Schlüssel",
 		"keyText": "Er bekommt ihn, sobald WireLock auf dem Gerät offen ist, das ihn eingerichtet hat. Andere Inhaber und Admins werden vorher nach seinem Fingerabdruck gefragt.",
+		"unproven": "Der Server sagt gerade nicht, ob das der Provisioner ist, den du auf diesem Gerät eingerichtet hast. Bis dahin bekommt er nichts. WireLock fragt mit jedem Abgleich wieder.",
 		"runs": "eingerichtet",
 		"seen": "Zuletzt gesehen: {date}",
 		"notSeen": "Er hat den Schlüssel, hat sich aber noch nicht gemeldet. Starte ihn auf dem Server.",
@@ -1527,7 +1528,8 @@
 		"done": "Fertig",
 		"removeTitle": "Provisioner entfernen?",
 		"removeText": "Er ist sofort abgemeldet. Neue Mitglieder eines Teams bekommen dessen Schlüssel dann erst wieder, wenn jemand WireLock öffnet, der ihn hat.",
-		"removeKeys": "Danach werden der Schlüssel der Organisation und die Schlüssel ihrer Teams und Tresore erneuert. Lösche auch die Schlüsseldatei auf dem Server.",
+		"removeKeys": "Danach werden der Schlüssel der Organisation und die Schlüssel ihrer Teams und Tresore erneuert.",
+		"removeFile": "Lösche auch die Schlüsseldatei auf dem Server.",
 		"removeAccess": "Der Zugang gilt danach nicht mehr. Benutzt hat ihn noch niemand.",
 		"removed": "Provisioner entfernt"
 	},

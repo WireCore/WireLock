@@ -41,6 +41,7 @@ const _report = shallowRef<OrgKeyReport | null>(null);
 const _stale = computed(() => _report.value?.stale ?? []);
 const _warnings = computed(() => _report.value?.warnings ?? []);
 const _waiting = computed(() => _report.value?.waiting ?? []);
+const _unproven = computed(() => _report.value?.unproven ?? []);
 // By this page, right now
 const _renewing = shallowRef<{ vault: string; done: number; all: number }>();
 let started: Promise<void> | undefined;
@@ -302,6 +303,7 @@ export function useSync() {
 		// else has to pass on a key
 		warnings: _warnings,
 		waitingOrgs: _waiting,
+		unproven: _unproven,
 		refresh,
 		refreshKeys,
 		renewing: _renewing as Readonly<typeof _renewing>,

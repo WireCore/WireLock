@@ -1496,6 +1496,7 @@
 		"startText": "The access is valid until {date}. Use it on the server where the provisioner is going to run.",
 		"key": "waiting for the key",
 		"keyText": "It gets the key as soon as WireLock is open on the device that set it up. Other owners and admins are asked for its fingerprint first.",
+		"unproven": "The server does not say right now whether this is the provisioner that you have set up on this device. It gets nothing until then. WireLock asks again with every sync.",
 		"runs": "set up",
 		"seen": "Last seen: {date}",
 		"notSeen": "It has the key, but has not been seen yet. Start it on the server.",
@@ -1527,7 +1528,8 @@
 		"done": "Done",
 		"removeTitle": "Remove the provisioner?",
 		"removeText": "It is signed out at once. New members of a team then get its key only when somebody who has it opens WireLock.",
-		"removeKeys": "Afterwards the key of the organisation and the keys of its teams and vaults are renewed. Also delete the key file on the server.",
+		"removeKeys": "Afterwards the key of the organisation and the keys of its teams and vaults are renewed.",
+		"removeFile": "Also delete the key file on the server.",
 		"removeAccess": "The access is no longer valid then. Nobody has used it yet.",
 		"removed": "Provisioner removed"
 	},

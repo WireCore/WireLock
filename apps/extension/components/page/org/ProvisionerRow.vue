@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+	import {
+		computed,
+		nextTick,
+		ref,
+		shallowRef,
+		useTemplateRef,
+		watch,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Server } from '@lucide/vue';
 	import type { OrgDto, ProvisionerDto } from '@wirelock/client';
@@ -10,6 +17,7 @@
 	import SettingsRow from '@@/components/page/settings/SettingsRow.vue';
 	import { useOrg } from '@@/composables/useOrg';
 	import { useServer } from '@@/composables/useServer';
+	import { useSync } from '@@/composables/useSync';
 	import {
 		orgFailureOf,
 		type OrgFailure as Failure,
@@ -23,6 +31,7 @@
 
 	const { t, locale } = useI18n();
 	const { status } = useServer();
+	const { unproven } = useSync();
 	const { provisioner, makeProvisioner, removeProvisioner, warnings } =
 		useOrg();
 
@@ -57,6 +66,11 @@
 	const state = computed(() => {
 		const now = found.value;
 		if (!now) return { badge: t('provisioner.none') };
+		if (!now.hasKey && unproven.value.includes(props.org.id))
+			return {
+				badge: t('provisioner.key'),
+				text: t('provisioner.unproven'),
+			};
 		if (now.expiresAt !== null)
 			return {
 				badge: t('provisioner.start'),
@@ -115,7 +129,10 @@
 						found.value?.expiresAt === null
 							? [
 									t('provisioner.removeText'),
-									t('provisioner.removeKeys'),
+									...(found.value.hasKey
+										? [t('provisioner.removeKeys')]
+										: []),
+									t('provisioner.removeFile'),
 								]
 							: [t('provisioner.removeAccess')],
 					submit: t('provisioner.remove'),
@@ -123,6 +140,15 @@
 					task: () => removeProvisioner(props.org.id),
 				}
 	);
+	const row = useTemplateRef<HTMLElement>('row');
+	// The button is gone if the access was used meanwhile
+	async function close() {
+		access.value = undefined;
+		await nextTick();
+		const button = row.value?.querySelector<HTMLElement>('[data-setup]');
+		if (button) button.focus();
+		else emit('left');
+	}
 	async function done() {
 		notify({
 			title: t(access.value ? 'provisioner.made' : 'provisioner.removed'),
@@ -137,7 +163,7 @@
 </script>
 
 <template>
-	<div class="flex flex-col gap-3" data-provisioner>
+	<div ref="row" class="flex flex-col gap-3" data-provisioner>
 		<SettingsRow
 			:icon="Server"
 			:title="t('provisioner.title')"
@@ -149,6 +175,7 @@
 					v-if="found?.expiresAt !== null"
 					variant="outline"
 					size="sm"
+					data-setup
 					:disabled="!mayStart"
 					:aria-label="
 						t(found ? 'provisioner.againOf' : 'provisioner.setupOf')
@@ -181,7 +208,7 @@
 		<ProvisionerDialog
 			v-if="access && !asked"
 			:access="access"
-			@close="access = undefined"
+			@close="close"
 		/>
 	</div>
 </template>

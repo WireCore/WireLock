@@ -459,6 +459,9 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	await button(dialog, 'Fertig').click();
 	await expect(page.getByText(access)).toHaveCount(0);
 	await expect(settings).toContainText('wartet auf den Start');
+	await expect(
+		button(settings, 'Neuer Zugang für den Provisioner')
+	).toBeFocused();
 
 	// What another admin sees of it, who has not made the access
 	await plantWarnings(page, org.id, []);
