@@ -1092,6 +1092,27 @@ describe('a wrap that does not open', () => {
 		expect(await grantsOf('v')).toContainEqual(['org', 'manage', 'ok']);
 	});
 
+	it('leaves a manager when the vault is renewed without the org', async () => {
+		await addOrgKey(olga, adam);
+		await newVault(adam, 'v', true);
+		expect(await share(adam, 'v', olga, 'read')).toBe(204);
+		expect(await removeMember(olga, adam)).toBe(204);
+		const body = await orgBody(olga, [olga], [mia], { vaults: ['v'] });
+		expect(await postOrg(olga, without(body, 'v'))).toBe(204);
+		expect(await setPolicy(olga, false)).toBe(204);
+		// Only the closed grant lets her manage it, and she opens it with her own.
+		for (let n = 0; n < 2; n++) {
+			expect(await renewVault(olga, 'v', [olga])).toBe(204);
+			expect(await grantsOf('v')).toEqual([
+				['member', 'read', 'ok'],
+				['org', 'manage', 'closed'],
+			]);
+			expect(await vaultsOf(olga)).toMatchObject({
+				keys: [['v', 'manage', 'member', true]],
+			});
+		}
+	});
+
 	it('does not count as a manager', async () => {
 		await addOrgKey(olga, adam);
 		await newVault(adam, 'v', true);

@@ -741,11 +741,20 @@ export const renewVault = (
 			},
 		});
 		const kept = ending.map(({ granteeId }) => granteeId);
+		const hasOrg = grants.some(({ granteeType }) => granteeType === 'org');
 		await tx.vaultGrant.deleteMany({
 			where: {
 				vaultId,
-				NOT: { granteeType: 'member', granteeId: { in: kept } },
+				NOT: [
+					{ granteeType: 'member', granteeId: { in: kept } },
+					// That of a closed vault: perhaps nobody else manages it.
+					...(hasOrg ? [] : [{ granteeType: 'org', wrap: '' }]),
+				],
 			},
+		});
+		await tx.vaultGrant.updateMany({
+			where: { vaultId, granteeType: 'org', wrap: '' },
+			data: { keyVersion: version },
 		});
 		await tx.vaultGrant.createMany({
 			data: grants.map(({ granteeType, granteeId, ...sent }) => ({
@@ -788,7 +797,7 @@ export const renewVault = (
 			},
 		});
 		// It stays open for a closed vault, which this opens again.
-		if (grants.some(({ granteeType }) => granteeType === 'org'))
+		if (hasOrg)
 			await tx.keyRequest.deleteMany({
 				where: {
 					organizationId,
