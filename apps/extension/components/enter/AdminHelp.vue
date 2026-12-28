@@ -25,6 +25,7 @@
 	import FingerprintLine from '@@/components/page/org/FingerprintLine.vue';
 	import ServerFailure from '@@/components/page/server/ServerFailure.vue';
 	import ServerLogin from '@@/components/page/server/ServerLogin.vue';
+	import SignOutDialog from '@@/components/page/server/SignOutDialog.vue';
 	import { useFresh } from '@@/composables/useFresh';
 	import { useRecovery, type Asked } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
@@ -38,7 +39,7 @@
 	const { t } = useI18n();
 	const { state, login } = useServer();
 	const help = useRecovery();
-	const { way, isOwnRelease, asked, helpers } = help;
+	const { way, isOwnRelease, isMade, asked, helpers } = help;
 	const fresh = useFresh();
 
 	const isReady = ref(false);
@@ -94,17 +95,20 @@
 
 	type Step =
 		| ('loading' | 'signIn' | 'released' | 'foreign' | 'waiting')
-		| ('nobody' | 'form' | 'key' | 'send');
+		| ('nobody' | 'form' | 'key' | 'send' | 'behind');
 	const step = computed<Step>(() => {
 		if (!isReady.value) return 'loading';
 		if (made.value && !isStored.value) return 'key';
 		if (state.value === 'signedOut') return 'signIn';
-		if (way.value === 'released') return 'released';
+		if (way.value === 'behind') return 'behind';
 		if (made.value) return 'send';
-		if (isAnew.value) return helpers.value.length > 0 ? 'form' : 'nobody';
+		const last = helpers.value.length > 0 ? 'form' : 'nobody';
+		if (isAnew.value) return last;
+		if (way.value === 'released') return 'released';
 		if (way.value === 'foreign') return 'foreign';
 		if (asked.value.length > 0) return 'waiting';
-		return helpers.value.length > 0 ? 'form' : 'nobody';
+		// Its recovery key has been written down, but nobody was asked
+		return last === 'form' && isMade.value ? 'send' : last;
 	});
 	const heading = useTemplateRef<HTMLElement>('heading');
 	watch(step, async () => {
@@ -214,6 +218,7 @@
 		});
 
 	const resetOpen = ref(false);
+	const signOutOpen = ref(false);
 </script>
 
 <template>
@@ -248,6 +253,7 @@
 						nobody: 'access.nobodyTitle',
 						form: 'access.title',
 						send: 'access.sendTitle',
+						behind: 'access.behindTitle',
 					}[step]
 				)
 			}}
@@ -265,9 +271,24 @@
 			<p class="text-pretty">
 				{{ t(isOwnRelease ? 'access.readyText' : 'access.otherText') }}
 			</p>
-			<Button class="self-start" @click="emit('leave')">
-				{{ t('access.toUnlock') }}
+			<div class="flex flex-wrap gap-2">
+				<Button @click="emit('leave')">
+					{{ t('access.toUnlock') }}
+				</Button>
+				<!-- The password for that one can be lost as well -->
+				<Button variant="soft" @click="startOver">
+					{{ t('access.mine') }}
+				</Button>
+			</div>
+		</template>
+
+		<template v-else-if="step === 'behind'">
+			<p class="text-pretty">{{ t('access.behindText') }}</p>
+			<p class="text-pretty">{{ t('access.behindTodo') }}</p>
+			<Button class="self-start" @click="signOutOpen = true">
+				{{ t('server.signOutHere') }}
 			</Button>
+			<SignOutDialog v-if="signOutOpen" v-model:open="signOutOpen" />
 		</template>
 
 		<template v-else-if="step === 'nobody'">
@@ -320,7 +341,7 @@
 		</form>
 
 		<form v-else class="flex flex-col gap-5" @submit.prevent="run()">
-			<template v-if="step === 'send'">
+			<template v-if="step === 'send' && made">
 				<p class="text-pretty">{{ t('access.sendText') }}</p>
 			</template>
 			<template v-else-if="step === 'foreign'">
@@ -328,6 +349,9 @@
 				<p class="text-pretty">{{ t('access.foreignTodo') }}</p>
 			</template>
 			<template v-else>
+				<p v-if="step === 'send'" class="text-pretty">
+					{{ t('access.madeText') }}
+				</p>
 				<template v-if="print">
 					<p class="text-pretty">{{ t('access.waitText') }}</p>
 					<FingerprintLine
@@ -414,7 +438,7 @@
 			<ServerFailure v-if="failure" :failure="failure" />
 			<div class="flex flex-wrap gap-2">
 				<Button
-					v-if="step === 'send'"
+					v-if="step === 'send' && made"
 					:loading="busy"
 					:disabled="isLoginPassword || !fresh.isFilled()"
 					@click="run(send)"
@@ -465,11 +489,13 @@
 			</div>
 		</form>
 
-		<div
-			v-if="['form', 'nobody', 'waiting', 'foreign'].includes(step)"
-			class="border-line flex flex-wrap gap-3 border-t pt-4"
-		>
-			<Button variant="link" @click="emit('leave')">
+		<div class="border-line flex flex-wrap gap-3 border-t pt-4">
+			<!-- WireCloud has its own way back -->
+			<Button
+				v-if="step !== 'signIn' || !login?.cloud"
+				variant="link"
+				@click="emit('leave')"
+			>
 				{{ t('common.back') }}
 			</Button>
 			<Button

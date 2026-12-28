@@ -9,6 +9,7 @@ import {
 import type { StoredRecord } from '@wirelock/client';
 import type { Opened } from '../composables/useAuth';
 import type { Item, Tag, Trashed } from '../types/items';
+import { readOldKeys } from './oldKeys';
 import { StorageError, isShared, type AnyVault, type Records } from './records';
 import { openSharedKeys } from './sharedKeys';
 import { isTrashed } from './trash';
@@ -27,16 +28,24 @@ export async function openVaults(
 ): Promise<OpenVaults> {
 	const open: OpenVaults = new Map();
 	const shared = new Map<string, AnyVault>();
+	const isOld = ({ sealed }: AnyVault) => sealed !== undefined;
+	const old = [...vaults.values()].some(isOld)
+		? await readOldKeys(opened)
+		: [];
 	for (const [id, record] of vaults) {
 		if (record.account !== opened.accountId) continue;
 		if (isShared(record)) {
 			shared.set(id, record);
 			continue;
 		}
-		await openVault(id, record, opened.userKey).then(
-			(vault) => open.set(id, vault),
-			() => {}
-		);
+		const keys = isOld(record)
+			? old.filter(({ keyId }) => keyId === record.sealed)
+			: [{ key: opened.userKey }];
+		for (const { key } of keys)
+			await openVault(id, record, key).then(
+				(vault) => open.set(id, vault),
+				() => {}
+			);
 	}
 	for (const [id, vault] of await openSharedKeys(shared, opened))
 		open.set(id, { ...vault, wrap: shared.get(id)!.key });
@@ -91,9 +100,13 @@ export async function openItems(
 			const account = records.vaults.get(record.v)?.account;
 			if (account !== undefined && account !== opened.accountId)
 				return null;
-			// Of a private vault from before a recovery: it shows as a whole, and nobody
-			// may delete what is in it one by one
-			if (records.vaults.get(record.v)?.sealed !== undefined) return null;
+			// Of a private vault from before a recovery which is still closed: it shows as
+			// a whole, and nobody may delete what is in it one by one
+			if (
+				records.vaults.get(record.v)?.sealed !== undefined &&
+				!vaults.has(record.v)
+			)
+				return null;
 			// Its vault is out of reach, and only a change of it waits: `isHidden`
 			if (account === undefined && isShared(record)) return null;
 			const content = await openContent(id, record, vaults);

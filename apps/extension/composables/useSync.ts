@@ -12,6 +12,7 @@ import {
 	type OrgKeyReport,
 } from '../utils/orgKeys';
 import { VAULT, StorageError } from '../utils/records';
+import { restoreLater } from '../utils/recovery';
 import { report } from '../utils/report';
 import {
 	changedMarks,
@@ -161,7 +162,15 @@ const passKeys = inTurn((opened) => {
 		_renewing.value = { vault, done, all };
 	}).finally(() => (_renewing.value = undefined));
 });
-const goOn = () => finish().then(passKeys);
+// Neither has to wait for the other
+const restoreOld = inTurn((opened) =>
+	restoreLater(opened, () => userKey.value === opened.userKey)
+);
+const goOn = () =>
+	finish().then(() => {
+		void restoreOld();
+		return passKeys();
+	});
 // A sync with what follows from it, but not the pass over the keys
 const syncAll = () => syncInUse().then(finish);
 

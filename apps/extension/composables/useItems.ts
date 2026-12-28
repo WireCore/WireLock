@@ -58,6 +58,7 @@ import {
 	_trash,
 	_shared,
 	_locked,
+	_closed,
 	_vaults,
 	changeVaults,
 	current,
@@ -785,9 +786,9 @@ function listen() {
 				void load().catch(report);
 		}
 	);
-	// The way to the key of a shared vault is another one
+	// The way to the key of a shared vault is another one, or an old key is there
 	browser.storage.onChanged.addListener((changes, area) => {
-		const isOther = [ORGS, ORG_KEYS, VAULT_KEYS].some((key) => {
+		const isOther = [ORGS, ORG_KEYS, VAULT_KEYS, 'srv:old'].some((key) => {
 			const { oldValue = [], newValue = [] } =
 				Reflect.get(changes, key) ?? {};
 			return JSON.stringify(oldValue) !== JSON.stringify(newValue);
@@ -797,8 +798,11 @@ function listen() {
 	});
 }
 
-// Without those of organisations
-const ownVaults = computed(() => _vaults.value.filter((v) => !v.shared));
+// Without those of organisations, and those which only show until the server has them
+// with the new key
+const ownVaults = computed(() =>
+	_vaults.value.filter((v) => !v.shared && !v.sealed)
+);
 // Where something new may go
 const writable = computed(() => _vaults.value.filter((v) => may(v)));
 const writableItems = computed(() => {
@@ -825,6 +829,7 @@ export function useItems() {
 		// Those of organisations, also what does not open
 		sharedCount: _shared,
 		lockedVaults: _locked,
+		closedVaults: _closed,
 		ownVaults,
 		writable,
 		writableItems,

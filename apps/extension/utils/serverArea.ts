@@ -15,6 +15,9 @@
 //   srv:sealed         account records of before a recovery
 //   srv:next           what this device has made to ask for a recovery (`recovery.ts`)
 //   srv:offered        a later account record of the server, which nothing has opened here
+//   srv:old            user keys of before a recovery, sealed to the one of today
+//   srv:trusted        the public key of an account after a recovery which this device has
+//                      made, or whose fingerprint the user has compared
 //   srv:unmoved        moves that left the entry where it was, until a sync tells
 //   srv:stamp          another value after each write of what is above
 //   srv:before:<id>    the account record before the last change from outside
@@ -25,6 +28,7 @@
 //   srv:moved          what it has taken from the other place
 import {
 	MAX_CONTENT,
+	besideKnown,
 	isHidden,
 	isStorable,
 	type Kept,
@@ -67,6 +71,8 @@ const UNMOVED = 'srv:unmoved';
 const STAMP = 'srv:stamp';
 const NEXT = 'srv:next';
 const OFFERED = 'srv:offered';
+const OLD = 'srv:old';
+const TRUSTED = 'srv:trusted';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
 export const MOVE = 'srv:move';
@@ -83,6 +89,11 @@ export interface NextAccess {
 export const nextItem = storage.defineItem<NextAccess>(`local:${NEXT}`);
 // Of the last sync which has found it: `takeKeys`
 export const offeredItem = storage.defineItem<KeysDto>(`local:${OFFERED}`);
+// `oldKeys.ts`
+export const oldKeysItem = storage.defineItem<
+	{ keyId: number; publicKey: string; sealed: string }[]
+>(`local:${OLD}`);
+export const trustedItem = storage.defineItem<string>(`local:${TRUSTED}`);
 
 export const markKey = (key: string) => MARK + key;
 export const revisionKey = (key: string) => REVISION + key;
@@ -211,7 +222,11 @@ async function checkShared(
 		(now.records.get(VAULT_KEY + v) ?? undefined) as AnyVault | undefined;
 	for (const { key, value, before } of changes) {
 		if (key.startsWith(VAULT_KEY)) {
-			if (![value, before].some(isShared)) continue;
+			if (![value, before].some(isShared)) {
+				if (value && before?.sealed !== undefined)
+					throw new StorageError('sealed');
+				continue;
+			}
 			const id = key.slice(VAULT_KEY.length);
 			const isThere = now.vaults.has(id);
 			// One which the server has no more may go
@@ -225,6 +240,13 @@ async function checkShared(
 				throw new StorageError('changed');
 			continue;
 		}
+		const isWaiting = [value, before].some(
+			(record) =>
+				vaultOf(record?.v)?.sealed !== undefined &&
+				// With its vault, which the server allows
+				data.get(VAULT_KEY + record!.v) !== null
+		);
+		if (isWaiting) throw new StorageError('sealed');
 		const isOrg = (record: Stored) =>
 			isShared(record) || isShared(vaultOf(record?.v));
 		if (!isOrg(value) && !isOrg(before)) continue;
@@ -643,7 +665,8 @@ export async function storeAccount(
 		await dropBefore(accountId).catch(report);
 }
 
-// Takes `record`, with another user key, for the one here, once a secret has opened it. In one
+// Takes `record`, with another user key, for the one here, once a secret has opened it, and
+// if this device has made it or the user has compared its fingerprint. In one
 // write with that, private vaults count as sealed to the key before, whose record stays:
 // no sync may take them for another account's, and what waits in them stays as it is. Call
 // inside the vault and the items lock.
@@ -657,10 +680,10 @@ export async function takeKeys(
 	const mine = now.records.get(key) as unknown as AccountRecord;
 	const { keyId } = mine;
 	const before = await readBefore(accountId);
-	const old = [...sealed, ...now.sealed, { keyId, record: mine }];
+	const own = true as const;
+	const old: SealedKeys[] = [{ keyId, record: mine, own }];
 	// It may be the only one of the two which opens
-	if (before) old.push({ keyId, record: before });
-	const texts = old.map((one) => JSON.stringify(one));
+	if (before) old.push({ keyId, record: before, own });
 	const seal = <T extends StoredRecord | null | undefined>(vault: T): T =>
 		vault && vault.org === undefined && vault.sealed === undefined
 			? { ...vault, sealed: keyId }
@@ -668,8 +691,13 @@ export async function takeKeys(
 	const written: Record<string, unknown> = {
 		[COPY + key]: record,
 		[revisionKey(key)]: revision,
-		[SEALED]: old.filter((_, i) => texts.indexOf(texts.at(i)!) === i),
-		...{ [NEXT]: null, [OFFERED]: null, [beforeKey(accountId)]: null },
+		[SEALED]: besideKnown(
+			[...old, ...now.sealed],
+			sealed.map(({ keyId, record }) => ({ keyId, record }))
+		),
+		[TRUSTED]: record.publicKey,
+		...{ [NEXT]: null, [OFFERED]: null, [OLD]: null },
+		[beforeKey(accountId)]: null,
 		[STAMP]: randomId(),
 	};
 	for (const [name, vault] of now.records)
@@ -696,7 +724,7 @@ export async function takeKeys(
 	}
 	await local().set(written);
 	await local()
-		.remove([NEXT, OFFERED, beforeKey(accountId)])
+		.remove([NEXT, OFFERED, OLD, beforeKey(accountId)])
 		.catch(report);
 }
 

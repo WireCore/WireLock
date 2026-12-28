@@ -38,13 +38,15 @@
 	}>();
 
 	const { t } = useI18n();
-	const { notice, unsentCount, isInSync } = useSyncNotice();
+	const { notice, asksAccess, unsentCount, isInSync } = useSyncNotice();
 	const place = computed(() => {
 		const n = unsentCount.value;
 		if (props.savingMethod === 'local')
 			return { color: 'bg-muted', text: t('setup.local') };
 		if (props.savingMethod === 'browsercloud')
 			return { color: 'bg-success', text: t('setup.browsercloud') };
+		if (asksAccess.value && !notice.value)
+			return { color: 'bg-warn', text: t('keys.title') };
 		switch (notice.value) {
 			// The second one works too, and only wants to be known
 			case undefined:
@@ -65,7 +67,6 @@
 			case 'keys':
 			case 'compare':
 			case 'oldKey':
-			case 'askedAccess':
 				return { color: 'bg-warn', text: t('keys.title') };
 			default:
 				return { color: 'bg-warn', text: t('sync.problem') };

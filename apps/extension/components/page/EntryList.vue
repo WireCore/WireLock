@@ -57,6 +57,9 @@
 	} = props.view;
 	const { mayIn, vaults } = useItems();
 	const shownVault = computed(() => folder.value?.vaultId ?? vault.value?.id);
+	const isWaiting = computed(
+		() => vaults.value.find(({ id }) => id === shownVault.value)?.sealed
+	);
 	const isReadOnly = computed(
 		() =>
 			!!shownVault.value &&
@@ -87,7 +90,7 @@
 				@select="emit('folderAction', $event)"
 			/>
 			<VaultActions
-				v-else-if="vault"
+				v-else-if="vault && !vault.sealed"
 				:key="vault.id"
 				class="shrink-0"
 				:vault="vault"
@@ -95,7 +98,16 @@
 			/>
 		</div>
 
-		<ReadOnlyHint v-if="isReadOnly && shownVault" :vault="shownVault" />
+		<p
+			v-if="isWaiting"
+			class="text-muted px-6 pb-3 text-[13px] text-pretty"
+		>
+			{{ t('access.readOnly') }}
+		</p>
+		<ReadOnlyHint
+			v-else-if="isReadOnly && shownVault"
+			:vault="shownVault"
+		/>
 
 		<RenewalHint
 			v-if="vault"

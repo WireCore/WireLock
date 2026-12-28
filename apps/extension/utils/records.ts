@@ -51,6 +51,8 @@ type StorageErrorCode =
 	| 'notOpened'
 	// Private vaults are still sealed to the user key from before a recovery
 	| 'sealed'
+	// Another device has made the new access, and nobody has compared its fingerprint here
+	| 'notCompared'
 	// Of a vault of an organisation: it is made on the server, and never a private one
 	| 'shared'
 	// Of one, too: the person may not do that there, or not any more
@@ -81,6 +83,15 @@ export class StorageError extends Error {
 		this.missing = missing;
 		this.name = 'StorageError';
 		this.code = code;
+	}
+}
+
+// The secret opens a later account which the server names, and which this device has not
+// made: the user has to compare the fingerprint of `publicKey` first
+export class CompareError extends Error {
+	constructor(readonly publicKey: string) {
+		super('notCompared');
+		this.name = 'CompareError';
 	}
 }
 

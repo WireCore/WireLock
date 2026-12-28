@@ -47,6 +47,9 @@ export interface Vault extends Rights {
 	size: number;
 	// Of an organisation
 	shared?: true;
+	// A private one from before a recovery, open with the old key: only for reading until
+	// the server has it with the new one
+	sealed?: true;
 }
 
 // Where an entry lies, or a form puts it

@@ -1,12 +1,18 @@
 // The way back into the own account with the help of an admin, and what every other device
 // of the person says to it: `utils/recovery.ts`
-import { computed, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { KeysDto } from '@wirelock/client';
 import { fingerprint } from '@wirelock/core';
 import * as recovery from '../utils/recovery';
 import { report } from '../utils/report';
 import { StorageError } from '../utils/records';
-import { nextItem, offeredItem, type NextAccess } from '../utils/serverArea';
+import {
+	nextItem,
+	offeredItem,
+	oldKeysItem,
+	trustedItem,
+	type NextAccess,
+} from '../utils/serverArea';
 import { useAuth } from './useAuth';
 import { askWithProof, useOrg } from './useOrg';
 import { useServer } from './useServer';
@@ -32,13 +38,22 @@ export interface Asked {
 // Singletons per page
 const _next = shallowRef<NextAccess | null>(null);
 const _offered = shallowRef<KeysDto | null>(null);
+const _trusted = ref<string | null>(null);
+// The `keyId` of the old keys which are here
+const _held = shallowRef<number[]>([]);
 let started: Promise<void> | undefined;
 
 async function load() {
 	nextItem.watch((value) => (_next.value = value));
 	offeredItem.watch((value) => (_offered.value = value));
+	trustedItem.watch((value) => (_trusted.value = value));
+	const hold = (now: { keyId: number }[] | null) =>
+		(_held.value = (now ?? []).map(({ keyId }) => keyId));
+	oldKeysItem.watch(hold);
 	_next.value = await nextItem.getValue();
 	_offered.value = await offeredItem.getValue();
+	_trusted.value = await trustedItem.getValue();
+	hold(await oldKeysItem.getValue());
 	await startServer();
 	await startOrgs();
 }
@@ -49,20 +64,37 @@ const isOwn = (publicKey?: string) =>
 
 // What the server says about the account. `foreign`: another key waits there than the one
 // of this device. `released`: the account has another key now, and only the new master
-// password can tell whether it is the right one.
-const _way = computed<'released' | 'foreign' | 'own' | undefined>(() => {
-	const { keys, recovery } = status.value;
-	if (keys === 'recovered') return 'released';
-	const publicKey = recovery?.next?.publicKey;
-	if (!publicKey) return undefined;
-	return isOwn(publicKey) ? 'own' : 'foreign';
-});
+// password can tell whether it is the right one. `behind`: the server has an earlier account
+// than this device, or another one, and takes no new access from here.
+const _way = computed<'released' | 'foreign' | 'own' | 'behind' | undefined>(
+	() => {
+		const { keys, recovery } = status.value;
+		if (keys === 'other') return 'behind';
+		const publicKey = recovery?.next?.publicKey;
+		// Also after a release whose password was lost again
+		if (isOwn(publicKey)) return 'own';
+		if (keys === 'recovered') return 'released';
+		return publicKey ? 'foreign' : undefined;
+	}
+);
 const _isOwnRelease = computed(() => isOwn(_offered.value?.record.publicKey));
 
 const _asked = computed(() => {
 	const { syncedAt = 0, recovery } = status.value;
 	const open = new Set(recovery?.requests.map(({ id }) => id));
-	return (_next.value?.requests ?? []).map((request): Asked => {
+	const mine = _next.value?.requests ?? [];
+	// The answer to a request can be lost, and it waits there all the same
+	const others =
+		_way.value === 'own'
+			? recovery!.requests
+					.filter(({ id }) => !mine.some((one) => one.id === id))
+					.map(({ id, org, since }) => ({ id, org, at: since }))
+			: [];
+	const all = [
+		...mine.filter(({ org }) => !others.some((one) => one.org === org)),
+		...others,
+	];
+	return all.map((request): Asked => {
 		const org = orgs.value.find(({ id }) => id === request.org);
 		const stateOf = (): AskState => {
 			// No sync since
@@ -87,11 +119,11 @@ const _helpers = computed(() =>
 // Whether there is anything to say to somebody who has lost both secrets, but how to begin
 // anew
 const _hasWay = computed(
-	() =>
-		_helpers.value.length > 0 ||
-		!!_way.value ||
-		(_next.value?.requests.length ?? 0) > 0
+	() => _helpers.value.length > 0 || !!_way.value || _asked.value.length > 0
 );
+
+// Whether this device has the old key for `keyId`, so nobody has to enter it again
+const isHeld = (keyId: number) => _held.value.includes(keyId);
 
 // What an open device says to a request: since when, and to whom. `isOwn`: this one has
 // made it.
@@ -123,6 +155,21 @@ export function useRecovery() {
 		helpers: _helpers,
 		hasWay: _hasWay,
 		alarm: _alarm,
+		// This device has made a new access which is not in use yet
+		isMade: computed(() => !!_next.value),
+		// Whether the old access may be entered: this device has made the account which is
+		// open, or its fingerprint was compared
+		isTrusted: computed(
+			() => !!userKey.value && _trusted.value === userKey.value.publicKey
+		),
+		// `publicKey`: of the fingerprint which the user has seen
+		trust: async (publicKey: string) => {
+			if (unlocked().userKey.publicKey !== publicKey)
+				throw new StorageError('changed');
+			await trustedItem.setValue(publicKey);
+		},
+		isHeld,
+		isOpenHere: computed(() => _held.value.length > 0),
 		// Only of the key which this device has made
 		print: async () =>
 			_next.value && (await fingerprint(_next.value.record.publicKey)),

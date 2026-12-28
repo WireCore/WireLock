@@ -6,6 +6,7 @@ import {
 	createAccount,
 	createMembershipKey,
 	fingerprint,
+	openRecovery,
 	releaseMembershipKey,
 } from '@wirelock/core';
 import type { SealedKeys } from '@wirelock/client';
@@ -22,7 +23,8 @@ import { idOf, type OrgServer, type Person } from '../test/orgServer';
 import { confirm, onPage, shown, team, warnings, work } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import type { RecoveryRequest } from '../utils/orgs';
-import { nextItem, readPending } from '../utils/serverArea';
+import { openOrg } from '../utils/orgVaults';
+import { nextItem, oldKeysItem, readPending } from '../utils/serverArea';
 import { runSync, statusItem } from '../utils/syncRunner';
 
 let org: OrgServer;
@@ -93,6 +95,14 @@ async function released() {
 	return asked;
 }
 
+// Where another device has made the new access, its fingerprint is compared first
+const enter = (page: Page, password: string) =>
+	page.auth.unlock(password).catch((error: { publicKey?: string }) => {
+		if (!error.publicKey) throw error;
+		const { publicKey } = error;
+		return page.auth.unlock(password, { publicKey, isMine: true });
+	});
+
 // Unlocked with the new password, and everything has settled
 const opened = <T>(
 	person: Person,
@@ -101,7 +111,7 @@ const opened = <T>(
 ) =>
 	locked(person, async (page, help) => {
 		await runSync();
-		expect(await page.auth.unlock(password)).toBe(true);
+		expect(await enter(page, password)).toBe(true);
 		await state(page, 'open');
 		const { userKey, accountId } = page.auth;
 		Object.assign(person, {
@@ -164,6 +174,13 @@ describe('the whole way', () => {
 		await release(request);
 		const other = ben.otherDevice();
 		await opened(other, async (_, help) => {
+			// The old password hands over the private vaults: first the comparison
+			expect(help.isTrusted.value).toBe(false);
+			await expect(help.restore(PASSWORD)).rejects.toMatchObject({
+				code: 'notCompared',
+			});
+			expect(vaultOf(ben).sealed).toBe(1);
+			await help.trust(other.opened.userKey.publicKey);
 			expect(await help.restore(PASSWORD)).toBe('done');
 		});
 		await work(other);
@@ -225,13 +242,22 @@ describe('a lost answer or a closed window', () => {
 			const { next } = await help.make(NEW_PASSWORD);
 			await expect(help.send(next, [org.id])).rejects.toThrow();
 			closePages();
-			// Another window
+			// Another window: what the server has of it is shown, or it can be sent
+			const other = await openPage();
 			const again = await helpOf();
-			const { nextItem } = await import('../utils/serverArea');
-			const kept = await nextItem.getValue();
-			expect(kept?.record).toEqual(next.record);
-			expect(await again.send(kept!, [org.id])).toEqual(new Map());
-			expect(page.app.state.value).toBe('locked');
+			await runSync();
+			const isAsked = method === 'POST';
+			await vi.waitFor(() =>
+				expect(again.asked.value).toMatchObject(
+					isAsked ? [{ org: org.id, state: 'waiting' }] : []
+				)
+			);
+			expect(again.isMade.value).toBe(true);
+			expect(await again.print()).toBe(
+				await fingerprint(next.record.publicKey)
+			);
+			if (!isAsked) await again.again(org.id);
+			expect(other.app.state.value).toBe('locked');
 		});
 		expect(org.desk.requests).toHaveLength(1);
 		const [request] = await listed();
@@ -266,7 +292,7 @@ describe('a lost answer or a closed window', () => {
 		expect(await shown(ben)).toEqual(inTeam);
 		lose(ben, '/keys/me/restore', 'POST');
 		await opened(ben, async (page, help) => {
-			await expect(help.restore(PASSWORD)).rejects.toThrow();
+			expect(await help.restore(PASSWORD)).toBe('here');
 			await runSync();
 			await vi.waitFor(async () => {
 				await page.store.load();
@@ -484,31 +510,322 @@ describe('a server which lies', () => {
 		expect(org.writes).toEqual([]);
 	});
 
-	it('swaps or leaves out the old record: nothing is lost', async () => {
+	const swapped = async () => {
+		const { record } = await createAccount('evil password', 1);
+		return { keyId: 1, record };
+	};
+
+	it('swaps or leaves out the old record: the device which had it goes on', async () => {
 		await released();
+		await opened(ben, async () => {});
 		const { data } = ben.server.data;
-		const { record } = await createAccount(PASSWORD, 1);
-		const real = data.keys!.sealed!;
-		const twice: SealedKeys[] = [
-			{ keyId: 1, record },
-			{ keyId: 1, record },
-		];
-		const other = ben.otherDevice();
+		const twice: SealedKeys[] = [await swapped(), await swapped()];
 		for (const sealed of [twice, undefined]) {
 			Object.assign(data.keys!, {
 				sealed,
 				revision: data.keys!.revision + 1,
 			});
-			await opened(other, async (page, help) => {
-				expect(await help.restore(PASSWORD)).not.toBe('done');
-				expect(page.store.lockedVaults.value).toHaveLength(1);
-			});
+			await opened(ben, async () => {});
 		}
-		// The device which has had it before still does
-		data.keys!.sealed = real;
-		await opened(ben, async (_, help) =>
+		await opened(ben, async (page, help) => {
+			await help.restore(PASSWORD);
+			await vi.waitFor(() =>
+				expect(
+					page.store.vaults.value.map(({ name }) => name)
+				).toContain('Of ben')
+			);
+		});
+	});
+
+	it('swaps the old record on a new device: that one waits for the real one', async () => {
+		await released();
+		const { data } = ben.server.data;
+		const real = data.keys!.sealed!;
+		const other = ben.otherDevice();
+		const name = (sealed: SealedKeys[]) =>
+			Object.assign(data.keys!, {
+				sealed,
+				revision: data.keys!.revision + 1,
+			});
+		name([await swapped()]);
+		await opened(other, async (page, help) => {
+			await help.trust(other.opened.userKey.publicKey);
+			expect(await help.restore(PASSWORD)).toBe('wrong');
+			expect(page.store.lockedVaults.value).toHaveLength(1);
+		});
+		name(real);
+		await opened(other, async (_, help) =>
 			expect(await help.restore(PASSWORD)).toBe('done')
 		);
+	});
+
+	it('names an account which the login password opens: nothing is taken before the comparison', async () => {
+		await onPage(ben, (page) => page.add(bookmark(idOf('mine'))));
+		const { data } = ben.server.data;
+		const { accountId, record: before } = data.keys!;
+		const evil = await createAccount('login password', 2, accountId);
+		Object.assign(data.keys!, {
+			...{ record: evil.record, revision: 9 },
+			sealed: [{ keyId: 1, record: before }],
+		});
+		for (const vault of data.vaults.values()) vault.sealed = 1;
+		await locked(ben, async (page) => {
+			await runSync();
+			const stored = await browser.storage.local.get(null);
+			await expect(
+				page.auth.unlock('login password')
+			).rejects.toMatchObject({ publicKey: evil.record.publicKey });
+			expect(page.app.state.value).toBe('locked');
+			expect(await browser.storage.local.get(null)).toEqual(stored);
+			// Another one than the one which was shown
+			const other = { publicKey: before.publicKey, isMine: true };
+			await expect(
+				page.auth.unlock('login password', other)
+			).rejects.toMatchObject({ publicKey: evil.record.publicKey });
+			const { publicKey } = evil.record;
+			const notMine = { publicKey, isMine: false };
+			expect(await page.auth.unlock('login password', notMine)).toBe(
+				false
+			);
+			expect(await page.auth.unlock(PASSWORD, notMine)).toBe(true);
+		});
+	});
+
+	it('changes the wraps of the record of this device: its own one is taken', async () => {
+		await released();
+		const { data } = ben.server.data;
+		const { record } = data.keys!;
+		const evil = await createAccount('login password', 2);
+		data.keys!.record = { ...record, password: evil.record.password };
+		await locked(ben, async (page) => {
+			await runSync();
+			expect(await page.auth.unlock('login password')).toBe(false);
+			expect(await page.auth.unlock(NEW_PASSWORD)).toBe(true);
+			expect(page.auth.userKey.value!.publicKey).toBe(record.publicKey);
+		});
+	});
+
+	it('passes a membership key of its own off as an old one: the old password does not make it that of the person', async () => {
+		const { key } = org.members.get('ben')!;
+		await released();
+		await opened(ben, async () => {});
+		await work(ben);
+		const evilOrg = await createMembershipKey(
+			...(['u', 'o', ann.opened.userKey] as const)
+		);
+		const evil = await createMembershipKey(
+			...(['user-ben', org.id, ann.opened.userKey] as const)
+		);
+		const keyId = key!.keyId + 1;
+		const [old] = ben.server.data.data.keys!.sealed!;
+		org.members.get('ben')!.key = {
+			...{ keyId, publicKey: evil.key.publicKey, stale: false },
+			wrap: await releaseMembershipKey(
+				...(['user-ben', org.id, keyId, evil.key] as const),
+				...([evilOrg.key, old.record.publicKey] as const)
+			),
+			...{ from: evilOrg.key.publicKey, userKeyId: 1 },
+		};
+		org.touch();
+		org.writes.length = 0;
+		await opened(ben, async (page, help) => {
+			expect(await help.restore(PASSWORD)).toBe('here');
+			// The private vaults open all the same
+			await vi.waitFor(() =>
+				expect(
+					page.store.vaults.value.map(({ name }) => name)
+				).toContain('Of ben')
+			);
+		});
+		await work(ben);
+		expect(org.members.get('ben')!.key!.from).toBe(evilOrg.key.publicKey);
+		expect((await warnings(ben)).map(({ reason }) => reason)).toEqual([
+			'released',
+		]);
+		const count = org.vaults.size;
+		await opened(ben, async () => {
+			await expect(
+				(await viewOf()).startVault(org.id)('New')
+			).rejects.toMatchObject({ code: 'closed' });
+		});
+		expect(org.vaults.size).toBe(count);
+	});
+});
+
+describe('the old access on this device', () => {
+	const names = (page: Page) =>
+		page.store.vaults.value.map(({ name }) => name);
+	const titles = (page: Page) =>
+		page.store.items.value.flatMap((i) => ('title' in i ? [i.title] : []));
+	beforeEach(async () => {
+		await onPage(ben, (page) => page.add(bookmark(idOf('mine'))));
+		await work(ben);
+		await released();
+		await opened(ben, async () => {});
+		await work(ben);
+	});
+
+	it('opens the private vaults without the server, only for reading', async () => {
+		await opened(ben, async (page, help) => {
+			const all = titles(page).length;
+			ben.server.isDown = true;
+			expect(await help.restore(PASSWORD)).toBe('here');
+			await vi.waitFor(() => expect(names(page)).toContain('Of ben'));
+			expect(titles(page).length).toBeGreaterThan(all);
+			// Still to be handed over
+			expect(page.store.lockedVaults.value).toHaveLength(1);
+			expect(help.isOpenHere.value).toBe(true);
+			const own = page.store.vaults.value.find(
+				({ name }) => name === 'Of ben'
+			)!;
+			expect(own).toMatchObject({ right: 'read', sealed: true });
+			const item = page.store.items.value.find(
+				({ vaultId }) => vaultId === own.id
+			)!;
+			await expect(page.store.moveToTrash(item.id)).rejects.toMatchObject(
+				{ code: 'sealed' }
+			);
+			await expect(
+				page.store.renameVault(own.id, 'Other')
+			).rejects.toMatchObject({ code: 'sealed' });
+			const { useTransfer } = await import('./useTransfer');
+			const { content, unreadable } = await useTransfer().backupContent();
+			expect(unreadable).toBe(0);
+			expect(content.vaults).toMatchObject([
+				{ name: 'Of ben', items: [{ id: idOf('mine') }] },
+			]);
+		});
+		// The key is there for the one of today only
+		const [kept] = await ben.on(
+			async () => (await oldKeysItem.getValue()) ?? []
+		);
+		expect(kept.sealed).toMatch(/^wl1\.x25519a/);
+		ben.server.isDown = false;
+		// The next sync hands them over by itself
+		await opened(ben, async (page) => {
+			await vi.waitFor(async () => {
+				await page.store.load();
+				expect(page.store.lockedVaults.value).toEqual([]);
+				expect(await oldKeysItem.getValue()).toBeNull();
+			});
+			expect(titles(page).length).toBeGreaterThan(0);
+		});
+		expect(vaultOf(ben).sealed).toBeUndefined();
+	});
+
+	it('is tried once for each sync if the server never takes it', async () => {
+		const { intercept } = ben.server;
+		let count = 0;
+		ben.server.intercept = (call) => {
+			if (!call.path.endsWith('/keys/me/restore')) return intercept(call);
+			count++;
+			return new Response('{"code":"R-SET"}', { status: 409 });
+		};
+		await opened(ben, async (page, help) => {
+			expect(await help.restore(PASSWORD)).toBe('here');
+			await vi.waitFor(() => expect(names(page)).toContain('Of ben'));
+		});
+		const tried = count;
+		await opened(ben, async (page) => {
+			await vi.waitFor(() => expect(count).toBeGreaterThan(tried));
+			await new Promise((done) => setTimeout(done, 300));
+			expect(count - tried).toBeLessThan(4);
+			expect(names(page)).toContain('Of ben');
+		});
+	});
+
+	it('goes on with the others if one vault is damaged', async () => {
+		const { data } = ben.server.data;
+		const [first] = [...data.vaults.values()].filter((v) => v.key !== null);
+		const id = idOf('damaged');
+		const { key } = first;
+		data.vaults.set(id, {
+			...{ ...first, id, seq: 1, epoch: idOf('epoch-damaged') },
+		});
+		await opened(ben, async (page, help) => {
+			await runSync();
+			await help.restore(PASSWORD);
+			await vi.waitFor(async () => {
+				await page.store.load();
+				expect(names(page)).toContain('Of ben');
+				const own = page.store.vaults.value.find(
+					({ name }) => name === 'Of ben'
+				);
+				expect(own).not.toHaveProperty('sealed');
+			});
+		});
+		expect(data.vaults.get(first.id)!.sealed).toBeUndefined();
+		// It opens with no key, and stays as it was
+		expect(data.vaults.get(id)).toMatchObject({ key });
+	});
+
+	it('goes along to another place as soon as it is open', async () => {
+		await opened(ben, async (page, help) => {
+			const { useStorageMove } = await import('./useStorageMove');
+			const { fromServer } = useStorageMove();
+			await runSync();
+			await expect(fromServer('local')).rejects.toMatchObject({
+				code: 'sealed',
+			});
+			const { intercept } = ben.server;
+			ben.server.intercept = (call) =>
+				call.path.endsWith('/keys/me/restore')
+					? new Response('{"code":"R-SET"}', { status: 409 })
+					: intercept(call);
+			expect(await help.restore(PASSWORD)).toBe('here');
+			await fromServer('local');
+			await vi.waitFor(async () => {
+				await page.store.load();
+				expect(names(page)).toEqual(['Of ben']);
+			});
+			expect(titles(page)).toHaveLength(1);
+			await page.store.renameVault(
+				page.store.vaults.value[0].id,
+				'Mine again'
+			);
+		});
+	});
+});
+
+describe('somebody who has forgotten the new password too', () => {
+	it('starts over after the release', async () => {
+		await released();
+		const third = 'a third password';
+		await locked(ben, async (_, help) => {
+			await runSync();
+			await vi.waitFor(() => expect(help.way.value).toBe('released'));
+			const { next } = await help.make(third);
+			expect(next.record.keyId).toBe(3);
+			expect(await help.send(next, [org.id])).toEqual(new Map());
+			await vi.waitFor(() => expect(help.way.value).toBe('own'));
+			expect(help.asked.value).toMatchObject([{ state: 'waiting' }]);
+		});
+		const [request] = await listed();
+		await release(request);
+		await opened(ben, async () => {}, third);
+		await work(ben);
+		expect(await shown(ben)).toEqual(inTeam);
+	});
+
+	it('is told if the server is behind this device, and does not go in circles', async () => {
+		const { data } = ben.server.data;
+		const backup = structuredClone(data.keys!);
+		await released();
+		await opened(ben, async () => {});
+		data.keys = backup;
+		org.desk.expire('ben');
+		await locked(ben, async (_, help) => {
+			await runSync();
+			await vi.waitFor(() => expect(help.way.value).toBe('behind'));
+		});
+	});
+
+	it('withdraws a request in an organisation which rests by now', async () => {
+		await askAs(ben);
+		org.members.get('ben')!.resting = true;
+		org.touch();
+		await locked(ben, (_, help) => help.withdraw());
+		expect(org.desk.requests).toEqual([]);
 	});
 });
 
@@ -534,6 +851,59 @@ describe('a membership key which is still sealed to the old key', () => {
 		);
 		await work(ben);
 		expect(await warnings(ben)).toEqual([]);
+		expect(await shown(ben)).toEqual(inTeam);
+	});
+
+	// Released once before, and the password of that time was lost as well
+	const releasedBefore = async (isKnown: boolean) => {
+		const orgKey = await ann.on(
+			async () => (await openOrg(ann.opened, org.id)).keys.org!
+		);
+		const evil = await createMembershipKey('u', 'o', ann.opened.userKey);
+		const by = isKnown ? orgKey : evil.key;
+		const [old] = ben.server.data.data.keys!.sealed!;
+		const member = org.members.get('ben')!;
+		const pair = await openRecovery(
+			...([org.id, org.orgKey!.keyId, member.id] as const),
+			...([member.key!.keyId, member.recovery!.wrap] as const),
+			...([orgKey, member.key!.publicKey] as const)
+		);
+		const wrap = await releaseMembershipKey(
+			...(['user-ben', org.id, member.key!.keyId, pair, by] as const),
+			old.record.publicKey
+		);
+		member.key = { ...member.key!, wrap, from: by.publicKey };
+		org.touch();
+	};
+
+	it('opens without a question if the known org key has given back the known one', async () => {
+		await releasedBefore(true);
+		await opened(ben, async (_, help) => {
+			await runSync();
+			expect(await help.restore(PASSWORD)).toBe('done');
+		});
+		await work(ben);
+		expect(await warnings(ben)).toEqual([]);
+		expect(await shown(ben)).toEqual(inTeam);
+	});
+
+	it('waits for the comparison if another org key has given it back', async () => {
+		await releasedBefore(false);
+		await opened(ben, async (_, help) => {
+			await runSync();
+			expect(await help.restore(PASSWORD)).toBe('here');
+		});
+		await work(ben);
+		const [warning] = await warnings(ben);
+		expect(warning.reason).toBe('released');
+		await opened(ben, async () => (await viewOf()).accept(warning));
+		// The old key is still here, so nobody has to enter it again
+		await opened(ben, async () =>
+			vi.waitFor(async () =>
+				expect(await oldKeysItem.getValue()).toBeNull()
+			)
+		);
+		await work(ben);
 		expect(await shown(ben)).toEqual(inTeam);
 	});
 

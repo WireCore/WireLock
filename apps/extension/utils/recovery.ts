@@ -1,33 +1,46 @@
 // The way back for somebody who has lost the master password and the recovery key:
 // docs/protocol.md, "Recovery". What the server names is taken by `useAuth.ts` and only
 // if a secret opens it.
-import { ApiError, onServer, type StoredRecord } from '@wirelock/client';
+import {
+	ApiError,
+	oldKeysIn,
+	onServer,
+	type OrgDto,
+	type SealedKeys,
+	type StoredRecord,
+} from '@wirelock/client';
 import {
 	CoreError,
 	createAccount,
 	openAccount,
+	openPins,
 	openRecovery,
 	openVaultKey,
 	releaseMembershipKey,
 	wrapMembershipKey,
 	wrapVaultKey,
+	type KeyPair,
 	type UserKey,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
+import { keepOldKeys, readOldKeys, type OldKey } from './oldKeys';
+import { asking } from './orgKeys';
 import { openOrg } from './orgVaults';
 import * as requests from './orgs';
-import { checkPin } from './pins';
+import { ORG, cameFrom, checkPin } from './pins';
 import { VAULT, StorageError, readAccount } from './records';
-import { currentLogin, prove, request } from './server';
+import { currentLogin, ownerOf, prove, request } from './server';
 import {
 	copyAccountId,
 	createReplicaStore,
 	nextItem,
 	offeredItem,
+	oldKeysItem,
 	serverArea,
+	trustedItem,
 	type NextAccess,
 } from './serverArea';
-import { openOwn, readOrgs, type Ask } from './sharedKeys';
+import { openOwn, readOrgs, type Ask, type OrgState } from './sharedKeys';
 import { report } from './report';
 import { statusItem, syncInUse } from './syncRunner';
 import { withItemsLock } from './vault';
@@ -130,20 +143,57 @@ export async function stopNext(ask: Ask): Promise<void> {
 
 const vaultId = (key: string) => key.slice(VAULT.length);
 
-async function rewrap(id: string, key: string, old: UserKey, own: UserKey) {
-	const grant = { from: old.publicKey, key, version: 1 };
-	const { raw } = await openVaultKey(id, grant, old);
-	return wrapVaultKey(id, 1, raw, own, own.publicKey);
+// `null`: none of `keys` opens with the old one
+async function rewrap(
+	id: string,
+	keys: (string | undefined)[],
+	old: UserKey,
+	own: UserKey
+): Promise<string | null> {
+	for (const key of keys) {
+		if (!key) continue;
+		const grant = { from: old.publicKey, key, version: 1 };
+		const opened = await openVaultKey(id, grant, old).catch(() => null);
+		if (opened) return wrapVaultKey(id, 1, opened.raw, own, own.publicKey);
+	}
+	return null;
 }
+
+// The own membership key, still sealed to the old key. If an org key has sealed it, only
+// the one known here counts, from the org key which is known here, or which the user has
+// compared: else the old password would make any key that of the person.
+async function membershipKey(
+	{ id, key }: OrgDto,
+	state: OrgState | undefined,
+	userId: string,
+	old: UserKey
+): Promise<KeyPair | null> {
+	const pair = await openOwn(id, key!, userId, old);
+	const { from, publicKey } = key!;
+	if (!pair || from === undefined || state?.released === from) return pair;
+	const pins =
+		state?.own?.publicKey === publicKey && state.pins
+			? await openPins(userId, id, state.pins, pair).catch(() => null)
+			: null;
+	if (!pins || !cameFrom(pins, ORG, from))
+		throw new StorageError('notCompared');
+	return pair;
+}
+
+const needsOld = ({ resting, key }: OrgDto, keyId: number) =>
+	!resting && key?.userKeyId === keyId;
+
+// By old key: the last set which the server has taken from this page
+const taken = new Map<number, string>();
 
 // Seals what hangs on the old key `keyId` to the one of the open account: exactly all that
 // the server has of it, or nothing. What it has then comes with the next sync, also after
-// a lost answer: `unsealVault`.
+// a lost answer: `unsealVault`. `isLater`: right after a sync, and only once.
 async function restore(
 	opened: Opened,
 	ask: Ask,
-	keyId: number,
-	old: UserKey
+	{ keyId, key: old }: OldKey,
+	isLater = false
 ): Promise<void> {
 	const store = createReplicaStore();
 	const { userKey } = opened;
@@ -155,10 +205,9 @@ async function restore(
 		if (!key.startsWith(VAULT) || record?.sealed !== keyId) continue;
 		const id = vaultId(key);
 		if (vaults.has(id) && !stopped) continue;
-		const next: StoredRecord = {
-			...record,
-			key: await rewrap(id, record.key!, old, userKey),
-		};
+		const wrap = await rewrap(id, [record.key], old, userKey);
+		if (!wrap) continue;
+		const next: StoredRecord = { ...record, key: wrap };
 		delete next.sealed;
 		await store.apply((now) =>
 			JSON.stringify(now.records.get(key)) === JSON.stringify(record)
@@ -167,52 +216,67 @@ async function restore(
 		);
 	}
 	if (stopped) return;
-	for (let attempt = 1; ; attempt++) {
-		await syncInUse();
+	for (let attempt = isLater ? 3 : 1; ; attempt++) {
+		if (!isLater) await syncInUse();
 		const now = await store.read();
 		const sealed = [...now.vaults.keys()].flatMap((id) => {
-			const record = onServer(now, VAULT + id);
-			return record?.sealed === keyId ? [{ id, key: record.key! }] : [];
+			const there = onServer(now, VAULT + id);
+			const here = now.records.get(VAULT + id)?.key;
+			return there?.sealed === keyId
+				? [{ id, keys: [there.key, here] }]
+				: [];
 		});
-		const orgs = now.orgs.filter(
-			({ resting, key }) => !resting && key?.userKeyId === keyId
-		);
+		const orgs = now.orgs.filter((org) => needsOld(org, keyId));
 		if (sealed.length + orgs.length === 0) return;
+		const set = JSON.stringify([
+			sealed,
+			orgs.map(({ id, key }) => [id, key!.keyId]),
+		]);
+		// It has taken them already and still says otherwise
+		if (isLater && taken.get(keyId) === set) return;
 		const { states } = await readOrgs();
-		const body = {
-			keyId,
-			vaults: await Promise.all(
-				sealed.map(async ({ id, key }) => ({
-					id,
-					key: await rewrap(id, key, old, userKey),
-				}))
-			),
-			memberships: await Promise.all(
-				orgs.map(async (org) => {
-					const userId =
-						states.get(org.id)?.userId ??
-						(await requests.listMembers(ask, org.id)).find(
-							({ id }) => id === org.memberId
-						)!.userId;
-					const key = await openOwn(org.id, org.key!, userId, old);
-					if (!key) throw new CoreError('decrypt');
-					const { keyId, wrap } = await wrapMembershipKey(
-						...([userId, org.id, org.key!.keyId] as const),
-						...([key, userKey] as const)
-					);
-					return { orgId: org.id, keyId, wrap };
-				})
-			),
-		};
+		let isOpen = false;
+		// One which is damaged goes as it is: it opens with no key, and must not keep the
+		// others closed
+		const vaultKeys = await Promise.all(
+			sealed.map(async ({ id, keys }) => {
+				const wrap = await rewrap(id, keys, old, userKey);
+				isOpen ||= !!wrap;
+				return { id, key: wrap ?? keys[0]! };
+			})
+		);
+		const memberships = await Promise.all(
+			orgs.map(async (org) => {
+				const state = states.get(org.id);
+				const userId =
+					state?.userId ??
+					(await requests.listMembers(ask, org.id)).find(
+						({ id }) => id === org.memberId
+					)!.userId;
+				const { keyId, wrap: before } = org.key!;
+				const key = await membershipKey(org, state, userId, old);
+				isOpen ||= !!key;
+				if (!key) return { orgId: org.id, keyId, wrap: before };
+				const { wrap } = await wrapMembershipKey(
+					...([userId, org.id, keyId, key, userKey] as const)
+				);
+				return { orgId: org.id, keyId, wrap };
+			})
+		);
+		// Then it is rather the key which is wrong
+		if (!isOpen) throw new CoreError('decrypt');
 		try {
 			await prove(old, await currentLogin(), keyId);
-			await ask('POST', 'keys/me/restore', body);
+			await ask('POST', 'keys/me/restore', {
+				...{ keyId, vaults: vaultKeys, memberships },
+			});
+			taken.set(keyId, set);
 		} catch (error) {
 			// The set is another one by now, or an earlier try has arrived
 			const isBehind =
 				error instanceof ApiError &&
 				['R-SET', 'NF'].includes(error.code);
-			if (!isBehind || attempt === 3) throw error;
+			if (!isBehind || attempt >= 3) throw error;
 			continue;
 		}
 		await syncInUse();
@@ -220,19 +284,75 @@ async function restore(
 	}
 }
 
+// With each old key which is here. False: the server does not have everything yet. One at a
+// time, in whatever window: the second then finds nothing left. Taken before all other locks.
+const restoreAll = (
+	opened: Opened,
+	ask: Ask,
+	isLater?: boolean
+): Promise<boolean> =>
+	navigator.locks.request('wirelock-restore', async () => {
+		let isDone = true;
+		for (const old of await readOldKeys(opened))
+			await restore(opened, ask, old, isLater).catch((error: unknown) => {
+				report(error);
+				isDone = false;
+			});
+		await withItemsLock(async () => {
+			const stored = await oldKeysItem.getValue();
+			if (!stored) return;
+			const { records, marks, orgs } = await createReplicaStore().read();
+			const needed = oldKeysIn({ records, marks, orgs, kept: new Map() });
+			const left = stored.filter(({ keyId }) => needed.has(keyId));
+			if (left.length === 0) await oldKeysItem.removeValue();
+			else if (left.length < stored.length)
+				await oldKeysItem.setValue(left);
+		});
+		return isDone;
+	});
+
+let triedAt: number | undefined;
+// After a sync, as long as an old key is here. Only once for each: what changes here in
+// between does not change the answer.
+export async function restoreLater(
+	opened: Opened,
+	isOpen: () => boolean
+): Promise<void> {
+	if (!(await oldKeysItem.getValue())) return;
+	const { syncedAt, owner, keys } = await statusItem.getValue();
+	if (syncedAt === undefined || syncedAt === triedAt || keys) return;
+	triedAt = syncedAt;
+	const ask = asking(opened, owner ?? ownerOf(await currentLogin()), isOpen);
+	await restoreAll(opened, ask, true);
+}
+
 // Opens what was sealed before a recovery with the master password or the recovery key of
-// that time. `wrong`: it opens none of the old records. `missing`: there are none.
+// that time. The private vaults are open on this device at once, and the server gets them
+// with it. `here`: that has not worked yet, and `restoreLater` goes on. `wrong`: it opens
+// none of the old records. `missing`: there are none.
 export async function restoreAccess(
 	opened: Opened,
 	ask: Ask,
 	secret: string
-): Promise<'done' | 'wrong' | 'missing'> {
+): Promise<'done' | 'here' | 'wrong' | 'missing'> {
+	// It hands the private vaults to the account which is open
+	if ((await trustedItem.getValue()) !== opened.userKey.publicKey)
+		throw new StorageError('notCompared');
 	const { sealed } = await createReplicaStore().read();
 	if (sealed.length === 0) return 'missing';
-	const found = new Map<number, UserKey>();
-	for (const { keyId, record } of sealed)
+	// With another public key than the one which was in use here it is not the old one
+	const isOld = ({ keyId, record }: SealedKeys) =>
+		sealed.every(
+			(one) =>
+				!one.own ||
+				one.keyId !== keyId ||
+				one.record.publicKey === record.publicKey
+		);
+	const found: OldKey[] = [];
+	for (const { keyId, record } of sealed.filter(isOld))
 		for (const kind of ['password', 'recovery'] as const) {
-			if (found.has(keyId)) continue;
+			if (found.some(({ key }) => key.publicKey === record.publicKey))
+				continue;
 			const key = await openAccount(
 				...([opened.accountId, record, kind, secret, keyId] as const)
 			).catch((error: unknown) => {
@@ -241,10 +361,11 @@ export async function restoreAccess(
 				// A damaged one, or not the one it should be
 				return null;
 			});
-			if (key) found.set(keyId, key);
+			if (key) found.push({ keyId, key });
 		}
-	for (const [keyId, key] of found) await restore(opened, ask, keyId, key);
-	return found.size > 0 ? 'done' : 'wrong';
+	if (found.length === 0) return 'wrong';
+	await keepOldKeys(opened, found);
+	return (await restoreAll(opened, ask)) ? 'done' : 'here';
 }
 
 // Gives a member the membership key again, for exactly the user key which was compared.

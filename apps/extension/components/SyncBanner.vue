@@ -44,6 +44,8 @@
 	const {
 		notice,
 		alarm,
+		asksAccess,
+		putOffAccess,
 		toCheck,
 		vault,
 		dismissReturned,
@@ -215,16 +217,6 @@
 					title: t('access.recovered'),
 					text: t('access.recoveredText'),
 				};
-			case 'askedAccess': {
-				if (props.checking) return undefined;
-				const isMine = alarm.value?.isOwn;
-				return {
-					title: t(isMine ? 'access.alarmMine' : 'access.alarm'),
-					text: t(
-						isMine ? 'access.alarmMineShort' : 'access.alarmShort'
-					),
-				};
-			}
 			case 'undone':
 				return { title: t('sync.undone'), text: t('sync.undoneText') };
 			case 'unmoved': {
@@ -280,7 +272,15 @@
 				};
 		}
 	});
-	watch(shown, async () => {
+	const asked = computed(() => {
+		if (!asksAccess.value || props.checking) return undefined;
+		const isMine = alarm.value?.isOwn;
+		return {
+			title: t(isMine ? 'access.alarmMine' : 'access.alarm'),
+			text: t(isMine ? 'access.alarmMineShort' : 'access.alarmShort'),
+		};
+	});
+	watch([shown, asked], async () => {
 		const hadFocus = !!document.activeElement?.closest('[data-notice]');
 		await nextTick();
 		if (hadFocus && document.activeElement === document.body) emit('left');
@@ -294,9 +294,7 @@
 		)
 	);
 	const isCheck = computed(() =>
-		['keys', 'compare', 'oldKey', 'askedAccess'].includes(
-			notice.value ?? ''
-		)
+		['keys', 'compare', 'oldKey'].includes(notice.value ?? '')
 	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'
@@ -307,6 +305,28 @@
 	<!-- Stays, and says only what is new: neither the number of changes nor
 	     another try is read out. The banner itself is silent. -->
 	<p role="status" class="sr-only">{{ shown?.title }}</p>
+	<p role="status" class="sr-only">{{ asked?.title }}</p>
+	<Banner
+		v-if="asked"
+		variant="warn"
+		class="shrink-0"
+		:class="popup ? 'px-3.5 text-[13px]' : 'flex-wrap'"
+		data-notice
+	>
+		<span aria-live="off">
+			<span class="font-semibold">{{ asked.title }}</span>
+			{{ ' ' }}
+			<span v-if="!popup">{{ asked.text }}</span>
+		</span>
+		<template #actions>
+			<Button size="sm" variant="soft" @click="emit('keys')">
+				{{ t('access.see') }}
+			</Button>
+			<Button size="sm" variant="text" @click="putOffAccess">
+				{{ t('sync.later') }}
+			</Button>
+		</template>
+	</Banner>
 	<Banner
 		v-if="shown"
 		:variant="notice === 'offline' ? 'info' : 'warn'"
@@ -433,19 +453,11 @@
 						t(
 							notice === 'oldKey'
 								? 'access.oldTitle'
-								: notice === 'askedAccess'
-									? 'access.see'
-									: 'keys.check'
+								: 'keys.check'
 						)
 					}}
 				</Button>
-				<!-- Nobody puts off what somebody else has begun -->
-				<Button
-					v-if="notice !== 'askedAccess' || alarm?.isOwn"
-					size="sm"
-					variant="text"
-					@click="seen().catch(report)"
-				>
+				<Button size="sm" variant="text" @click="seen().catch(report)">
 					{{ t('sync.later') }}
 				</Button>
 			</template>

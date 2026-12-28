@@ -5,6 +5,12 @@ import {
 	type Replica,
 	type StoredRecord,
 } from '@wirelock/client';
+import {
+	openVaultKey,
+	toBase64Url,
+	wrapVaultKey,
+	type UserKey,
+} from '@wirelock/core';
 import type { SavingMethod } from '../types/items';
 import {
 	decided,
@@ -14,6 +20,7 @@ import {
 	sortMerges,
 } from '../utils/afterSync';
 import { cancelMove } from '../utils/cancelMove';
+import { readOldKeys } from '../utils/oldKeys';
 import {
 	ACCOUNT,
 	ITEM,
@@ -61,7 +68,7 @@ import {
 	withVaultLock,
 } from '../utils/vault';
 import { useApp } from './useApp';
-import { useAuth } from './useAuth';
+import { useAuth, type Opened } from './useAuth';
 import type { ConflictSource } from './useConflicts';
 import {
 	LossError,
@@ -95,6 +102,60 @@ const canonical = (value: unknown) =>
 				)
 			: part
 	);
+
+// Elsewhere nothing knows the key from before a recovery: what is still sealed to it goes with
+// the one of today, once the old secret was entered. `target`: an earlier try may have left
+// it there.
+async function withNewKey(
+	data: Data,
+	target: Data,
+	opened: Opened
+): Promise<Data> {
+	const { accountId, userKey } = opened;
+	const { vaults } = parseRecords(data);
+	const there = parseRecords(target).vaults;
+	const waiting = [...vaults].filter(
+		([, vault]) => vault.account === accountId && vault.sealed !== undefined
+	);
+	if (waiting.length === 0) return data;
+	const old = await readOldKeys(opened);
+	const isOpen = new Set<number>();
+	const next = await Promise.all(
+		waiting.map(async ([id, { sealed, ...vault }]) => {
+			const rawOf = (key: string, pair: UserKey) =>
+				openVaultKey(
+					id,
+					{ from: pair.publicKey, key, version: 1 },
+					pair
+				).then(
+					({ raw }) => raw,
+					() => null
+				);
+			let raw: Awaited<ReturnType<typeof rawOf>> = null;
+			for (const { keyId, key } of old)
+				if (keyId === sealed) raw ??= await rawOf(vault.key, key);
+			// Damaged, if the old key opens others
+			if (!raw) return [VAULT + id, vault] as const;
+			isOpen.add(sealed!);
+			const left = there.get(id)?.key;
+			const same = left && (await rawOf(left, userKey));
+			const key =
+				same && toBase64Url(same) === toBase64Url(raw)
+					? left
+					: await wrapVaultKey(
+							id,
+							1,
+							raw,
+							userKey,
+							userKey.publicKey
+						);
+			return [VAULT + id, { ...vault, key }] as const;
+		})
+	);
+	if (waiting.some(([, { sealed }]) => !isOpen.has(sealed!)))
+		throw new StorageError('sealed');
+	return { ...data, ...Object.fromEntries(next) };
+}
 
 // The keys which the area still holds exactly as `data` has them
 async function asWritten(method: SavingMethod, data: Data): Promise<string[]> {
@@ -187,8 +248,12 @@ export function useStorageMove() {
 	): Promise<boolean> {
 		const current = await storedMethod();
 		if (method === current) return false;
-		const source = await vaultData(current);
 		const target = await vaultData(method);
+		const all = await vaultData(current);
+		const source =
+			current === 'server'
+				? await withNewKey(all, target, opened())
+				: all;
 		const from = parseRecords(source);
 		const to = parseRecords(target);
 
@@ -447,14 +512,6 @@ export function useStorageMove() {
 		await endLogin();
 	}
 
-	// Elsewhere nothing knows the key from before a recovery
-	async function checkOpen(accountId: string): Promise<void> {
-		const { vaults } = await readRecords(areaOf('server'));
-		for (const vault of vaults.values())
-			if (vault.account === accountId && vault.sealed !== undefined)
-				throw new StorageError('sealed');
-	}
-
 	// Away from the server, which has to be there and to have just confirmed the
 	// login password (`confirmFresh`): right after a sync, with
 	// nothing that only this device or only the server knows. Everything is at
@@ -488,7 +545,6 @@ export function useStorageMove() {
 					// Nobody could open it there
 					if (await readBefore(accountId))
 						throw new StorageError('notOpened');
-					await checkOpen(accountId);
 					await move(
 						method,
 						source?.settled,
@@ -543,7 +599,6 @@ export function useStorageMove() {
 						throw new StorageError('changed');
 					if (await readBefore(own.accountId))
 						throw new StorageError('notOpened');
-					await checkOpen(own.accountId);
 					const pending = await readPending();
 					const { records } = await store.read();
 					const shared = Object.entries(pending)

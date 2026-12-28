@@ -48,6 +48,7 @@
 		if (code.value === 'cycle') return 'folder.cycle';
 		if (code.value === 'shared') return 'storage.shared';
 		if (code.value === 'right') return 'storage.right';
+		if (code.value === 'sealed') return 'access.readOnly';
 		if (code.value === 'noAccess') return 'storage.noAccess';
 		if (code.value === 'closed') return 'storage.closed';
 		if (code.value === 'movedShared')

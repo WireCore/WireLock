@@ -1,5 +1,12 @@
 <script lang="ts" setup>
-	import { computed, onMounted, ref, useTemplateRef } from 'vue';
+	import {
+		computed,
+		nextTick,
+		onMounted,
+		ref,
+		shallowRef,
+		useTemplateRef,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -7,11 +14,13 @@
 		Field,
 		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import AccessCompare from './AccessCompare.vue';
 	import { useApp } from '@@/composables/useApp';
-	import { useAuth } from '@@/composables/useAuth';
+	import { useAuth, type Compared } from '@@/composables/useAuth';
 	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
 	import { shortUrl } from '@@/utils/items';
+	import { CompareError } from '@@/utils/records';
 
 	// `page` waits to be saved. `welcome`: the first time on this device.
 	defineProps<{
@@ -46,22 +55,52 @@
 		if (isServer.value) void start();
 	});
 
+	// The public key of a new access which the password opens and another device has made
+	const toCompare = ref<string>();
+	// It counts as not there from then on
+	const refused = shallowRef<Compared>();
 	async function submit() {
+		return open(refused.value);
+	}
+	async function open(compared?: Compared) {
 		if (!password.value || busy.value) return;
 		error.value = '';
 		busy.value = true;
 		try {
-			if (!(await unlock(password.value))) error.value = 'unlock.wrong';
-		} catch {
-			error.value = 'unlock.failed';
+			if (!(await unlock(password.value, compared)))
+				error.value = 'unlock.wrong';
+			toCompare.value = undefined;
+		} catch (reason) {
+			if (reason instanceof CompareError)
+				toCompare.value = reason.publicKey;
+			else {
+				toCompare.value = undefined;
+				error.value = 'unlock.failed';
+			}
 		} finally {
 			busy.value = false;
 		}
 	}
+	const take = () => open({ publicKey: toCompare.value!, isMine: true });
+	async function refuse() {
+		refused.value = { publicKey: toCompare.value!, isMine: false };
+		toCompare.value = undefined;
+		password.value = '';
+		await nextTick();
+		input.value?.focus();
+	}
 </script>
 
 <template>
-	<div class="flex flex-col gap-6">
+	<AccessCompare
+		v-if="toCompare"
+		:key="toCompare"
+		:public-key="toCompare"
+		:busy="busy"
+		@accept="take"
+		@refuse="refuse"
+	/>
+	<div v-else class="flex flex-col gap-6">
 		<template v-if="page">
 			<div class="bg-bg-2 flex flex-col rounded-xl p-3.5">
 				<span class="truncate font-semibold">{{ page.title }}</span>
@@ -94,11 +133,29 @@
 		</div>
 		<Alert v-if="notice" status="info">{{ notice }}</Alert>
 		<Alert
-			v-if="isReleased"
+			v-if="refused"
+			status="warn"
+			role="alert"
+			:title="t('access.refused')"
+		>
+			{{ t('access.refusedText') }}
+			<template #actions>
+				<Button size="sm" variant="soft" @click="emit('help')">
+					{{ t('access.mine') }}
+				</Button>
+			</template>
+		</Alert>
+		<Alert
+			v-else-if="isReleased"
 			status="info"
 			:title="t(isOwnRelease ? 'access.readyTitle' : 'access.otherTitle')"
 		>
 			{{ t(isOwnRelease ? 'access.readyText' : 'access.otherText') }}
+			<template #actions>
+				<Button size="sm" variant="soft" @click="emit('help')">
+					{{ t('access.newLost') }}
+				</Button>
+			</template>
 		</Alert>
 		<form class="flex flex-col gap-3" @submit.prevent="submit">
 			<Field

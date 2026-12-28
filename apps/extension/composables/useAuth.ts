@@ -25,6 +25,7 @@ import {
 import {
 	ACCOUNT,
 	VAULT,
+	CompareError,
 	StorageError,
 	keysOf,
 	parseRecords,
@@ -271,34 +272,46 @@ async function openWithSecret(
 	return userKey;
 }
 
+// What the user has said to a `CompareError`. Not `isMine`: that account counts as not there.
+export interface Compared {
+	publicKey: string;
+	isMine: boolean;
+}
+
 // The account with the later user key which the server names after a recovery, if the
-// secret opens it: only then it takes the place of the one here. What the server claims
-// alone changes nothing. If its record does not open, the one which this device has made
-// counts as well.
+// secret opens it: only then it takes the place of the one here. Without a question that is
+// only the record which this device has made itself. The server knows the login password, so
+// it can name one which that opens: `CompareError` for any other.
 async function openOffered(
 	kind: 'password' | 'recovery',
-	secret: string
+	secret: string,
+	compared?: Compared
 ): Promise<(Opened & { record: AccountRecord }) | null> {
 	const offered = await offeredItem.getValue();
 	if (!offered) return null;
 	const { accountId, record } = offered;
 	const mine = await readAccount(areaOf('server'), accountId);
 	if (!mine || record.keyId <= mine.keyId) return null;
-	const next = await nextItem.getValue();
-	const isOwn =
-		next?.accountId === accountId &&
-		next.record.keyId === record.keyId &&
-		next.record.publicKey === record.publicKey;
-	for (const one of [record, ...(isOwn ? [next.record] : [])]) {
-		const userKey = await openAccount(
+	const isNamed = compared?.publicKey === record.publicKey;
+	if (isNamed && !compared.isMine) return null;
+	const open = (one: AccountRecord) =>
+		openAccount(
 			...([accountId, one, kind, secret, one.keyId] as const)
 		).catch((error: unknown) => {
 			if (isMemory(error)) throw error;
 			return null;
 		});
-		if (!userKey) continue;
+	const take = async (one: AccountRecord, userKey: UserKey) => {
+		// With other wraps there, the next sync brings those
+		const isSame =
+			one.password.data === record.password.data &&
+			one.recovery.data === record.recovery.data;
+		const { revision } = offered;
 		await withItemsLock(async () => {
-			await takeKeys(accountId, one, offered);
+			await takeKeys(accountId, one, {
+				...offered,
+				revision: isSame ? revision : revision - 1,
+			});
 			// The keys of organisations wait for what the next sync brings
 			await statusItem.setValue({
 				...(await statusItem.getValue()),
@@ -307,8 +320,18 @@ async function openOffered(
 		});
 		void askForSync(true);
 		return { accountId, userKey, record: one };
-	}
-	return null;
+	};
+	const next = await nextItem.getValue();
+	const isOwn =
+		next?.accountId === accountId &&
+		next.record.keyId === record.keyId &&
+		next.record.publicKey === record.publicKey;
+	const own = isOwn && (await open(next.record));
+	if (own) return take(next.record, own);
+	const userKey = await open(record);
+	if (!userKey) return null;
+	if (!isNamed) throw new CompareError(record.publicKey);
+	return take(record, userKey);
 }
 
 // The first account which the secret opens, beginning with the last opened. A
@@ -317,10 +340,13 @@ async function openOffered(
 async function find(
 	area: StorageArea,
 	kind: 'password' | 'recovery',
-	secret: string
+	secret: string,
+	compared?: Compared
 ): Promise<(Opened & { record: AccountRecord }) | null> {
 	const offered =
-		area === areaOf('server') ? await openOffered(kind, secret) : null;
+		area === areaOf('server')
+			? await openOffered(kind, secret, compared)
+			: null;
 	if (offered) return offered;
 	const { accounts } = await readRecords(area);
 	const last = await accountIdItem.getValue();
@@ -481,22 +507,27 @@ export function useAuth() {
 	const enter = (opened: Opened): Promise<boolean> =>
 		activate(opened, areaOf('server'), true);
 
-	async function unlock(attempt: string): Promise<boolean> {
+	// Throws `CompareError`: the user answers it with `compared`
+	async function unlock(
+		attempt: string,
+		compared?: Compared
+	): Promise<boolean> {
 		return withVaultLock(async () => {
 			const area = areaOf(await storedMethod());
-			const found = await find(area, 'password', attempt);
+			const found = await find(area, 'password', attempt, compared);
 			return !!found && activate(found, area, true);
 		});
 	}
 
 	async function recover(
 		recoveryKey: string,
-		newPwd: string
+		newPwd: string,
+		compared?: Compared
 	): Promise<boolean> {
 		return withVaultLock(async () => {
 			const method = await storedMethod();
 			const area = areaOf(method);
-			const found = await find(area, 'recovery', recoveryKey);
+			const found = await find(area, 'recovery', recoveryKey, compared);
 			if (!found) return false;
 
 			const { accountId, userKey } = found;

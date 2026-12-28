@@ -17,8 +17,6 @@ export type Notice =
 	| 'otherAccount'
 	// It has another key after a recovery, and only the new password opens that
 	| 'recovered'
-	// Somebody wants a new access to it
-	| 'askedAccess'
 	// The account there is empty, and stays so by itself
 	| 'noVaults'
 	| 'deviceFull'
@@ -70,8 +68,8 @@ function create() {
 		warnings,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
-	const { lockedVaults } = useItems();
-	const { start: startRecovery, alarm } = useRecovery();
+	const { closedVaults } = useItems();
+	const { start: startRecovery, alarm, isOpenHere } = useRecovery();
 	void startRecovery();
 
 	const isOffline = ref(false);
@@ -134,8 +132,17 @@ function create() {
 	const later = shallowRef(new Set<string>());
 	const isNew = (keys: string[]) => keys.some((key) => !later.value.has(key));
 
-	// Another request is new, and one of others cannot be put off
-	const alarmKey = computed(() => [`asked ${alarm.value?.since}`]);
+	// Somebody wants a new access to the account. It shows beside the notice, as a server
+	// can invent one, and must not hide anything with it. Another one is new.
+	const alarmKey = computed(() => `asked ${alarm.value?.since}`);
+	const asksAccess = computed(
+		() =>
+			savingMethod.value === 'server' &&
+			!!alarm.value &&
+			isNew([alarmKey.value])
+	);
+	const putOffAccess = () =>
+		void (later.value = new Set([...later.value, alarmKey.value]));
 
 	// Each names its key, so another one for the same person is new
 	const toCheck = computed(() => {
@@ -161,7 +168,6 @@ function create() {
 		const { lost = [], undone = [], unmoved = [] } = status.value;
 		const codes = Object.values(refused);
 		if (keys === 'other') return 'otherAccount';
-		if (alarm.value && isNew(alarmKey.value)) return 'askedAccess';
 		if (keys === 'recovered') return 'recovered';
 		if (isEmpty.value) return 'noVaults';
 		if (error === 'deviceFull') return 'deviceFull';
@@ -178,7 +184,8 @@ function create() {
 		if (lost.length > 0 || isNew(hidden.value)) return 'lostAccess';
 		if (isNew(withoutRight.value)) return 'noRight';
 		if (
-			(codes.includes('S-SL') || lockedVaults.value.length > 0) &&
+			((codes.includes('S-SL') && !isOpenHere.value) ||
+				closedVaults.value.length > 0) &&
 			isNew(['oldKey'])
 		)
 			return 'oldKey';
@@ -221,8 +228,6 @@ function create() {
 		]);
 		if (value === 'oldKey')
 			later.value = new Set([...later.value, 'oldKey']);
-		if (value === 'askedAccess')
-			later.value = new Set([...later.value, ...alarmKey.value]);
 		if (value === 'lostAccess') await dismiss('lost');
 		else if (value === 'undone' || value === 'unmoved')
 			await dismiss(value);
@@ -263,6 +268,8 @@ function create() {
 	return {
 		notice,
 		alarm,
+		asksAccess,
+		putOffAccess,
 		toCheck,
 		vault,
 		dismissReturned,

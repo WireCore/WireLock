@@ -79,7 +79,7 @@
 		trash,
 		tags,
 		vaults,
-		lockedVaults,
+		closedVaults,
 		load,
 		restore,
 	} = useItems();
@@ -617,7 +617,7 @@
 						(orgs.length > 0 || warnings.length > 0)
 					"
 					:to-check="warnings.length"
-					:locked="lockedVaults.length"
+					:locked="closedVaults.length"
 					:asking="helpWanted"
 					@kind="showKind"
 					@vault="showVault"

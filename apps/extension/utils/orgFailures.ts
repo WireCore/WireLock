@@ -70,6 +70,7 @@ const FAILURES = new Map<string, Failure>([
 	// Of `StorageError`
 	['changed', { text: 'keys.changed' }],
 	['closed', { text: 'orgError.closed' }],
+	['notCompared', { text: 'access.compareTitle' }],
 	['right', { text: 'orgError.notAllowed' }],
 	['onlyWay', { text: 'orgError.onlyWay' }],
 	['maybeGone', { text: 'orgError.maybeGone' }],

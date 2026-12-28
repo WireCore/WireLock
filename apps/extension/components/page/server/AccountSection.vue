@@ -3,18 +3,22 @@
 	import { useI18n } from 'vue-i18n';
 	import {
 		Cloud,
+		Fingerprint,
 		LogOut,
 		RectangleEllipsis,
 		ShieldCheck,
 		Users,
 	} from '@lucide/vue';
 	import { Badge, Button } from '@wirecore/wirelayer-vue';
+	import { fingerprint } from '@wirelock/core';
 	import LoginPasswordDialog from './LoginPasswordDialog.vue';
 	import SignOutDialog from './SignOutDialog.vue';
 	import TwoFactorDialog from './TwoFactorDialog.vue';
 	import TwoFactorOffDialog from './TwoFactorOffDialog.vue';
+	import FingerprintLine from '@@/components/page/org/FingerprintLine.vue';
 	import SettingsRow from '@@/components/page/settings/SettingsRow.vue';
 	import SettingsSection from '@@/components/page/settings/SettingsSection.vue';
+	import { useAuth } from '@@/composables/useAuth';
 	import { useServer } from '@@/composables/useServer';
 	import { readUser, type User } from '@@/utils/account';
 	import { report } from '@@/utils/report';
@@ -56,6 +60,19 @@
 	watch([() => login.value?.token, state], () => void read(), {
 		immediate: true,
 	});
+
+	// For another device which has not made the access that is in use here: `AccessCompare`
+	const { userKey } = useAuth();
+	const print = ref<string>();
+	watch(
+		() => userKey.value?.publicKey,
+		(key) => {
+			print.value = undefined;
+			if (key)
+				fingerprint(key).then((made) => (print.value = made), report);
+		},
+		{ immediate: true }
+	);
 
 	const passwordOpen = ref(false);
 	const twoFactorOpen = ref(false);
@@ -129,6 +146,14 @@
 				</Button>
 			</SettingsRow>
 		</template>
+		<SettingsRow
+			v-if="print"
+			:icon="Fingerprint"
+			:title="t('access.accountPrint')"
+			:text="t('access.accountPrintText')"
+		>
+			<FingerprintLine :label="t('access.accountPrint')" :value="print" />
+		</SettingsRow>
 		<SettingsRow
 			v-if="user?.isAdmin"
 			:icon="Users"

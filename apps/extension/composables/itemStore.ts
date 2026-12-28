@@ -44,6 +44,8 @@ export const _vaults = shallowRef<Vault[]>([]);
 export const _shared = ref(0);
 // Ids of private vaults which are still sealed to the key from before a recovery
 export const _locked = shallowRef<string[]>([]);
+// Those of them which nothing here opens yet
+export const _closed = shallowRef<string[]>([]);
 // The vaults which somebody can read no more since `at`, for who manages them. `entries`:
 // those with the same content since. `isHere`: another one waits here for the server.
 export interface Exposed {
@@ -76,6 +78,7 @@ watch(
 		_vaults.value = [];
 		_shared.value = 0;
 		_locked.value = [];
+		_closed.value = [];
 		_exposed.value = [];
 		places.clear();
 		privateIds.clear();
@@ -164,6 +167,7 @@ async function read(call: number) {
 			? [id]
 			: []
 	);
+	_closed.value = _locked.value.filter((id) => !vaults.has(id));
 	const isTag = new Set(tags.map(({ id }) => id));
 	_exposed.value = exposed.map((vault) => ({
 		...vault,
@@ -174,6 +178,8 @@ async function read(call: number) {
 			id,
 			name,
 			...(rights.has(id) && { shared: true, ...rights.get(id) }),
+			// `StorageError('sealed')`
+			...(_locked.value.includes(id) && { sealed: true, right: 'read' }),
 			// Until the page is opened again
 			...(isTurned(rights, id) && { right: 'read' }),
 			size:

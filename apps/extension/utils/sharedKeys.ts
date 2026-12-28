@@ -409,7 +409,11 @@ export async function openKnown(
 	const { id, key: record } = org;
 	const { userId, own, pins: sealed, made, managers } = before;
 	if (!record) return 'closed';
-	if (record.userKeyId !== undefined) return 'sealed';
+	// The old password opens it too, but does not say whose it is: `membershipKey`
+	if (record.userKeyId !== undefined)
+		return record.from && before.released !== record.from
+			? 'released'
+			: 'sealed';
 	const { keyId, publicKey, wrap } = record;
 	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
 	const isKnown = isSame || made === publicKey;

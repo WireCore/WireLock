@@ -34,13 +34,15 @@ const say = (status: number, data?: unknown) =>
 	new Response(data === undefined ? null : JSON.stringify(data), { status });
 const no = (code: string, status = 409) => say(status, { code });
 
+// A challenge for the key of an old record
+const OLD = 'old ';
+
 export class RecoveryDesk {
 	readonly servers = new Map<string, TestServer>();
 	readonly nexts = new Map<string, Next>();
 	requests: Request[] = [];
 	// `keyId` of old records, by token
 	private readonly proven = new Map<string, Set<number>>();
-	private readonly asked = new Map<string, number | undefined>();
 	private count = 0;
 
 	constructor(private readonly org: OrgServer) {}
@@ -199,15 +201,19 @@ export class RecoveryDesk {
 		const session = server.session(token);
 		const route = `${method} ${path.slice('/api/v1/'.length)}`;
 		if (route === 'POST keys/me/proof/challenge') {
-			this.asked.set(token, body?.keyId);
+			if (body?.keyId === undefined) return undefined;
 			const { sealed = [] } = this.keysOf(person) ?? {};
-			return body?.keyId === undefined ||
-				sealed.some(({ keyId }) => keyId === body.keyId)
-				? undefined
+			return sealed.some(({ keyId }) => keyId === body.keyId)
+				? say(201, {
+						id: `${OLD}${body.keyId}`,
+						serverPublicKey: `CQ${'A'.repeat(41)}`,
+						nonce: 'A'.repeat(43),
+					})
 				: no('NF', 404);
 		}
 		if (route === 'POST keys/me/proof') {
-			const keyId = this.asked.get(token) ?? 0;
+			const { id } = call.body as { id: string };
+			const keyId = id.startsWith(OLD) ? +id.slice(OLD.length) : 0;
 			const all = this.proven.get(token) ?? new Set();
 			this.proven.set(token, all.add(keyId));
 			return undefined;
@@ -257,7 +263,12 @@ export class RecoveryDesk {
 	): Response {
 		const { org } = this;
 		const member = org.members.get(person);
-		if (!member || member.resting) return no('NF', 404);
+		// Whoever has made a request can withdraw it, wherever they are
+		const isOwn = this.requests.some(
+			({ id, person: by }) =>
+				by === person && route === `DELETE recovery-requests/${id}`
+		);
+		if (!member || (member.resting && !isOwn)) return no('NF', 404);
 		const { key, recovery } = member;
 		if (route === `POST orgs/${org.id}/recovery-requests`) {
 			if (!org.recovery) return no('RC-OFF');

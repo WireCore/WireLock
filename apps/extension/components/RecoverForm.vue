@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, onMounted, ref } from 'vue';
+	import { computed, onMounted, ref, shallowRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -8,14 +8,16 @@
 		PasswordInput,
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
+	import AccessCompare from './AccessCompare.vue';
 	import FreshFields from './FreshFields.vue';
 	import ResetDialog from './ResetDialog.vue';
 	import SignOutDialog from './page/server/SignOutDialog.vue';
 	import { useApp } from '@@/composables/useApp';
-	import { useAuth } from '@@/composables/useAuth';
+	import { useAuth, type Compared } from '@@/composables/useAuth';
 	import { useFresh } from '@@/composables/useFresh';
 	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
+	import { CompareError } from '@@/utils/records';
 
 	// To the view with what an admin can do
 	const emit = defineEmits<{ help: [] }>();
@@ -59,17 +61,29 @@
 		else resetOpen.value = true;
 	}
 
-	async function submit() {
+	// As in `UnlockForm`
+	const toCompare = ref<string>();
+	const refused = shallowRef<Compared>();
+	const submit = () => open(refused.value);
+	const take = () => open({ publicKey: toCompare.value!, isMine: true });
+	function refuse() {
+		refused.value = { publicKey: toCompare.value!, isMine: false };
+		toCompare.value = undefined;
+	}
+	async function open(compared?: Compared) {
 		if (!valid.value || busy.value) return;
 		wrongKey.value = failed.value = false;
 		busy.value = true;
 		try {
 			const [key, next] = [recoveryKey.value, password.value];
 			await fresh.run(async () => {
-				wrongKey.value = !(await recover(key, next));
+				wrongKey.value = !(await recover(key, next, compared));
 			});
-		} catch {
-			failed.value = true;
+			toCompare.value = undefined;
+		} catch (reason) {
+			const isNew = reason instanceof CompareError;
+			toCompare.value = isNew ? reason.publicKey : undefined;
+			failed.value = !isNew;
 		} finally {
 			busy.value = false;
 		}
@@ -77,7 +91,23 @@
 </script>
 
 <template>
-	<div class="flex flex-col gap-4">
+	<AccessCompare
+		v-if="toCompare"
+		:key="toCompare"
+		:public-key="toCompare"
+		:busy="busy"
+		@accept="take"
+		@refuse="refuse"
+	/>
+	<div v-else class="flex flex-col gap-4">
+		<Alert
+			v-if="refused"
+			status="warn"
+			role="alert"
+			:title="t('access.refused')"
+		>
+			{{ t('access.refusedText') }}
+		</Alert>
 		<form class="flex flex-col gap-4" @submit.prevent="submit">
 			<Field
 				:label="t('recover.key')"

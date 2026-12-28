@@ -281,22 +281,23 @@ describe('a new access to the account', () => {
 		},
 	});
 
-	it('which another device asks for comes before everything that can wait', async () => {
-		const { notice, alarm } = await open();
+	it('which another device asks for shows beside everything else, and hides none of it', async () => {
+		const { notice, asksAccess, alarm } = await open();
 		await setStatus({ ...asks(), error: 'deviceFull', failures: 2 });
-		expect(notice.value).toBe('askedAccess');
+		expect(asksAccess.value).toBe(true);
+		expect(notice.value).toBe('deviceFull');
 		expect(alarm.value).toMatchObject({ isOwn: false, since: 1 });
 		await setStatus({});
-		expect(notice.value).toBeUndefined();
+		expect(asksAccess.value).toBe(false);
 	});
 
 	it('can be put off, but another request is told again', async () => {
-		const { notice, seen } = await open();
+		const { asksAccess, putOffAccess } = await open();
 		await setStatus(asks());
-		await seen();
-		expect(notice.value).toBeUndefined();
+		putOffAccess();
+		expect(asksAccess.value).toBe(false);
 		await setStatus(asks(2));
-		expect(notice.value).toBe('askedAccess');
+		expect(asksAccess.value).toBe(true);
 	});
 
 	it('which is released is told as that, and no longer as a question', async () => {
