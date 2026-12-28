@@ -67,6 +67,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | Domain                            | Fields                                                                    | Used for                                              |
 | --------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `wirelock/user-key/v1`            | accountId, keyId, kind (`password` or `recovery`)                         | user key (pkcs8) under the Argon2id key               |
+| `wirelock/user-key/v1`            | accountId, keyId, `passkey`, credentialId                                 | user key (pkcs8) under the key of a passkey           |
 | `wirelock/recovery-pending/v1`    | accountId, keyId, salt of the recovery wrap (text)                        | recovery key not yet acknowledged, to the user key    |
 | `wirelock/vault-key/v1`           | vaultId, vaultKeyVersion                                                  | vault key, to the user key or a grantee               |
 | `wirelock/vault-name/v1`          | vaultId, vaultKeyVersion                                                  | vault name under the vault key                        |
@@ -543,6 +544,47 @@ bounds, checked **before** deriving.
 - Recovery key: 160 bits in Crockford Base32, 8 groups of 4 characters. Before
   deriving, only letters and digits are kept, in upper case, with `I` and `L`
   read as `1` and `O` as `0`.
+
+## Passkey of a device
+
+A passkey opens the user key of an account in one browser, beside the master password and never
+instead of it. The authenticator returns 32 bytes for a fixed salt (the `prf` extension of
+WebAuthn), another value for each credential:
+
+```
+salt = SHA-256("wirelock/passkey-prf/v1")
+key  = HKDF-SHA256(prf, salt = empty, info = "wirelock/passkey/v1"), 32 bytes
+```
+
+`key` seals the private user key (pkcs8) in a symmetric envelope, with the AAD
+`wirelock/user-key/v1` over accountId, keyId, `passkey` and credentialId (base64url). A value of
+another length than 32 bytes is rejected.
+
+The records are in `storage.local` under `passkeys`, and only there. They are not synced, moved or
+part of a backup:
+
+```ts
+{
+	credentialId: string;
+	name: string;
+	createdAt: number;
+	accountId: string;
+	keyId: number;
+	publicKey: string; // of the user key in `data`
+	data: string;
+}
+[];
+```
+
+- `name`, `createdAt` and `publicKey` are not authenticated. A record counts only while the account with this
+  `accountId` and `publicKey` is there, and the opened private key has to belong to the public key
+  in the record of that account. A damaged record is skipped.
+- After a recovery, which makes a new user key, the records of the old one open nothing any more.
+  A new master password or recovery key changes nothing for them.
+- The credential belongs to the ID of the extension. Removing a record leaves the credential in the
+  authenticator, where it opens nothing.
+- Like an old password wrap, a copy of a removed record still opens with its passkey: the user key
+  stays the same.
 
 ## Records
 

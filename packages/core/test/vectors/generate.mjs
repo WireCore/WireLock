@@ -518,6 +518,23 @@ const provisioner = {
 	),
 };
 
+// What the authenticator returns for the salt of WireLock is any 32 bytes
+const prf = fixed('prf', 32);
+const credentialId = b64u(fixed('credential', 32));
+const passkey = {
+	credentialId,
+	salt: b64u(createHash('sha256').update('wirelock/passkey-prf/v1').digest()),
+	prf: b64u(prf),
+	data: seal(
+		'passkey',
+		Buffer.from(
+			hkdfSync('sha256', prf, Buffer.alloc(0), 'wirelock/passkey/v1', 32)
+		),
+		user.pkcs8,
+		aad('wirelock/user-key/v1', accountId, 1, 'passkey', credentialId)
+	),
+};
+
 // The points of low order, with every spelling a decoder takes for them: 0, 1 and p - 1,
 // two of order 8, then p and p + 1, each also with the highest bit, which X25519 ignores.
 // An exchange with one of them is always zero: node:crypto refuses it.
@@ -602,6 +619,7 @@ const vectors = {
 	org,
 	shared,
 	provisioner,
+	passkey,
 };
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file

@@ -27,6 +27,7 @@ export {
 	movedId,
 	randomId,
 	toBase64Url,
+	type Bytes,
 } from './bytes.ts';
 export { isDate, MAX_TIME } from './check.ts';
 export { isEnvelope, isUsable, type UserKey } from './envelope.ts';
@@ -83,6 +84,7 @@ export {
 	type Pins,
 } from './org.ts';
 export { openTicked, sealTicked, type Ticked } from './exposure.ts';
+export { PRF_SALT, openWithPasskey, wrapForPasskey } from './passkey.ts';
 export { proofTag } from './proof.ts';
 export {
 	createAccess,

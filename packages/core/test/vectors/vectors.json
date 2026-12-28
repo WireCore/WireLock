@@ -358,5 +358,11 @@
 		"text": "wlp1.org-1.member-1.RNv0jMHndUk_c64uFPgpqmHMQUVP7SzQaaD3FOMZRPU.JHnFuH8we03pJj9iGfKFBbee4jX1VHQb6bJQylAjbLs.bgE2byZeYvmo5o31oKrqPkpIe8CkID2WiMY7VU_2_wU.nsyiRqNp",
 		"tag": "kO9uLfDgH227pkT6I4WStX2cdIZ26sTMpSqhIg-geGE",
 		"sealedSecret": "wl1.x25519a-hkdf-a256gcm.3L48gSt-H9eXmHEdgXFOzK52uw-zmAzeUKsTcBw0px4.QfvB3wyKhI9eDHzs.Plh8Qj1rHWArlTteE44XhfTDwhUU2uz7Xp-pSFq2Q3p63KxaxjT8Q8m5CUoCcM5s"
+	},
+	"passkey": {
+		"credentialId": "4mW29WRgGh_o3EJ4XNGKhovYAT61iZVg55JIdnpoPms",
+		"salt": "ELIH-FEhwbAUXiOJ26Kg81JmZf_rECJSZ2lmS8cczhQ",
+		"prf": "nntpuD3mDYdxutHM6s5zqXmG2gLnT94g-RPqlr5xv2w",
+		"data": "wl1.a256gcm.xgSPOoSUeOyf5ZSO.prt8wAvFaMdLmNQEJhDOtQ-huMKU2obaxVQFAzyq45Nwgw7FZ2ch7P1qj2mcRPBTc1xavy4sv_4u9ZdCCaNVxQ"
 	}
 }
