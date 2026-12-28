@@ -87,6 +87,7 @@ interface Vault {
 export const ROBOT = 'robot';
 export const idOf = (name: string) => name.replaceAll(' ', '_').padEnd(22, 'A');
 const RIGHTS: Right[] = ['read', 'write', 'manage'];
+type Rewrapped = Omit<Sent, 'wrap'> & { wrap: string | null };
 type Body = Record<string, never> & {
 	keyId: number;
 	publicKey: string;
@@ -108,10 +109,15 @@ type Body = Record<string, never> & {
 	granteeType: string;
 	granteeId: string;
 	pinsRevision: number;
-	org?: Sent & { keyId: number };
+	// `wrap` null: the old one did not open
+	org?: Rewrapped & { keyId: number };
 	grants: (Sent & GranteeKey & { memberId: string })[];
-	teams: (Sent & { teamId: string; keyId: number })[];
-	vaults: (Sent & { vaultId: string; keyVersion: number; proof?: string })[];
+	teams: (Rewrapped & { teamId: string; keyId: number })[];
+	vaults: (Rewrapped & {
+		vaultId: string;
+		keyVersion: number;
+		proof?: string;
+	})[];
 	vouches: { memberId: string; keyId: number; wrap: string }[];
 	recoveries?: { memberId: string; keyId: number; wrap: string | null }[];
 	items: { id: string; k: string }[];
@@ -217,8 +223,9 @@ export class OrgServer {
 
 	private isManaged = (grants: Vault['grants']) =>
 		[...grants].some(
-			([name, { right }]) =>
+			([name, { right, wrap }]) =>
 				right === 'manage' &&
+				wrap !== '' &&
 				(!name.startsWith('team:') ||
 					[...this.teams.get(name.slice(5))!.wraps.keys()].some(
 						(to) => to !== 'org'
@@ -245,11 +252,13 @@ export class OrgServer {
 			const via = kind as Shared['via'];
 			return reaches ? [{ grant, via, ...(team && { team: id }) }] : [];
 		});
-		const best = ways.sort(
+		const byRight = ways.sort(
 			(a, b) =>
 				RIGHTS.indexOf(b.grant.right) - RIGHTS.indexOf(a.grant.right)
-		)[0];
-		return best && { ...best, right: best.grant.right };
+		);
+		// One which opens, with the highest right of all
+		const best = byRight.find(({ grant }) => grant.wrap) ?? byRight[0];
+		return best && { ...best, right: byRight[0].grant.right };
 	}
 
 	wrap(person: string, vault: Vault): { key: string; shared: Shared } {
@@ -351,17 +360,21 @@ export class OrgServer {
 					orgKeyId: orgKey!.keyId,
 				});
 		}
-		for (const { id: vaultId, version, grants } of this.vaults.values())
+		for (const vault of this.vaults.values()) {
+			const { id: vaultId, version, grants } = vault;
+			const way = this.way(person, vault);
 			if (
 				forOrg &&
 				this.adminsSeeAll &&
-				!grants.has('org') &&
-				this.way(person, this.vaults.get(vaultId)!)?.right === 'manage'
+				!grants.get('org')?.wrap &&
+				way?.right === 'manage' &&
+				way.grant.wrap
 			)
 				list.push({
 					...{ id: `vault_org-${vaultId}`, kind: 'vault_org' },
 					...{ vaultId, keyVersion: version, ...forOrg },
 				});
+		}
 		for (const { id: teamId, members, key, wraps } of this.teams.values()) {
 			if (!key) continue;
 			const teamKeyId = key.keyId;
@@ -767,7 +780,8 @@ export class OrgServer {
 				...{ keyId, publicKey: sent.publicKey, stale: false },
 				wraps: new Map([[person, { from, wrap }]]),
 			};
-			for (const { grants } of this.vaults.values()) grants.delete('org');
+			for (const { grants } of this.vaults.values())
+				if (grants.get('org')?.wrap) grants.delete('org');
 			return say(204);
 		}
 		if (route === 'POST vaults grants') {
@@ -989,7 +1003,7 @@ export class OrgServer {
 			[...this.vaults.values()].flatMap(
 				({ id: vaultId, version: keyVersion, lineage, grants }) => {
 					const sent = grants.get(grantee);
-					if (!sent) return [];
+					if (!sent?.wrap) return [];
 					const { proof, ...rest } = sent;
 					const isTeam = grantee.startsWith('team:');
 					return [
@@ -1010,12 +1024,22 @@ export class OrgServer {
 		);
 
 		const rewrap = (sent: Body, grantee: string, vaults: string) => {
-			for (const { teamId, from, wrap } of sent.teams ?? [])
-				this.teams.get(teamId)!.wraps.set(grantee, { from, wrap });
-			for (const { vaultId, from, wrap, proof } of sent.vaults)
-				Object.assign(this.vaults.get(vaultId)!.grants.get(vaults)!, {
-					...{ from, wrap, ...(proof && { proof }) },
+			for (const { teamId, from, wrap } of sent.teams ?? []) {
+				const { key, wraps } = this.teams.get(teamId)!;
+				if (wrap === null) {
+					wraps.delete(grantee);
+					key!.stale = true;
+				} else wraps.set(grantee, { from, wrap });
+			}
+			for (const { vaultId, from, wrap, proof } of sent.vaults) {
+				const { grants } = this.vaults.get(vaultId)!;
+				Object.assign(grants.get(vaults)!, {
+					...{ from, wrap: wrap ?? '', ...(proof && { proof }) },
 				});
+				// Else it stays closed, for who has to hear of it
+				if (wrap === null && this.isManaged(grants))
+					grants.delete(vaults);
+			}
 		};
 		const tell = (sent: Body, subject: string, from: string) => {
 			for (const { memberId, wrap } of sent.vouches)
@@ -1024,7 +1048,10 @@ export class OrgServer {
 					...{ keyId: sent.keyId, from, wrap },
 				});
 		};
-		const requireFrom = (publicKey: string, ...lists: Sent[][]) => {
+		const requireFrom = (
+			publicKey: string,
+			...lists: Pick<Sent, 'from'>[][]
+		) => {
 			if (lists.flat().some(({ from }) => from !== publicKey))
 				throw new Refusal('V-IP', 400);
 		};
@@ -1069,7 +1096,15 @@ export class OrgServer {
 				requireFrom(publicKey, ...lists, sent.teams, sent.vaults);
 				requireSet(sent.teams, set.teams, byTeam, sealed);
 				const proven = [...sealed, 'proof'];
-				requireSet(sent.vaults, set.vaults, byVault, proven);
+				for (const one of sent.vaults)
+					requireFields(one, [
+						...[...byVault, ...(one.wrap ? proven : sealed)],
+					]);
+				const bare = sent.vaults.map((one) => ({
+					...{ vaultId: one.vaultId, keyVersion: one.keyVersion },
+					...{ from: one.from, wrap: one.wrap },
+				}));
+				requireSet(bare, set.vaults, byVault, sealed);
 				requireSet(sent.vouches, set.vouches, byMember, ['wrap']);
 				const reached = this.vaultsOf(person);
 				member.key = { keyId, publicKey, wrap, stale: false };
@@ -1080,7 +1115,8 @@ export class OrgServer {
 				delete member.escrowed;
 				if (sent.org) {
 					const { from, wrap } = sent.org;
-					orgKey!.wraps.set(person, { from, wrap });
+					if (wrap === null) orgKey!.wraps.delete(person);
+					else orgKey!.wraps.set(person, { from, wrap });
 					orgKey!.stale = true;
 				}
 				rewrap(sent, person, `member:${person}`);

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { computed, onUnmounted, ref } from 'vue';
+	import { computed, onUnmounted, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -11,16 +11,32 @@
 	} from '@wirecore/wirelayer-vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useItems } from '@@/composables/useItems';
+	import { useOrg } from '@@/composables/useOrg';
 	import { toBookmarksHtml } from '@@/utils/bookmarksHtml';
 	import { download } from '@@/utils/download';
 	import { readable, unreadableOf } from '@@/utils/items';
+	import { report } from '@@/utils/report';
 
 	// Exists only while open: no password stays behind
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
 	const { checkPassword, userKey } = useAuth();
-	const { items, tags, vaults, load } = useItems();
+	const { items, tags, vaults, closedVaults: sealed, load } = useItems();
+	const { closedVaults } = useOrg();
+	// By name, or the beginning of the id
+	const closed = shallowRef<string[]>([]);
+	watch(
+		vaults,
+		async () => {
+			const shared = await closedVaults().catch(report);
+			closed.value = [
+				...sealed.value.map((id) => id.slice(0, 8)),
+				...(shared ?? []).map(({ name }) => name),
+			];
+		},
+		{ immediate: true }
+	);
 
 	// What the file cannot hold
 	const missing = computed(() => {
@@ -30,6 +46,12 @@
 			notes && t('transfer.noNotes', { n: notes }, notes),
 			unreadable &&
 				t('transfer.noUnreadable', { n: unreadable }, unreadable),
+			closed.value.length > 0 &&
+				t(
+					'transfer.noVaults',
+					{ n: closed.value.length, names: closed.value.join(', ') },
+					closed.value.length
+				),
 		]
 			.filter(Boolean)
 			.join(' ');

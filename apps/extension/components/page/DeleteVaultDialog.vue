@@ -15,12 +15,14 @@
 	import { useOrg } from '@@/composables/useOrg';
 	import { LossError } from '@@/composables/useServer';
 	import { useSync } from '@@/composables/useSync';
+	import { memberName } from '@@/utils/orgs';
 	import { wayOf } from '@@/utils/orgVaults';
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import type { Vault } from '@@/types/items';
 
-	const props = defineProps<{ vault: Vault }>();
+	// `shut`: nobody of the organisation can open it any more
+	const props = defineProps<{ vault: Vault; shut?: boolean }>();
 	const open = defineModel<boolean>('open', { required: true });
 	const emit = defineEmits<{ deleted: [] }>();
 
@@ -46,21 +48,31 @@
 	const isShared = computed(() => !!vault.value.shared && !isLost.value);
 	// How many others lose it, as the server says it
 	const people = ref<number>();
+	// Of a shut one: who may still have it, by their own way
+	const others = shallowRef<string[]>([]);
 	async function count() {
 		people.value = undefined;
 		if (!isShared.value) return;
 		const { org, grants, people: all } = await sharedWith(props.vault.id);
-		people.value = all.filter(
-			(one) => one.id !== org.memberId && grants.some(wayOf(org, one))
-		).length;
+		// The way over the organisation is the one which opens nothing
+		const ways = grants.filter(
+			({ granteeType }) => !props.shut || granteeType !== 'org'
+		);
+		const left = all.filter(
+			(one) => one.id !== org.memberId && ways.some(wayOf(org, one))
+		);
+		people.value = left.length;
+		others.value = left.map((one) => memberName(one) ?? one.id);
 	}
 	// What only this device has. The next click deletes it too.
 	const unsent = shallowRef<string[]>([]);
 
 	async function prepare() {
 		await load();
-		if (isLost.value || vaults.value.some((v) => v.id === props.vault.id))
-			loaded.value = true;
+		const isHere = props.shut
+			? await hasVaultRecord(props.vault.id)
+			: vaults.value.some((v) => v.id === props.vault.id);
+		if (isLost.value || isHere) loaded.value = true;
 		else await finish();
 	}
 	// It is not in the list anymore: deleted elsewhere, or it does not open
@@ -88,6 +100,18 @@
 		if (!loaded.value) return undefined;
 		if (isLost.value)
 			return [t('vault.deleteLost'), t('delete.final')].join(' ');
+		if (props.shut)
+			return [
+				t('orgVault.deleteShut'),
+				people.value === undefined
+					? t('orgVault.deleteOthers')
+					: t(
+							'orgVault.deleteShutPeople',
+							{ names: others.value.join(', ') },
+							people.value
+						),
+				t('delete.final'),
+			].join(' ');
 		const { size } = vault.value;
 		// Part of `size`
 		const trashed = trash.value.filter(

@@ -53,6 +53,7 @@ import { isTrashed, trashGroup } from '../utils/trash';
 import { urlKey } from '../utils/url';
 import { areaOf, storedMethod, watchArea, withItemsLock } from '../utils/vault';
 import {
+	_isLoaded,
 	_items,
 	_tags,
 	_trash,
@@ -728,7 +729,12 @@ async function deleteVault(id: string, accepted: string[] = []): Promise<void> {
 	const check = async (state: State) => {
 		const isLost = await isLostNow();
 		const owner = state.records.vaults.get(id)?.account;
-		if (!isLost || owner !== state.opened.accountId) ownVault(state, id);
+		// Nobody can open it any more: see `closedVault`
+		const isShut =
+			owner === state.opened.accountId &&
+			state.records.vaults.get(id)?.key === '';
+		if (!isShut && (!isLost || owner !== state.opened.accountId))
+			ownVault(state, id);
 		let back = new Set<string>();
 		const unsent =
 			!isLost && managed(state, id)
@@ -830,6 +836,7 @@ export function useItems() {
 		sharedCount: _shared,
 		lockedVaults: _locked,
 		closedVaults: _closed,
+		isLoaded: _isLoaded,
 		ownVaults,
 		writable,
 		writableItems,

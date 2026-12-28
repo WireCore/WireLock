@@ -51,6 +51,7 @@ import {
 } from './provisioner';
 import {
 	askForKey,
+	lacksOrgKey,
 	renewStale,
 	sealWaiting,
 	staleIn,
@@ -104,12 +105,13 @@ export interface OrgWarning {
 	// can accept it. `failed`: the pass has ended with an error nobody has thought of, and
 	// begins again with the next sync. `vaultKey`: this vault has another key than the one
 	// this device has accepted, and it is closed until then; `vaultOlder`: one from
-	// before, as after a restored backup. `forged`: the provisioner has not got its
+	// before, as after a restored backup. `closedVault`: nobody can open it any more, but
+	// this person can delete it. `forged`: the provisioner has not got its
 	// access from this device, though the server says so. The others are about the own membership key, and
 	// nothing goes on until they are solved: see `NotKnown`.
 	reason:
 		| ('changed' | 'confirm' | 'sender' | 'unusable' | 'failed')
-		| ('vaultKey' | 'vaultOlder' | 'forged')
+		| ('vaultKey' | 'vaultOlder' | 'closedVault' | 'forged')
 		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
 	// `own` and `pins` for `acceptOwn`; missing: it has none. With `released` that of the
@@ -495,7 +497,9 @@ async function runOrg(
 	before: OrgState | undefined
 ): Promise<void> {
 	const { opened, ask, report, last } = pass;
-	const wasWarned = !!last?.warnings.some((w) => w.org === org.id);
+	const wasWarned = !!last?.warnings.some(
+		(w) => w.org === org.id && w.reason !== 'closedVault'
+	);
 	const stale = staleIn(org, pass.vaults, pass.keyed, last?.stale);
 	pass.stale.set(org.id, stale);
 	const path = `orgs/${inUrl(org.id)}`;
@@ -683,6 +687,21 @@ async function runOrg(
 	for (const id of known.anchors.refused.keys()) warn(askForKey(known, id)!);
 	pass.hasChanged =
 		(await sealWaiting(pass, org, known, keys)) || pass.hasChanged;
+	for (const [vault, { key, version = 0, right }] of inside)
+		if (key === '' && right === 'manage')
+			warn({
+				reason: 'closedVault',
+				vault: { id: vault, version, hash: '' },
+			});
+	if (!isStale && (await lacksOrgKey(org, known, keys)))
+		stale.unshift(
+			last?.stale.find(
+				(one) => one.org === org.id && one.kind === 'own'
+			) ?? {
+				...{ org: org.id, kind: 'own', id: org.id },
+				since: Date.now(),
+			}
+		);
 	const renew = async () => {
 		await renewStale(pass, org, known, keys, stale, warn);
 		// Whom it has seen for the first time

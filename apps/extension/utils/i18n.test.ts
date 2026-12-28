@@ -70,6 +70,7 @@ const templates: Record<string, string[]> = {
 		.flatMap((name) => [name, `${name}.result`])
 		.concat('twoKeys', 'orgGone', 'sender', 'closed', 'sealed', 'forged')
 		.concat('unusableMember', 'unusableOrg', 'unusableService', 'failed')
+		.concat('closedVault')
 		.flatMap((name) =>
 			name.endsWith('.result')
 				? [name]

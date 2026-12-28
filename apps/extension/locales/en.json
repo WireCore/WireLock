@@ -483,6 +483,7 @@
 		"unprotectedText": "Titles, addresses, notes and tags can be read in it. Delete it as soon as you no longer need it.",
 		"noNotes": "{n} note is missing from this file. It is only in the encrypted backup. | {n} notes are missing from this file. They are only in the encrypted backup.",
 		"noUnreadable": "{n} unreadable entry is missing from this file. | {n} unreadable entries are missing from this file.",
+		"noVaults": "{n} vault does not open here and is missing from this file: {names}. | {n} vaults do not open here and are missing from this file: {names}.",
 		"confirm": "To confirm: master password",
 		"saveFile": "Save HTML file",
 		"exportFailed": "The export did not work. Try again.",
@@ -1194,6 +1195,11 @@
 			"todo": "Ask somebody who manages this vault, by phone or in person, whether the server was put back to an older state and that was intended.",
 			"result": "If you accept it, the vault opens, and everything that still waits to be sent here is encrypted with its key."
 		},
+		"closedVault": {
+			"title": "A vault is closed",
+			"text": "The key which the organisation or a team got for this vault does not open it. Perhaps it was a mistake, perhaps it was on purpose. Nobody else manages the vault, so nobody can give a new key either. All other vaults and keys are not affected.",
+			"todo": "Under “Organisation” you find it in the list of vaults and can delete it. There you also see whether somebody can still read it."
+		},
 		"released": {
 			"title": "An admin has given you your key back",
 			"text": "It comes from the key of the organisation which the server names here. This device does not know that key yet, or knows another one. Somebody at the server could also be trying to give you a key of theirs, to read along.",
@@ -1388,7 +1394,12 @@
 		"right": "Your access",
 		"current": "current",
 		"stale": "being renewed",
-		"closed": "A vault does not open here. Its id begins with {id}.",
+		"closed": "“{name}” does not open here.",
+		"closedKeys": "Perhaps it is because of a key: look under “Check keys”.",
+		"shut": "“{name}” is closed. The key by which you got it does not open it, and nobody else can give a new one.",
+		"deleteOf": "Delete vault: “{name}”",
+		"deleteShut": "Nobody in the organisation who may manage this vault can still open it. WireLock cannot bring back what is in it.",
+		"deleteShutPeople": "Nobody else has access to it either. | {names} still has their own access and loses it. Ask first whether something in it is needed. | These people still have their own access and lose it: {names}. Ask first whether something in it is needed.",
 		"new": "New vault in “{org}”",
 		"created": "Vault created",
 		"withAdmins": "You manage it and share it with others afterwards. Owners and admins see all vaults of this organisation, this one too.",
@@ -1637,7 +1648,8 @@
 			"create": "Key for the team {team} made",
 			"renew": "Key of the team {team} renewed",
 			"give": "{who}: got the key of the team {team}",
-			"lose": "{who}: no longer has the key of the team {team}"
+			"lose": "{who}: no longer has the key of the team {team}",
+			"unopened": "{who}: the key of the team {team} was of no use and is gone"
 		},
 		"vault": {
 			"create": "Created: {vault}",
@@ -1649,7 +1661,8 @@
 		"grant": {
 			"give": "Access for {who} to {vault}: {right}",
 			"change": "Access of {who} to {vault} changed: {from} → {to}",
-			"withdraw": "Access to {vault} taken away: {who}"
+			"withdraw": "Access to {vault} taken away: {who}",
+			"unopened": "The key of {who} for {vault} was of no use and is gone"
 		},
 		"entry": {
 			"create": "New entry: {vault}",

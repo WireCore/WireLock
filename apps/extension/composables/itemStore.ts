@@ -55,6 +55,8 @@ export interface Exposed {
 	entries: Map<string, { isHere: boolean; editedAt?: number }>;
 }
 export const _exposed = shallowRef<Exposed[]>([]);
+// Whether the lists here are those of the storage: before that an empty one says nothing
+export const _isLoaded = ref(false);
 // Where this page has seen each entry since it was unlocked, and its private vaults.
 // Forms, menus and lists remember only ids, and an id proves nothing: a member who
 // works with the server can put something shared under each one.
@@ -80,6 +82,7 @@ watch(
 		_locked.value = [];
 		_closed.value = [];
 		_exposed.value = [];
+		_isLoaded.value = false;
 		places.clear();
 		privateIds.clear();
 		clearing = undefined;
@@ -192,6 +195,7 @@ async function read(call: number) {
 				Number(!!a.shared) - Number(!!b.shared) ||
 				a.name.localeCompare(b.name)
 		);
+	_isLoaded.value = true;
 }
 
 // A superseded call ends as the newest one does: only then are the items there

@@ -483,6 +483,7 @@
 		"unprotectedText": "Titel, Adressen, Notizen und Tags stehen lesbar darin. Lösche sie, sobald du sie nicht mehr brauchst.",
 		"noNotes": "{n} Notiz fehlt in dieser Datei. Sie steht nur im verschlüsselten Backup. | {n} Notizen fehlen in dieser Datei. Sie stehen nur im verschlüsselten Backup.",
 		"noUnreadable": "{n} unlesbarer Eintrag fehlt in dieser Datei. | {n} unlesbare Einträge fehlen in dieser Datei.",
+		"noVaults": "{n} Tresor lässt sich hier nicht öffnen und fehlt in dieser Datei: {names}. | {n} Tresore lassen sich hier nicht öffnen und fehlen in dieser Datei: {names}.",
 		"confirm": "Zur Bestätigung: Master-Passwort",
 		"saveFile": "HTML-Datei speichern",
 		"exportFailed": "Der Export hat nicht geklappt. Versuch es noch einmal.",
@@ -1194,6 +1195,11 @@
 			"todo": "Frage am Telefon oder persönlich jemanden, der diesen Tresor verwaltet, ob der Server auf einen älteren Stand gebracht wurde und das so gewollt ist.",
 			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und alles, was hier noch auf das Senden wartet, wird damit verschlüsselt."
 		},
+		"closedVault": {
+			"title": "Ein Tresor ist geschlossen",
+			"text": "Der Schlüssel, den die Organisation oder ein Team für diesen Tresor bekommen hat, öffnet ihn nicht. Vielleicht war es ein Fehler, vielleicht Absicht. Niemand sonst verwaltet den Tresor, darum kann auch niemand einen neuen Schlüssel geben. Alle anderen Tresore und Schlüssel sind nicht betroffen.",
+			"todo": "Unter „Organisation“ findest du ihn in der Liste der Tresore und kannst ihn löschen. Dort steht auch, ob ihn noch jemand lesen kann."
+		},
 		"released": {
 			"title": "Ein Admin hat dir deinen Schlüssel zurückgegeben",
 			"text": "Er kommt von dem Schlüssel der Organisation, den der Server hier nennt. Dieses Gerät kennt den Schlüssel noch nicht oder kennt einen anderen. Es könnte auch jemand am Server versuchen, dir einen fremden Schlüssel zu geben und mitzulesen.",
@@ -1388,7 +1394,12 @@
 		"right": "Dein Zugriff",
 		"current": "aktuell",
 		"stale": "wird erneuert",
-		"closed": "Ein Tresor lässt sich hier nicht öffnen. Seine Kennung beginnt mit {id}.",
+		"closed": "„{name}“ lässt sich hier nicht öffnen.",
+		"closedKeys": "Vielleicht liegt es an einem Schlüssel: Sieh unter „Schlüssel prüfen“ nach.",
+		"shut": "„{name}“ ist geschlossen. Der Schlüssel, mit dem du ihn bekommen hast, öffnet ihn nicht, und niemand sonst kann einen neuen geben.",
+		"deleteOf": "Tresor löschen: „{name}“",
+		"deleteShut": "Niemand in der Organisation, der den Tresor verwalten darf, kann ihn noch öffnen. Was darin liegt, lässt sich mit WireLock nicht zurückholen.",
+		"deleteShutPeople": "Auch sonst hat niemand Zugriff darauf. | {names} hat noch einen eigenen Zugriff und verliert ihn. Frage vorher nach, ob etwas daraus gebraucht wird. | Noch einen eigenen Zugriff haben und verlieren: {names}. Frage vorher nach, ob etwas daraus gebraucht wird.",
 		"new": "Neuer Tresor in „{org}“",
 		"created": "Tresor angelegt",
 		"withAdmins": "Du verwaltest ihn und teilst ihn danach mit anderen. Inhaber und Admins sehen alle Tresore dieser Organisation, auch diesen.",
@@ -1637,7 +1648,8 @@
 			"create": "Schlüssel für das Team {team} erstellt",
 			"renew": "Schlüssel des Teams {team} erneuert",
 			"give": "{who}: Schlüssel des Teams {team} bekommen",
-			"lose": "{who}: Schlüssel des Teams {team} nicht mehr verfügbar"
+			"lose": "{who}: Schlüssel des Teams {team} nicht mehr verfügbar",
+			"unopened": "{who}: Schlüssel des Teams {team} war unbrauchbar und ist weg"
 		},
 		"vault": {
 			"create": "Angelegt: {vault}",
@@ -1649,7 +1661,8 @@
 		"grant": {
 			"give": "Zugriff für {who} auf {vault}: {right}",
 			"change": "Zugriff von {who} auf {vault} geändert: {from} → {to}",
-			"withdraw": "Zugriff auf {vault} entzogen: {who}"
+			"withdraw": "Zugriff auf {vault} entzogen: {who}",
+			"unopened": "Schlüssel von {who} für {vault} war unbrauchbar und ist weg"
 		},
 		"entry": {
 			"create": "Neuer Eintrag: {vault}",

@@ -59,6 +59,9 @@ team.** So a server in the wrong hands can [invent a member](security-notes.md#k
 the vaults of that team. Share what must not depend on that with single people whose fingerprint
 you have compared.
 
+If somebody in a team still does not see its vaults although others have opened WireLock, the key they
+got may be of no use. Take them out of the team and add them again: then they get it anew.
+
 You can share with a person only once they have opened WireLock after joining. In our
 test, one open device gave the key of a team to 169 people in 13 seconds.
 
@@ -106,6 +109,18 @@ About that list:
   go through the vaults without it.
 - If WireLock says that the server names somebody again from whom you have taken a vault away, take the
   access away once more. **Only the device on which you took it away can notice that.**
+
+**One bad key does not stop the others.** Somebody can have left something that WireLock cannot use, by
+mistake or on purpose:
+
+- **A vault is closed.** It was encrypted for the organisation or a team with a key that does not open
+  it, and nobody else manages it. All other keys are renewed. Owners and admins see it as closed under
+  **Organisation → Vaults**, and WireLock says so under **Check keys**. Nobody in the organisation who
+  manages it can open it, and WireLock cannot bring its contents back. If somebody still has access of their
+  own, WireLock names them before you delete the vault: ask them first what they need from it.
+- **A person has a key to which nothing can be encrypted.** WireLock names them, and nobody can share with
+  them or renew keys that they should receive. Either they renew their key, or you remove them.
+- **Nobody holds the key of a team any more.** An owner or admin chooses **Replace** in the list of teams.
 
 **Before you go yourself**, give somebody else the right **Manage** for the vaults that only you
 manage, and see that another admin has the key of the organisation. WireLock names the vaults and

@@ -283,6 +283,33 @@ const vaultsHere = async (id: string): Promise<string[]> =>
 		org === id ? [vault] : []
 	);
 
+// Those on this device, or only of one organisation, which do not open. `name`: as it was
+// last read here, else the beginning of its id. `isShut`: nobody can open it any more with
+// the key which this person got it by. `mayDelete`: this person can still delete it.
+export interface ClosedVault {
+	id: string;
+	name: string;
+	isShut: boolean;
+	mayDelete: boolean;
+}
+async function closedVaults(only?: string): Promise<ClosedVault[]> {
+	const open = new Set(useItems().vaults.value.map(({ id }) => id));
+	const closed = [...(await readVaults())].filter(
+		([id, { org }]) => org && (!only || org === only) && !open.has(id)
+	);
+	const names = new Map<string, string | undefined>();
+	for (const org of new Set(closed.map(([, vault]) => vault.org!))) {
+		const known = await readKnown(unlocked(), org);
+		if (known && typeof known !== 'string')
+			for (const [id, anchor] of known.anchors.now)
+				names.set(id, anchor?.name);
+	}
+	return closed.map(([id, { key, right }]) => ({
+		...{ id, name: names.get(id) || id.slice(0, 8), isShut: key === '' },
+		mayDelete: key === '' && right === 'manage',
+	}));
+}
+
 const AT_ONCE = 5;
 // The vaults of the organisation on this device which the member reaches. `isAll`:
 // the server has told it for each of them.
@@ -772,6 +799,7 @@ export function useOrg() {
 		members,
 		everyone,
 		vaultsHere,
+		closedVaults,
 		vaultsOf,
 		changeRole,
 		remove,

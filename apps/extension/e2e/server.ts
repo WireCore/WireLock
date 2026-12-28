@@ -414,12 +414,24 @@ export class ServerOrg {
 		await this.owner.ask('PATCH', path, { recovery: true });
 	}
 
-	// With one note in it. `team`: as `addTeam` returns it
+	// The same one, as somebody else in it works with it
+	as = async (person: ServerAccount): Promise<ServerOrg> =>
+		new ServerOrg(person, this.id, (await this.memberOf(person)).id);
+
+	async makeAdmin(person: ServerAccount): Promise<void> {
+		const { id } = await this.memberOf(person);
+		const path = `orgs/${this.id}/members/${id}`;
+		await this.owner.ask('PATCH', path, { role: 'admin' });
+	}
+
+	// With one note in it. `team`: as `addTeam` returns it. `forOrg`: the key which the
+	// organisation gets it for, if that is not its own
 	async share(
 		name: string,
 		note: string,
-		to: ServerAccount | { id: string; publicKey: string },
-		right: Right = 'read'
+		to?: ServerAccount | { id: string; publicKey: string },
+		right: Right = 'read',
+		forOrg?: string
 	): Promise<string> {
 		await this.prove();
 		const { me, from, orgKey } = await this.state();
@@ -445,20 +457,22 @@ export class ServerOrg {
 		};
 		const org = {
 			...{ granteeType: 'org', granteeId: this.id },
-			...(await grant(orgKey.publicKey)),
+			...(await grant(forOrg ?? orgKey.publicKey)),
 		};
 		const body = { id, name: vault.name, grants: [own, org] };
 		const created = await this.owner.ask(
 			...(['POST', `orgs/${this.id}/vaults`, body] as const)
 		);
-		const isPerson = to instanceof ServerAccount;
-		const member = isPerson ? await this.memberOf(to) : undefined;
-		const team = isPerson ? undefined : to;
-		const given = member
-			? await shared('member', member.id, member.key!.publicKey)
-			: await shared('team', team!.id, team!.publicKey);
-		const path = `vaults/${id}/grants`;
-		await this.owner.ask('POST', path, { ...given, right });
+		if (to) {
+			const isPerson = to instanceof ServerAccount;
+			const member = isPerson ? await this.memberOf(to) : undefined;
+			const team = isPerson ? undefined : to;
+			const given = member
+				? await shared('member', member.id, member.key!.publicKey)
+				: await shared('team', team!.id, team!.publicKey);
+			const path = `vaults/${id}/grants`;
+			await this.owner.ask('POST', path, { ...given, right });
+		}
 		const { epoch } = created as { epoch: string };
 		await writeNote(this.owner, note, { ...vault, epoch, version: 1 });
 		return id;
@@ -466,6 +480,7 @@ export class ServerOrg {
 
 	// The owner has compared the key of `person`, on another device
 	async confirm(person: ServerAccount): Promise<void> {
+		await this.prove();
 		const { me } = await this.state();
 		const { userId } = await this.memberOf(this.owner);
 		const { id, key } = await this.memberOf(person);

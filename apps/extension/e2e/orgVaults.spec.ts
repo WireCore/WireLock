@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createTeamKey } from '@wirelock/core';
 import { launchExtension, openApp } from './helpers';
 import {
 	LOGIN_PASSWORD,
@@ -687,6 +688,54 @@ test('says what is lost with a deleted vault whose key does not open any more', 
 	await expect(notice).toContainText('„Unlesbarer Tresor“');
 	await expect(notice).toContainText('Was nur darin lag, ist verloren.');
 	await expect(notice).not.toContainText('Verschiebe');
+});
+
+test('renews all keys although an admin has left a vault which nobody can open', async () => {
+	const { org, ann, others, pages } = await begin(2);
+	const [bob] = others;
+	const [one] = pages;
+	await org.makeAdmin(bob);
+	await org.confirm(bob);
+	await synced(one, async () =>
+		expect(!!(await bob.org(org.id)).orgKey?.own).toBe(true)
+	);
+	const honest = await org.share('Gemeinsam', 'Erste', bob);
+	const { publicKey } = await createTeamKey();
+	const asBob = await org.as(bob);
+	const planted = await asBob.share(
+		...(['Falle', 'Nichts', undefined, 'read', publicKey] as const)
+	);
+	await org.remove(bob);
+	await synced(one, async () => {
+		const { orgKey } = await ann.org(org.id);
+		expect([orgKey!.keyId, orgKey!.stale]).toEqual([2, false]);
+		expect(await versionOf(ann, honest)).toEqual([2, false]);
+	});
+	await synced(one, () =>
+		expect(row(one, 'Erste')).toBeVisible({ timeout: 1_000 })
+	);
+
+	const name = planted.slice(0, 8);
+	await openTab(one, 'Tresore');
+	const closed = one.locator('[data-closed-vault]');
+	await expect(closed).toContainText(`„${name}“ ist geschlossen.`);
+	await button(one, `Tresor löschen: „${name}“`).click();
+	const dialog = dialogOf(one);
+	await expect(dialog).toContainText('Niemand in der Organisation');
+	await expect(dialog).toContainText('Auch sonst hat niemand Zugriff');
+	await dialog.getByRole('textbox').fill(name);
+	await button(dialog, 'Endgültig löschen').click();
+	await expect(dialog).toBeHidden();
+	await expect(closed).toBeHidden();
+	await expect(
+		one.getByRole('row').filter({ hasText: 'Gemeinsam' })
+	).toBeVisible();
+	const { accountId } = ann;
+	const known = { accountId, keys: 0, vaults: {} };
+	await synced(one, async () => {
+		const { vaults } = await ann.api().sync(known);
+		expect(vaults.some(({ id }) => id === planted)).toBe(false);
+	});
 });
 
 test('finds somebody among 500 to share with', async () => {

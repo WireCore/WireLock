@@ -9,7 +9,7 @@
 	import VaultActions from '@@/components/page/VaultActions.vue';
 	import VaultDialog from '@@/components/page/VaultDialog.vue';
 	import { useItems } from '@@/composables/useItems';
-	import { useOrg } from '@@/composables/useOrg';
+	import { useOrg, type ClosedVault } from '@@/composables/useOrg';
 	import { useSync } from '@@/composables/useSync';
 	import type { Vault } from '@@/types/items';
 	import { report } from '@@/utils/report';
@@ -20,15 +20,19 @@
 
 	const { t } = useI18n();
 	const { vaults, load } = useItems();
-	const { stale } = useSync();
-	const { vaultsHere } = useOrg();
+	const { stale, warnings } = useSync();
+	const { vaultsHere, closedVaults } = useOrg();
 
 	const ids = shallowRef<string[]>();
+	const details = shallowRef<ClosedVault[]>([]);
 	watch(
 		[() => props.org, vaults],
 		async ([{ id }]) => {
 			const found = await vaultsHere(id).catch(report);
-			if (id === props.org.id) ids.value = found ?? [];
+			const shut = await closedVaults(id).catch(report);
+			if (id !== props.org.id) return;
+			details.value = shut ?? [];
+			ids.value = found ?? [];
 		},
 		{ immediate: true }
 	);
@@ -36,8 +40,21 @@
 		vaults.value.filter(({ id }) => ids.value?.includes(id))
 	);
 	const closed = computed(() =>
-		(ids.value ?? []).filter(
-			(id) => !here.value.some((vault) => vault.id === id)
+		(ids.value ?? [])
+			.filter((id) => !here.value.some((vault) => vault.id === id))
+			.map(
+				(id): ClosedVault =>
+					details.value.find((vault) => vault.id === id) ?? {
+						...{ id, name: id.slice(0, 8) },
+						...{ isShut: false, mayDelete: false },
+					}
+			)
+	);
+	// A question about a key can be why one does not open
+	const isAsked = computed(() =>
+		warnings.value.some(
+			({ org, reason }) =>
+				org === props.org.id && reason !== 'closedVault'
 		)
 	);
 	const isStale = (vault: string) =>
@@ -45,7 +62,16 @@
 	const plan = computed(() => props.org.vaultPlan);
 
 	const creating = ref(false);
-	const chosen = shallowRef<{ vault: Vault; action: string }>();
+	const chosen = shallowRef<{
+		vault: Vault;
+		action: string;
+		isShut?: boolean;
+	}>();
+	const drop = ({ id, name }: ClosedVault) =>
+		(chosen.value = {
+			vault: { id, name, size: 0, shared: true },
+			...{ action: 'delete', isShut: true },
+		});
 	const isOpen = (action: string) => ({
 		open: chosen.value?.action === action,
 		'onUpdate:open': (value: boolean) => {
@@ -133,12 +159,41 @@
 						</td>
 					</tr>
 					<tr
-						v-for="id in closed"
-						:key="id"
+						v-for="vault in closed"
+						:key="vault.id"
+						data-closed-vault
 						class="border-line border-b"
 					>
-						<td colspan="4" :class="cell" class="text-muted">
-							{{ t('orgVault.closed', { id: id.slice(0, 8) }) }}
+						<td
+							:colspan="vault.mayDelete ? 3 : 4"
+							:class="cell"
+							class="text-muted"
+						>
+							{{
+								t(
+									vault.isShut
+										? 'orgVault.shut'
+										: 'orgVault.closed',
+									{ name: vault.name }
+								)
+							}}
+							{{
+								!vault.isShut && isAsked
+									? t('orgVault.closedKeys')
+									: ''
+							}}
+						</td>
+						<td v-if="vault.mayDelete" class="py-1.5 text-right">
+							<Button
+								size="sm"
+								variant="outline"
+								:aria-label="
+									t('orgVault.deleteOf', { name: vault.name })
+								"
+								@click="drop(vault)"
+							>
+								{{ t('vault.delete') }}
+							</Button>
 						</td>
 					</tr>
 				</tbody>
@@ -161,6 +216,7 @@
 				v-else
 				v-bind="isOpen('delete')"
 				:vault="chosen.vault"
+				:shut="chosen.isShut"
 				@deleted="deleted"
 			/>
 		</template>

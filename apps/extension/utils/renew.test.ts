@@ -30,10 +30,10 @@ import {
 import { keepNull } from '../test/storage';
 import { openVaults } from './open';
 import { retryRenewal, syncOrgKeys } from './orgKeys';
-import { ITEM, VAULT, readRecords } from './records';
+import { ITEM, VAULT, readRecords, type AnyVault } from './records';
 import { hintOf, type StaleKey } from './renew';
 import { createReplicaStore, serverArea } from './serverArea';
-import { openKnown, readOrgs } from './sharedKeys';
+import { openKnown, readOrgs, saveKnown } from './sharedKeys';
 import { runSync } from './syncRunner';
 
 let org: OrgServer;
@@ -995,6 +995,171 @@ describe('a renewal', () => {
 });
 
 // Each with what the server says about the renewal, and who is asked for what
+describe('a wrap which does not open', () => {
+	// Sealed to somebody else, whoever has planted it
+	const spoil = (sent: { wrap: string }) =>
+		Object.assign(sent, { wrap: org.members.get('bob')!.key!.wrap });
+	const grantOf = (id: string, to: string) => vaultOf(id).grants.get(to);
+	const closed = async (person: Person) =>
+		(await warnings(person))
+			.filter(({ reason }) => reason === 'closedVault')
+			.map(({ vault }) => vault!.id);
+
+	it('from an admin who leaves holds up nobody', async () => {
+		const { ann, bob, cem, id } = await begin();
+		const planted = await share('Planted', cem, {
+			'member:cem': 'manage',
+			org: 'manage',
+		});
+		spoil(grantOf(planted, 'org')!);
+		const kept = await share('Kept', cem, {
+			'member:cem': 'manage',
+			org: 'manage',
+		});
+		for (const person of [ann, bob, cem]) await work(person);
+		org.leave('cem');
+		for (let n = 0; n < 4; n++)
+			for (const person of [ann, bob]) await work(person);
+
+		expect(org.orgKey).toMatchObject({ keyId: 2, stale: false });
+		expect(org.teams.get('team')!.key).toMatchObject({ stale: false });
+		for (const one of [id, kept])
+			expect(vaultOf(one)).toMatchObject({ version: 2, stale: false });
+		expect((await shown(ann)).sort()).toEqual([
+			['Kept', 'In Kept'],
+			['Shared', 'In Shared'],
+		]);
+		// Nobody can open it any more. It is still in the list, and nothing repeats.
+		expect(grantOf(planted, 'org')).toMatchObject({
+			right: 'manage',
+			wrap: '',
+		});
+		expect(await stale(ann)).toEqual([]);
+		expect(await closed(ann)).toEqual([planted]);
+		expect(await closed(bob)).toEqual([]);
+		expect(await quiet(ann)).toEqual(['POST sync']);
+	});
+
+	it('for the org is given again by who has the vault or the team', async () => {
+		const { ann, bob, cem, all } = await begin();
+		const id = await share('Bobs', bob, {
+			'member:bob': 'manage',
+			org: 'manage',
+		});
+		await settle(all);
+		spoil(grantOf(id, 'org')!);
+		const { wraps } = org.teams.get('team')!;
+		spoil(wraps.get('org')!);
+		wraps.delete('ann');
+		org.teams.get('team')!.members.delete('ann');
+		org.touch();
+		await work(ann);
+		org.orgKey!.stale = true;
+		org.touch();
+		await work(ann);
+		expect(org.orgKey).toMatchObject({ keyId: 2, stale: false });
+		expect(grantOf(id, 'org')).toBeUndefined();
+		expect(wraps.has('org')).toBe(false);
+		await work(bob);
+		await confirm(bob);
+		await settle([bob, cem, ann]);
+		expect(await shown(ann)).toContainEqual(['Bobs', 'In Bobs']);
+		expect(wraps.get('org')?.from).toBe(
+			org.members.get('bob')!.key!.publicKey
+		);
+		expect(await closed(ann)).toEqual([]);
+	});
+
+	it('stays while the key of the organisation is not confirmed', async () => {
+		const { ann } = await begin();
+		const id = await share('Anns', ann, { org: 'manage' });
+		spoil(grantOf(id, 'org')!);
+		await work(ann);
+		// As on a device which has only just seen it
+		await ann.on(async () => {
+			const { orgs, states } = await readOrgs();
+			const known = await openKnown(
+				...([orgs[0], states.get(org.id)!] as const),
+				...([ann.opened, new Map<string, AnyVault>()] as const)
+			);
+			if (typeof known === 'string') throw new Error(known);
+			delete known.pins.org.confirmed;
+			org.members.get('ann')!.pins = await saveKnown(
+				...([ann.opened, orgs[0], known] as const)
+			);
+		});
+		org.orgKey!.stale = true;
+		org.touch();
+		await work(ann);
+		expect(org.orgKey!.keyId).toBe(1);
+		expect(await stale(ann)).toMatchObject([
+			{ kind: 'org', reason: 'confirm' },
+		]);
+		await confirm(ann);
+		expect(org.orgKey!.keyId).toBe(2);
+		expect(grantOf(id, 'org')?.wrap).toBe('');
+	});
+
+	it('of a team goes with the next key', async () => {
+		const { ann, bob, cem, id } = await begin();
+		const only = await share('Only', ann, { 'team:team': 'manage' });
+		const { from } = grantOf(only, 'team:team')!;
+		for (const vault of [id, only]) spoil(grantOf(vault, 'team:team')!);
+		org.teams.get('team')!.key!.stale = true;
+		org.touch();
+		await work(ann);
+		expect(org.teams.get('team')!.key).toMatchObject({
+			keyId: 2,
+			stale: false,
+		});
+		expect(grantOf(only, 'team:team')).toMatchObject({ from, wrap: '' });
+		expect(await closed(ann)).toEqual([only]);
+		// She has this one herself, so the team gets it again.
+		await settle([ann, bob, cem]);
+		expect(await shown(bob)).toEqual([['Shared', 'In Shared']]);
+	});
+
+	it('for a member goes with their next key, and is asked for', async () => {
+		const { ann, bob, cem, id } = await begin();
+		const mine = await share('Mine', ann, {
+			'member:ann': 'manage',
+			'member:bob': 'read',
+		});
+		await settle([ann, bob, cem]);
+		spoil(grantOf(mine, 'member:bob')!);
+		const { wraps } = org.teams.get('team')!;
+		spoil(wraps.get('bob')!);
+		org.members.get('bob')!.key!.stale = true;
+		org.touch();
+		await work(bob);
+		expect(org.members.get('bob')!.key).toMatchObject({
+			keyId: 2,
+			stale: false,
+		});
+		expect(grantOf(mine, 'member:bob')).toBeUndefined();
+		expect(wraps.has('bob')).toBe(false);
+		await settle([ann, bob, cem]);
+		expect(await shown(bob)).toEqual([['Shared', 'In Shared']]);
+		expect(grantOf(id, 'team:team')).toBeDefined();
+	});
+
+	it('of the org key makes the person renew their own', async () => {
+		const { ann, bob, cem } = await begin();
+		spoil(org.orgKey!.wraps.get('cem')!);
+		org.touch();
+		await work(cem);
+		// The key which is not here has to be the right one.
+		expect(org.members.get('cem')!.key!.keyId).toBe(1);
+		await confirm(cem);
+		expect(org.members.get('cem')!.key!.keyId).toBe(2);
+		expect(org.orgKey!.wraps.has('cem')).toBe(false);
+		await settle([ann, bob, cem]);
+		expect(org.orgKey!.wraps.has('cem')).toBe(true);
+		expect(await warnings(cem)).toEqual([]);
+		expect(await quiet(cem)).toEqual(['POST sync']);
+	});
+});
+
 describe('a hostile answer to a renewal gets nothing', () => {
 	type Named = { memberId?: string; granteeId?: string; publicKey: string };
 	type Answer = Record<string, Named[]> & { keyId: number; version: number };

@@ -25,6 +25,7 @@ import {
 	type StoredRecord,
 } from '@wirelock/client';
 import {
+	CoreError,
 	createMembershipKey,
 	createOrgKey,
 	createSharedVault,
@@ -64,6 +65,7 @@ import {
 	type Ask,
 	type Keys,
 	type Known,
+	type PublicKey,
 	type Sent,
 } from './sharedKeys';
 
@@ -186,7 +188,9 @@ export const staleIn = (
 			.filter(({ id, key }) => (key ? key.stale : keyed.has(id)))
 			.map(({ id }) => ['team', id] as const),
 		...[...vaults]
+			// A closed one has no key here which could get a successor
 			.filter(([, vault]) => vault.org === org.id && vault.stale)
+			.filter(([, vault]) => vault.key !== '')
 			.map(([id]) => ['vault', id] as const),
 	].map(([kind, id]) => [kind, id]);
 	return all.map(([kind, id]) => ({
@@ -317,6 +321,52 @@ function pairOf(
 	return pair;
 }
 
+// Whether a wrap opens with the key it is for, whoever has sealed it
+const opens = (opening: Promise<unknown>): Promise<boolean> =>
+	opening.then(
+		() => true,
+		(error: unknown) => {
+			if (error instanceof CoreError) return false;
+			throw error;
+		}
+	);
+
+// A wrap which does not open is of no use to anybody, and whoever has planted it could
+// stop all others with it. So the server hears `null` for it, and drops it. Not before the
+// key of the organisation is confirmed: it could be one which only the server has.
+function giveUp(place: Place, type: 'member' | 'team' | 'org'): null {
+	if (type === 'org') check(place, orgRecipient(place.org));
+	return null;
+}
+
+const ownOrgWrap = (
+	{ org, known: { key: me } }: Place,
+	{ keyId, publicKey, from, wrap }: Sent & PublicKey
+) =>
+	opens(
+		openOrgKey(
+			...([org.id, keyId, org.memberId, wrap] as const),
+			...([me, from, publicKey] as const)
+		)
+	);
+
+// Whether the own wrap of the org key is such a one. Nobody else gives this person another
+// one while it is there, and if nobody else has the key, nobody can replace it. A new own
+// key ends that.
+export async function lacksOrgKey(
+	org: OrgDto,
+	known: Known,
+	keys: Keys
+): Promise<boolean> {
+	const { orgKey } = org;
+	if (!orgKey?.own || keys.org) return false;
+	if (checkPin(known.pins, ORG, orgKey) !== 'same') return false;
+	return !(await ownOrgWrap({ org, known } as Place, {
+		...orgKey,
+		...orgKey.own,
+	}));
+}
+
 const teamPair = ({ keys }: Place, id: string) =>
 	keys.teams.get(id) ?? keys.forOrg.get(id);
 
@@ -339,6 +389,7 @@ export function askForKey(
 	return { reason, vault: { id, version, hash } };
 }
 
+// `null`: the wrap does not open. Everything else which is wrong with it ends the renewal.
 async function openOld(
 	{ pass, org, known, keys }: Place,
 	{ vaultId, keyVersion: version, ...sent }: OldVault,
@@ -352,6 +403,9 @@ async function openOld(
 		(await openWrap(vaultId, { ...sent, version }, old, known));
 	if (!found) {
 		const ask = askForKey(known, vaultId);
+		const { from, wrap: key } = sent;
+		const opening = openVaultKey(vaultId, { from, key, version }, old);
+		if (!ask && !(await opens(opening))) return null;
 		throw new Stop('closed', {
 			ids: [vaultId],
 			...(ask && { asks: [{ org: org.id, ...ask }] }),
@@ -384,6 +438,7 @@ const named = async (
 const sealVaults = (
 	place: Place,
 	list: OldVault[],
+	type: 'member' | 'team' | 'org',
 	old: KeyPair,
 	sender: KeyPair,
 	to: string,
@@ -392,10 +447,13 @@ const sealVaults = (
 	Promise.all(
 		list.map(async (one) => {
 			const { vaultId, keyVersion } = one;
-			const { key, raw } = await openOld(place, one, old);
+			const found = await openOld(place, one, old);
+			const basis = { vaultId, keyVersion, from: sender.publicKey };
+			if (!found) return { ...basis, wrap: giveUp(place, type) };
+			const { key, raw } = found;
 			const member = id && { type: 'member' as const, id, publicKey: to };
 			return {
-				...{ vaultId, keyVersion, from: sender.publicKey },
+				...basis,
 				wrap: await wrapVaultKey(
 					...([vaultId, keyVersion, raw, sender, to] as const)
 				),
@@ -408,16 +466,29 @@ const sealVaults = (
 
 const sealTeams = (
 	place: Place,
-	list: { teamId: string; keyId: number; publicKey: string }[],
+	list: (Sent & { teamId: string; keyId: number; publicKey: string })[],
 	grantee: { type: 'member' | 'org'; id: string },
+	old: KeyPair,
 	sender: KeyPair,
 	to: string
 ) =>
 	Promise.all(
-		list.map(async ({ teamId, keyId, publicKey }) => {
-			const team = pairOf(teamPair(place, teamId), { publicKey }, teamId);
+		list.map(async ({ teamId, keyId, publicKey, from, wrap }) => {
+			const pair = teamPair(place, teamId);
+			const basis = { teamId, keyId, from: sender.publicKey };
+			if (!pair) {
+				const now = place.org.teams?.find(({ id }) => id === teamId);
+				if (now?.key?.publicKey !== publicKey) throw new Stop('behind');
+				const opening = openTeamKey(
+					...([teamId, keyId, grantee, wrap, old] as const),
+					...([from, publicKey] as const)
+				);
+				if (!(await opens(opening)))
+					return { ...basis, wrap: giveUp(place, grantee.type) };
+			}
+			const team = pairOf(pair, { publicKey }, teamId);
 			return {
-				...{ teamId, keyId, from: sender.publicKey },
+				...basis,
 				wrap: await wrapTeamKey(
 					...([teamId, keyId, grantee, team, sender, to] as const)
 				),
@@ -450,17 +521,21 @@ async function renewOwn(place: Place): Promise<void> {
 	if (Object.keys(pins).length === 0) throw new Stop('order');
 	const path = `orgs/${inUrl(org.id)}/membership-key/renew`;
 	const set = await pass.ask('GET', path, undefined, isMembershipKeySet);
-	if (set.keyId <= known.own.keyId || !set.org !== !org.orgKey?.own)
+	// Exactly the next one: with a later one the wraps are for a key which is not here, and
+	// none of them opens
+	const next = org.nextKeyId ?? known.own.keyId + 1;
+	if (set.keyId !== next || !set.org !== !org.orgKey?.own)
 		throw new Stop('behind');
 	check(place, asMembers(set.vouches));
 	const { record, key } = await createMembershipKey(
 		...([userId, org.id, pass.opened.userKey, set.keyId] as const)
 	);
 	const { publicKey } = record;
-	const forOrg = async ({
-		keyId,
-		publicKey: orgPublicKey,
-	}: Pick<Recipient, 'keyId' | 'publicKey'>) => {
+	const forOrg = async (sent: Sent & PublicKey) => {
+		const { keyId, publicKey: orgPublicKey } = sent;
+		if (org.orgKey?.publicKey !== orgPublicKey) throw new Stop('behind');
+		if (!keys.org && !(await ownOrgWrap(place, sent)))
+			return { keyId, from: publicKey, wrap: giveUp(place, 'org') };
 		const pair = pairOf(keys.org, { publicKey: orgPublicKey }, org.id);
 		const wrap = await wrapOrgKey(
 			...([org.id, keyId, org.memberId, pair, key, publicKey] as const)
@@ -473,9 +548,10 @@ async function renewOwn(place: Place): Promise<void> {
 		pinsRevision: org.pinsRevision ?? 0,
 		pins: await sealPins(userId, org.id, pins, key),
 		...(set.org && { org: await forOrg(set.org) }),
-		teams: await sealTeams(place, set.teams, me, key, publicKey),
+		teams: await sealTeams(place, set.teams, me, old, key, publicKey),
 		vaults: await sealVaults(
-			...([place, set.vaults, old, key, publicKey, me.id] as const)
+			...([place, set.vaults, 'member', old, key] as const),
+			...([publicKey, me.id] as const)
 		),
 		vouches: await vouchFor(place, org.memberId, record, old, set.vouches),
 	});
@@ -494,7 +570,7 @@ async function renewOrg(place: Place): Promise<void> {
 	const set = await pass.ask('GET', path, undefined, isOrgKeySet);
 	const { keyId, recoveries } = set;
 	if (
-		keyId <= oldKeyId ||
+		keyId !== oldKeyId + 1 ||
 		!set.grants.some(({ memberId }) => memberId === org.memberId)
 	)
 		throw new Stop('behind');
@@ -516,8 +592,8 @@ async function renewOrg(place: Place): Promise<void> {
 				),
 			}))
 		),
-		teams: await sealTeams(place, set.teams, asOrg, me, publicKey),
-		vaults: await sealVaults(place, set.vaults, old, me, publicKey),
+		teams: await sealTeams(place, set.teams, asOrg, old, me, publicKey),
+		vaults: await sealVaults(place, set.vaults, 'org', old, me, publicKey),
 		vouches: await vouchFor(
 			place,
 			ORG,
@@ -562,7 +638,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	const path = `teams/${inUrl(id)}/keys/renew`;
 	const set = await pass.ask('GET', path, undefined, isTeamKeySet);
 	const { keyId } = set;
-	if (keyId <= team.key!.keyId) throw new Stop('behind');
+	if (keyId !== team.key!.keyId + 1) throw new Stop('behind');
 	// As in `renewVault`. The server wants all of them, so none can be left out.
 	const checkWithdrawn = async () => {
 		const from = await readWithdrawn(pass.opened, org.id, known);
@@ -578,8 +654,10 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 	const unproven: string[] = [];
 	for (const one of set.vaults) {
 		const { vaultId, keyVersion: version, proof } = one;
-		const { key } = await openOld(place, one, old);
-		const vault = { id: vaultId, version, key };
+		const found = await openOld(place, one, old);
+		// It gives nobody anything
+		if (!found) continue;
+		const vault = { id: vaultId, version, key: found.key };
 		if ((await named(vault, 'team', id, proof)) === undefined)
 			unproven.push(vaultId);
 	}
@@ -605,7 +683,7 @@ async function renewTeam(place: Place, id: string): Promise<void> {
 				};
 			})
 		),
-		vaults: await sealVaults(place, set.vaults, old, me, publicKey),
+		vaults: await sealVaults(place, set.vaults, 'team', old, me, publicKey),
 	};
 	await checkWithdrawn();
 	await send(pass, path, body);

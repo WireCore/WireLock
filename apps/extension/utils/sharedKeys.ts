@@ -191,7 +191,8 @@ export const wrapsOf = (org: OrgDto, vaults: Map<string, AnyVault>): Sent[] =>
 	[
 		...(org.teams ?? []).flatMap((team) => [team.own, team.org]),
 		...[...vaults.values()]
-			.filter((vault) => vault.org === org.id)
+			// A closed one has none
+			.filter((vault) => vault.org === org.id && vault.key !== '')
 			.map(({ from = '', key }) => ({ from, wrap: key })),
 	].filter((sent) => sent !== null);
 

@@ -82,6 +82,60 @@ const setGrant = (name: string) =>
 	});
 const names = ({ store }: Page) => store.vaults.value.map(({ name }) => name);
 
+describe('a closed vault', () => {
+	const shut = (who: string) => {
+		const { grants } = vaultOf();
+		// Else that is another way for the owner
+		grants.delete('org');
+		grants.set(who, { ...grants.get(who)!, wrap: '' });
+		org.touch();
+	};
+
+	it('shows with its name, and goes once its manager deletes it', async () => {
+		shut('member:ann');
+		await onPage(ann, async ({ store }) => {
+			const own = await view();
+			const { runSync } = await import('../utils/syncRunner');
+			await runSync();
+			await store.load();
+			expect(store.vaults.value.some((v) => v.id === id)).toBe(false);
+			expect(await own.closedVaults(org.id)).toEqual([
+				{ id, name: 'Team', isShut: true, mayDelete: true },
+			]);
+			expect(await own.closedVaults('another')).toEqual([]);
+			await store.deleteVault(id);
+			await runSync();
+			expect(await store.hasVaultRecord(id)).toBe(false);
+			expect(await own.closedVaults()).toEqual([]);
+		});
+		expect(vaultOf().name).toBeNull();
+	});
+
+	it('is not deleted by who only writes there, nor one which may open later', async () => {
+		shut('member:ben');
+		vaultOf().grants.get('member:ann')!.wrap =
+			org.members.get('ben')!.key!.wrap;
+		org.touch();
+		for (const [person, code, isShut] of [
+			[ben, 'right', true],
+			[ann, 'noVault', false],
+		] as const)
+			await onPage(person, async ({ store }) => {
+				const own = await view();
+				const { runSync } = await import('../utils/syncRunner');
+				await runSync();
+				await store.load();
+				expect(await own.closedVaults()).toEqual([
+					{ id, name: 'Team', isShut, mayDelete: false },
+				]);
+				await expect(store.deleteVault(id)).rejects.toMatchObject({
+					code,
+				});
+			});
+		expect(vaultOf().name).not.toBeNull();
+	});
+});
+
 describe('a new vault', () => {
 	it('is there for its maker alone, with a proof and a key accepted at once', async () => {
 		await onPage(ben, async (page) => {

@@ -176,6 +176,18 @@ better shared with single people whose keys were compared.
 - A server can go on naming somebody who was removed as one of those with access. Only the device that
   took it away notices, and gives the vault no new key until that is settled.
 
+### What a member can break
+
+- **Who manages a vault can make it useless**, for example encrypt it for the organisation with a key that
+  opens nothing. The server cannot see that. It costs this one vault: WireLock renews all other
+  keys, shows the vault as [closed](organisations.md#when-somebody-leaves) and lets owners and admins
+  delete it. What was in it only comes back from somebody who still has access.
+- **WireLock gives up a key only if it does not open** with the current key of the organisation, which
+  the person has compared, or with the current key of the team or person. A server that names another
+  key, an old one or none makes it wait or ask. But a server can damage the stored key itself, just as it can
+  delete it.
+- **Public keys to which nothing can be encrypted** are refused by the server and by WireLock.
+
 ### Those with special keys
 
 - **Who holds the key of the organisation** (owners, admins, the provisioner) can open every vault that is
