@@ -376,6 +376,13 @@ export class ServerOrg {
 		await owner.ask('POST', 'keys/me/proof', { id, tag });
 	}
 
+	// Admins can restore access from now on
+	async allowRecovery(): Promise<void> {
+		await this.prove();
+		const path = `orgs/${this.id}/policy`;
+		await this.owner.ask('PATCH', path, { recovery: true });
+	}
+
 	// With one note in it. `team`: as `addTeam` returns it
 	async share(
 		name: string,

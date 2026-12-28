@@ -974,6 +974,112 @@ test.describe('with a vault from the server', () => {
 		}).toPass({ timeout: 30_000 });
 	});
 
+	test('gets a lost access back from an admin, after the window', async () => {
+		const plan = { key: 'team', limits: { vaults: 5 } };
+		const company = { company: crypto.randomUUID(), name: 'Firma', plan };
+		const joins = (tool_role: string) =>
+			answers({
+				...person,
+				wc: {
+					...{ ...wc, private_access: true },
+					memberships: [{ ...company, tool_role, teams: [] }],
+				},
+			});
+		await joins('owner');
+		await asks(false);
+		await endToken(line.origin, (await token())!);
+		await askForSync();
+		await openSettings();
+		await button('Firma öffnen').click();
+		await page
+			.getByRole('tab', { name: 'Einstellungen', exact: true })
+			.click();
+		const on = 'Einschalten: Admins können Zugänge wiederherstellen';
+		await expect(button(on)).toBeEnabled({ timeout: 20_000 });
+		await button(on).click();
+		await inDialog('Einschalten').click();
+		await expect(dialog()).toBeHidden();
+
+		const owner = page;
+		await asks(true);
+		await launch();
+		person = newPerson();
+		await joins('member');
+		await setUp();
+		await addBookmark('Nur meins');
+		await page.evaluate(() => (location.hash = 'keys'));
+		const accept = page.getByRole('button', {
+			name: /^Verglichen, annehmen: /,
+		});
+		const synced = (check: () => Promise<void>) =>
+			expect(async () => {
+				await askForSync();
+				await check();
+			}).toPass({ timeout: 20_000 });
+		await synced(() => expect(accept).toBeVisible({ timeout: 1_000 }));
+		await accept.click();
+		await expect(accept).toHaveCount(0);
+		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
+		await button('Sperren').click();
+
+		await button('Recovery-Key verwenden').click();
+		await button('Ich habe auch den Recovery-Key nicht mehr').click();
+		await expect(page.getByLabel('Login-Passwort')).toHaveCount(0);
+		for (const name of ['Neues Master-Passwort', 'Wiederholen'])
+			await page
+				.getByLabel(name, { exact: true })
+				.fill('battery staple 2');
+		await button('Weiter').click();
+		await readRecoveryKey(page);
+		await page
+			.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
+			.click();
+		await ageSessions(person.email);
+		await button('Anfrage senden').click();
+		// The same key once more, after the window
+		await expect(
+			page.getByText('Beim Fortfahren öffnet sich')
+		).toBeVisible();
+		await signInAt(await openWindow('Anfrage senden'));
+		await expect(
+			heading('Ein Admin gibt deinen Zugang frei')
+		).toBeVisible();
+		const told = await page
+			.locator('[data-print="Prüfzeichen dieses Geräts"] code')
+			.innerText();
+
+		const member = page;
+		page = owner;
+		await page.bringToFront();
+		const list = page.locator('[data-recoveries]');
+		await synced(() => expect(list).toBeVisible({ timeout: 1_000 }));
+		await list.getByRole('button', { name: /^Prüfen: / }).click();
+		await expect(dialog().locator('[data-print] code')).toHaveText(told);
+		await dialog().getByText('Wir haben am Telefon verglichen').click();
+		await inDialog('Zugang freigeben').click();
+		await expect(dialog()).toBeHidden({ timeout: 15_000 });
+
+		page = member;
+		await page.bringToFront();
+		await button('Jetzt nachsehen').click();
+		await expect(heading('Dein Zugang ist freigegeben')).toBeVisible({
+			timeout: 15_000,
+		});
+		await button('Zum Entsperren').click();
+		await unlock('battery staple 2');
+		await expect(row('Nur meins')).toHaveCount(0);
+		await button('Gesperrte private Tresore: 1').click();
+		await page
+			.getByLabel('Altes Master-Passwort oder alter Recovery-Key')
+			.fill(PASSWORD);
+		await button('Öffnen').click();
+		await expect(page.locator('[data-old-access]')).toHaveCount(0, {
+			timeout: 20_000,
+		});
+		await page.evaluate(() => (location.hash = ''));
+		await expect(row('Nur meins')).toBeVisible();
+	});
+
 	test('signs in again after 12 hours, from the popup', async () => {
 		await expire();
 		await addBookmark('Ohne Anmeldung');

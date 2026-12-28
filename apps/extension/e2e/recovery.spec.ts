@@ -1,0 +1,373 @@
+// Somebody has lost the master password and the recovery key, and an admin of the
+// organisation gives the access back: with two people, each in browsers of their own
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+	PASSWORD,
+	launchExtension,
+	openApp,
+	openPopup,
+	readRecoveryKey,
+} from './helpers';
+import {
+	LOGIN_PASSWORD,
+	ServerAccount,
+	ServerOrg,
+	ageSessions,
+} from './server';
+
+// The page's extension API, only used inside `evaluate`.
+declare const chrome: typeof import('wxt/browser').browser;
+
+// Several browsers each
+test.describe.configure({ mode: 'default' });
+
+const NEW_PASSWORD = 'battery staple 2';
+
+type Device = { context: { close(): Promise<void> }; userDataDir: string };
+let devices: Device[];
+let people: ServerAccount[];
+test.beforeEach(() => {
+	devices = [];
+	people = [];
+});
+test.afterEach(async () => {
+	for (const { context, userDataDir } of devices) {
+		await context.close();
+		await rm(userDataDir, { recursive: true, force: true });
+	}
+	for (const { line } of people) line.close();
+});
+
+async function open(person: ServerAccount): Promise<Page> {
+	const userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const { context, extensionId } = await launchExtension(
+		...([userDataDir, 'de-DE', true] as const)
+	);
+	devices.push({ context, userDataDir });
+	const page = await openApp(context, extensionId);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await person.useToken(page, await person.signIn());
+	await page.evaluate(() =>
+		chrome.storage.local.set({ savingMethod: 'server' })
+	);
+	await page.reload();
+	return page;
+}
+
+const button = (at: Page | Locator, name: string | RegExp) =>
+	at.getByRole('button', { name, exact: typeof name === 'string' });
+const heading = (at: Page | Locator, name: string) =>
+	at.getByRole('heading', { name, exact: true });
+const field = (at: Page | Locator, name: string) =>
+	at.getByLabel(name, { exact: true });
+const dialogOf = (page: Page) =>
+	page.getByRole('dialog').or(page.getByRole('alertdialog'));
+const inMenu = (page: Page, name: string | RegExp) =>
+	page.getByRole('navigation').getByRole('button', { name }).first().click();
+const row = (page: Page, title: string) =>
+	page
+		.getByRole('region', { name: 'Liste' })
+		.locator('li button[data-row]')
+		.filter({ has: page.getByText(title, { exact: true }) });
+const printOf = (at: Page | Locator, label: string) =>
+	at.locator(`[data-print="${label}"] code`);
+const askForSync = (page: Page) =>
+	page.evaluate(() =>
+		chrome.runtime
+			.sendMessage({ type: 'startSync', force: true })
+			.catch(() => {})
+	);
+// Until what somebody else has done is here
+const synced = (page: Page, check: () => Promise<void>) =>
+	expect(async () => {
+		await askForSync(page);
+		await check();
+	}).toPass({ timeout: 20_000 });
+async function unlock(page: Page, password = PASSWORD) {
+	await field(page, 'Master-Passwort').fill(password);
+	await button(page, 'Entsperren').click();
+	await expect(button(page, 'Sperren')).toBeVisible();
+}
+async function toKeys(page: Page) {
+	await page.evaluate(() => (location.hash = 'keys'));
+	await expect(heading(page, 'Schlüssel prüfen')).toBeVisible();
+}
+
+// Ann owns the organisation, whose admins restore access. Bob has compared its key, and
+// so his own is there for them.
+async function begin(switchOn?: (ann: Page) => Promise<void>) {
+	const ann = await ServerAccount.create();
+	people.push(ann);
+	const bob = await ServerAccount.create();
+	people.push(bob);
+	const org = await ServerOrg.create(ann);
+	await org.add(bob);
+	const annPage = await open(ann);
+	await unlock(annPage);
+	const bobPage = await open(bob);
+	await unlock(bobPage);
+	const hasKeys = async () =>
+		(await org.members()).filter(({ key }) => key).length === 2 &&
+		!!(await ann.org(org.id)).orgKey?.own;
+	await expect.poll(hasKeys, { timeout: 15_000 }).toBe(true);
+	await askForSync(annPage);
+	if (switchOn) await switchOn(annPage);
+	else await org.allowRecovery();
+	await toKeys(bobPage);
+	const accept = button(bobPage, /^Verglichen, annehmen: /);
+	await synced(bobPage, () => expect(accept).toBeVisible({ timeout: 1_000 }));
+	await accept.click();
+	await expect
+		.poll(async () => (await bob.org(org.id)).recoverable, {
+			timeout: 15_000,
+		})
+		.toBe(true);
+	return { ann, bob, org, annPage, bobPage };
+}
+
+// From the lock screen to a request. Returns the characters to compare.
+async function askForHelp(page: Page, password = NEW_PASSWORD) {
+	await button(page, 'Recovery-Key verwenden').click();
+	await button(page, 'Ich habe auch den Recovery-Key nicht mehr').click();
+	await expect(heading(page, 'Ein Admin kann dir helfen')).toBeFocused();
+	await field(page, 'Neues Master-Passwort').fill(password);
+	await field(page, 'Wiederholen').fill(password);
+	await field(page, 'Login-Passwort').fill(LOGIN_PASSWORD);
+	await button(page, 'Weiter').click();
+	await readRecoveryKey(page);
+	await page
+		.getByText('Ich habe den Key an einem sicheren Ort abgelegt.')
+		.click();
+	await button(page, 'Anfrage senden').click();
+	await expect(
+		heading(page, 'Ein Admin gibt deinen Zugang frei')
+	).toBeFocused();
+	return printOf(page, 'Prüfzeichen dieses Geräts').innerText();
+}
+async function openRequest(page: Page, email: string): Promise<Locator> {
+	await inMenu(page, 'Organisation');
+	const list = page.locator('[data-recoveries]');
+	await synced(page, () => expect(list).toBeVisible({ timeout: 1_000 }));
+	await expect(list).toContainText(email);
+	await button(list, /^Prüfen: /).click();
+	return dialogOf(page);
+}
+async function release(page: Page, email: string, told: string) {
+	const dialog = await openRequest(page, email);
+	await expect(printOf(dialog, 'Prüfzeichen dieser Anfrage')).toHaveText(
+		told
+	);
+	await expect(button(dialog, 'Zugang freigeben')).toBeDisabled();
+	await dialog.getByText('Wir haben am Telefon verglichen').click();
+	await button(dialog, 'Zugang freigeben').click();
+	await expect(dialog).toBeHidden({ timeout: 15_000 });
+	await expect(page.locator('[data-recoveries]')).toHaveCount(0);
+}
+
+test('gives the access back, and the old password opens the private vaults', async () => {
+	const { bob, org, annPage, bobPage } = await begin(async (page) => {
+		await inMenu(page, 'Organisation');
+		await page.getByRole('tab', { name: 'Einstellungen' }).click();
+		const on = button(
+			page,
+			'Einschalten: Admins können Zugänge wiederherstellen'
+		);
+		await on.focus();
+		await page.keyboard.press('Enter');
+		const dialog = dialogOf(page);
+		await expect(dialog).toContainText('dessen ganzes Konto übernehmen');
+		await expect(button(dialog, 'Abbrechen')).toBeFocused();
+		await button(dialog, 'Einschalten').click();
+		await expect(dialog).toBeHidden();
+		await expect(
+			button(page, 'Ausschalten: Admins können Zugänge wiederherstellen')
+		).toBeVisible();
+	});
+	await bob.add([
+		{
+			type: 'note',
+			title: 'Privates',
+			content: '',
+			parentId: null,
+			createdAt: 1,
+		},
+	]);
+	await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await inMenu(bobPage, /^Alle Einträge/);
+	await synced(bobPage, async () => {
+		await expect(row(bobPage, 'Erste')).toBeVisible({ timeout: 1_000 });
+		await expect(row(bobPage, 'Privates')).toBeVisible({ timeout: 1_000 });
+	});
+	await button(bobPage, 'Sperren').click();
+
+	// The login password is known to the server, and never becomes the other one
+	await button(bobPage, 'Recovery-Key verwenden').click();
+	await button(bobPage, 'Ich habe auch den Recovery-Key nicht mehr').click();
+	await field(bobPage, 'Neues Master-Passwort').fill(LOGIN_PASSWORD);
+	await field(bobPage, 'Wiederholen').fill(LOGIN_PASSWORD);
+	await field(bobPage, 'Login-Passwort').fill(LOGIN_PASSWORD);
+	await expect(button(bobPage, 'Weiter')).toBeDisabled();
+	await button(bobPage, 'Zurück').click();
+	const told = await askForHelp(bobPage);
+	expect(told).toMatch(/^[0-9A-F ]{39}$/);
+
+	// A closed window loses nothing, and the popup leads back
+	const context = bobPage.context();
+	const popup = await openPopup(context, new URL(bobPage.url()).host);
+	await bobPage.close();
+	const [again] = await Promise.all([
+		context.waitForEvent('page'),
+		button(popup, 'Deine Anfrage an die Admins ansehen').click(),
+	]);
+	await again.setViewportSize({ width: 1440, height: 900 });
+	await expect(printOf(again, 'Prüfzeichen dieses Geräts')).toHaveText(told);
+	await expect(again.locator('[data-asked]')).toContainText('Wartet auf');
+
+	await release(annPage, bob.email, told);
+	await button(again, 'Jetzt nachsehen').click();
+	await expect(heading(again, 'Dein Zugang ist freigegeben')).toBeFocused({
+		timeout: 15_000,
+	});
+	await again.keyboard.press('Tab');
+	await again.keyboard.press('Enter');
+	await unlock(again, NEW_PASSWORD);
+	await expect(row(again, 'Erste')).toBeVisible({ timeout: 20_000 });
+	await expect(row(again, 'Privates')).toHaveCount(0);
+
+	// By keyboard
+	await inMenu(again, 'Gesperrte private Tresore: 1');
+	const old = field(again, 'Altes Master-Passwort oder alter Recovery-Key');
+	await old.fill('not the old one');
+	await again.keyboard.press('Enter');
+	await expect(again.locator('[data-old-access]')).toContainText(
+		'Das öffnet keinen deiner alten Schlüssel.',
+		{ timeout: 15_000 }
+	);
+	await old.fill(PASSWORD);
+	await again.keyboard.press('Enter');
+	await expect(again.locator('[data-old-access]')).toHaveCount(0, {
+		timeout: 20_000,
+	});
+	await expect(heading(again, 'Schlüssel prüfen')).toBeFocused();
+	await inMenu(again, /^Alle Einträge/);
+	await expect(row(again, 'Privates')).toBeVisible();
+
+	// The old one is worth nothing any more
+	await button(again, 'Sperren').click();
+	await field(again, 'Master-Passwort').fill(PASSWORD);
+	await button(again, 'Entsperren').click();
+	await expect(
+		again.getByText('Das Master-Passwort stimmt nicht.')
+	).toBeVisible();
+	await unlock(again, NEW_PASSWORD);
+	await expect(row(again, 'Privates')).toBeVisible();
+});
+
+test('asks on a new device before it takes the keys which came back', async () => {
+	const { bob, org, annPage, bobPage } = await begin();
+	await org.share('Gemeinsam', 'Erste', bob, 'write');
+	await button(bobPage, 'Sperren').click();
+	const told = await askForHelp(bobPage);
+	await release(annPage, bob.email, told);
+	const orgPrint = await printOf(
+		annPage,
+		'Schlüssel der Organisation'
+	).innerText();
+
+	const other = await open(bob);
+	await unlock(other, NEW_PASSWORD);
+	await toKeys(other);
+	const accept = button(other, /^(Verglichen|Nachgefragt), annehmen: /);
+	await synced(other, () => expect(accept).toBeVisible({ timeout: 1_000 }));
+	const warning = other.locator('[data-warning]');
+	await expect(warning).toContainText(
+		'Ein Admin hat dir deinen Schlüssel zurückgegeben'
+	);
+	await expect(warning).toContainText(orgPrint);
+	await inMenu(other, /^Alle Einträge/);
+	await expect(row(other, 'Erste')).toHaveCount(0);
+	await toKeys(other);
+	await accept.click();
+	await expect(warning).toHaveCount(0, { timeout: 15_000 });
+	// The keys which Bob knew came back with it, and Ann's is one of them
+	await inMenu(other, /^Alle Einträge/);
+	await synced(other, () =>
+		expect(row(other, 'Erste')).toBeVisible({ timeout: 1_000 })
+	);
+});
+
+test('warns on every other device, where it can be stopped', async () => {
+	const { bob, org, annPage, bobPage } = await begin();
+	const thief = await open(bob);
+	await askForHelp(thief);
+	const alarm = bobPage.locator('[data-alarm]');
+	await inMenu(bobPage, /^Alle Einträge/);
+	await synced(bobPage, () =>
+		expect(
+			bobPage.getByText('Jemand fordert deinen Zugang an').first()
+		).toBeVisible({ timeout: 1_000 })
+	);
+	await button(bobPage, 'Ansehen').click();
+	await expect(alarm).toContainText('Gefragt sind die Admins von: Firma');
+	const dialog = await openRequest(annPage, bob.email);
+	await ageSessions(bob.email);
+
+	await button(alarm, 'Das war ich nicht: stoppen').focus();
+	await bobPage.keyboard.press('Enter');
+	await expect(bobPage.getByText('Gestoppt.')).toBeVisible({
+		timeout: 15_000,
+	});
+	await expect(bobPage.getByText('Jemand kennt dein Login.')).toBeVisible();
+	await expect(alarm).toHaveCount(0);
+
+	// Nothing is left to release, not even in an open dialog
+	await synced(annPage, () =>
+		expect(dialog).toContainText('Diese Anfrage gibt es nicht mehr.', {
+			timeout: 1_000,
+		})
+	);
+	await expect(button(dialog, 'Zugang freigeben')).toHaveCount(0);
+	expect(await bob.ask('GET', 'keys/me')).toMatchObject({
+		record: { keyId: 1 },
+	});
+	await synced(thief, () =>
+		expect(thief.locator('[data-asked]')).toContainText(
+			'Nicht freigegeben',
+			{ timeout: 1_000 }
+		)
+	);
+	expect((await org.members()).length).toBe(2);
+});
+
+test('says that it was denied, and asks again with the same key', async () => {
+	const { bob, annPage, bobPage } = await begin();
+	await button(bobPage, 'Sperren').click();
+	const told = await askForHelp(bobPage);
+	const dialog = await openRequest(annPage, bob.email);
+	await button(dialog, 'Ablehnen').click();
+	await expect(dialogOf(annPage)).toContainText('ablehnen?');
+	await expect(button(dialogOf(annPage), 'Abbrechen')).toBeFocused();
+	await button(dialogOf(annPage), 'Ablehnen').click();
+	await expect(dialogOf(annPage)).toBeHidden();
+	await expect(annPage.locator('[data-recoveries]')).toHaveCount(0);
+
+	const asked = bobPage.locator('[data-asked]');
+	await synced(bobPage, () =>
+		expect(asked).toContainText('Nicht freigegeben', { timeout: 1_000 })
+	);
+	await expect(heading(bobPage, 'Deine Anfrage ist zu Ende')).toBeVisible();
+	await button(asked, 'Noch einmal fragen: Firma').click();
+	await expect(asked).toContainText('Wartet auf Freigabe');
+	await expect(printOf(bobPage, 'Prüfzeichen dieses Geräts')).toHaveText(
+		told
+	);
+
+	await release(annPage, bob.email, told);
+	await button(bobPage, 'Jetzt nachsehen').click();
+	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeVisible({
+		timeout: 15_000,
+	});
+});
