@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import type { SyncResult } from '@wirelock/client';
 import { enter as takeLogin, withoutLogin } from '../utils/enter';
+import { dropPasskeys } from '../utils/passkey';
 import { report } from '../utils/report';
 import {
 	ConnectError,
@@ -295,7 +296,10 @@ async function signOut(
 				if (!covers(accepted, losses)) throw new LossError(losses);
 				signal?.throwIfAborted();
 				// The session may belong to a vault which lies elsewhere
-				if ((await storedMethod()) === 'server') await endSession();
+				if ((await storedMethod()) === 'server') {
+					await endSession();
+					await dropPasskeys([await copyAccountId()]);
+				}
 				await removeCopy();
 				if (!wasDeleted) await statusItem.removeValue();
 			})

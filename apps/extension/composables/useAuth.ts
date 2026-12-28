@@ -1,4 +1,4 @@
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, type Ref } from 'vue';
 import { ApiError } from '@wirelock/client';
 import {
 	CoreError,
@@ -8,8 +8,10 @@ import {
 	importUserKey,
 	openAccount,
 	openPending,
+	openWithPasskey,
 	withNewRecoveryKey,
 	withPassword,
+	wrapForPasskey,
 	type AccountRecord,
 	type UserKey,
 } from '@wirelock/core';
@@ -22,6 +24,18 @@ import {
 	clearSession,
 	endSession,
 } from '../utils/session';
+import {
+	MAX_PASSKEYS,
+	PasskeyError,
+	askPasskey,
+	canUsePasskeys,
+	createPasskey,
+	dropPasskeys,
+	passkeysItem,
+	readPasskeys,
+	readUsable,
+	type Passkey,
+} from '../utils/passkey';
 import {
 	ACCOUNT,
 	VAULT,
@@ -94,6 +108,14 @@ const _pendingRecoveryKey = ref<string | null>(null);
 const _keyReplaced = ref(false);
 // This page was unlocked by a secret entered in it, not by the shared session
 const _enteredHere = ref(false);
+// Of every account which is here
+const _usablePasskeys = shallowRef<Passkey[]>([]);
+// While unlocked only those of the open account
+const _passkeys = computed(() =>
+	_usablePasskeys.value.filter(
+		({ accountId }) => !_accountId.value || accountId === _accountId.value
+	)
+);
 
 function forget() {
 	_userKey.value = null;
@@ -438,6 +460,30 @@ async function activate(
 	return unlocked;
 }
 
+// Call inside the vault lock
+async function followPasskeys(area: StorageArea): Promise<void> {
+	_usablePasskeys.value = await readUsable(area);
+}
+
+// Call inside the vault lock, with the open account. Those of its user key before a
+// recovery open nothing any more, and go with this write.
+async function writePasskeys(
+	accountId: string,
+	{ keyId }: AccountRecord,
+	method: SavingMethod,
+	change: (passkeys: Passkey[]) => Passkey[]
+): Promise<void> {
+	const all = await readPasskeys();
+	await passkeysItem.setValue(
+		change(
+			all.filter(
+				(one) => one.accountId !== accountId || one.keyId >= keyId
+			)
+		)
+	);
+	await followPasskeys(areaOf(method));
+}
+
 // Another page may acknowledge or replace the key which this page shows
 async function followRecoveryKey(): Promise<void> {
 	await withVaultLock(async () => {
@@ -575,16 +621,104 @@ export function useAuth() {
 		});
 	}
 
-	// Whether it opens the account which is open here. Changes nothing.
-	async function checkPassword(password: string): Promise<boolean> {
-		return writeToOpenAccount(
-			async ({ accountId }, record) =>
-				!!(await openWithSecret(
+	// The account which is open here, if the password opens it. Changes nothing.
+	const openedBy = (password: string) =>
+		writeToOpenAccount(async ({ accountId }, record) =>
+			(await openWithSecret(accountId, record, 'password', password))
+				? { accountId, publicKey: record.publicKey }
+				: null
+		);
+
+	const checkPassword = async (password: string): Promise<boolean> =>
+		!!(await openedBy(password));
+
+	// `false`: the password is wrong, and nobody was asked for a passkey. Call it in the
+	// full page: the prompt would close the popup.
+	async function addPasskey(
+		password: string,
+		name: string
+	): Promise<boolean> {
+		if (!canUsePasskeys()) throw new PasskeyError('failed');
+		const account = await openedBy(password);
+		if (!account) return false;
+		const isOwn = (one: Passkey) =>
+			one.accountId === account.accountId &&
+			one.publicKey === account.publicKey;
+		const known = (await readPasskeys()).filter(isOwn);
+		if (known.length >= MAX_PASSKEYS) throw new PasskeyError('failed');
+		// This can take minutes: no lock is held, and all is checked again after it
+		const { credentialId, prf } = await createPasskey(
+			name,
+			known.map((one) => one.credentialId)
+		);
+		await writeToOpenAccount(
+			async ({ accountId, userKey }, record, method) => {
+				const { keyId, publicKey } = record;
+				if (
+					accountId !== account.accountId ||
+					publicKey !== account.publicKey
+				)
+					throw new StorageError('locked');
+				const id = [accountId, keyId, credentialId] as const;
+				const data = await wrapForPasskey(...id, userKey, prf);
+				await openWithPasskey(...id, data, publicKey, prf);
+				await writePasskeys(accountId, record, method, (all) => {
+					if (all.filter(isOwn).length >= MAX_PASSKEYS)
+						throw new PasskeyError('failed');
+					return [
+						...all,
+						{
+							...{ credentialId, name, createdAt: Date.now() },
+							...{ accountId, keyId, publicKey, data },
+						},
+					];
+				});
+			}
+		);
+		return true;
+	}
+
+	// Only an account which is here, never one that the server offers after a recovery:
+	// that takes its password. `false`: the passkey opens none of them.
+	async function unlockWithPasskey(): Promise<boolean> {
+		const known = await withVaultLock(async () =>
+			readUsable(areaOf(await storedMethod()))
+		);
+		if (known.length === 0) return false;
+		const { credentialId, prf } = await askPasskey(
+			known.map((one) => one.credentialId)
+		);
+		return withVaultLock(async () => {
+			const area = areaOf(await storedMethod());
+			for (const one of await readUsable(area)) {
+				if (one.credentialId !== credentialId) continue;
+				const { accountId, keyId, data, publicKey } = one;
+				// A damaged one must not stand in the way of the others
+				const userKey = await openWithPasskey(
 					accountId,
-					record,
-					'password',
-					password
-				))
+					keyId,
+					credentialId,
+					data,
+					publicKey,
+					prf
+				).catch(() => null);
+				if (userKey)
+					return activate({ accountId, userKey }, area, true);
+			}
+			return false;
+		});
+	}
+
+	// The browser keeps the passkey itself, which opens nothing here any more
+	async function removePasskey(credentialId: string): Promise<void> {
+		await writeToOpenAccount(({ accountId }, record, method) =>
+			writePasskeys(accountId, record, method, (all) =>
+				all.filter(
+					(one) =>
+						one.accountId !== accountId ||
+						one.credentialId !== credentialId
+				)
+			)
 		);
 	}
 
@@ -649,6 +783,7 @@ export function useAuth() {
 			await deleteKeys();
 			await withVaultLock(() =>
 				withItemsLock(async () => {
+					await dropPasskeys([await copyAccountId()]);
 					await removeCopy();
 					await statusItem.removeValue();
 					await endSessionAndForget();
@@ -675,6 +810,11 @@ export function useAuth() {
 				const keys = accountId
 					? keysOf(parseRecords(all), accountId)
 					: Object.keys(all).filter(isVaultData);
+				await dropPasskeys(
+					keys
+						.filter((key) => key.startsWith(ACCOUNT))
+						.map((key) => key.slice(ACCOUNT.length))
+				);
 				if (keys.length > 0) await area.remove(keys);
 				// With what an unfinished move has here. What has arrived on the
 				// server stays there.
@@ -727,6 +867,7 @@ export function useAuth() {
 		>,
 		keyReplaced: _keyReplaced as Readonly<typeof _keyReplaced>,
 		enteredHere: _enteredHere as Readonly<typeof _enteredHere>,
+		passkeys: _passkeys as Readonly<Ref<Passkey[]>>,
 		hasVault,
 		setup,
 		createOnServer,
@@ -735,6 +876,10 @@ export function useAuth() {
 		recover,
 		changePassword,
 		checkPassword,
+		addPasskey,
+		unlockWithPasskey,
+		removePasskey,
+		followPasskeys,
 		createRecoveryKey,
 		acknowledgeRecoveryKey,
 		followRecoveryKey,

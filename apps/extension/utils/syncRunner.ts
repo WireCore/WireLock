@@ -11,6 +11,7 @@ import {
 	type SyncResult,
 } from '@wirelock/client';
 import { storage } from 'wxt/utils/storage';
+import { dropPasskeys } from './passkey';
 import { ITEM, VAULT, StorageError } from './records';
 import { report } from './report';
 import { currentLogin, expireToken, loginItem, ownerOf } from './server';
@@ -255,6 +256,8 @@ export async function syncLocked(force: boolean): Promise<SyncResult | null> {
 					await endSession();
 					// First: it says why the copy is gone
 					await statusItem.setValue({ reset: true });
+					if ((await storedMethod()) === 'server')
+						await dropPasskeys([await copyAccountId()]);
 					await removeCopy();
 				})
 			);

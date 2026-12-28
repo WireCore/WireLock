@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue';
 import type { SavingMethod } from '../types/items';
+import { passkeysItem } from '../utils/passkey';
 import { ACCOUNT, StorageError } from '../utils/records';
 import { report } from '../utils/report';
 import { SESSION_KEY } from '../utils/session';
@@ -54,6 +55,7 @@ export function useApp() {
 		const area = areaOf(await storedMethod());
 		_hasVault.value = await auth.hasVault(area);
 		await auth.confirmVault(area);
+		await auth.followPasskeys(area);
 	}
 
 	const checkVault = () => withVaultLock(checkVaultLocked);
@@ -90,6 +92,7 @@ export function useApp() {
 				void checkVault().then(restore).catch(report);
 			}
 		);
+		passkeysItem.watch(() => void checkVault().catch(report));
 		savingMethodItem.watch((method) => void follow(method).catch(report));
 		// The first input counts at once: a popup rarely lives until the tick,
 		// which takes care of the input after it
