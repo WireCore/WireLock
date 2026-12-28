@@ -56,7 +56,9 @@ export const create = (
 		const where = { organizationId };
 		const old = await tx.provisioner.findUnique({ where });
 		if (old && !old.expiresAt) throw new ApiError(409, 'PV-EX');
-		if (await tx.user.count({ where: { id: memberId } }))
+		// It becomes the id of both
+		const taken = { where: { id: memberId } };
+		if ((await tx.user.count(taken)) || (await tx.member.count(taken)))
 			throw new ApiError(400, 'V-IP');
 		const token = randomBytes(32).toString('base64url');
 		const access = {

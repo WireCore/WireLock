@@ -191,6 +191,10 @@ describe('the access', () => {
 
 	it('takes no id of somebody else', async () => {
 		const { userId } = ben;
+		const { id: member } = await prisma.member.findFirstOrThrow({
+			where: { userId },
+		});
+		expect(await result(ask(ann, member))).toBe('400 V-IP');
 		await prisma.user.update({
 			where: { id: userId },
 			data: { id: id('ben') },
