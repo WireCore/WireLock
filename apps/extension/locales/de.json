@@ -1736,7 +1736,7 @@
 		"giveUp": "Schlüssel aufgeben",
 		"giveUpOf": "Schlüssel aufgeben: {org}",
 		"giveUpTitle": "Deinen Schlüssel in „{org}“ aufgeben?",
-		"giveUpText": "Du fängst in dieser Organisation mit einem neuen Schlüssel an. Alles, was dort direkt mit dir geteilt ist, verlierst du. Andere müssen es dir neu freigeben und dafür deinen neuen Schlüssel vergleichen.",
+		"giveUpText": "Du fängst in dieser Organisation mit einem neuen Schlüssel an. Alles, was dort direkt mit dir geteilt ist, verlierst du. Andere müssen es dir neu freigeben und dafür deinen neuen Schlüssel vergleichen. WireLock vergisst auch, welche Schlüssel anderer du dort schon verglichen hast.",
 		"giveUpLast": "Tresore, die sonst niemand öffnen kann, sind danach verloren. Niemand kann das rückgängig machen.",
 		"givenUp": "Du bekommst einen neuen Schlüssel",
 		"askedAgain": "Admins gefragt",

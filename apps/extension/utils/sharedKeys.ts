@@ -431,7 +431,10 @@ export async function openKnown(
 			? key
 			: await openOwn(id, own, userId, opened.userKey);
 		mine = by && (await open(sealed, by));
-		if (!mine && !isAccepted) return 'own';
+		// The user has given up a key which does not open any more, and its pins with it.
+		// This device has made the next one.
+		const isGivenUp = before.isGone && made === publicKey;
+		if (!mine && !isAccepted && !isGivenUp) return 'own';
 	}
 	// Whoever has the login can ask for a recovery, and the server can invent one. Only the
 	// key which was in use here, from the org key which is known here, speaks for itself.

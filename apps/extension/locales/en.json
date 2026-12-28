@@ -1736,7 +1736,7 @@
 		"giveUp": "Give up key",
 		"giveUpOf": "Give up key: {org}",
 		"giveUpTitle": "Give up your key in “{org}”?",
-		"giveUpText": "You start with a new key in this organisation. You lose everything there which is shared with you directly. Others have to share it with you anew, and compare your new key for that.",
+		"giveUpText": "You start with a new key in this organisation. You lose everything there which is shared with you directly. Others have to share it with you anew, and compare your new key for that. WireLock also forgets which keys of others you have already compared there.",
 		"giveUpLast": "Vaults which nobody else can open are lost afterwards. Nobody can undo this.",
 		"givenUp": "You get a new key",
 		"askedAgain": "Admins asked",

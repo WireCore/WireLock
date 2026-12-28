@@ -512,6 +512,58 @@ describe('a server which lies', () => {
 	});
 });
 
+// Released by an admin of another organisation, so this one still has the old wrap
+describe('a membership key which is still sealed to the old key', () => {
+	beforeEach(async () => {
+		const { wrap, keyId, publicKey } = org.members.get('ben')!.key!;
+		await released();
+		const old = { keyId, publicKey, wrap, userKeyId: 1, stale: false };
+		org.members.get('ben')!.key = old;
+		org.touch();
+		await opened(ben, async () => {});
+		await work(ben);
+		expect((await warnings(ben)).map(({ reason }) => reason)).toEqual([
+			'sealed',
+		]);
+		expect(await shown(ben)).toEqual([]);
+	});
+
+	it('opens with the old password, too', async () => {
+		await opened(ben, async (_, help) =>
+			expect(await help.restore(PASSWORD)).toBe('done')
+		);
+		await work(ben);
+		expect(await warnings(ben)).toEqual([]);
+		expect(await shown(ben)).toEqual(inTeam);
+	});
+
+	it('comes back from the admins of its own organisation, for the key in use', async () => {
+		await opened(ben, async () => (await viewOf()).askAgain(org.id));
+		const [request] = await listed();
+		expect(request.publicKey).toBe(ben.opened.userKey.publicKey);
+		await release(request);
+		await work(ben);
+		expect(await warnings(ben)).toEqual([]);
+		expect(await shown(ben)).toEqual(inTeam);
+	});
+
+	it('is given up only by a click, and another one is made then', async () => {
+		const before = org.members.get('ben')!.key!.publicKey;
+		await work(ben);
+		expect(org.members.get('ben')!.key!.publicKey).toBe(before);
+		await opened(ben, async () => (await viewOf()).giveUpKey(org.id));
+		await work(ben);
+		const { key } = org.members.get('ben')!;
+		expect(key!.publicKey).not.toBe(before);
+		expect(key).not.toHaveProperty('userKeyId');
+		// What was compared is forgotten, and recovery needs it again
+		expect((await warnings(ben)).map(({ reason }) => reason)).toEqual([
+			'confirm',
+		]);
+		expect(await shown(ben)).toEqual([]);
+	});
+});
+
 describe('an admin', () => {
 	it('sends nothing if this device knows another key of the member', async () => {
 		await askAs(ben);

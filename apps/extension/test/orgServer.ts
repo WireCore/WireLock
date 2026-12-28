@@ -577,6 +577,9 @@ export class OrgServer {
 			this.markSentBy(publicKey);
 			member.key = null;
 			delete member.recovery;
+			// They are stored with the key
+			delete member.pins;
+			member.pinsRevision = 0;
 			return say(204);
 		}
 		if (member.key.userKeyId !== undefined) return no('M-SL');
