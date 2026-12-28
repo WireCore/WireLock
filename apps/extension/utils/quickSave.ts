@@ -11,6 +11,10 @@ export interface QuickSave {
 	choose: boolean;
 }
 
+// What the background hands to the popup: a page, or that all tabs of a window are to
+// be saved. `windowId`: the popup may be in a window of its own.
+export type Waiting = QuickSave | { tabs: true; windowId?: number };
+
 export const TAKE_QUICK_SAVE = 'takeQuickSave';
 
 export const contextMenuItem = storage.defineItem<boolean>(
@@ -33,11 +37,11 @@ export const canSave = (url?: string): url is string =>
 	!url.startsWith(browser.runtime.getURL('/'));
 
 // The background gives it away once
-export async function takeQuickSave(): Promise<QuickSave | null> {
+export async function takeQuickSave(): Promise<Waiting | null> {
 	try {
-		const answer: QuickSave | undefined = await browser.runtime.sendMessage(
-			{ type: TAKE_QUICK_SAVE }
-		);
+		const answer: Waiting | undefined = await browser.runtime.sendMessage({
+			type: TAKE_QUICK_SAVE,
+		});
 		return answer ?? null;
 	} catch {
 		return null;

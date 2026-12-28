@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref, watch } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
@@ -13,7 +13,7 @@
 	import { useServer } from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
-	import { takeQuickSave, type QuickSave } from '@@/utils/quickSave';
+	import { takeQuickSave, type Waiting } from '@@/utils/quickSave';
 
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
@@ -23,7 +23,7 @@
 	// What the context menu or the shortcut wants saved. Unlocking in this window
 	// goes on with it. Anything else drops it, also before it has arrived: this
 	// window may stay open, and nothing is saved without a click in it.
-	const quickSave = ref<QuickSave | null>(null);
+	const quickSave = ref<Waiting | null>(null);
 	let dropped = false;
 	void takeQuickSave().then((page) => {
 		if (!dropped) quickSave.value = page;
@@ -32,6 +32,12 @@
 		dropped = true;
 		quickSave.value = null;
 	}
+	// Named above the password
+	const waitingPage = computed(() =>
+		quickSave.value && 'tabs' in quickSave.value
+			? { title: t('contextMenu.allTabs') }
+			: (quickSave.value ?? undefined)
+	);
 	const keepsPage = (value: AppState, before: AppState) =>
 		value === 'locked'
 			? before === 'loading'
@@ -104,7 +110,7 @@
 
 		<main v-else class="flex flex-1 flex-col justify-center px-7">
 			<UnlockForm
-				:page="quickSave ?? undefined"
+				:page="waitingPage"
 				@recover="recover"
 				@help="openPage('help')"
 				@create="createVault"

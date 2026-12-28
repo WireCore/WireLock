@@ -428,7 +428,17 @@
 	"contextMenu": {
 		"save": "In WireLock speichern",
 		"defaultFolder": "Standardordner",
-		"otherFolder": "Anderer Ordner"
+		"otherFolder": "Anderer Ordner",
+		"allTabs": "Alle Tabs speichern"
+	},
+	"tabs": {
+		"title": "Tabs speichern",
+		"name": "Tabs vom {date}",
+		"inWindow": "Tabs in diesem Fenster",
+		"known": "schon gespeichert",
+		"none": "In diesem Fenster gibt es keinen Tab, den WireLock speichern kann.",
+		"submit": "{n} Tab speichern | {n} Tabs speichern",
+		"saved": "{n} Tab gespeichert | {n} Tabs gespeichert"
 	},
 	"quickSave": {
 		"unlockTitle": "Zum Speichern entsperren",
@@ -1087,6 +1097,8 @@
 		"inOrg": "In „{org}“ gibt es etwas zu prüfen: {n} Schlüssel | In „{org}“ gibt es etwas zu prüfen: {n} Schlüssel",
 		"notice": "Bei einem Schlüssel stimmt etwas nicht. | Bei {n} Schlüsseln stimmt etwas nicht.",
 		"noticeText": "Deshalb bleibt vielleicht ein Teil deiner Organisation zu. Unter „Prüfen“ steht, was du tun kannst.",
+		"released": "Ein Schlüssel wartet auf deine Bestätigung. | {n} Schlüssel warten auf deine Bestätigung.",
+		"releasedText": "Das ist nach einer Wiederherstellung normal. Vergleiche unter „Prüfen“ den Fingerabdruck.",
 		"ask": "Ein Schlüssel wartet auf deinen Vergleich. | {n} Schlüssel warten auf deinen Vergleich.",
 		"askText": "Was für diesen Schlüssel bestimmt ist, wartet bis dahin.",
 		"known": "Bisher",

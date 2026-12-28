@@ -48,6 +48,7 @@
 	import ExistsView from '@@/components/popup/ExistsView.vue';
 	import NoteView from '@@/components/popup/NoteView.vue';
 	import SaveView from '@@/components/popup/SaveView.vue';
+	import TabsView from '@@/components/popup/TabsView.vue';
 	import TagFilterView from '@@/components/popup/TagFilterView.vue';
 	import SignedOutView from '@@/components/popup/SignedOutView.vue';
 	import SyncBanner from '@@/components/SyncBanner.vue';
@@ -67,7 +68,7 @@
 		defaultPlaceItem,
 		isOtherPlace,
 		type DefaultPlace,
-		type QuickSave,
+		type Waiting,
 	} from '@@/utils/quickSave';
 	import { findSame } from '@@/utils/url';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
@@ -107,7 +108,7 @@
 
 	const props = defineProps<{
 		savingMethod: SavingMethod;
-		quickSave: QuickSave | null;
+		quickSave: Waiting | null;
 	}>();
 	const emit = defineEmits<{ lock: [] }>();
 
@@ -140,6 +141,7 @@
 		| { name: 'save'; page: Page; now: boolean }
 		// `same`: the entries with its address, the newest first
 		| { name: 'exists'; page: Page; now: boolean; same: Bookmark[] }
+		| { name: 'tabs'; windowId?: number }
 		| { name: 'trash' }
 		| { name: 'filter' };
 	const view = ref<View>({ name: 'list' });
@@ -242,11 +244,12 @@
 		placeIn(writable.value, folder.value, vault.value)
 	);
 	const storedPlace = ref<DefaultPlace | null>(null);
+	const usualPlace = computed(() =>
+		defaultPlace(writable.value, items.value, storedPlace.value)
+	);
 	// Where a page goes: what is open in the list, else the default folder
 	const pagePlace = computed(() =>
-		folder.value || vault.value
-			? newPlace.value
-			: defaultPlace(writable.value, items.value, storedPlace.value)
+		folder.value || vault.value ? newPlace.value : usualPlace.value
 	);
 
 	const isDefaultGone = computed(
@@ -341,9 +344,12 @@
 	// Once: neither the page nor `loaded` changes back while this is open
 	watch(
 		() => loaded.value && props.quickSave,
-		(page) => {
+		(waiting) => {
+			if (!waiting) return;
+			if ('tabs' in waiting)
+				view.value = { name: 'tabs', windowId: waiting.windowId };
 			// Never at once to where nobody has asked for
-			if (page) askSave(page, !page.choose && !isDefaultGone.value);
+			else askSave(waiting, !waiting.choose && !isDefaultGone.value);
 		}
 	);
 	function newNote() {
@@ -396,6 +402,22 @@
 	function showTrash() {
 		left = 'trash';
 		view.value = { name: 'trash' };
+	}
+
+	function showTabs() {
+		left = 'tabs';
+		view.value = { name: 'tabs' };
+	}
+	async function tabsSaved(n: number) {
+		showList();
+		// After the watcher which closes toasts
+		await nextTick();
+		if (gone) return;
+		notify({
+			title: t('tabs.saved', { n }, n),
+			type: 'success',
+			duration: 8000,
+		});
 	}
 
 	function showFilter() {
@@ -628,6 +650,14 @@
 			@back="showList"
 			@edit="showItem(latest(view.same[0]), true)"
 			@save="savePage(view.page, view.now)"
+		/>
+
+		<TabsView
+			v-else-if="view.name === 'tabs'"
+			:vault-id="usualPlace.vaultId"
+			:window-id="view.windowId"
+			@back="showList"
+			@saved="tabsSaved"
 		/>
 
 		<TrashView v-else-if="view.name === 'trash'" @back="showList" />
@@ -999,7 +1029,7 @@
 					</button>
 				</main>
 
-				<footer class="border-line flex shrink-0 border-t p-2.5">
+				<footer class="border-line flex shrink-0 gap-2 border-t p-2.5">
 					<Button
 						v-if="links.length > 0"
 						variant="soft"
@@ -1019,16 +1049,28 @@
 							)
 						}}
 					</Button>
-					<Button
-						v-else
-						variant="text"
-						size="sm"
-						class="flex-1"
-						:leading-icon="ExternalLink"
-						@click="openPage()"
-					>
-						{{ t('page.open') }}
-					</Button>
+					<template v-else>
+						<Button
+							v-if="loaded"
+							variant="soft"
+							size="sm"
+							class="flex-1"
+							:leading-icon="Copy"
+							data-row="tabs"
+							@click="showTabs"
+						>
+							{{ t('tabs.title') }}
+						</Button>
+						<Button
+							variant="text"
+							size="sm"
+							class="flex-1"
+							:leading-icon="ExternalLink"
+							@click="openPage()"
+						>
+							{{ t('page.open') }}
+						</Button>
+					</template>
 				</footer>
 			</template>
 		</template>

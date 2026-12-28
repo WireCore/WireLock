@@ -37,6 +37,8 @@ export type Notice =
 	| 'unmoved'
 	// A key of an organisation is not the known one, or does not open
 	| 'keys'
+	// Only keys which an admin has given back after a recovery: usual after one
+	| 'released'
 	// The user has to choose between two versions
 	| 'conflict'
 	| 'refused'
@@ -196,7 +198,15 @@ function create() {
 		if (keys === 'older') return 'older';
 		if (toConfirm.value.length > 0) return 'returned';
 		if (lostHere.value.length > 0) return 'lostVault';
-		if (toCheck.value.keys.length > 0) return 'keys';
+		const hasLostClosed =
+			lostClosed.value.length > 0 &&
+			isNew(['oldKey', ...lostClosed.value]);
+		if (toCheck.value.keys.length > 0) {
+			// Never hides a real warning
+			if (toCheck.value.keys.some(({ reason }) => reason !== 'released'))
+				return 'keys';
+			return hasLostClosed ? 'oldKey' : 'released';
+		}
 		if (conflicts.value.size > 0) return 'conflict';
 		if (codes.includes('V-IP')) return 'refused';
 		if (lost.length > 0 || isNew(hidden.value)) return 'lostAccess';
@@ -238,7 +248,11 @@ function create() {
 		const { value } = notice;
 		const { keys, compare } = toCheck.value;
 		const checks =
-			value === 'keys' ? keys : value === 'compare' ? compare : [];
+			value === 'keys' || value === 'released'
+				? keys
+				: value === 'compare'
+					? compare
+					: [];
 		later.value = new Set([
 			...later.value,
 			...waiting.value,

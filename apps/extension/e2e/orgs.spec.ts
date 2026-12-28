@@ -366,6 +366,16 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 	await standard.selectOption({ label: 'Zum Schreiben / Ohne Ordner' });
 
 	const popup = await popupOf(two);
+	// Where tabs go: into the standard vault, saying who gets to read them
+	await button(popup, 'Tabs speichern').click();
+	const target = field(popup, 'Tresor');
+	await expect(target.locator('option')).toHaveCount(2);
+	await expect(target.locator('option:checked')).toHaveText('Zum Schreiben');
+	const reach = popup.getByText('Alle mit Zugriff auf „Zum Schreiben“');
+	await expect(reach).toBeVisible();
+	await target.selectOption({ index: 0 });
+	await expect(reach).toHaveCount(0);
+	await button(popup, 'Abbrechen').click();
 	await popup.getByText('Gemeinsam').first().click();
 	await expect(popup.getByText('Du kannst hier nur lesen')).toBeVisible();
 	await expect(button(popup, 'Neuer Ordner')).toHaveCount(0);

@@ -6,7 +6,7 @@ import {
 	TAKE_QUICK_SAVE,
 	canSave,
 	contextMenuItem,
-	type QuickSave,
+	type Waiting,
 } from '@@/utils/quickSave';
 import { report } from '@@/utils/report';
 import { SESSION_ALARM, onSessionAlarm } from '@@/utils/session';
@@ -25,6 +25,7 @@ async function setTrashAlarm(): Promise<void> {
 
 const MENU = 'save';
 const MENU_CHOOSE = 'save-choose';
+const MENU_TABS = 'save-tabs';
 
 // The browser stores the titles: they never name a folder or vault
 async function buildMenu(): Promise<void> {
@@ -40,6 +41,8 @@ async function buildMenu(): Promise<void> {
 		{ id: MENU, title: text.save },
 		{ id: 'save-default', title: text.defaultFolder, parentId: MENU },
 		{ id: MENU_CHOOSE, title: text.otherFolder, parentId: MENU },
+		{ id: 'save-line', type: 'separator' as const, parentId: MENU },
+		{ id: MENU_TABS, title: text.allTabs, parentId: MENU },
 	])
 		browser.contextMenus.create({ ...item, contexts: ['page', 'link'] });
 }
@@ -51,22 +54,22 @@ const rebuildMenu = () =>
 
 const EXPIRES_MS = 60_000;
 // Until the popup asks for it; in memory only
-let pending: { page: QuickSave; at: number } | undefined;
+let pending: { waiting: Waiting; at: number } | undefined;
 
-function takePending(): QuickSave | null {
+function takePending(): Waiting | null {
 	const taken = pending;
 	pending = undefined;
-	return taken && Date.now() - taken.at <= EXPIRES_MS ? taken.page : null;
+	return taken && Date.now() - taken.at <= EXPIRES_MS ? taken.waiting : null;
 }
 
-async function quickSave(
+const quickSave = (
 	title: string | undefined,
 	url: string | undefined,
 	choose: boolean
-): Promise<void> {
-	pending = canSave(url)
-		? { page: { title: title || url, url, choose }, at: Date.now() }
-		: undefined;
+) => handOver(canSave(url) ? { title: title || url, url, choose } : undefined);
+
+async function handOver(waiting?: Waiting): Promise<void> {
+	pending = waiting && { waiting, at: Date.now() };
 	try {
 		// Before anything else is awaited: Firefox wants the user's click
 		await browser.action.openPopup();
@@ -109,9 +112,11 @@ export default defineBackground(() => {
 		const { linkText } = info as { linkText?: string };
 		const choose = info.menuItemId === MENU_CHOOSE;
 		void (
-			info.linkUrl
-				? quickSave(linkText, info.linkUrl, choose)
-				: quickSave(tab?.title, tab?.url, choose)
+			info.menuItemId === MENU_TABS
+				? handOver({ tabs: true, windowId: tab?.windowId })
+				: info.linkUrl
+					? quickSave(linkText, info.linkUrl, choose)
+					: quickSave(tab?.title, tab?.url, choose)
 		).catch(report);
 	});
 	browser.commands.onCommand.addListener((command, tab) => {

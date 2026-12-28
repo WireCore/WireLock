@@ -22,11 +22,12 @@
 	import { shortUrl } from '@@/utils/items';
 	import { CompareError } from '@@/utils/records';
 
-	// `page` waits to be saved. `welcome`: the first time on this device.
+	// `page` waits to be saved; without an address it is all tabs. `welcome`: the first
+	// time on this device.
 	defineProps<{
 		notice?: string;
 		welcome?: boolean;
-		page?: { title: string; url: string };
+		page?: { title: string; url?: string };
 	}>();
 	const emit = defineEmits<{ recover: []; create: []; help: [] }>();
 
@@ -104,7 +105,7 @@
 		<template v-if="page">
 			<div class="bg-bg-2 flex flex-col rounded-xl p-3.5">
 				<span class="truncate font-semibold">{{ page.title }}</span>
-				<span class="text-muted truncate text-xs">
+				<span v-if="page.url" class="text-muted truncate text-xs">
 					{{ shortUrl(page.url) }}
 				</span>
 			</div>

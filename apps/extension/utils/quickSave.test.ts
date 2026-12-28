@@ -20,7 +20,7 @@ type Command = (command: string, tab?: object) => void;
 
 let menu: {
 	id: string;
-	title: string;
+	title?: string;
 	parentId?: string;
 	contexts: string[];
 }[];
@@ -86,18 +86,20 @@ afterEach(() => {
 });
 
 describe('the context menu', () => {
-	const titles = () => menu.map((i) => i.title);
+	// Without the line between them
+	const titles = () => menu.flatMap((i) => i.title ?? []);
 	const GERMAN = [
 		'In WireLock speichern',
 		'Standardordner',
 		'Anderer Ordner',
+		'Alle Tabs speichern',
 	];
 
-	it('offers the default folder and another one, on pages and links', async () => {
+	it('offers the default folder, another one and all tabs, on pages and links', async () => {
 		await start();
 		await vi.waitFor(() => expect(titles()).toEqual(GERMAN));
 		const [parent, ...children] = menu;
-		expect(children.map((i) => i.parentId)).toEqual([parent.id, parent.id]);
+		for (const child of children) expect(child.parentId).toBe(parent.id);
 		for (const item of menu)
 			expect(item.contexts).toEqual(['page', 'link']);
 	});
@@ -121,13 +123,14 @@ describe('the context menu', () => {
 				'Save to WireLock',
 				'Default folder',
 				'Another folder',
+				'Save all tabs',
 			])
 		);
 	});
 
 	it('is there again after the browser starts', async () => {
 		await start();
-		await vi.waitFor(() => expect(menu).toHaveLength(3));
+		await vi.waitFor(() => expect(menu).toHaveLength(5));
 		menu = [];
 		await fakeBrowser.runtime.onStartup.trigger();
 		await vi.waitFor(() => expect(titles()).toEqual(GERMAN));
@@ -140,7 +143,7 @@ describe('a quick save', () => {
 
 	beforeEach(async () => {
 		await start();
-		await vi.waitFor(() => expect(menu).toHaveLength(3));
+		await vi.waitFor(() => expect(menu).toHaveLength(5));
 	});
 
 	it('hands the page over once and opens the popup', async () => {
@@ -153,6 +156,13 @@ describe('a quick save', () => {
 	it('knows when another folder was asked for', async () => {
 		choose(2);
 		expect(await ask()).toEqual([{ ...PAGE, choose: true }]);
+	});
+
+	it('hands over that all tabs of the window are wanted, once', async () => {
+		choose(4, {}, { url: 'chrome://newtab/', windowId: 7 });
+		expect(openPopup).toHaveBeenCalledOnce();
+		expect(await ask()).toEqual([{ tabs: true, windowId: 7 }]);
+		expect(await ask()).toEqual([null]);
 	});
 
 	it('takes a link with its text, else its address', async () => {

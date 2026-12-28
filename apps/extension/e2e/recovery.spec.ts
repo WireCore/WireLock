@@ -321,6 +321,14 @@ test('asks on a new device before it takes the keys which came back', async () =
 	await expect(warning).toContainText(orgPrint);
 	await inMenu(other, /^Alle Einträge/);
 	await expect(row(other, 'Erste')).toHaveCount(0);
+	// Usual after a recovery, so no alarm
+	const notice = other.locator('[data-notice]');
+	await expect(notice).toContainText(
+		'Ein Schlüssel wartet auf deine Bestätigung.'
+	);
+	await expect(notice).toContainText(
+		'Das ist nach einer Wiederherstellung normal.'
+	);
 
 	// The old password would hand over the private vaults: not before the characters of
 	// the device which made the access were looked at

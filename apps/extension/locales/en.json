@@ -428,7 +428,17 @@
 	"contextMenu": {
 		"save": "Save to WireLock",
 		"defaultFolder": "Default folder",
-		"otherFolder": "Another folder"
+		"otherFolder": "Another folder",
+		"allTabs": "Save all tabs"
+	},
+	"tabs": {
+		"title": "Save tabs",
+		"name": "Tabs from {date}",
+		"inWindow": "Tabs in this window",
+		"known": "already saved",
+		"none": "There is no tab in this window which WireLock can save.",
+		"submit": "Save {n} tab | Save {n} tabs",
+		"saved": "{n} tab saved | {n} tabs saved"
 	},
 	"quickSave": {
 		"unlockTitle": "Unlock to save",
@@ -1087,6 +1097,8 @@
 		"inOrg": "Something in “{org}” needs a check: {n} key | Something in “{org}” needs a check: {n} keys",
 		"notice": "Something is wrong with a key. | Something is wrong with {n} keys.",
 		"noticeText": "A part of your organisation may stay closed because of that. “Check” tells you what you can do.",
+		"released": "A key is waiting for your confirmation. | {n} keys are waiting for your confirmation.",
+		"releasedText": "This is normal after a recovery. Compare the fingerprint under “Check”.",
 		"ask": "A key waits for you to compare it. | {n} keys wait for you to compare them.",
 		"askText": "What is meant for this key waits until then.",
 		"known": "Until now",

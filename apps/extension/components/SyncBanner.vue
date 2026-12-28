@@ -266,6 +266,14 @@
 					text: t(isAsk ? 'keys.askText' : 'keys.noticeText'),
 				};
 			}
+			case 'released': {
+				if (props.checking) return undefined;
+				const { length } = toCheck.value.keys;
+				return {
+					title: t('keys.released', { n: length }, length),
+					text: t('keys.releasedText'),
+				};
+			}
 			// The settings show it themselves
 			case 'move':
 				return props.settings
@@ -303,7 +311,7 @@
 		)
 	);
 	const isCheck = computed(() =>
-		['keys', 'compare', 'oldKey'].includes(notice.value ?? '')
+		['keys', 'released', 'compare', 'oldKey'].includes(notice.value ?? '')
 	);
 	const isPlain = computed(
 		() => notice.value === 'offline' || notice.value === 'signedOut'

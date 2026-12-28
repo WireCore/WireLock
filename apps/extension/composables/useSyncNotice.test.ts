@@ -255,6 +255,44 @@ describe('a vault', () => {
 		expect(notice.value).toBeUndefined();
 	});
 
+	it('which is closed and gone comes before a key given back, but after a real warning', async () => {
+		const { notice, lostClosed, toCheck, seen } = await open();
+		const { _vaults, _closed } = await import('./itemStore');
+		const { orgReportItem } = await import('../utils/orgKeys');
+		type Report = NonNullable<
+			Awaited<ReturnType<typeof orgReportItem.getValue>>
+		>;
+		const warn = async (
+			...reasons: Report['warnings'][number]['reason'][]
+		) => {
+			const warnings = reasons.map((reason) => ({ org: 'o', reason }));
+			await orgReportItem.setValue({ stale: [], waiting: [], warnings });
+			await vi.waitFor(() =>
+				expect(toCheck.value.keys).toHaveLength(reasons.length)
+			);
+		};
+		const id = await vaultId();
+		await setStatus({ refused: { a: 'V-IP' } });
+		await warn('released');
+		expect(notice.value).toBe('released');
+		for (const reason of ['forged', 'changed'] as const) {
+			await warn('released', reason);
+			expect(notice.value).toBe('keys');
+		}
+
+		_vaults.value = [];
+		_closed.value = [id];
+		await setStatus({ lostVaults: [id], refused: { a: 'V-IP' } });
+		await vi.waitFor(() => expect(lostClosed.value).toEqual([id]));
+		expect(notice.value).toBe('keys');
+		await warn('released');
+		expect(notice.value).toBe('oldKey');
+		await seen();
+		expect(notice.value).toBe('released');
+		await seen();
+		expect(notice.value).toBe('refused');
+	});
+
 	it('is not called gone before the vaults have been read', async () => {
 		const { notice } = await open();
 		const { _isLoaded, _vaults } = await import('./itemStore');
