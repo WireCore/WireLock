@@ -300,6 +300,14 @@ company. In the limits of the plan for WireLock, set the key `vaults` to a numbe
   working**. Only new ones are refused, until enough are deleted.
 - WireLock ignores all other keys. How many people a company can have is limited by WireCloud.
 - A new number arrives with the next sign-in of somebody in the company, or once a day.
+- **WireLock does not say if the number has a typing error:** `"20"` in quotes, or `vault` for
+  `vaults`, means no limit. Owners and admins see the limit that counts under
+  **Organisation → Vaults**.
+
+**Very large companies.** When a company is deleted, the server ends all its memberships in one
+step, which may take 60 seconds at most. For 500 people with keys that took 5 seconds in a test on a
+development machine. A company with several thousand could fail there, and the reports behind it would
+wait.
 
 ## If something does not work
 
@@ -344,4 +352,6 @@ server: it then has no keys until it can load them.
 ## Backup and restore
 
 As in [self-hosting.md](self-hosting.md#backup). After a restore everyone signs in again,
-and with that each person gets the access they have in WireCloud at that moment.
+and with that each person gets the access they have in WireCloud at that moment. The keys of a
+company and the access to its vaults are those of the backup:
+[what to do then](self-hosting.md#organisations-after-a-restore).

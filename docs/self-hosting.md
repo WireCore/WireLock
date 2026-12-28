@@ -21,6 +21,9 @@ proxy on the same machine adds TLS.
   machines in the same network segment reach a port published on `127.0.0.1`.
 - About 3 GB of disk space and internet access. There is no ready-made image: Docker
   builds it from the source.
+- Memory: about 1 GB for the database and 500 MB for the server. In our tests with 6 CPUs the
+  database grew to 700 MB after many large changes and kept that until its next start; the
+  server used up to 350 MB while two vaults of the largest size got new keys at once.
 - A domain which points to the machine, and a reverse proxy with TLS. The
   extension accepts only `https` addresses, except `http://localhost` and
   `http://127.0.0.1`.
@@ -296,6 +299,24 @@ A restored server is as old as the backup:
   back the newer recovery key, so the one they noted down stays valid. Before
   changing either, they should lock WireLock and unlock it once with the current
   master password.
+- **Organisations are those of that day as well**, see below.
+
+### Organisations after a restore
+
+1. **Members who were removed since the backup are back**, with their access, and so is access to
+   vaults that was taken away since. The same goes for roles and teams. So before you tell people that
+   the server runs again, let an owner of each organisation sign in, remove them once more and take
+   the access away again. That also gives the vaults in question new keys.
+2. **WireLock asks about keys again** if any was renewed since: "A vault has an older key again", "The
+   organisation has another key than before". Tell people that you have restored a backup and from which
+   day. Only then is it right to accept, after [comparing](organisations.md#compare-fingerprints).
+   Whoever has a vault with a newer key and does not accept keeps it closed, and loses nothing.
+3. **People who joined or got access since** need a new invitation, or the vault shared again.
+4. **A [provisioner](provisioner.md#it-refuses-the-key-of-a-team)** gives out no key that is older than
+   the one it knows. If its log says `Refused`, set up a new one.
+
+With WireCloud, members, roles and teams follow at the next sign-in or the daily comparison. Access to
+single vaults and the keys do not: points 2 to 4 count there too.
 
 ## If the server is gone for good
 
