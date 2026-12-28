@@ -47,6 +47,20 @@ All notable changes to WireLock. The format follows
 - A server can sign people in through WireCloud instead of having accounts of its
   own: with the companies, teams and roles from there, and access that ends when it is
   taken away there. See [docs/wirecloud.md](docs/wirecloud.md).
+- **Organisations**, on a server: invite members, group them into teams and share vaults
+  with people or teams, to read, edit or manage. Vault keys are encrypted for each of them
+  on the device. See [docs/organisations.md](docs/organisations.md).
+- When somebody loses the access, WireLock renews the keys by itself and lists the entries
+  that person could know.
+- **Check keys** shows fingerprints to compare, and asks when a key is suddenly another one.
+- If an organisation allows it, admins can restore the access of a member who has lost master
+  password and recovery key. Private vaults stay closed to them.
+- A log of the organisation for owners and admins, kept for 90 days.
+- With WireCloud, companies can share vaults too. A plan can limit how many.
+- For operators: a [provisioner](docs/provisioner.md) hands out the keys of teams while no
+  admin is online. The server changes its database for organisations at the first start:
+  make a [backup](docs/self-hosting.md#updates) before, as an older server cannot use it
+  afterwards.
 - If two devices changed the same entry, WireLock merges what it can and asks for
   the rest: choose a version field by field, or keep both.
 - Moving all vaults to a server and back, which can be continued or cancelled
