@@ -139,6 +139,11 @@ It writes one line per event, with ids but without keys, names or addresses.
 | `Refused: member … has another key than before`               | An owner or admin compares the key in WireLock.                                                                |
 | `Refused: the server names another key for team …`            | Ask who runs the server, and see [below](#it-refuses-the-key-of-a-team).                                       |
 | `Not given: …`                                                | The server does not take a key. It is tried again. If new members keep waiting, look at the log of the server. |
+| `The key of the organisation is not stored again`             | It works on with the one it has. It is tried again.                                                            |
+| `Not read: who vouches for the new keys of others`            | It is tried again. Until then, a member with a renewed key gets nothing.                                       |
+| `Waiting: the organisation is suspended`                      | Nothing here. It goes on when WireCloud no longer suspends the organisation.                                   |
+| `Refused: the key of team … does not open`                    | New members of this team get nothing from it, the other teams go on. Ask who runs the server.                  |
+| `Refused: the key of the organisation does not open`          | Ask who runs the server. Remove the provisioner and set up a new one once this is settled.                     |
 | `Not cleared up`                                              | Nobody waits for it. It is tried again.                                                                        |
 | `Refused: the server names a key of the organisation which …` | Ask who runs the server. Remove the provisioner and set up a new one once this is settled.                     |
 | `Next try in … seconds`                                       | The server does not answer or refuses for now. If it stays so, look at the log of the server.                  |
