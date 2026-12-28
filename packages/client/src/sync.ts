@@ -12,10 +12,12 @@ import { push, type Apply, type Progress } from './push.ts';
 import { merged as settled, same, sameContent } from './settle.ts';
 import { dropGrants, isSealedFor, lostOf, toSeal } from './shared.ts';
 import type {
+	KeysDto,
 	Mark,
 	RefusalCode,
 	ReplicaStore,
 	StoredRecord,
+	SyncAnswer,
 	Unmoved,
 } from './types.ts';
 
@@ -29,6 +31,10 @@ export interface SyncResult {
 	// The user deleted the account on purpose. Nothing else was done.
 	reset: boolean;
 	keys?: KeysProblem;
+	// With `recovered`: what the server names instead
+	offered?: KeysDto;
+	// What waits for the person: a new record, and where help was asked for
+	recovery?: SyncAnswer['recovery'];
 	// Unsent, by `wl1:` key. `S-FL`: the account is full. `EX`: the id belongs
 	// to someone else and has to be replaced. `V-IP`: too large or damaged.
 	// `A-NATR`: the right to the vault is too weak. A change waits for a higher
@@ -86,7 +92,10 @@ export async function syncOnce(
 		const pass = await fetchPass(api, start);
 		if (pass.reset) return { ...result, reset: true };
 		result.keys = checkKeys(start, pass.keys);
+		result.recovery = pass.recovery;
 		if (result.keys === 'missing' || result.keys === 'other') return result;
+		if (result.keys === 'recovered')
+			return { ...result, offered: pass.keys! };
 
 		// The user can sign out while a request is under way
 		const applyFor =

@@ -1826,6 +1826,49 @@ describe('moving across', () => {
 	});
 });
 
+describe('another active user key', () => {
+	const publicKey = 'C'.repeat(42) + 'A';
+	const offer = (keyId: number) => {
+		const record = { ...accountRecord, keyId, publicKey };
+		const keys = { ...ben.server.data.keys!, record, revision: 2 };
+		ben.server.data.keys = keys;
+		return keys;
+	};
+
+	it('is not taken by a sync, and nothing goes to it', async () => {
+		ben.write(id('own'), 'own', P);
+		const before = structuredClone(await ben.read());
+		const keys = offer(2);
+		const result = await ben.sync();
+		expect(result).toMatchObject({ keys: 'recovered', offered: keys });
+		expect(ben.sent).toEqual([]);
+		expect(await ben.read()).toEqual(before);
+	});
+
+	it('is that of another account if it is no later one', async () => {
+		offer(1);
+		const result = await ben.sync();
+		expect(result.keys).toBe('other');
+		expect(result.offered).toBeUndefined();
+	});
+});
+
+it('passes on what waits for the person', async () => {
+	const recovery = {
+		next: { keyId: 2, publicKey: 'C'.repeat(42) + 'A', since: 5 },
+		requests: [{ id: 'r1', org: 'org-1', since: 6 }],
+	};
+	ben.network = async ({ path, send }) => {
+		const response = await send();
+		return path === 'sync'
+			? Response.json({ ...(await response.json()), recovery })
+			: response;
+	};
+	expect((await ben.sync()).recovery).toEqual(recovery);
+	ben.network = ({ send }) => send();
+	expect((await ben.sync()).recovery).toBeUndefined();
+});
+
 describe('after a recovery', () => {
 	const sealed = { keyId: 1, record: accountRecord };
 	beforeEach(async () => {

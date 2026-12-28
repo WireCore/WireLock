@@ -13,6 +13,8 @@
 //   srv:orgReport      what the last pass over the keys has found (`orgKeys.ts`)
 //   srv:kept           by id of a shared vault: old grants, and access that was lost
 //   srv:sealed         account records of before a recovery
+//   srv:next           what this device has made to ask for a recovery (`recovery.ts`)
+//   srv:offered        a later account record of the server, which nothing has opened here
 //   srv:unmoved        moves that left the entry where it was, until a sync tells
 //   srv:stamp          another value after each write of what is above
 //   srv:before:<id>    the account record before the last change from outside
@@ -26,6 +28,7 @@ import {
 	isHidden,
 	isStorable,
 	type Kept,
+	type KeysDto,
 	type Mark,
 	type OrgDto,
 	type Replica,
@@ -37,6 +40,7 @@ import {
 	type VaultState,
 } from '@wirelock/client';
 import { randomId, type AccountRecord } from '@wirelock/core';
+import { storage } from 'wxt/utils/storage';
 import type { OpenVaults } from './open';
 import { StorageError, isShared, type AnyVault } from './records';
 import { report } from './report';
@@ -61,11 +65,25 @@ const KEPT = 'srv:kept';
 const SEALED = 'srv:sealed';
 const UNMOVED = 'srv:unmoved';
 const STAMP = 'srv:stamp';
+const NEXT = 'srv:next';
+const OFFERED = 'srv:offered';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
 export const MOVE = 'srv:move';
 const CONFLICT = 'srv:conflict:';
 const MARK = 'srv:mark:';
+// Stored before anything is sent. The user key in `record` is sealed by the new master
+// password and the new recovery key only. `requests`: the open ones, as the server has named
+// them; `at`: when this device has asked.
+export interface NextAccess {
+	accountId: string;
+	record: AccountRecord;
+	requests: { id: string; org: string; at: number }[];
+}
+export const nextItem = storage.defineItem<NextAccess>(`local:${NEXT}`);
+// Of the last sync which has found it: `takeKeys`
+export const offeredItem = storage.defineItem<KeysDto>(`local:${OFFERED}`);
+
 export const markKey = (key: string) => MARK + key;
 export const revisionKey = (key: string) => REVISION + key;
 export const beforeKey = (accountId: string) => `srv:before:${accountId}`;
@@ -623,6 +641,63 @@ export async function storeAccount(
 	// The other part came from the server, and may never have opened
 	if (change.password && change.recovery)
 		await dropBefore(accountId).catch(report);
+}
+
+// Takes `record`, with another user key, for the one here, once a secret has opened it. In one
+// write with that, private vaults count as sealed to the key before, whose record stays:
+// no sync may take them for another account's, and what waits in them stays as it is. Call
+// inside the vault and the items lock.
+export async function takeKeys(
+	accountId: string,
+	record: AccountRecord,
+	{ revision, sealed = [] }: KeysDto
+): Promise<void> {
+	const { now } = parse(await local().get(null));
+	const key = ACCOUNT + accountId;
+	const mine = now.records.get(key) as unknown as AccountRecord;
+	const { keyId } = mine;
+	const before = await readBefore(accountId);
+	const old = [...sealed, ...now.sealed, { keyId, record: mine }];
+	// It may be the only one of the two which opens
+	if (before) old.push({ keyId, record: before });
+	const texts = old.map((one) => JSON.stringify(one));
+	const seal = <T extends StoredRecord | null | undefined>(vault: T): T =>
+		vault && vault.org === undefined && vault.sealed === undefined
+			? { ...vault, sealed: keyId }
+			: vault;
+	const written: Record<string, unknown> = {
+		[COPY + key]: record,
+		[revisionKey(key)]: revision,
+		[SEALED]: old.filter((_, i) => texts.indexOf(texts.at(i)!) === i),
+		...{ [NEXT]: null, [OFFERED]: null, [beforeKey(accountId)]: null },
+		[STAMP]: randomId(),
+	};
+	for (const [name, vault] of now.records)
+		if (name.startsWith(VAULT_KEY))
+			Reflect.set(written, COPY + name, seal(vault));
+	for (const [name, mark] of now.marks) {
+		if (!name.startsWith(VAULT_KEY)) continue;
+		const { base, sent, theirs } = mark;
+		Reflect.set(written, markKey(name), {
+			...{ ...mark, base: seal(base) },
+			...(sent !== undefined && { sent: seal(sent) }),
+			...(theirs && {
+				theirs: {
+					...{ ...theirs, record: seal(theirs.record) },
+					...(theirs.server && {
+						server: {
+							...theirs.server,
+							record: seal(theirs.server.record),
+						},
+					}),
+				},
+			}),
+		});
+	}
+	await local().set(written);
+	await local()
+		.remove([NEXT, OFFERED, beforeKey(accountId)])
+		.catch(report);
 }
 
 // Whose copy it is

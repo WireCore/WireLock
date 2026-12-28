@@ -23,6 +23,7 @@ import {
 	createOrgKey,
 	openVouch,
 	proveGrant,
+	wrapMembershipKey,
 	wrapOrgKey,
 	wrapRecovery,
 	wrapTeamKey,
@@ -94,7 +95,8 @@ export interface OrgWarning {
 		| ('vaultKey' | 'vaultOlder')
 		| NotKnown;
 	// What the server names now. With `changed` and `confirm` for `acceptPin`, with
-	// `own` and `pins` for `acceptOwn`; missing: it has none.
+	// `own` and `pins` for `acceptOwn`; missing: it has none. With `released` that of the
+	// organisation from which the own one comes, for `acceptReleased`.
 	key?: PublicKey;
 	// With `vaultKey` and `vaultOlder`, for `acceptVaultKey`
 	vault?: ShownKey & { id: string };
@@ -508,15 +510,32 @@ async function runOrg(
 	}
 	const known = await openKnown(org, state, opened, pass.vaults);
 	if (typeof known === 'string') {
-		const { keyId, publicKey } = org.key;
+		const { keyId, publicKey, from } = org.key;
 		// For the click
-		if (known === 'pins') await saveState(opened, org.id, state);
+		if (known === 'pins' || known === 'released')
+			await saveState(opened, org.id, state);
+		if (known === 'released')
+			return warn({ reason: known, key: { keyId, publicKey: from! } });
 		return warn({
 			reason: known,
-			...(known !== 'closed' && { key: { keyId, publicKey } }),
+			...(['own', 'pins'].includes(known) && {
+				key: { keyId, publicKey },
+			}),
 		});
 	}
 	const { key: me, pins } = known;
+	if (org.key.from !== undefined) {
+		// Before all else: until then the server takes nothing which is sealed with it
+		const { keyId } = org.key;
+		const body = await wrapMembershipKey(
+			...([state.userId, org.id, keyId, me, opened.userKey] as const)
+		);
+		const code = await refusalOf(
+			ask('PUT', `${path}/membership-key/mine`, body)
+		);
+		if (!code || code === 'M-VER') pass.hasChanged = true;
+		return;
+	}
 
 	const { orgKey } = org;
 	const isManager = org.role !== 'member';
@@ -792,7 +811,8 @@ export async function syncOrgKeys(
 		if (orgs.length === 0 && !last) return false;
 		if (!at || !owner || last?.at === at || !isOpen()) return false;
 		// The keys on the server are not those of the copy
-		if (keys === 'missing' || keys === 'other') return false;
+		if (['missing', 'other', 'recovered'].includes(keys ?? ''))
+			return false;
 		try {
 			const ask = asking(opened, owner, isOpen);
 			const { report, hasChanged } = await runOrgKeys(
@@ -934,6 +954,33 @@ export const acceptOwn = (
 			await saveKnown(opened, org, known);
 		}
 	);
+
+// The user takes the membership key which has come after a recovery. `key`: that of the
+// organisation, with which it was sealed as the warning names it.
+export const acceptReleased = (
+	opened: Opened,
+	{ org: id }: Pick<OrgWarning, 'org'>,
+	key: PublicKey
+): Promise<void> =>
+	answer(
+		...([opened, id] as const),
+		({ reason }) => reason === 'released',
+		key,
+		async (org, before) => {
+			if (org.key?.from !== key.publicKey)
+				throw new StorageError('changed');
+			const released = key.publicKey;
+			await saveState(opened, id, { ...before, released });
+		}
+	);
+
+// The user gives up the membership key, which the server has forgotten already. The next
+// pass makes a new one.
+export const noteGivenUp = (opened: Opened, id: string): Promise<void> =>
+	withOrgsLock(async () => {
+		const before = (await readOrgs()).states.get(id);
+		if (before) await saveState(opened, id, { ...before, isGone: true });
+	});
 
 // The user lets the key pass which a warning `vaultKey` or `vaultOlder` names, and no
 // other one: what waits in the vault is sealed to it then.

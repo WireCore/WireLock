@@ -42,6 +42,8 @@ export const _trash = shallowRef<Trashed[]>([]);
 export const _tags = shallowRef<Tag[]>([]);
 export const _vaults = shallowRef<Vault[]>([]);
 export const _shared = ref(0);
+// Ids of private vaults which are still sealed to the key from before a recovery
+export const _locked = shallowRef<string[]>([]);
 // The vaults which somebody can read no more since `at`, for who manages them. `entries`:
 // those with the same content since. `isHere`: another one waits here for the server.
 export interface Exposed {
@@ -73,6 +75,7 @@ watch(
 		_tags.value = [];
 		_vaults.value = [];
 		_shared.value = 0;
+		_locked.value = [];
 		_exposed.value = [];
 		places.clear();
 		privateIds.clear();
@@ -156,6 +159,11 @@ async function read(call: number) {
 	_trash.value = trash.filter(isKnown);
 	_tags.value = tags;
 	_shared.value = rights.size;
+	_locked.value = [...records.vaults].flatMap(([id, vault]) =>
+		vault.account === opened.accountId && vault.sealed !== undefined
+			? [id]
+			: []
+	);
 	const isTag = new Set(tags.map(({ id }) => id));
 	_exposed.value = exposed.map((vault) => ({
 		...vault,

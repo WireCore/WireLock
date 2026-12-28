@@ -49,6 +49,8 @@ type StorageErrorCode =
 	| 'moving'
 	// The password was changed on another device, and has not opened here yet
 	| 'notOpened'
+	// Private vaults are still sealed to the user key from before a recovery
+	| 'sealed'
 	// Of a vault of an organisation: it is made on the server, and never a private one
 	| 'shared'
 	// Of one, too: the person may not do that there, or not any more
@@ -96,6 +98,7 @@ export type AnyVault = VaultRecord &
 		| 'nameVersion'
 		| 'stale'
 		| 'exposedAt'
+		| 'sealed'
 	>;
 
 export interface Records {

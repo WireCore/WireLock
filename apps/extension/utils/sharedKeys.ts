@@ -8,6 +8,7 @@ import {
 	openMembershipKey,
 	openOrgKey,
 	openPins,
+	openReleased,
 	openTeamKey,
 	openVaultKey,
 	openVaultName,
@@ -15,11 +16,13 @@ import {
 	sealPins,
 	type KeyPair,
 	type Pins,
+	type UserKey,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import { admit, isSameAnchor, nameAnchor, type KnownAnchors } from './anchors';
 import {
 	ORG,
+	cameFrom,
 	checkPin,
 	isDisputed,
 	isPinned,
@@ -62,6 +65,8 @@ export interface OrgState {
 	made?: string;
 	// The user knows that `own` is gone from the server
 	isGone?: true;
+	// The key of the organisation from which the user takes `own` after a recovery
+	released?: string;
 	// Of the list on the server which is in `pins`
 	revision?: number;
 	unsent: Unsent;
@@ -80,7 +85,7 @@ export const newState = (userId: string): OrgState => ({
 
 export interface Known extends Omit<
 	OrgState,
-	'pins' | 'own' | 'made' | 'isGone'
+	'pins' | 'own' | 'made' | 'isGone' | 'released'
 > {
 	own: OwnRecord;
 	key: KeyPair;
@@ -249,17 +254,29 @@ export function look(
 	return found !== 'changed';
 }
 
-// Opens a membership key of one's own. After a recovery it is sealed otherwise.
-// shortcut: no such key opens here, until recoveries in organisations are built
-async function openOwn(
+// Opens a membership key of one's own with the user key it is sealed to. With `from`,
+// somebody else has sealed it after a recovery, with the org key: whether that is the known
+// one is up to `openKnown`.
+export const openOwn = (
 	id: string,
-	key: NonNullable<OrgDto['key']>,
+	{ keyId, publicKey, wrap, from }: OwnRecord & { from?: string },
 	userId: string,
-	{ userKey }: Opened
-): Promise<KeyPair | null> {
-	if (key.userKeyId !== undefined || key.from !== undefined) return null;
-	return openMembershipKey(userId, id, key, userKey).catch(() => null);
-}
+	userKey: UserKey
+): Promise<KeyPair | null> =>
+	(from === undefined
+		? openMembershipKey(userId, id, { keyId, publicKey, wrap }, userKey)
+		: openReleased(
+				...([
+					userId,
+					id,
+					keyId,
+					wrap,
+					userKey,
+					from,
+					publicKey,
+				] as const)
+			)
+	).catch(() => null);
 
 async function readAnchors(
 	id: string,
@@ -273,7 +290,7 @@ async function readAnchors(
 	const by =
 		store.own.publicKey === own.publicKey
 			? key
-			: await openOwn(id, { ...store.own, stale: false }, userId, opened);
+			: await openOwn(id, store.own, userId, opened.userKey);
 	const anchors = new Map(
 		Object.entries(
 			(by &&
@@ -354,8 +371,10 @@ export const saveAnchors = async (
 
 // Why nothing opens. `closed`: the own membership key does not. `own`: it is not
 // the one which was in use here, nor a later one. `pins`: this device does not know
-// the key and the server has no pins, although whoever made it has stored some.
-export type NotKnown = 'closed' | 'own' | 'pins';
+// the key and the server has no pins, although whoever made it has stored some. `sealed`:
+// it is still sealed to the user key from before a recovery. `released`: it opens, but this
+// device cannot tell whether an admin of the organisation has sealed it.
+export type NotKnown = 'closed' | 'own' | 'pins' | 'sealed' | 'released';
 
 // Nobody vouches for a new org key to whoever has renewed it. But only a device of the
 // person can have sealed it with the own membership key, and does so with none but the
@@ -390,12 +409,13 @@ export async function openKnown(
 	const { id, key: record } = org;
 	const { userId, own, pins: sealed, made, managers } = before;
 	if (!record) return 'closed';
+	if (record.userKeyId !== undefined) return 'sealed';
 	const { keyId, publicKey, wrap } = record;
 	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
 	const isKnown = isSame || made === publicKey;
 	const isMine = isKnown || isAccepted;
 	if (own && !isMine && keyId <= own.keyId) return 'own';
-	const key = await openOwn(id, record, userId, opened);
+	const key = await openOwn(id, record, userId, opened.userKey);
 	if (!key) return 'closed';
 	const open = (pins: string, by: KeyPair) =>
 		openPins(userId, id, pins, by).catch(() => null);
@@ -409,10 +429,16 @@ export async function openKnown(
 	if (own && sealed) {
 		const by = isSame
 			? key
-			: await openOwn(id, { ...own, stale: false }, userId, opened);
+			: await openOwn(id, own, userId, opened.userKey);
 		mine = by && (await open(sealed, by));
 		if (!mine && !isAccepted) return 'own';
 	}
+	// Whoever has the login can ask for a recovery, and the server can invent one. Only the
+	// key which was in use here, from the org key which is known here, speaks for itself.
+	const { from } = record;
+	const isFromOrg = isSame && !!from && cameFrom(mine ?? {}, ORG, from);
+	if (from && !isFromOrg && !isAccepted && before.released !== from)
+		return 'released';
 	// The same after a click: only what the list leads to goes along
 	if (!isKnown && isAccepted) mine = laterPins(mine ?? {}, theirs);
 

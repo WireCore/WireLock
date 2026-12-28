@@ -18,6 +18,7 @@ import {
 	changedRecords,
 	copyAccountId,
 	createReplicaStore,
+	offeredItem,
 	readPending,
 	removeCopy,
 	serverArea,
@@ -45,6 +46,7 @@ export interface SyncStatus {
 	retryAt?: number;
 	// The rest is as in `SyncResult`
 	keys?: SyncResult['keys'];
+	recovery?: SyncResult['recovery'];
 	refused?: Record<string, RefusalCode>;
 	lostVaults?: string[];
 	// Until the user has answered
@@ -154,7 +156,7 @@ const union = (before: string[] = [], more: string[]) => [
 ];
 
 async function saveResult(owner: string, result: SyncResult): Promise<void> {
-	const { keys, refused, lostVaults } = result;
+	const { keys, refused, lostVaults, recovery } = result;
 	const { toConfirm: before = [] } = await statusItem.getValue();
 	const asked = [...new Set([...before, ...result.toConfirm])];
 	const there = await serverArea.get(asked.map((id) => VAULT + id));
@@ -162,10 +164,15 @@ async function saveResult(owner: string, result: SyncResult): Promise<void> {
 	const left = new Set(result.unmoved.map(({ key }) => key));
 	const undone = await undoneIn(refused);
 	const synced = await syncedVaults();
+	// First: the status says that it is there
+	if (result.offered) await offeredItem.setValue(result.offered);
+	else if (keys !== 'missing' && keys !== 'other')
+		await offeredItem.removeValue();
 	await updateStatus((now) => ({
 		owner: keys === 'missing' || keys === 'other' ? now.owner : owner,
 		syncedAt: Date.now(),
 		keys,
+		recovery,
 		refused: Object.fromEntries(refused),
 		lostVaults,
 		toConfirm: asked.filter((id) => VAULT + id in there),

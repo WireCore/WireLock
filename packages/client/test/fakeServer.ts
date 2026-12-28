@@ -172,7 +172,10 @@ export class FakeServer {
 			if (reached < seq) answer.more = true;
 			answer.vaults.push({
 				...(vault.org === undefined
-					? { key: vault.key! }
+					? {
+							key: vault.key!,
+							...(vault.sealed && { sealed: vault.sealed }),
+						}
 					: this.org!.wrap(this.person, vault)),
 				...{ id, name, revision, epoch },
 				seq: reached,
@@ -235,6 +238,8 @@ export class FakeServer {
 				}
 				if (vault.name === null)
 					return refused(revision === 0 ? 'EX' : 'NF');
+				if (vault.org === undefined && vault.sealed)
+					return refused('S-SL');
 				if (vault.org !== undefined && key !== undefined)
 					return refused('V-IP');
 				if (!allows(this.right(vault), 'manage'))
@@ -294,6 +299,8 @@ export class FakeServer {
 				const { v, k, d, t, kv } = change;
 				const target = vaults.get(v);
 				if (!target || target.name === null) return refused('NF');
+				if (target.org === undefined && target.sealed)
+					return refused('S-SL');
 				if (!allows(this.right(target), 'write'))
 					return refused('A-NATR');
 				if (!inEpoch(target)) return refused('S-EP');

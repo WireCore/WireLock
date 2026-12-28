@@ -877,10 +877,14 @@ export async function renewStale(
 async function openKept(
 	vault: string,
 	{ org, memberId = '', member, group, via, team = '', ...grant }: OldGrant,
-	{ userId }: Known,
+	{ userId, own: now, key: me }: Known,
 	{ userKey }: Opened
 ) {
-	const own = await openMembershipKey(userId, org, member!, userKey);
+	// After a recovery the wrap of that time does not open any more
+	const own =
+		member!.publicKey === now.publicKey
+			? me
+			: await openMembershipKey(userId, org, member!, userKey);
 	const pair = async () => {
 		const { keyId, publicKey, wrap, from } = group!;
 		return via === 'org'

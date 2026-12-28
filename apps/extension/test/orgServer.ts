@@ -21,6 +21,7 @@ import type {
 } from '../../../packages/client/test/fakeOrg.ts';
 import type { Opened } from '../composables/useAuth';
 import { withAnchorsLock, withItemsLock } from '../utils/vault';
+import { RecoveryDesk } from './recoveryServer';
 import { TestServer, signIn } from './server';
 
 type Role = OrgDto['role'];
@@ -37,7 +38,9 @@ interface Member {
 	id: string;
 	role: Role;
 	resting: boolean;
-	key: (PublicPart & { wrap: string; userKeyId?: number }) | null;
+	key:
+		| (PublicPart & { wrap: string; userKeyId?: number; from?: string })
+		| null;
 	lastKeyId: number;
 	pins?: string;
 	pinsRevision: number;
@@ -154,6 +157,7 @@ export class OrgServer {
 	readonly vaults = new Map<string, Vault>();
 	orgKey: (PublicPart & { wraps: Map<string, Sent> }) | null = null;
 	recovery = false;
+	readonly desk = new RecoveryDesk(this);
 	// Before the others in the list
 	readonly more: KeyRequest[] = [];
 	adminsSeeAll = true;
@@ -245,6 +249,7 @@ export class OrgServer {
 		if (resting) return basis;
 		const holdsOrg = !!this.orgKey?.wraps.has(person);
 		const requests = this.requestsOf(person).length;
+		const recoveryRequests = this.desk.list(person).length;
 		const teams = [...this.teams.values()].map((team) => ({
 			...{ id: team.id, name: team.name ?? team.id, key: team.key },
 			members: [...team.members].map(this.memberId),
@@ -272,6 +277,7 @@ export class OrgServer {
 					member.recovery.keyId === member.key?.keyId,
 			}),
 			requests,
+			...(recoveryRequests > 0 && { recoveryRequests }),
 			...(member.vouches.length > 0 && {
 				vouches: member.vouches.length,
 			}),
@@ -351,8 +357,11 @@ export class OrgServer {
 	// The routes of the keys; undefined: another one
 	answer(
 		person: string,
-		{ method, path, body, headers }: Parameters<TestServer['intercept']>[0]
+		call: Parameters<TestServer['intercept']>[0]
 	): Response | undefined {
+		const own = this.desk.answer(person, call);
+		if (own) return own;
+		const { method, path, body, headers } = call;
 		const token = headers.get('authorization') ?? '';
 		if (path.endsWith('/keys/me/proof')) this.proven.add(token);
 		const parts = path.slice('/api/v1/'.length).split('/');
@@ -403,7 +412,18 @@ export class OrgServer {
 		}
 		if (route === 'GET orgs audit') return say(200, this.log);
 		if (route === 'PATCH orgs policy') {
-			const { adminsSeeAll } = body as { adminsSeeAll: boolean };
+			const {
+				adminsSeeAll = this.adminsSeeAll,
+				recovery = this.recovery,
+			} = body as { adminsSeeAll?: boolean; recovery?: boolean };
+			if (!this.orgKey) return no('O-NK');
+			if (recovery && !adminsSeeAll) return no('RC-D36');
+			if (this.recovery && !recovery) {
+				this.desk.requests = [];
+				for (const other of this.members.values())
+					delete other.recovery;
+			}
+			this.recovery = recovery;
 			const vaults = [...this.vaults.values()];
 			const vaultIds = vaults
 				.filter(({ grants }) => {
@@ -547,6 +567,34 @@ export class OrgServer {
 			return say(204);
 		}
 		if (!member.key) return no('M-NF', 404);
+		if (route === 'DELETE orgs membership-key') {
+			const { userKeyId, from, publicKey } = member.key;
+			if (userKeyId === undefined && !from) return no('M-KE');
+			this.orgKey?.wraps.delete(person);
+			for (const { wraps } of this.teams.values()) wraps.delete(person);
+			for (const { grants } of this.vaults.values())
+				grants.delete(`member:${person}`);
+			this.markSentBy(publicKey);
+			member.key = null;
+			delete member.recovery;
+			return say(204);
+		}
+		if (member.key.userKeyId !== undefined) return no('M-SL');
+		if (route === 'PUT orgs membership-key/mine') {
+			const { keyId, publicKey, wrap } = sent;
+			if (!isFields(sent, ['keyId', 'publicKey', 'wrap']))
+				return no('V-IP', 400);
+			if (typeof wrap !== 'string') return no('V-IP', 400);
+			const own = member.key;
+			if (own.keyId !== keyId || own.publicKey !== publicKey)
+				return no('M-VER');
+			member.key = { ...own, wrap };
+			delete member.key.from;
+			this.desk.requests = this.desk.requests.filter(
+				(one) => one.person !== person
+			);
+			return say(204);
+		}
 		if (route === 'PUT orgs membership-key/pins') {
 			if (sent.revision !== member.pinsRevision) return no('S-CF');
 			member.pins = sent.pins;
@@ -1196,6 +1244,8 @@ export class Person {
 		this.server = new TestServer();
 		this.server.data.org = org as unknown as FakeOrg;
 		this.server.data.person = name;
+		org.desk.servers.set(name, this.server);
+		this.server.recovery = () => org.desk.of(name);
 		const fetch = this.server.fetch;
 		this.server.fetch = (url, init) => {
 			org.after = new URL(url).searchParams.get('after') ?? '';

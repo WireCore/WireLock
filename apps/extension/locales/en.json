@@ -1627,5 +1627,8 @@
 		"toCheck": "Nothing is left. You can finish this for everyone. | One entry is still left. Check whether you have to change it. | {n} entries are still left. Check what you have to change.",
 		"check": "Check entries",
 		"back": "Back to the organisation"
+	},
+	"access": {
+		"moveSealed": "Your private vaults are still locked with your old access. Enter your old master password or your old recovery key first. Elsewhere they can never be opened again."
 	}
 }

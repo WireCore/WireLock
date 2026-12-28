@@ -1627,5 +1627,8 @@
 		"toCheck": "Es ist nichts mehr offen. Du kannst das für alle abschließen. | Ein Eintrag ist noch offen. Prüfe, ob du ihn ändern musst. | {n} Einträge sind noch offen. Prüfe, was du ändern musst.",
 		"check": "Einträge prüfen",
 		"back": "Zurück zur Organisation"
+	},
+	"access": {
+		"moveSealed": "Deine privaten Tresore sind noch mit deinem alten Zugang verschlossen. Gib erst dein altes Master-Passwort oder deinen alten Recovery-Key ein. Anderswo gehen sie nicht mehr auf."
 	}
 }

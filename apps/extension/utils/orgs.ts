@@ -108,7 +108,7 @@ export const deleteOrg = (ask: Ask, org: string) =>
 export const setPolicy = (
 	ask: Ask,
 	org: string,
-	policy: { adminsSeeAll: boolean; recovery?: false }
+	policy: { adminsSeeAll?: boolean; recovery?: boolean }
 ) => ask('PATCH', `orgs/${inUrl(org)}/policy`, policy);
 
 // The newest events, or those before the one with the id `before`. `actor`: a `userId`
@@ -175,7 +175,7 @@ export const changeGrant = (
 ) => ask('PATCH', grantPath(vault, to), { right });
 
 // One which is gone already is what was wanted
-function unlessGone(error: unknown) {
+export function unlessGone(error: unknown) {
 	if (!(error instanceof ApiError && error.code === 'NF')) throw error;
 }
 export const removeGrant = (
@@ -227,6 +227,61 @@ export async function listRequests(
 		after = last;
 	}
 }
+
+// Somebody who has lost their access asks for the membership key. `publicKey`: of the user
+// key to seal it to, which the person has to confirm; `membershipPublicKey`: of the key in
+// `wrap`.
+export interface RecoveryRequest {
+	id: string;
+	memberId: string;
+	userKeyId: number;
+	publicKey: string;
+	membershipKeyId: number;
+	membershipPublicKey: string;
+	orgKeyId: number;
+	wrap: string;
+	since: number;
+}
+const isRecovery = (value: unknown): value is RecoveryRequest =>
+	has(['id', 'memberId', 'publicKey', 'membershipPublicKey', 'wrap'])(
+		value
+	) &&
+	['userKeyId', 'membershipKeyId', 'orgKeyId', 'since'].every((name) =>
+		Number.isSafeInteger(Reflect.get(value as object, name))
+	);
+
+// Those of others, for the holders of the org key
+export const listRecoveries = (ask: Ask, org: string) =>
+	ask(
+		'GET',
+		`orgs/${inUrl(org)}/recovery-requests`,
+		undefined,
+		listOf(isRecovery)
+	);
+
+const recoveryPath = (id: string) => `recovery-requests/${inUrl(id)}`;
+
+// With what was shown: if anything is another one by now, the server refuses
+export const approveRecovery = (
+	ask: Ask,
+	shown: RecoveryRequest,
+	wrap: string
+) => {
+	const { id, userKeyId, publicKey, membershipKeyId, orgKeyId } = shown;
+	return ask('POST', `${recoveryPath(id)}/approve`, {
+		...{ userKeyId, publicKey, membershipKeyId, orgKeyId, wrap },
+	});
+};
+
+export const denyRecovery = (ask: Ask, id: string) =>
+	ask('DELETE', recoveryPath(id));
+
+// The own membership key: from an open account, for the user key it has now
+export const askRecovery = (ask: Ask, org: string) =>
+	ask('POST', `orgs/${inUrl(org)}/recovery-requests`);
+
+export const giveUpKey = (ask: Ask, org: string) =>
+	ask('DELETE', `orgs/${inUrl(org)}/membership-key`);
 
 // The members to whom somebody still has to pass on the org key
 export const withoutOrgKey = async (ask: Ask, org: string): Promise<string[]> =>

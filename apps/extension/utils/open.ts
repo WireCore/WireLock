@@ -91,6 +91,9 @@ export async function openItems(
 			const account = records.vaults.get(record.v)?.account;
 			if (account !== undefined && account !== opened.accountId)
 				return null;
+			// Of a private vault from before a recovery: it shows as a whole, and nobody
+			// may delete what is in it one by one
+			if (records.vaults.get(record.v)?.sealed !== undefined) return null;
 			// Its vault is out of reach, and only a change of it waits: `isHidden`
 			if (account === undefined && isShared(record)) return null;
 			const content = await openContent(id, record, vaults);

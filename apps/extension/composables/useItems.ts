@@ -57,6 +57,7 @@ import {
 	_tags,
 	_trash,
 	_shared,
+	_locked,
 	_vaults,
 	changeVaults,
 	current,
@@ -539,7 +540,8 @@ async function emptyTrash(ids?: string[]): Promise<void> {
 					([, { v, t }]) =>
 						isTrashed(t) &&
 						may(rights.get(v), 'manage') &&
-						records.vaults.get(v)?.account === opened.accountId
+						records.vaults.get(v)?.account === opened.accountId &&
+						records.vaults.get(v)?.sealed === undefined
 				)
 				.map(([id]) => id);
 		await writeRecords(
@@ -822,6 +824,7 @@ export function useItems() {
 		vaults: _vaults,
 		// Those of organisations, also what does not open
 		sharedCount: _shared,
+		lockedVaults: _locked,
 		ownVaults,
 		writable,
 		writableItems,

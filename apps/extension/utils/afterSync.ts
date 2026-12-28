@@ -3,6 +3,7 @@ import {
 	compareEntries,
 	isHidden,
 	mergeEntry,
+	oldKeysIn,
 	same,
 	writeMerge,
 	type Entry,
@@ -597,6 +598,50 @@ async function resealVault(
 	};
 }
 
+// The server has the vault sealed to the user key of today, and here it is still sealed to
+// the one from before a recovery: the old secret was entered, here or on another device. It
+// is the same key if both names open with it.
+async function unsealVault(
+	now: Replica,
+	id: string,
+	{ userKey }: Opened
+): Promise<ReplicaPatch | null> {
+	const vault = VAULT + id;
+	const mine = now.records.get(vault);
+	const mark = now.marks.get(vault);
+	const target = mark?.theirs?.server ?? mark?.theirs;
+	const there = target?.record;
+	if (mine?.sealed === undefined || !there || there.sealed !== undefined)
+		return null;
+	const record = { ...mine, key: there.key };
+	delete record.sealed;
+	await openVault(id, record as VaultRecord, userKey);
+	const isNamedHere = record.name !== there.name;
+	const wasNamedThere = mark?.base?.name !== there.name;
+	const { revision } = target;
+	const records = new Map([...now.records, [vault, record]]);
+	const needed = oldKeysIn({ ...now, records });
+	return {
+		records: new Map([[vault, record]]),
+		// The lost password opens nothing here any more
+		sealed: now.sealed.filter(
+			({ keyId }) => keyId !== mine.sealed || needed.has(keyId)
+		),
+		revisions: new Map([[vault, revision]]),
+		marks: new Map([
+			[
+				vault,
+				isNamedHere
+					? {
+							...{ revision, base: there },
+							...(wasNamedThere && { theirs: target }),
+						}
+					: undefined,
+			],
+		]),
+	};
+}
+
 // Whether the key which the server has for the vault does not open here. Then
 // `resealVault` cannot help, and nothing in the vault is sent.
 async function isClosed(
@@ -704,6 +749,9 @@ export async function mergeAll(
 		const id = key.slice(VAULT.length);
 		// One whose key does not open here must not keep the others waiting
 		if (!key.startsWith(VAULT)) continue;
+		await replace(store, (now) => unsealVault(now, id, opened)).catch(
+			report
+		);
 		if (await isClosed(await store.read(), id, opened)) await setSign(key);
 		else
 			await replace(store, (now) => resealVault(now, id, opened)).catch(

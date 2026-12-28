@@ -62,6 +62,7 @@ export function moveFailureOf(error: unknown): Failure {
 	if (error instanceof LossError) return { text: 'serverMove.notSynced' };
 	if (error instanceof StorageError) {
 		if (error.code === 'notOpened') return { text: 'serverMove.notOpened' };
+		if (error.code === 'sealed') return { text: 'access.moveSealed' };
 		if (error.code === 'full') return { text: 'move.full' };
 		if (error.code === 'itemTooLarge')
 			return { text: 'settings.itemLimit' };

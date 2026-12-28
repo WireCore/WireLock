@@ -1,6 +1,7 @@
 import { expect, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { toBase64Url, type AccountRecord } from '@wirelock/core';
+import type { SyncAnswer } from '@wirelock/client';
 import type { SeenAccount } from '../utils/server';
 import { FakeServer } from '../../../packages/client/test/fakeServer.ts';
 
@@ -45,6 +46,8 @@ export class TestServer {
 	>();
 	private tokens = new Map<string, { fresh: boolean; proven: boolean }>();
 	private count = 0;
+	// What waits for the person, as the sync tells it
+	recovery: () => SyncAnswer['recovery'] = () => undefined;
 
 	constructor() {
 		vi.stubGlobal('fetch', this.fetch);
@@ -58,6 +61,11 @@ export class TestServer {
 
 	// Every session is over
 	expire = () => this.tokens.clear();
+	endAllBut = (token: string) =>
+		[...this.tokens.keys()].forEach(
+			(other) => other !== token && this.tokens.delete(other)
+		);
+	session = (token: string) => this.tokens.get(token);
 	age = () => this.tokens.forEach((session) => (session.fresh = false));
 
 	paths = () => this.calls.map(({ path }) => path);
@@ -129,7 +137,12 @@ export class TestServer {
 		}
 		if (path === '/api/v1/sync' || path === '/api/v1/changes') {
 			const result = this.data.handle(path.split('/').at(-1)!, body);
-			return answer(result.status, result.body);
+			const recovery = path.endsWith('/sync') && this.recovery();
+			const more = recovery && { recovery };
+			return answer(result.status, {
+				...(result.body as object),
+				...more,
+			});
 		}
 		return this.keys(method, path, body, session, answer);
 	}

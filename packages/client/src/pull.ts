@@ -25,6 +25,7 @@ import type {
 	OrgDto,
 	Replica,
 	StoredRecord,
+	SyncAnswer,
 	SyncRequest,
 	VaultDto,
 	VaultState,
@@ -34,9 +35,12 @@ import type {
 const NO_EPOCH = 'A'.repeat(22);
 
 // `missing`: the server has none. `older`: from a restored backup. `other`:
-// this login belongs to another account; nothing is synced then. `waiting`: the
-// server has newer ones, but those of the device wait in the queue.
-export type KeysProblem = 'missing' | 'older' | 'other' | 'waiting';
+// this login belongs to another account; nothing is synced then. `recovered`: the
+// account has a later user key, as after a recovery, which has to be opened first;
+// nothing is synced either. `waiting`: the server has newer ones, but those of the device
+// wait in the queue.
+export type KeysProblem =
+	'missing' | 'older' | 'other' | 'recovered' | 'waiting';
 
 export const accountOf = ({ records }: Replica): string | undefined =>
 	[...records]
@@ -60,6 +64,7 @@ export interface Pass {
 	orgs: OrgDto[] | undefined;
 	// Vaults which came in full, also if they are gone by now
 	full: Set<string>;
+	recovery?: SyncAnswer['recovery'];
 }
 
 // shortcut: a pass is in memory until it is complete and starts again if it is
@@ -100,6 +105,7 @@ export async function fetchPass(api: Api, now: Replica): Promise<Pass> {
 		};
 		const answer = await api.sync(request);
 		pass.keys = answer.keys;
+		pass.recovery = answer.recovery;
 		if (answer.orgs)
 			pass.orgs = mergeOrgs(pass.orgs ?? now.orgs, answer.orgs);
 		if (answer.reset) return { ...pass, reset: true };
@@ -179,8 +185,9 @@ export function checkKeys(
 	if (id === undefined) return undefined;
 	const key = ACCOUNT + id;
 	const mine = now.records.get(key) as unknown as AccountRecord;
-	if (keys.accountId !== id || keys.record.publicKey !== mine.publicKey)
-		return 'other';
+	if (keys.accountId !== id) return 'other';
+	if (keys.record.publicKey !== mine.publicKey)
+		return keys.record.keyId > mine.keyId ? 'recovered' : 'other';
 	const known = now.revisions.get(key) ?? 0;
 	if (keys.revision < known) return 'older';
 	return now.marks.has(key) && keys.revision > known ? 'waiting' : undefined;
@@ -488,7 +495,7 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 
 // Which old account records something hangs on: vaults, also those removed here
 // until the server knows, the current membership keys, and old grants
-function oldKeysIn({
+export function oldKeysIn({
 	records,
 	marks,
 	orgs,

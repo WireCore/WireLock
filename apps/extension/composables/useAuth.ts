@@ -52,13 +52,21 @@ import {
 	accountRevision,
 	copyAccountId,
 	dropBefore,
+	nextItem,
+	offeredItem,
 	readBefore,
 	removeCopy,
 	storeAccount,
+	takeKeys,
 } from '../utils/serverArea';
 import { moveItem } from '../utils/serverMove';
 import { CloudError, confirmLogin } from '../utils/wirecloud';
-import { statusItem, updateStatus, withSyncLock } from '../utils/syncRunner';
+import {
+	askForSync,
+	statusItem,
+	updateStatus,
+	withSyncLock,
+} from '../utils/syncRunner';
 import type { SavingMethod } from '../types/items';
 
 export interface Opened {
@@ -134,7 +142,9 @@ async function confirmVault(area: StorageArea): Promise<Opened | null> {
 		const accountId = _accountId.value;
 		if (!accountId) return null;
 		const opened = await sessionFor(area);
-		if (opened?.accountId === accountId) return opened;
+		// After a recovery the account goes on with another key
+		const isSame = opened?.userKey.publicKey === _userKey.value?.publicKey;
+		if (opened?.accountId === accountId && isSame) return opened;
 		forget();
 		return null;
 	});
@@ -261,6 +271,46 @@ async function openWithSecret(
 	return userKey;
 }
 
+// The account with the later user key which the server names after a recovery, if the
+// secret opens it: only then it takes the place of the one here. What the server claims
+// alone changes nothing. If its record does not open, the one which this device has made
+// counts as well.
+async function openOffered(
+	kind: 'password' | 'recovery',
+	secret: string
+): Promise<(Opened & { record: AccountRecord }) | null> {
+	const offered = await offeredItem.getValue();
+	if (!offered) return null;
+	const { accountId, record } = offered;
+	const mine = await readAccount(areaOf('server'), accountId);
+	if (!mine || record.keyId <= mine.keyId) return null;
+	const next = await nextItem.getValue();
+	const isOwn =
+		next?.accountId === accountId &&
+		next.record.keyId === record.keyId &&
+		next.record.publicKey === record.publicKey;
+	for (const one of [record, ...(isOwn ? [next.record] : [])]) {
+		const userKey = await openAccount(
+			...([accountId, one, kind, secret, one.keyId] as const)
+		).catch((error: unknown) => {
+			if (isMemory(error)) throw error;
+			return null;
+		});
+		if (!userKey) continue;
+		await withItemsLock(async () => {
+			await takeKeys(accountId, one, offered);
+			// The keys of organisations wait for what the next sync brings
+			await statusItem.setValue({
+				...(await statusItem.getValue()),
+				...{ keys: undefined, syncedAt: undefined },
+			});
+		});
+		void askForSync(true);
+		return { accountId, userKey, record: one };
+	}
+	return null;
+}
+
 // The first account which the secret opens, beginning with the last opened. A
 // damaged one is skipped. One which cannot be tried for lack of memory may be
 // the one: if no other opens, that throws.
@@ -269,6 +319,9 @@ async function find(
 	kind: 'password' | 'recovery',
 	secret: string
 ): Promise<(Opened & { record: AccountRecord }) | null> {
+	const offered =
+		area === areaOf('server') ? await openOffered(kind, secret) : null;
+	if (offered) return offered;
 	const { accounts } = await readRecords(area);
 	const last = await accountIdItem.getValue();
 	const ids = [...accounts.keys()].sort(

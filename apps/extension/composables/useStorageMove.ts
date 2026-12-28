@@ -447,6 +447,14 @@ export function useStorageMove() {
 		await endLogin();
 	}
 
+	// Elsewhere nothing knows the key from before a recovery
+	async function checkOpen(accountId: string): Promise<void> {
+		const { vaults } = await readRecords(areaOf('server'));
+		for (const vault of vaults.values())
+			if (vault.account === accountId && vault.sealed !== undefined)
+				throw new StorageError('sealed');
+	}
+
 	// Away from the server, which has to be there and to have just confirmed the
 	// login password (`confirmFresh`): right after a sync, with
 	// nothing that only this device or only the server knows. Everything is at
@@ -464,6 +472,9 @@ export function useStorageMove() {
 			// `erase` would find the server changed
 			if (result && result.pushed > 0) result = await syncLocked(true);
 			if (!result) throw new ApiError('A-UA', 401);
+			// The account has another key there
+			if (result.keys === 'recovered')
+				throw new StorageError('notOpened');
 			if (result.reset) {
 				const { stopped } = await statusItem.getValue();
 				throw new StorageError(stopped ? 'stopped' : 'locked');
@@ -477,6 +488,7 @@ export function useStorageMove() {
 					// Nobody could open it there
 					if (await readBefore(accountId))
 						throw new StorageError('notOpened');
+					await checkOpen(accountId);
 					await move(
 						method,
 						source?.settled,
@@ -531,6 +543,7 @@ export function useStorageMove() {
 						throw new StorageError('changed');
 					if (await readBefore(own.accountId))
 						throw new StorageError('notOpened');
+					await checkOpen(own.accountId);
 					const pending = await readPending();
 					const { records } = await store.read();
 					const shared = Object.entries(pending)

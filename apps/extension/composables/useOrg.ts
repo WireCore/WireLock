@@ -9,9 +9,11 @@ import { fingerprint } from '@wirelock/core';
 import {
 	acceptOwn,
 	acceptPin,
+	acceptReleased,
 	acceptVaultKey,
 	asking,
 	changedOf,
+	noteGivenUp,
 	noteMembers,
 	noteOrgKey,
 	noteShared,
@@ -25,6 +27,7 @@ import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
 import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { StorageError } from '../utils/records';
+import * as recovery from '../utils/recovery';
 import { report } from '../utils/report';
 import { currentLogin, loginItem, ownerOf } from '../utils/server';
 import { may, rightsOf } from '../utils/rights';
@@ -85,7 +88,7 @@ function unlocked() {
 }
 
 // With the login whose copy is here, else nothing: the organisations are of that one
-const ask: Ask = async (...request) => {
+export const ask: Ask = async (...request) => {
 	const opened = unlocked();
 	const { owner } = await statusItem.getValue();
 	return asking(
@@ -124,7 +127,8 @@ export const canAccept = ({ reason, key, vault }: OrgWarning): boolean =>
 	reason === 'vaultKey' || reason === 'vaultOlder'
 		? !!vault
 		: reason === 'own' ||
-			(!!key && ['changed', 'confirm', 'pins'].includes(reason));
+			(!!key &&
+				['changed', 'confirm', 'pins', 'released'].includes(reason));
 
 // Lets pass exactly what `shown` names. `StorageError('changed')`: the server names
 // something else by now.
@@ -135,6 +139,7 @@ async function accept(shown: OrgWarning): Promise<void> {
 	if (vault) await acceptVaultKey(opened, org, vault);
 	else if (reason === 'own' || reason === 'pins')
 		await acceptOwn(opened, shown, key);
+	else if (reason === 'released') await acceptReleased(opened, shown, key!);
 	else await acceptPin(opened, shown, key!);
 	void follow();
 }
@@ -655,6 +660,30 @@ const waitingFor = async (org: string, team: string): Promise<string[]> =>
 			: []
 	);
 
+// Of others in the organisation who have lost their access, for the holders of its key
+const recoveries = (id: string) => requests.listRecoveries(ask, id);
+
+// `shown`: exactly what the user has compared. `StorageError('changed')`: this device knows
+// another key of the member, or has not remembered one yet.
+async function release(id: string, shown: requests.RecoveryRequest) {
+	await following(recovery.approve(unlocked(), ask, id, shown));
+}
+
+// Asks the admins for the own membership key again
+const askAgain = (id: string) => following(requests.askRecovery(ask, id));
+
+// Gives up the own membership key, which does not open any more. The next pass makes
+// another one: whoever shares something has to do that anew.
+async function giveUpKey(id: string): Promise<void> {
+	const opened = unlocked();
+	await requests.giveUpKey(ask, id);
+	await noteGivenUp(opened, id);
+	await follow();
+}
+
+const setRecovery = (id: string, on: boolean) =>
+	following(requests.setPolicy(ask, id, { recovery: on }));
+
 // Without the first rule there is nothing for the other one: both go together
 async function setSeeAll(
 	id: string,
@@ -723,6 +752,13 @@ export function useOrg() {
 			following(requests.renameOrg(ask, id, name)),
 		removeOrg: (id: string) => following(requests.deleteOrg(ask, id)),
 		setSeeAll,
+		setRecovery,
+		recoveries,
+		release,
+		deny: (request: string) =>
+			following(requests.denyRecovery(ask, request)),
+		askAgain,
+		giveUpKey,
 		replaceOrgKey,
 		saveTeam,
 		leaveTeam,

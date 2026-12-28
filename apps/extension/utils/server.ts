@@ -412,15 +412,17 @@ export type KeyChange = Partial<
 >;
 
 // That this device has the user key. It counts only for the session it was made
-// in: once for a change of the account, 10 minutes for keys of organisations.
+// in: once for a change of the account, 10 minutes for keys of organisations. `keyId`: of
+// a key from before a recovery.
 export async function prove(
 	userKey: UserKey,
-	login?: Login & { token: string }
+	login?: Login & { token: string },
+	keyId?: number
 ): Promise<void> {
 	const { id, serverPublicKey, nonce } = await request(
 		'POST',
 		`${KEYS}/proof/challenge`,
-		undefined,
+		keyId === undefined ? undefined : { keyId },
 		isChallenge,
 		login
 	);
