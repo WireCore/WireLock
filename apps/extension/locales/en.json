@@ -1695,7 +1695,7 @@
 		"toRequest": "See your request to the admins",
 		"maybeNew": "Have you replaced your master password on another device? Then sign in to the server here first.",
 		"nobodyTitle": "No admin can help you here",
-		"nobodyText": "None of your organisations restores access. Without the master password and the recovery key nobody can open your vaults. All that is left is to delete them and start again.",
+		"nobodyText": "None of your organisations restores access.",
 		"reset": "Delete everything and start again",
 		"noHolder": "Nobody can agree right now: no one but you has the key of the organisation. Ask whether another owner or admin has opened WireLock.",
 		"noWrap": "Your key was never stored for this organisation, or it is outdated. The admins cannot give it back. You can only leave and be invited again.",
@@ -1765,7 +1765,17 @@
 		"hereTitle": "Your private vaults are open for reading only",
 		"hereText": "The server does not have them with your new access yet. WireLock tries again after each sync. Until then you can read everything, save a backup and move your vaults elsewhere, but not change anything in them.",
 		"hereAsk": "First answer the question about the key of: {orgs}",
-		"hereAgain": "Try again now"
+		"hereAgain": "Try again now",
+		"askTitle": "Are these your vaults?",
+		"askText": "This device never had this old access. It opens the vaults below. Nothing was taken over yet.",
+		"askVault": "{name}: one entry | {name}: {n} entries",
+		"askWarning": "Answer no if you do not know a vault, or if the number of entries is wrong. Then somebody with access to the server has made it and could read what you save in it.",
+		"askYes": "Yes, these are mine",
+		"askNo": "No",
+		"askRefused": "Nothing was taken over. Ask who has access to the server before you try again. If you have just entered your login password, use your old master password.",
+		"oldNothing": "This opens none of your private vaults, so nothing was taken over. Check whether it was your login password. If a key of an organisation is waiting, answer the question about it first, or give the key up.",
+		"nobodyLeft": "Without the master password and the recovery key nobody can open your vaults. All that is left is to delete them and start again.",
+		"accountPrintOther": "To compare, only the device counts where you asked for the new access. This is not that one, and you have not compared here yet either."
 	},
 	"recovery": {
 		"wants": "{name} asks for new access",

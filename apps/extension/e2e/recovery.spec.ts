@@ -335,7 +335,26 @@ test('asks on a new device before it takes the keys which came back', async () =
 	await button(compare, 'Weiter').click();
 	// Open here at once, also while the server gets nothing
 	bob.line.refuses = /restore/;
-	await openOld(other);
+	const secret = field(
+		other,
+		'Altes Master-Passwort oder alter Recovery-Key'
+	);
+	await secret.fill(PASSWORD);
+	await secret.press('Enter');
+	// This device has never had the old key, and the server could have made one up
+	const question = other.locator('[data-old-question]');
+	await expect(heading(question, 'Sind das deine Tresore?')).toBeFocused();
+	await expect(question.getByRole('listitem')).toHaveText([
+		'Privat: ein Eintrag',
+	]);
+	await button(question, 'Nein').click();
+	await expect(other.getByText('Es wurde nichts übernommen.')).toBeVisible();
+	await expect(secret).toBeFocused();
+	await secret.press('Enter');
+	await button(question, 'Ja, das sind meine').click();
+	await expect(other.locator('[data-old-access]')).toHaveCount(0, {
+		timeout: 20_000,
+	});
 	const waits = other.locator('[data-old-here]');
 	await expect(waits).toContainText('nur zum Lesen offen');
 	await inMenu(other, /^Alle Einträge/);
@@ -462,6 +481,45 @@ test('asks again when the new password is forgotten too', async () => {
 	await openOld(bobPage);
 	await inMenu(bobPage, /^Alle Einträge/);
 	await expect(row(bobPage, 'Privates')).toBeVisible();
+});
+
+test('says before the form that the own key was never stored for a recovery', async () => {
+	const ann = await ServerAccount.create();
+	const bob = await ServerAccount.create();
+	people.push(ann, bob);
+	const annPage = await open(ann);
+	await unlock(annPage);
+	const bobPage = await open(bob);
+	await unlock(bobPage);
+	const org = await ServerOrg.create(ann, 'Firma');
+	await org.add(bob);
+	await askForSync(annPage);
+	await expect
+		.poll(async () => !!(await ann.org(org.id)).orgKey?.own, {
+			timeout: 15_000,
+		})
+		.toBe(true);
+	await org.allowRecovery();
+	// Bob has not compared the key of the organisation
+	await toKeys(bobPage);
+	await synced(bobPage, () =>
+		expect(button(bobPage, /^Verglichen, annehmen: /)).toBeVisible({
+			timeout: 1_000,
+		})
+	);
+	await button(bobPage, 'Sperren').click();
+	await button(bobPage, 'Recovery-Key verwenden').click();
+	await button(bobPage, 'Ich habe auch den Recovery-Key nicht mehr').click();
+	await expect(
+		heading(bobPage, 'Hier kann dir kein Admin helfen')
+	).toBeFocused();
+	const unable = bobPage.locator('[data-unable]');
+	await expect(unable).toContainText('Firma');
+	await expect(unable).toContainText('nie hinterlegt');
+	await expect(field(bobPage, 'Neues Master-Passwort')).toHaveCount(0);
+	await expect(
+		button(bobPage, 'Alles löschen und neu anfangen')
+	).toBeVisible();
 });
 
 test('warns on every other device, where it can be stopped', async () => {

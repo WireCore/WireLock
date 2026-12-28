@@ -2,7 +2,7 @@
 // vaults here until the server has them sealed to the one of today. Kept only sealed to that.
 import { openOldKey, sealOldKey, type UserKey } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
-import { copyAccountId, oldKeysItem } from './serverArea';
+import { copyAccountId, mineItem, oldKeysItem } from './serverArea';
 import { StorageError } from './records';
 import { withItemsLock } from './vault';
 
@@ -46,5 +46,11 @@ export async function keepOldKeys(
 			({ publicKey }) => !added.some((one) => one.publicKey === publicKey)
 		);
 		await oldKeysItem.setValue([...others, ...added]);
+		// From now on only this one counts for its number
+		const mine = await mineItem.getValue();
+		const news = keys
+			.map(({ keyId, key: { publicKey } }) => ({ keyId, publicKey }))
+			.filter(({ keyId }) => !mine.some((one) => one.keyId === keyId));
+		await mineItem.setValue([...mine, ...news]);
 	});
 }

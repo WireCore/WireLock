@@ -16,6 +16,8 @@
 //   srv:next           what this device has made to ask for a recovery (`recovery.ts`)
 //   srv:offered        a later account record of the server, which nothing has opened here
 //   srv:old            user keys of before a recovery, sealed to the one of today
+//   srv:mine           the public keys of the accounts which were in use here before a
+//                      recovery, or which the user has recognised, by `keyId`
 //   srv:trusted        the public key of an account after a recovery which this device has
 //                      made, or whose fingerprint the user has compared
 //   srv:unmoved        moves that left the entry where it was, until a sync tells
@@ -72,6 +74,7 @@ const STAMP = 'srv:stamp';
 const NEXT = 'srv:next';
 const OFFERED = 'srv:offered';
 const OLD = 'srv:old';
+const MINE = 'srv:mine';
 const TRUSTED = 'srv:trusted';
 const LOGIN = 'srv:session';
 const STATUS = 'srv:status';
@@ -93,6 +96,9 @@ export const offeredItem = storage.defineItem<KeysDto>(`local:${OFFERED}`);
 export const oldKeysItem = storage.defineItem<
 	{ keyId: number; publicKey: string; sealed: string }[]
 >(`local:${OLD}`);
+export const mineItem = storage.defineItem<
+	{ keyId: number; publicKey: string }[]
+>(`local:${MINE}`, { fallback: [] });
 export const trustedItem = storage.defineItem<string>(`local:${TRUSTED}`);
 
 export const markKey = (key: string) => MARK + key;
@@ -688,8 +694,10 @@ export async function takeKeys(
 		vault && vault.org === undefined && vault.sealed === undefined
 			? { ...vault, sealed: keyId }
 			: vault;
+	const mineBefore = await mineItem.getValue();
 	const written: Record<string, unknown> = {
 		[COPY + key]: record,
+		[MINE]: [...mineBefore, { keyId, publicKey: mine.publicKey }],
 		[revisionKey(key)]: revision,
 		[SEALED]: besideKnown(
 			[...old, ...now.sealed],

@@ -274,9 +274,9 @@ it('tells nothing about a server if the vault is elsewhere', async () => {
 });
 
 describe('a new access to the account', () => {
-	const asks = (since = 1): SyncStatus => ({
+	const asks = (publicKey = 'theirs'): SyncStatus => ({
 		recovery: {
-			next: { keyId: 2, publicKey: 'theirs', since },
+			next: { keyId: 2, publicKey, since: 1 },
 			requests: [],
 		},
 	});
@@ -296,7 +296,8 @@ describe('a new access to the account', () => {
 		await setStatus(asks());
 		putOffAccess();
 		expect(asksAccess.value).toBe(false);
-		await setStatus(asks(2));
+		// The time is what the server says
+		await setStatus(asks('of somebody else'));
 		expect(asksAccess.value).toBe(true);
 	});
 

@@ -134,7 +134,7 @@ function create() {
 
 	// Somebody wants a new access to the account. It shows beside the notice, as a server
 	// can invent one, and must not hide anything with it. Another one is new.
-	const alarmKey = computed(() => `asked ${alarm.value?.since}`);
+	const alarmKey = computed(() => `asked ${alarm.value?.publicKey}`);
 	const asksAccess = computed(
 		() =>
 			savingMethod.value === 'server' &&

@@ -1695,7 +1695,7 @@
 		"toRequest": "Deine Anfrage an die Admins ansehen",
 		"maybeNew": "Hast du dein Master-Passwort auf einem anderen Gerät ersetzt? Dann melde dich hier zuerst am Server an.",
 		"nobodyTitle": "Hier kann dir kein Admin helfen",
-		"nobodyText": "Keine deiner Organisationen stellt Zugänge wieder her. Ohne Master-Passwort und Recovery-Key kann niemand deine Tresore öffnen. Es bleibt nur, sie zu löschen und neu anzufangen.",
+		"nobodyText": "Keine deiner Organisationen stellt Zugänge wieder her.",
 		"reset": "Alles löschen und neu anfangen",
 		"noHolder": "Im Moment kann niemand zustimmen: Außer dir hat niemand den Schlüssel der Organisation. Frag nach, ob ein anderer Inhaber oder Admin WireLock geöffnet hat.",
 		"noWrap": "Dein Schlüssel wurde für diese Organisation nie hinterlegt oder ist veraltet. Die Admins können ihn nicht zurückgeben. Du kannst nur austreten und dich neu einladen lassen.",
@@ -1765,7 +1765,17 @@
 		"hereTitle": "Deine privaten Tresore sind nur zum Lesen offen",
 		"hereText": "Der Server hat sie noch nicht mit deinem neuen Zugang. WireLock versucht es nach jedem Abgleich noch einmal. Bis dahin kannst du alles lesen, ein Backup speichern und mit deinen Tresoren umziehen, aber nichts darin ändern.",
 		"hereAsk": "Beantworte zuerst die Frage zum Schlüssel von: {orgs}",
-		"hereAgain": "Jetzt noch einmal versuchen"
+		"hereAgain": "Jetzt noch einmal versuchen",
+		"askTitle": "Sind das deine Tresore?",
+		"askText": "Diesen alten Zugang hatte das Gerät noch nie. Er öffnet die Tresore hier. Noch wurde nichts übernommen.",
+		"askVault": "{name}: ein Eintrag | {name}: {n} Einträge",
+		"askWarning": "Antworte mit Nein, wenn du einen Tresor nicht kennst oder die Zahl der Einträge nicht passt. Dann hat ihn jemand mit Zugriff auf den Server angelegt und könnte lesen, was du darin speicherst.",
+		"askYes": "Ja, das sind meine",
+		"askNo": "Nein",
+		"askRefused": "Es wurde nichts übernommen. Frag nach, wer Zugriff auf den Server hat, bevor du es noch einmal versuchst. Hast du eben dein Login-Passwort eingegeben, nimm dein altes Master-Passwort.",
+		"oldNothing": "Das öffnet keinen deiner privaten Tresore, deshalb wurde nichts übernommen. Prüfe, ob es dein Login-Passwort war. Wartet ein Schlüssel einer Organisation, beantworte zuerst die Frage dazu, oder gib ihn auf.",
+		"nobodyLeft": "Ohne Master-Passwort und Recovery-Key kann niemand deine Tresore öffnen. Es bleibt nur, sie zu löschen und neu anzufangen.",
+		"accountPrintOther": "Beim Vergleichen zählt nur das Gerät, auf dem du den neuen Zugang angefordert hast. Dieses ist es nicht, und verglichen hast du hier auch noch nicht."
 	},
 	"recovery": {
 		"wants": "{name} bittet um neuen Zugang",

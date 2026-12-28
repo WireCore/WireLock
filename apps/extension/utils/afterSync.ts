@@ -623,9 +623,10 @@ async function unsealVault(
 	const needed = oldKeysIn({ ...now, records });
 	return {
 		records: new Map([[vault, record]]),
-		// The lost password opens nothing here any more
+		// The own ones: `dropOldKeys`
 		sealed: now.sealed.filter(
-			({ keyId }) => keyId !== mine.sealed || needed.has(keyId)
+			({ keyId, own }) =>
+				own || keyId !== mine.sealed || needed.has(keyId)
 		),
 		revisions: new Map([[vault, revision]]),
 		marks: new Map([

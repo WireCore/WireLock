@@ -39,7 +39,7 @@
 	const { t } = useI18n();
 	const { state, login } = useServer();
 	const help = useRecovery();
-	const { way, isOwnRelease, isMade, asked, helpers } = help;
+	const { way, isOwnRelease, isMade, asked, helpers, unable } = help;
 	const fresh = useFresh();
 
 	const isReady = ref(false);
@@ -292,11 +292,28 @@
 		</template>
 
 		<template v-else-if="step === 'nobody'">
-			<p class="text-pretty">{{ t('access.nobodyText') }}</p>
+			<p v-if="unable.length === 0" class="text-pretty">
+				{{ t('access.nobodyText') }}
+			</p>
 		</template>
+		<!-- Said before the form, not after it -->
+		<template v-if="step === 'nobody' || step === 'form'">
+			<div
+				v-for="{ id, name } in unable"
+				:key="id"
+				class="flex flex-col gap-1"
+				data-unable
+			>
+				<p class="font-semibold wrap-anywhere">{{ name }}</p>
+				<p class="text-pretty">{{ t('access.noWrap') }}</p>
+			</div>
+		</template>
+		<p v-if="step === 'nobody'" class="text-pretty">
+			{{ t('access.nobodyLeft') }}
+		</p>
 
 		<form
-			v-else-if="step === 'form'"
+			v-if="step === 'form'"
 			class="flex flex-col gap-4"
 			@submit.prevent="submit"
 		>
@@ -340,7 +357,11 @@
 			</Button>
 		</form>
 
-		<form v-else class="flex flex-col gap-5" @submit.prevent="run()">
+		<form
+			v-else-if="['send', 'foreign', 'waiting'].includes(step)"
+			class="flex flex-col gap-5"
+			@submit.prevent="run()"
+		>
 			<template v-if="step === 'send' && made">
 				<p class="text-pretty">{{ t('access.sendText') }}</p>
 			</template>

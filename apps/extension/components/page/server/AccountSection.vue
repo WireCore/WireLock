@@ -19,6 +19,7 @@
 	import SettingsRow from '@@/components/page/settings/SettingsRow.vue';
 	import SettingsSection from '@@/components/page/settings/SettingsSection.vue';
 	import { useAuth } from '@@/composables/useAuth';
+	import { useRecovery } from '@@/composables/useRecovery';
 	import { useServer } from '@@/composables/useServer';
 	import { readUser, type User } from '@@/utils/account';
 	import { report } from '@@/utils/report';
@@ -63,6 +64,8 @@
 
 	// For another device which has not made the access that is in use here: `AccessCompare`
 	const { userKey } = useAuth();
+	const { start: startRecovery, isTrusted } = useRecovery();
+	void startRecovery();
 	const print = ref<string>();
 	watch(
 		() => userKey.value?.publicKey,
@@ -150,7 +153,13 @@
 			v-if="print"
 			:icon="Fingerprint"
 			:title="t('access.accountPrint')"
-			:text="t('access.accountPrintText')"
+			:text="
+				t(
+					isTrusted
+						? 'access.accountPrintText'
+						: 'access.accountPrintOther'
+				)
+			"
 		>
 			<FingerprintLine :label="t('access.accountPrint')" :value="print" />
 		</SettingsRow>

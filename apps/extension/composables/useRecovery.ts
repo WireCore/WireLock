@@ -13,7 +13,7 @@ import {
 	trustedItem,
 	type NextAccess,
 } from '../utils/serverArea';
-import { useAuth } from './useAuth';
+import { useAuth, type Compared } from './useAuth';
 import { askWithProof, useOrg } from './useOrg';
 import { useServer } from './useServer';
 
@@ -109,17 +109,24 @@ const _asked = computed(() => {
 	});
 });
 
-// Those which can help
-const _helpers = computed(() =>
+// Those which could help
+const restoring = computed(() =>
 	orgs.value.filter(({ recovery, resting, key }) =>
 		Boolean(recovery && !resting && key)
 	)
+);
+const _helpers = computed(() =>
+	restoring.value.filter(({ recoverable }) => recoverable !== false)
+);
+// The own key was never stored for them, or an outdated one
+const _unable = computed(() =>
+	restoring.value.filter(({ recoverable }) => recoverable === false)
 );
 
 // Whether there is anything to say to somebody who has lost both secrets, but how to begin
 // anew
 const _hasWay = computed(
-	() => _helpers.value.length > 0 || !!_way.value || _asked.value.length > 0
+	() => restoring.value.length > 0 || !!_way.value || _asked.value.length > 0
 );
 
 // Whether this device has the old key for `keyId`, so nobody has to enter it again
@@ -131,7 +138,7 @@ const _alarm = computed(() => {
 	const { next, requests } = status.value.recovery ?? {};
 	if (!next || status.value.keys === 'recovered') return undefined;
 	return {
-		since: next.since,
+		...{ since: next.since, publicKey: next.publicKey },
 		isOwn: isOwn(next.publicKey),
 		orgs: (requests ?? []).map(
 			(request) =>
@@ -153,6 +160,7 @@ export function useRecovery() {
 		isOwnRelease: _isOwnRelease,
 		asked: _asked,
 		helpers: _helpers,
+		unable: _unable,
 		hasWay: _hasWay,
 		alarm: _alarm,
 		// This device has made a new access which is not in use yet
@@ -183,7 +191,8 @@ export function useRecovery() {
 		},
 		withdraw: recovery.withdrawAll,
 		stop: () => recovery.stopNext(askWithProof),
-		restore: (secret: string) =>
-			recovery.restoreAccess(unlocked(), askWithProof, secret),
+		// `answers`: to the questions which it has returned
+		restore: (secret: string, answers?: Compared[]) =>
+			recovery.restoreAccess(unlocked(), askWithProof, secret, answers),
 	};
 }
