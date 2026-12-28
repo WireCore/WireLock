@@ -14,6 +14,10 @@ import {
 	toSeal,
 	writeMerge,
 	writeSealed,
+	ORG,
+	cameFrom,
+	checkPin,
+	isConfirmed,
 	type OldGrant,
 	type OrgDto,
 	type Replica,
@@ -46,7 +50,6 @@ import {
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import type { OrgWarning } from './orgKeys';
-import { ORG, cameFrom, checkPin, isConfirmed } from './pins';
 import { ITEM, StorageError, VAULT, type AnyVault } from './records';
 import { createReplicaStore } from './serverArea';
 import {

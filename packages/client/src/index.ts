@@ -7,6 +7,7 @@ export {
 	isMembers,
 	isMembershipKeySet,
 	isOrgKeySet,
+	isProvisioner,
 	isTeamKeySet,
 	isVaultSet,
 	isVouches,
@@ -23,6 +24,7 @@ export {
 	type Side,
 } from './merge.ts';
 export { moveAcross, writeMove, type Move, type Named } from './moves.ts';
+export * from './pins.ts';
 export { same } from './settle.ts';
 export {
 	allows,

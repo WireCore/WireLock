@@ -8,7 +8,7 @@ import {
 	laterPins,
 	mergePins,
 	movedPin,
-} from './pins';
+} from '../src/pins.ts';
 
 const key = (letter: string) => letter.repeat(43);
 const pin = (letter: string, keyId = 1) => ({ keyId, publicKey: key(letter) });
@@ -166,8 +166,8 @@ describe('mergePins', () => {
 		expect(sides).toEqual({ ann: [key('x')] });
 		for (const letter of ['a', 'x'])
 			expect(checkPin(pins, 'ann', pin(letter))).toBe('changed');
-		expect(isPinned(pins, pins.ann.publicKey)).toBe(false);
-		const vouch = { subject: 'ann', keyId: 9, from: pins.ann.publicKey };
+		expect(isPinned(pins, pins.ann!.publicKey)).toBe(false);
+		const vouch = { subject: 'ann', keyId: 9, from: pins.ann!.publicKey };
 		expect(canVouch(pins, vouch)).toBe(false);
 		expect(isSettled(pins, { ...vouch, keyId: 1 })).toBe(false);
 	});
@@ -239,11 +239,11 @@ describe('the mark of a click', () => {
 			[a, a, a],
 			[a, b, b],
 			[b, a, b],
-		])
+		] as const)
 			for (const [own, other] of [
 				[marked(one), two],
 				[one, marked(two)],
-			])
+			] as const)
 				expect(merged(own, other)).toEqual(marked(result));
 	});
 

@@ -10,7 +10,7 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { MemberDto, OrgDto } from '@wirelock/client';
+	import { ORG, type MemberDto, type OrgDto } from '@wirelock/client';
 	import {
 		Alert,
 		Badge,
@@ -32,7 +32,6 @@
 	} from '@@/utils/orgFailures';
 	import { memberName } from '@@/utils/orgs';
 	import { canRenew, type TeamDone } from '@@/utils/orgTeams';
-	import { ORG } from '@@/utils/pins';
 	import { report } from '@@/utils/report';
 	import type { PublicKey } from '@@/utils/sharedKeys';
 	import { notify } from '@@/utils/toast';

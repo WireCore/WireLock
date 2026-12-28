@@ -96,6 +96,19 @@ export interface MemberDto {
 	resting: boolean;
 	ending: boolean;
 	key: { keyId: number; publicKey: string } | null;
+	// The provisioner: no person, without a name and an address
+	service?: true;
+}
+
+// What managers see of the provisioner
+export interface ProvisionerDto {
+	memberId: string;
+	// Of its access, in ms; null: it is set up
+	expiresAt: number | null;
+	// See `provisionerTag` of the core
+	tag: string | null;
+	// When its last session began
+	seenAt: number | null;
 }
 
 // Who renewed a key tells it to each member: `subject` is a member id or `org`

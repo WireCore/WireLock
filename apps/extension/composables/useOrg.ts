@@ -1,6 +1,10 @@
 import { computed, ref, shallowRef } from 'vue';
 import {
 	ApiError,
+	ORG,
+	checkPin,
+	isConfirmed,
+	trustedKey,
 	type MemberDto,
 	type OrgDto,
 	type Right,
@@ -25,7 +29,6 @@ import * as requests from '../utils/orgs';
 import * as settings from '../utils/orgSettings';
 import * as teams from '../utils/orgTeams';
 import * as sharing from '../utils/orgVaults';
-import { ORG, checkPin, isConfirmed, trustedKey } from '../utils/pins';
 import { StorageError } from '../utils/records';
 import * as recovery from '../utils/recovery';
 import { report } from '../utils/report';

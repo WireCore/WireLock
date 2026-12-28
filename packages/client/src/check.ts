@@ -19,6 +19,7 @@ import type {
 	OldVault,
 	OrgDto,
 	OrgKeySet,
+	ProvisionerDto,
 	Recipient,
 	RefusalCode,
 	SealedKeys,
@@ -254,8 +255,18 @@ export const isMembers = list(
 		resting: isBoolean,
 		ending: isBoolean,
 		key: nullable(has({ keyId: isNumber, publicKey: isPublicKey })),
+		service: optional(isTrue),
 	} satisfies Record<keyof MemberDto, Check>)
 ) as (value: unknown) => value is MemberDto[];
+
+export const isProvisioner = nullable(
+	has({
+		memberId: isId,
+		expiresAt: nullable(isCount),
+		tag: nullable(isBytes(32)),
+		seenAt: nullable(isCount),
+	} satisfies Record<keyof ProvisionerDto, Check>)
+) as (value: unknown) => value is ProvisionerDto | null;
 
 export const isVouches = list(
 	has({

@@ -2,7 +2,23 @@
 // the key of a team or the organisation, and with these the key of the vault. What
 // is opened stays in memory only and is opened anew each time, as with private
 // vaults: without the user key nothing is left.
-import { ApiError, INVALID, Unreachable, type OrgDto } from '@wirelock/client';
+import {
+	ApiError,
+	INVALID,
+	Unreachable,
+	ORG,
+	cameFrom,
+	checkPin,
+	isDisputed,
+	isPinned,
+	laterPins,
+	mergePins,
+	movedPin,
+	trustedKey,
+	type OrgDto,
+	type Sides,
+	type Unsent,
+} from '@wirelock/client';
 import {
 	openAnchors,
 	openMembershipKey,
@@ -20,19 +36,6 @@ import {
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
 import { admit, isSameAnchor, nameAnchor, type KnownAnchors } from './anchors';
-import {
-	ORG,
-	cameFrom,
-	checkPin,
-	isDisputed,
-	isPinned,
-	laterPins,
-	mergePins,
-	movedPin,
-	trustedKey,
-	type Sides,
-	type Unsent,
-} from './pins';
 import { StorageError, type AnyVault } from './records';
 import { report } from './report';
 import type { request } from './server';

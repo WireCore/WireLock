@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 	import { computed, inject, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import type { OrgDto } from '@wirelock/client';
+	import { ORG, type OrgDto } from '@wirelock/client';
 	import {
 		Button,
 		Dialog,
@@ -17,7 +17,6 @@
 		orgFailureOf,
 		type OrgFailure as Failure,
 	} from '@@/utils/orgFailures';
-	import { ORG } from '@@/utils/pins';
 	import { report } from '@@/utils/report';
 	import { notify } from '@@/utils/toast';
 

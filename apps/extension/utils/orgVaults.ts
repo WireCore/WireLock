@@ -3,6 +3,9 @@
 // take minutes. The rules are in docs/format.md, "Pinned public keys" and what follows.
 import {
 	ApiError,
+	ORG,
+	checkPin,
+	isConfirmed,
 	type MemberDto,
 	type OrgDto,
 	type Right,
@@ -18,7 +21,6 @@ import type { Opened } from '../composables/useAuth';
 import { moveAnchor } from './anchors';
 import { orgReportItem, readKnown, readVaults } from './orgKeys';
 import * as requests from './orgs';
-import { ORG, checkPin, isConfirmed } from './pins';
 import { StorageError } from './records';
 import { report } from './report';
 import { may, rightsOf } from './rights';

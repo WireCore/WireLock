@@ -12,6 +12,11 @@ import {
 	isMembers,
 	isVouches,
 	onServer,
+	ORG,
+	canVouch,
+	checkPin,
+	isConfirmed,
+	isSettled,
 	type KeyRequest,
 	type MemberDto,
 	type OrgDto,
@@ -35,7 +40,6 @@ import type { Opened } from '../composables/useAuth';
 import { moveAnchor, nameAnchor, type ShownKey } from './anchors';
 import { sealNew } from './orgSettings';
 import { orgToSeal } from './orgVaults';
-import { ORG, canVouch, checkPin, isConfirmed, isSettled } from './pins';
 import {
 	askForKey,
 	renewStale,
