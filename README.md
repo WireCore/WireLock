@@ -55,7 +55,6 @@ interface is available in English and German.
 - [Development](#development)
 - [Tests](#tests)
 - [Self-hosting](#self-hosting)
-- [Planned](#planned)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
 - [License](#license)
@@ -96,7 +95,7 @@ interface is available in English and German.
   any unlocked vault. Choose the entry which stays: it gets the notes and tags
   of the others, which go to the trash. Or keep them all, and WireLock does not
   ask again until another one is added.
-- **Encrypted backup** – all unlocked vaults with folders, tags and the trash in
+- **Encrypted backup** – all unlocked vaults of your own with folders, tags and the trash in
   one file, protected with a password of its own. Restoring it needs only the
   file and this password, also after a reset or on another device, and you
   choose whether entries which are there already are kept, kept twice or
@@ -135,6 +134,15 @@ interface is available in English and German.
   vault and restore the backup. After a move away from the server, this device
   counts the 30 days of the trash from the time of deletion, so older entries can
   be removed at once.
+- **Organisations** – on a server, share vaults with other people. Invite members,
+  put them into teams, and give a person or a team the right to read, edit or manage
+  a vault. Every vault key is encrypted for each of them on your device, so the
+  server cannot read shared vaults either. When somebody leaves, WireLock renews the
+  keys and lists what that person could know. If you allow it, admins can give a
+  member back the access to the vaults of the organisation; private vaults stay
+  closed to them. A small service, the [provisioner](docs/provisioner.md), can hand
+  out the keys of teams while nobody is online. See
+  [docs/organisations.md](docs/organisations.md).
 - **Browser cloud** – the browser's sync storage (`storage.sync`), where the
   browser vendor holds the encrypted data. Syncing between devices is untested
   for self-built installs: do not rely on it or treat it as a backup. To use
@@ -189,8 +197,8 @@ interface is available in English and German.
   entries there are and how large they are is not hidden, see
   [SECURITY.md](SECURITY.md#known-limitations). The preference which of the
   places you use is kept on this device only.
-- **Your own server** sees more than that, for example your e-mail address and
-  when you write, see [docs/security-notes.md](docs/security-notes.md). WireLock
+- **Your own server** sees more than that, for example your e-mail address,
+  when you write and with whom you share which vault, see [docs/security-notes.md](docs/security-notes.md). WireLock
   sends requests only to the address you entered, and only after the browser has
   asked you.
 - **A server with WireCloud** opens the sign-in page of WireCloud in a window of
@@ -276,6 +284,7 @@ In the extension, connect to it with `http://localhost:8100`.
 | ----------------- | ---------------------------------------------- |
 | `apps/extension`  | The browser extension (WXT, Vue 3, Tailwind)   |
 | `apps/server`     | The sync server (Fastify, Prisma, MariaDB)     |
+| `apps/cli`        | The provisioner of an organisation             |
 | `packages/client` | Sync with the server and merging of changes    |
 | `packages/core`   | The cryptography and the storage format        |
 | `scripts`         | Version number, smoke test of the server image |
@@ -304,17 +313,15 @@ gets a master password or readable entries. [docs/self-hosting.md](docs/self-hos
 leads from the first start to backups and updates. The server has accounts of its own,
 or signs people in through WireCloud: [docs/wirecloud.md](docs/wirecloud.md).
 
-## Planned
-
-Not available today: sharing with teams.
-
 ## Documentation
 
 | Document                                         | Content                                   |
 | ------------------------------------------------ | ----------------------------------------- |
 | [SECURITY.md](SECURITY.md)                       | Reporting, encryption, known limitations  |
 | [docs/format.md](docs/format.md)                 | The encrypted storage format              |
+| [docs/organisations.md](docs/organisations.md)   | Sharing vaults, for owners and admins     |
 | [docs/self-hosting.md](docs/self-hosting.md)     | Running the server                        |
+| [docs/provisioner.md](docs/provisioner.md)       | Running a provisioner                     |
 | [docs/wirecloud.md](docs/wirecloud.md)           | A server with accounts of WireCloud       |
 | [docs/security-notes.md](docs/security-notes.md) | What the server sees and what it does not |
 | [docs/protocol.md](docs/protocol.md)             | How a client talks to the server          |
