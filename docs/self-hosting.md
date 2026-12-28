@@ -262,7 +262,13 @@ and everything in [security-notes.md](security-notes.md), `.env` the secrets.
 
 On a new machine, put the source there as for the first start and copy the saved
 `.env` into its top folder. To go back to an older version of the server, first
-follow [Going back](#going-back). Then, on a new or the same machine:
+follow [Going back](#going-back).
+
+**If there are organisations on the server, have an owner of each one ready before you run this.** The
+last command starts the server, and from then on everybody who was removed since the backup has their
+access again: [what the owners do then](#organisations-after-a-restore).
+
+Then, on a new or the same machine:
 
 ```bash
 dump=~/wirelock-backup/wirelock-2027-01-31-030000.sql
@@ -327,7 +333,9 @@ worked with the organisation last, because it remembers what was changed since. 
    right as well. _Done when_ the list has only people who belong there, and "Open invitations" only
    those you want.
 3. **Switch recovery off** in the settings, if it was off before. The same goes for "Admins see all vaults
-   of the organisation". _Done when_ the settings are as before the restore.
+   of the organisation". If recovery stays on, decline open requests which nobody can explain: one
+   that was declined or withdrawn since the backup is open again. _Done when_ the settings are as
+   before the restore, and no request is open that you do not know.
 4. **Accept your own key, that of the organisation and those of the vaults** under **Check keys**.
    Leave other people for step 6. Nobody shows the older keys any more, so there is nothing to
    compare them with: accept them only because you know about the backup. Step 7 replaces them.
