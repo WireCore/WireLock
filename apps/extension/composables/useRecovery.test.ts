@@ -701,11 +701,16 @@ describe('a server which lies', () => {
 		await work(ben);
 		const { id } = vaultOf(ben);
 		delete vaultOf(ben).sealed;
-		const stored = Reflect.get(ben.stored, `srv:wl1:vault:${id}`) as {
-			sealed?: number;
-		};
-		expect(stored.sealed).toBe(1);
-		delete stored.sealed;
+		await ben.on(async () => {
+			const { local } = browser.storage;
+			const name = `srv:wl1:vault:${id}`;
+			const { sealed, ...vault } = Reflect.get(
+				await local.get(name),
+				name
+			) as { sealed?: number };
+			expect(sealed).toBe(1);
+			await local.set({ [name]: vault });
+		});
 		await opened(ben, async () => {
 			await runSync();
 			await new Promise((done) => setTimeout(done, 300));
