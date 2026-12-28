@@ -65,12 +65,13 @@
 		}).format(at);
 	const state = computed(() => {
 		const now = found.value;
+		const hidden = unproven.value.includes(props.org.id) && {
+			badge: t('provisioner.key'),
+			text: t('provisioner.unproven'),
+		};
+		// The server may also not answer here
+		if (now === undefined) return hidden || {};
 		if (!now) return { badge: t('provisioner.none') };
-		if (!now.hasKey && unproven.value.includes(props.org.id))
-			return {
-				badge: t('provisioner.key'),
-				text: t('provisioner.unproven'),
-			};
 		if (now.expiresAt !== null)
 			return {
 				badge: t('provisioner.start'),
@@ -83,10 +84,12 @@
 				variant: 'warn' as const,
 			};
 		if (!now.hasKey)
-			return {
-				badge: t('provisioner.key'),
-				text: t('provisioner.keyText'),
-			};
+			return (
+				hidden || {
+					badge: t('provisioner.key'),
+					text: t('provisioner.keyText'),
+				}
+			);
 		return {
 			badge: t('provisioner.runs'),
 			text:
@@ -169,8 +172,10 @@
 			:title="t('provisioner.title')"
 			:text="text"
 		>
+			<Badge v-if="state.badge" :variant="state.variant">{{
+				state.badge
+			}}</Badge>
 			<template v-if="found !== undefined">
-				<Badge :variant="state.variant">{{ state.badge }}</Badge>
 				<Button
 					v-if="found?.expiresAt !== null"
 					variant="outline"

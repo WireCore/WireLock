@@ -14,7 +14,12 @@ import { closePages } from '../test/pages';
 import { keepNull } from '../test/storage';
 import { acceptPin, asking, noteMembers, orgReportItem } from './orgKeys';
 import { listMembers } from './orgs';
-import { removeProvisioner, startProvisioner } from './provisioner';
+import {
+	checkProvisioner,
+	noteProven,
+	removeProvisioner,
+	startProvisioner,
+} from './provisioner';
 import { ownerOf, currentLogin } from './server';
 
 const DAY = 24 * 60 * 60_000;
@@ -281,6 +286,27 @@ describe('the device which has made the access', () => {
 			});
 		}
 	);
+
+	it('keeps a newer access than the one a pass has looked at', async () => {
+		await start();
+		const old = (await noted()) as { memberId: string; sealed: string };
+		await start();
+		const now = await noted();
+		await ann.on(async () => {
+			await checkProvisioner(
+				ann.opened,
+				org.id,
+				old,
+				[],
+				async () => null
+			);
+			await noteProven(ann.opened, org.id, {
+				...{ id: old.memberId, key: { keyId: 1, publicKey: 'x' } },
+			});
+		});
+		expect(await noted()).toEqual(now);
+		expect(now).toHaveProperty('sealed');
+	});
 
 	it('knows only the newest access', async () => {
 		const first = await start();

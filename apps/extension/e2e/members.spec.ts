@@ -536,6 +536,50 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	await rm(folder, { recursive: true });
 });
 
+test('says that the server hides whose provisioner it is, with and without its answer', async () => {
+	const { ann, org } = await pair();
+	const { page } = ann;
+	await inMenu(page, 'Organisation');
+	const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+	const settings = page.locator('[data-provisioner]');
+	await tab('Einstellungen').click();
+	await expect(settings).toContainText('nicht eingerichtet');
+	const dialog = dialogOf(page);
+	await button(settings, 'Einrichten: Provisioner').click();
+	await button(dialog, 'Zugang erstellen').click();
+	const access = await dialog.locator('[data-access]').innerText();
+	await button(dialog, 'Fertig').click();
+	// No pass goes on here from now on
+	await plantWarnings(page, org.id, []);
+	const folder = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	const file = ['--key-file', join(folder, 'key.json')];
+	const { origin } = ann.who.line;
+	const init = wirelock(['init', '--server', origin, ...file], access);
+	expect(await init.code).toBe(0);
+	await rm(folder, { recursive: true });
+	await page.evaluate(
+		(id) =>
+			chrome.storage.local.set({
+				'srv:orgReport': {
+					...{ warnings: [], waiting: [], stale: [] },
+					unproven: [id],
+				},
+			}),
+		org.id
+	);
+	const HIDDEN = 'Der Server sagt gerade nicht';
+	await askForSync(page);
+	await expect(settings).toContainText(HIDDEN);
+	await expect(button(settings, 'Entfernen: Provisioner')).toBeVisible();
+	// Opened anew, and the server keeps this to itself
+	ann.who.line.losesAnswer = /\/provisioner$/;
+	await tab('Protokoll').click();
+	await tab('Einstellungen').click();
+	await expect(settings).toContainText(HIDDEN);
+	await expect(settings).toContainText('wartet auf den Schlüssel');
+	await expect(settings.getByRole('button')).toHaveCount(0);
+});
+
 test('names the person of a warning once the server answers again', async () => {
 	const { ann, bob, org } = await pair();
 	const people = await org.members();

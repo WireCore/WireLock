@@ -20,6 +20,7 @@ import { unlessGone } from './orgs';
 import { openOrg, orgToSeal } from './orgVaults';
 import { StorageError } from './records';
 import { writeBeside, type Ask, type PublicKey } from './sharedKeys';
+import { withItemsLock } from './vault';
 
 // Of the newest access which this device has made. `sealed`: its secret, until the
 // provisioner is proven, however long that takes. `key`: that of the proven one, which
@@ -30,15 +31,17 @@ interface Note {
 	key?: PublicKey;
 }
 const noteKey = (org: string) => `srv:access:${org}`;
-const forgetAccess = (org: string) =>
-	browser.storage.local.remove(noteKey(org));
 export async function readNote(org: string): Promise<Note | undefined> {
 	const key = noteKey(org);
 	const stored: unknown = await browser.storage.local.get(key);
 	return Reflect.get(stored as object, key) as Note | undefined;
 }
-const writeNote = (opened: Opened, org: string, note: Note) =>
-	writeBeside(opened, async () => ({ [noteKey(org)]: note }));
+// Not one of a newer access, which was made meanwhile
+const forgetAccess = (org: string, memberId?: string) =>
+	withItemsLock(async () => {
+		if ((await readNote(org))?.memberId === memberId)
+			await browser.storage.local.remove(noteKey(org));
+	});
 
 // The provisioner is a member with nothing but the key of the organisation, and no
 // person. Whoever the server marks as one and who reaches more is shown like all others:
@@ -77,13 +80,15 @@ export async function startProvisioner(
 		orgKey.publicKey
 	);
 	const sealed = await sealAccess(id, memberId, secret, opened.userKey);
-	await writeNote(opened, id, { memberId, sealed });
+	const note: Note = { memberId, sealed };
+	await writeBeside(opened, async () => ({ [noteKey(id)]: note }));
 	return text;
 }
 
 export async function removeProvisioner(ask: Ask, id: string): Promise<void> {
+	const note = await readNote(id);
 	await ask('DELETE', path(id)).catch(unlessGone);
-	await forgetAccess(id);
+	await forgetAccess(id, note?.memberId);
 }
 
 // The provisioner has shown that it has the access of this device
@@ -91,7 +96,13 @@ export const noteProven = (
 	opened: Opened,
 	org: string,
 	{ id: memberId, key: { keyId, publicKey } }: { id: string; key: PublicKey }
-) => writeNote(opened, org, { memberId, key: { keyId, publicKey } });
+) =>
+	writeBeside(opened, async () => {
+		const note: Note = { memberId, key: { keyId, publicKey } };
+		// As in `forgetAccess`
+		const isNow = (await readNote(org))?.memberId === memberId;
+		return isNow ? { [noteKey(org)]: note } : {};
+	});
 
 const isSame = (a: PublicKey, b: PublicKey) =>
 	a.keyId === b.keyId && a.publicKey === b.publicKey;
@@ -131,7 +142,7 @@ export async function checkProvisioner(
 		return key ? { id: memberId, key, result: 'unknown' } : undefined;
 	// After a recovery it does not open, and another provisioner is not that of this device
 	if (secret === null || found?.memberId !== memberId) {
-		await forgetAccess(id);
+		await forgetAccess(id, memberId);
 		return undefined;
 	}
 	if (!key) return undefined;
