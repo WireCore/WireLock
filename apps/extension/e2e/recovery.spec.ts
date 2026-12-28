@@ -25,6 +25,7 @@ declare const chrome: typeof import('wxt/browser').browser;
 test.describe.configure({ mode: 'default' });
 
 const NEW_PASSWORD = 'battery staple 2';
+const READ_ONLY = /^Nur zum Lesen offen: /;
 
 type Device = { context: { close(): Promise<void> }; userDataDir: string };
 let devices: Device[];
@@ -96,6 +97,23 @@ async function toKeys(page: Page) {
 	await expect(heading(page, 'Schlüssel prüfen')).toBeVisible();
 }
 
+const accountPrint = async (page: Page) => {
+	await inMenu(page, 'Einstellungen');
+	return printOf(page, 'Prüfzeichen deines Kontos').innerText();
+};
+async function openOld(page: Page, secret = PASSWORD) {
+	const old = page.locator('[data-old-access]');
+	await field(page, 'Altes Master-Passwort oder alter Recovery-Key').fill(
+		secret
+	);
+	await button(old, 'Öffnen').click();
+	await expect(old).toHaveCount(0, { timeout: 20_000 });
+}
+const note = (title: string) => ({
+	...{ type: 'note' as const, title, content: '' },
+	...{ parentId: null, createdAt: 1 },
+});
+
 interface Pair {
 	ann: ServerAccount;
 	bob: ServerAccount;
@@ -148,6 +166,9 @@ async function joinIn(
 async function askForHelp(page: Page, password = NEW_PASSWORD) {
 	await button(page, 'Recovery-Key verwenden').click();
 	await button(page, 'Ich habe auch den Recovery-Key nicht mehr').click();
+	return fillHelp(page, password);
+}
+async function fillHelp(page: Page, password: string) {
 	await expect(heading(page, 'Ein Admin kann dir helfen')).toBeFocused();
 	await field(page, 'Neues Master-Passwort').fill(password);
 	await field(page, 'Wiederholen').fill(password);
@@ -202,15 +223,7 @@ test('gives the access back, and the old password opens the private vaults', asy
 			button(page, 'Ausschalten: Admins können Zugänge wiederherstellen')
 		).toBeVisible();
 	});
-	await bob.add([
-		{
-			type: 'note',
-			title: 'Privates',
-			content: '',
-			parentId: null,
-			createdAt: 1,
-		},
-	]);
+	await bob.add([note('Privates')]);
 	await org.share('Gemeinsam', 'Erste', bob, 'write');
 	await inMenu(bobPage, /^Alle Einträge/);
 	await synced(bobPage, async () => {
@@ -284,6 +297,7 @@ test('gives the access back, and the old password opens the private vaults', asy
 
 test('asks on a new device before it takes the keys which came back', async () => {
 	const { bob, org, annPage, bobPage } = await begin();
+	await bob.add([note('Privates')]);
 	await org.share('Gemeinsam', 'Erste', bob, 'write');
 	await button(bobPage, 'Sperren').click();
 	const told = await askForHelp(bobPage);
@@ -305,7 +319,33 @@ test('asks on a new device before it takes the keys which came back', async () =
 	await expect(warning).toContainText(orgPrint);
 	await inMenu(other, /^Alle Einträge/);
 	await expect(row(other, 'Erste')).toHaveCount(0);
+
+	// The old password would hand over the private vaults: not before the characters of
+	// the device which made the access were looked at
 	await toKeys(other);
+	const compare = other.locator('[data-compare]');
+	await expect(
+		field(other, 'Altes Master-Passwort oder alter Recovery-Key')
+	).toHaveCount(0);
+	await expect(printOf(compare, 'Prüfzeichen des neuen Zugangs')).toHaveText(
+		told
+	);
+	await expect(button(compare, 'Weiter')).toBeDisabled();
+	await compare.getByText('Auf dem anderen Gerät stehen dieselben').click();
+	await button(compare, 'Weiter').click();
+	// Open here at once, also while the server gets nothing
+	bob.line.refuses = /restore/;
+	await openOld(other);
+	const waits = other.locator('[data-old-here]');
+	await expect(waits).toContainText('nur zum Lesen offen');
+	await inMenu(other, /^Alle Einträge/);
+	await expect(row(other, 'Privates')).toBeVisible();
+	await inMenu(other, /^Privat /);
+	await expect(other.getByText(READ_ONLY)).toBeVisible();
+	await toKeys(other);
+	bob.line.refuses = undefined;
+	await button(waits, 'Jetzt noch einmal versuchen').click();
+	await expect(waits).toHaveCount(0, { timeout: 15_000 });
 	await accept.click();
 	await expect(warning).toHaveCount(0, { timeout: 15_000 });
 	// The keys which Bob knew came back with it, and Ann's is one of them
@@ -313,6 +353,115 @@ test('asks on a new device before it takes the keys which came back', async () =
 	await synced(other, () =>
 		expect(row(other, 'Erste')).toBeVisible({ timeout: 1_000 })
 	);
+	await inMenu(other, /^Privat /);
+	await expect(row(other, 'Privates')).toBeVisible();
+	await expect(other.getByText(READ_ONLY)).toHaveCount(0);
+});
+
+test('takes a new access of another device only after the comparison', async () => {
+	const { bob, annPage, bobPage } = await begin();
+	await bob.add([note('Privates')]);
+	const second = await open(bob);
+	await unlock(second);
+	await synced(second, () =>
+		expect(row(second, 'Privates')).toBeVisible({ timeout: 1_000 })
+	);
+	const oldPrint = await accountPrint(second);
+	await button(second, 'Sperren').click();
+	await button(bobPage, 'Sperren').click();
+	const told = await askForHelp(bobPage);
+	await release(annPage, bob.email, told);
+	await button(bobPage, 'Jetzt nachsehen').click();
+	await button(bobPage, 'Zum Entsperren').click();
+	await unlock(bobPage, NEW_PASSWORD);
+	const made = await accountPrint(bobPage);
+	expect(made).toBe(told);
+	expect(made).not.toBe(oldPrint);
+
+	await bob.useToken(second, await bob.signIn());
+	await second.reload();
+	const compare = second.locator('[data-compare]');
+	const type = async (password: string) => {
+		await field(second, 'Master-Passwort').fill(password);
+		await second.keyboard.press('Enter');
+	};
+	// Until the server's word is here, the new password is only a wrong one
+	await synced(second, () =>
+		expect(button(second, 'Passwort dafür vergessen?')).toBeVisible({
+			timeout: 1_000,
+		})
+	);
+	await type(NEW_PASSWORD);
+	await expect(
+		heading(compare, 'Vergleiche zuerst die Prüfzeichen')
+	).toBeFocused();
+	await expect(printOf(compare, 'Prüfzeichen des neuen Zugangs')).toHaveText(
+		made
+	);
+	await expect(button(compare, 'Neuen Zugang übernehmen')).toBeDisabled();
+
+	// Refused, the old password still opens what is here
+	await button(compare, 'Das war ich nicht').click();
+	await expect(second.getByRole('alert')).toContainText(
+		'Der neue Zugang wurde nicht übernommen'
+	);
+	await expect(field(second, 'Master-Passwort')).toBeFocused();
+	await type(PASSWORD);
+	await inMenu(second, /^Alle Einträge/);
+	await expect(row(second, 'Privates')).toBeVisible();
+	await expect(
+		second.getByText('Dein Konto hat einen neuen Zugang').first()
+	).toBeAttached();
+	expect(await accountPrint(second)).toBe(oldPrint);
+
+	await button(second, 'Sperren').first().click();
+	await type(NEW_PASSWORD);
+	await compare.getByText('Auf dem anderen Gerät stehen dieselben').click();
+	await button(compare, 'Neuen Zugang übernehmen').click();
+	await expect(button(second, 'Sperren')).toBeVisible();
+	expect(await accountPrint(second)).toBe(made);
+	await toKeys(second);
+	await openOld(second);
+	await inMenu(second, /^Alle Einträge/);
+	await expect(row(second, 'Privates')).toBeVisible();
+});
+
+test('asks again when the new password is forgotten too', async () => {
+	const { bob, annPage, bobPage } = await begin();
+	await bob.add([note('Privates')]);
+	await inMenu(bobPage, /^Alle Einträge/);
+	await synced(bobPage, () =>
+		expect(row(bobPage, 'Privates')).toBeVisible({ timeout: 1_000 })
+	);
+	await button(bobPage, 'Sperren').click();
+	const first = await askForHelp(bobPage);
+	await release(annPage, bob.email, first);
+	await button(bobPage, 'Jetzt nachsehen').click();
+	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeVisible({
+		timeout: 15_000,
+	});
+	await button(bobPage, 'Zum Entsperren').click();
+	await button(bobPage, 'Passwort dafür vergessen?').click();
+	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeFocused();
+	await expect(
+		button(bobPage, 'Alles löschen und neu anfangen')
+	).toBeVisible();
+	await button(bobPage, 'Selbst neu anfragen').click();
+	const third = 'battery staple 3';
+	const told = await fillHelp(bobPage, third);
+	expect(told).not.toBe(first);
+	await release(annPage, bob.email, told);
+	await button(bobPage, 'Jetzt nachsehen').click();
+	await expect(heading(bobPage, 'Dein Zugang ist freigegeben')).toBeVisible({
+		timeout: 15_000,
+	});
+	await button(bobPage, 'Zum Entsperren').click();
+	await unlock(bobPage, third);
+	// The very first password is what the private vaults are still sealed with
+	await toKeys(bobPage);
+	await openOld(bobPage);
+	await inMenu(bobPage, /^Alle Einträge/);
+	await expect(row(bobPage, 'Privates')).toBeVisible();
 });
 
 test('warns on every other device, where it can be stopped', async () => {
