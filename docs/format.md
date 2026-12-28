@@ -80,6 +80,7 @@ The AAD is `domain || 0x00`, followed by every field as
 | `wirelock/vault-anchors/v1`       | userId, orgId                                                             | anchors (JSON), to the own membership key             |
 | `wirelock/exposure-ticked/v1`     | accountId                                                                 | entries ticked off (JSON), to the own user key        |
 | `wirelock/old-user-key/v1`        | accountId, keyId of the old key                                           | old user key (pkcs8), to the user key of today        |
+| `wirelock/provisioner-secret/v1`  | orgId, memberId of the provisioner                                        | secret of an access (32 bytes), to the own user key   |
 
 Key ids and versions are whole numbers from 1 to 2^32-1; anything else is
 rejected. `itemKeyVersion`, `schemaVersion` and the version of a backup are 1.
@@ -466,6 +467,34 @@ gives it a new item key. They cannot read what is saved after the renewal.
 The fingerprint of a public key, for people to compare, is the first 16 bytes of
 `SHA-256("wirelock/fingerprint/v1" || 0x00 || public_key)`, shown as 32
 upper-case hex digits in groups of 4 with spaces between them.
+
+### The access of a provisioner
+
+A provisioner is a service of the organisation that holds the org key and gives new members of a
+team its key: [protocol.md](protocol.md#the-provisioner). An owner or admin carries its access
+from the extension to it, as one text:
+
+`wlp1.<orgId>.<memberId>.<token>.<secret>.<orgKeyHash>.<check>`
+
+- `token`: 32 bytes from the server, for the setup only.
+- `secret`: 32 random bytes which the device of the owner or admin makes. The server never gets
+  it.
+- `orgKeyHash`: `SHA-256(aad("wirelock/provisioner-org-key/v1", orgId, public org key))`. The
+  provisioner takes only an org key with this hash, and later ones over vouches from there.
+- `check`: the first 6 bytes of the SHA-256 of all text before the last dot. It finds a text which
+  was not copied as a whole, and proves nothing.
+
+`memberId` is made by the device as well, like the id of a vault, so that the server cannot name a
+member that exists already. The provisioner has one X25519 key pair, which is its user key and its
+membership key at once. With the setup it sends
+
+`tag = HKDF-SHA256(secret, salt = "", info = aad("wirelock/provisioner/v1", orgId, memberId, its public key))`
+
+with 32 bytes. Only who has the secret can make it, so a server which puts a key of its own in
+place of that of the provisioner has no tag for it. The device keeps the secret for at most 24
+hours, sealed from the user key to itself, and compares: with the right tag the public key counts
+as confirmed there, because the person has carried the secret over. For everybody else it is a key
+like any other, to compare by its fingerprint.
 
 ### After an exit
 

@@ -330,5 +330,17 @@
 				"d": "wl1.a256gcm.uad6yCEaOdBJDfQP.MJ41oN8n4a6X5FtSg9XSDBZZG4NlKV9VOIduAC2IG8LvtvvQC-8vNyYeuCC-MJlN39TxDkU50GrDpq6tFIulOVULau7bewgptJuElciJ1EtIjpK9sptF5jJevja8xVdp61UQWs-l12Zzu0owseqRa5qYMKQBbJMrjzvRUAXOhzR3X3wl2c-Dg3lTovat008e94VeEFmnosO724Z6KpsqaoE5IzETDJUbVcEdJslGaVfMjFMOW0dFQxiTyPk5m-XoKMV2GdFIbLCFVkrN"
 			}
 		}
+	},
+	"provisioner": {
+		"access": {
+			"orgId": "org-1",
+			"memberId": "member-1",
+			"token": "RNv0jMHndUk_c64uFPgpqmHMQUVP7SzQaaD3FOMZRPU",
+			"secret": "JHnFuH8we03pJj9iGfKFBbee4jX1VHQb6bJQylAjbLs",
+			"orgKeyHash": "bgE2byZeYvmo5o31oKrqPkpIe8CkID2WiMY7VU_2_wU"
+		},
+		"text": "wlp1.org-1.member-1.RNv0jMHndUk_c64uFPgpqmHMQUVP7SzQaaD3FOMZRPU.JHnFuH8we03pJj9iGfKFBbee4jX1VHQb6bJQylAjbLs.bgE2byZeYvmo5o31oKrqPkpIe8CkID2WiMY7VU_2_wU.nsyiRqNp",
+		"tag": "kO9uLfDgH227pkT6I4WStX2cdIZ26sTMpSqhIg-geGE",
+		"sealedSecret": "wl1.x25519a-hkdf-a256gcm.3L48gSt-H9eXmHEdgXFOzK52uw-zmAzeUKsTcBw0px4.QfvB3wyKhI9eDHzs.Plh8Qj1rHWArlTteE44XhfTDwhUU2uz7Xp-pSFq2Q3p63KxaxjT8Q8m5CUoCcM5s"
 	}
 }

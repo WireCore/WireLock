@@ -484,6 +484,40 @@ const org = {
 		.join(' '),
 };
 
+// A provisioner of the organisation, whose id is a uuid on most servers
+const access = {
+	orgId,
+	memberId,
+	token: b64u(fixed('provisioner token', 32)),
+	secret: b64u(fixed('provisioner secret', 32)),
+	orgKeyHash: b64u(
+		createHash('sha256')
+			.update(aad('wirelock/provisioner-org-key/v1', orgId, orgPair.raw))
+			.digest()
+	),
+};
+const accessText = ['wlp1', ...Object.values(access)].join('.');
+const provisioner = {
+	access,
+	text: `${accessText}.${b64u(fixed(accessText, 6))}`,
+	tag: b64u(
+		hkdfSync(
+			'sha256',
+			fixed('provisioner secret', 32),
+			Buffer.alloc(0),
+			aad('wirelock/provisioner/v1', orgId, memberId, membership.raw),
+			32
+		)
+	),
+	sealedSecret: sealTo(
+		'provisioner secret',
+		user,
+		user,
+		fixed('provisioner secret', 32),
+		aad('wirelock/provisioner-secret/v1', orgId, memberId)
+	),
+};
+
 const plaintext = 'wl1 test vector';
 const vectors = {
 	kdf: {
@@ -534,6 +568,7 @@ const vectors = {
 	},
 	org,
 	shared,
+	provisioner,
 };
 
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- next to this file

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	fingerprint,
+	hashOrgKey,
 	hashVaultKey,
 	importUserKey,
+	openAccess,
 	openAccount,
 	openBackup,
 	openItem,
@@ -21,6 +23,8 @@ import {
 	openVouch,
 	parseBackup,
 	proofTag,
+	provisionerTag,
+	readAccess,
 } from '../src/index.ts';
 import { fromBase64Url, fromUtf8, toBase64Url } from '../src/bytes.ts';
 import { importAesKey, open, openWith } from '../src/envelope.ts';
@@ -29,7 +33,7 @@ import vectors from './vectors/vectors.json' with { type: 'json' };
 
 const { account, vault, items, backup, kdf, symmetric, asymmetric, proof } =
 	vectors;
-const { org, recovered, shared } = vectors;
+const { org, provisioner, recovered, shared } = vectors;
 const pair = (key: { privateKey: string; publicKey: string }) =>
 	importUserKey(key.privateKey, key.publicKey);
 const userKey = () =>
@@ -231,6 +235,22 @@ describe('vectors', () => {
 		expect(await fingerprint(org.membership.publicKey)).toBe(
 			org.fingerprint
 		);
+	});
+
+	it('reads the access of a provisioner and makes its tag', async () => {
+		const { access, text, tag, sealedSecret } = provisioner;
+		expect(await readAccess(text)).toEqual(access);
+		const { orgId, memberId, secret } = access;
+		expect(await hashOrgKey(orgId, org.org.publicKey)).toBe(
+			access.orgKeyHash
+		);
+		const { publicKey } = org.membership;
+		expect(await provisionerTag(secret, orgId, memberId, publicKey)).toBe(
+			tag
+		);
+		expect(
+			await openAccess(orgId, memberId, sealedSecret, await userKey())
+		).toBe(secret);
 	});
 
 	it('opens a shared vault with a later key', async () => {

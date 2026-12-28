@@ -85,6 +85,15 @@ export {
 export { openTicked, sealTicked, type Ticked } from './exposure.ts';
 export { proofTag } from './proof.ts';
 export {
+	createAccess,
+	hashOrgKey,
+	openAccess,
+	provisionerTag,
+	readAccess,
+	sealAccess,
+	type Access,
+} from './provisioner.ts';
+export {
 	createSharedVault,
 	createVault,
 	openVault,
