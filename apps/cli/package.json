@@ -1,0 +1,24 @@
+{
+	"name": "@wirelock/cli",
+	"description": "The provisioner of WireLock: it gives new members of a team its key.",
+	"private": true,
+	"version": "0.2.0",
+	"license": "AGPL-3.0-only",
+	"author": "WireCore GmbH",
+	"type": "module",
+	"bin": {
+		"wirelock": "src/main.ts"
+	},
+	"scripts": {
+		"test": "vitest run --maxWorkers=2",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@wirelock/client": "*",
+		"@wirelock/core": "*"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"vitest": "^5.1.2"
+	}
+}

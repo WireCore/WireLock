@@ -1,0 +1,360 @@
+// Gives new members of a team its key while nobody of the organisation is online: the
+// rules are in docs/protocol.md, "The provisioner" and "Keys of an organisation". The
+// server can name anybody and anything, so only the pins of this program count.
+import {
+	ApiError,
+	ORG,
+	Unreachable,
+	canVouch,
+	checkPin,
+	createApi,
+	createCall,
+	isKeyRequests,
+	isKnownRequest,
+	isSettled,
+	isVouches,
+	movedPin,
+	type Fetch,
+	type KeyRequest,
+	type OrgDto,
+	type TeamDto,
+	type VouchDto,
+} from '@wirelock/client';
+import {
+	hashOrgKey,
+	importUserKey,
+	openOrgKey,
+	openTeamKey,
+	openVouch,
+	proofTag,
+	wrapOrgKey,
+	wrapTeamKey,
+	type KeyPair,
+	type Pins,
+} from '@wirelock/core';
+import type { KeyFile } from './keyfile.ts';
+
+type OrgKey = NonNullable<OrgDto['orgKey']>;
+type PublicKey = Pick<OrgKey, 'keyId' | 'publicKey'>;
+type TeamRequest = Extract<KeyRequest, { kind: 'team_key' }>;
+
+// The server ends a session, and what its proof is good for, after ten minutes
+const SESSION_MS = 8 * 60_000;
+const PAGE = 50;
+const MAX_WAIT_S = 5 * 60;
+
+// The server knows this provisioner no more
+export class Removed extends Error {}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- names the type
+export const anything = (value: unknown): value is unknown => true;
+const isToken = (value: unknown): value is { token: string } =>
+	typeof (value as { token?: unknown } | null)?.token === 'string';
+const isChallenge = (
+	value: unknown
+): value is { id: string; serverPublicKey: string; nonce: string } => {
+	const { id, serverPublicKey, nonce } = (value ?? {}) as Partial<
+		Record<string, unknown>
+	>;
+	return [id, serverPublicKey, nonce].every((x) => typeof x === 'string');
+};
+
+// The token of a new session. `Removed` if the server does not know the provisioner.
+export async function startSession(
+	{ server, token }: Pick<KeyFile, 'server' | 'token'>,
+	fetch?: Fetch
+): Promise<string> {
+	const call = createCall(server, async () => null, fetch);
+	try {
+		const path = '/api/v1/service/session';
+		return (await call('POST', path, { token }, isToken)).token;
+	} catch (error) {
+		if (error instanceof ApiError && error.code === 'PV-IV')
+			throw new Removed();
+		throw error;
+	}
+}
+
+// Returns one pass over what waits. `savePins` before anything is sealed to a new key.
+// `tell` gets a line for the operator, without keys, names and addresses.
+export async function createProvisioner({
+	file,
+	pins,
+	savePins,
+	tell,
+	fetch,
+}: {
+	file: KeyFile;
+	pins: Pins;
+	savePins: (pins: Pins) => Promise<void>;
+	tell: (line: string) => void;
+	fetch?: Fetch;
+}): Promise<() => Promise<void>> {
+	const { server, orgId, memberId } = file;
+	const key: KeyPair = await importUserKey(file.privateKey, file.publicKey);
+	let session: { token: string; until: number } | null = null;
+	const token = async () => session?.token ?? null;
+	const call = createCall(server, token, fetch);
+	const api = createApi(server, token, fetch);
+	const send = (
+		method: 'POST' | 'PUT' | 'DELETE',
+		path: string,
+		body?: object
+	) => call(method, `/api/v1/${path}`, body, anything);
+	const inOrg = `orgs/${encodeURIComponent(orgId)}`;
+	let teams: TeamDto[] = [];
+	let teamsRevision: string | undefined;
+
+	// What is so for longer is told once, not with every pass
+	const told = new Map<string, string>();
+	function tellOnce(about: string, line: string) {
+		if (told.get(about) !== line) tell(line);
+		told.set(about, line);
+	}
+
+	async function pinTo(subject: string, pin: Pins[string]) {
+		const next = { ...pins, [subject]: pin };
+		await savePins(next);
+		pins = next;
+	}
+
+	async function enter() {
+		if (session && Date.now() < session.until) return;
+		const until = Date.now() + SESSION_MS;
+		session = { token: await startSession(file, fetch), until };
+		const path = '/api/v1/keys/me/proof';
+		const { id, serverPublicKey, nonce } = await call(
+			...(['POST', `${path}/challenge`, undefined, isChallenge] as const)
+		);
+		const tag = await proofTag(key, serverPublicKey, nonce);
+		await call('POST', path, { id, tag }, anything);
+	}
+
+	// The first org key is the one of the access, or one from before it: then somebody who
+	// had it speaks for the current one
+	async function pinOrgKey(
+		{ keyId, publicKey }: PublicKey,
+		vouches: VouchDto[]
+	) {
+		const named = [
+			{ keyId, publicKey },
+			...vouches
+				.filter(({ subject }) => subject === ORG)
+				.map((v) => ({ keyId: v.keyId - 1, publicKey: v.from })),
+		];
+		for (const one of named)
+			if ((await hashOrgKey(orgId, one.publicKey)) === file.orgKeyHash)
+				return pinTo(ORG, { ...one, confirmed: true });
+	}
+
+	async function takeVouches(vouches: VouchDto[]) {
+		for (const vouch of vouches) {
+			const { id, subject, keyId, from, wrap } = vouch;
+			const pin = new Map(Object.entries(pins)).get(subject);
+			// Whoever is not pinned is seen for the first time with a request
+			let isDone = pin ? isSettled(pins, vouch) : subject !== ORG;
+			if (pin && canVouch(pins, vouch)) {
+				const publicKey = await openVouch(
+					...([orgId, subject, keyId, wrap, from] as const),
+					{ memberId, key }
+				).catch(() => null);
+				if (publicKey) {
+					await pinTo(subject, movedPin(pin, { keyId, publicKey }));
+					isDone = true;
+				}
+			}
+			if (isDone)
+				await send(
+					'DELETE',
+					`${inOrg}/vouches/${encodeURIComponent(id)}`
+				);
+		}
+	}
+
+	async function openOrg({ keyId, publicKey, own }: OrgKey) {
+		if (checkPin(pins, ORG, { keyId, publicKey }) !== 'same') {
+			tellOnce(
+				'org',
+				'Refused: the server names a key of the organisation which is not the one of the access, and which nobody with that one vouches for. No keys are given.'
+			);
+			return null;
+		}
+		const pair = await openOrgKey(
+			...([orgId, keyId, memberId, own!.wrap] as const),
+			...([key, own!.from, publicKey] as const)
+		).catch(() => null);
+		if (!pair)
+			tellOnce(
+				'org',
+				'Refused: the key of the organisation does not open.'
+			);
+		return pair;
+	}
+
+	// As the app does it: nobody has to know later who has given it
+	async function adopt({ keyId, own }: OrgKey, pair: KeyPair) {
+		const from = key.publicKey;
+		if (own!.from === from) return;
+		const wrap = await wrapOrgKey(
+			...([orgId, keyId, memberId, pair, key, from] as const)
+		);
+		await send('PUT', `${inOrg}/keys/mine`, { keyId, from, wrap });
+	}
+
+	async function give(request: TeamRequest, orgKey: KeyPair) {
+		const { teamId, teamKeyId, memberId: to, keyId, publicKey } = request;
+		const team = teams.find(({ id }) => id === teamId);
+		if (
+			!team?.key ||
+			!team.org ||
+			team.key.stale ||
+			team.key.keyId !== teamKeyId ||
+			!team.members.includes(to) ||
+			to === memberId
+		)
+			return;
+		const found = checkPin(pins, to, { keyId, publicKey });
+		if (found === 'changed')
+			return tellOnce(
+				`member ${to}`,
+				`Refused: member ${to} has another key than before. An owner or admin has to give it the key of the team.`
+			);
+		const pair = await openTeamKey(
+			...([teamId, teamKeyId, { type: 'org', id: orgId }] as const),
+			...([team.org.wrap, orgKey, team.org.from] as const),
+			team.key.publicKey
+		).catch(() => null);
+		if (!pair)
+			return tellOnce(
+				`team ${teamId}`,
+				`Refused: the key of team ${teamId} does not open.`
+			);
+		if (found === 'new') await pinTo(to, { keyId, publicKey });
+		// Anybody can have a public key which takes nothing
+		const wrap = await wrapTeamKey(
+			...([teamId, teamKeyId, { type: 'member', id: to }] as const),
+			...([pair, key, publicKey] as const)
+		).catch(() => null);
+		if (!wrap) return;
+		await send(
+			'POST',
+			`key-requests/${encodeURIComponent(request.id)}/fulfill`,
+			{ keyId, teamKeyId, from: key.publicKey, wrap }
+		);
+		tell(`Gave member ${to} the key of team ${teamId}.`);
+	}
+
+	async function giveAll(count: number, orgKey: KeyPair) {
+		let after = '';
+		// The list cannot be longer, whatever the server says
+		for (let seen = 0; seen < count; seen += PAGE) {
+			const page = await call(
+				'GET',
+				`/api/v1/${inOrg}/key-requests${after}`,
+				undefined,
+				isKeyRequests
+			);
+			for (const request of page) {
+				if (!isKnownRequest(request) || request.kind !== 'team_key')
+					continue;
+				await give(request, orgKey).catch((error: unknown) => {
+					// One which fails holds up no other: it comes again
+					if (
+						!(error instanceof ApiError) ||
+						[401, 429].includes(error.status) ||
+						error.code === 'K-PR'
+					)
+						throw error;
+				});
+			}
+			if (page.length < PAGE) return;
+			after = `?after=${encodeURIComponent(page.at(-1)!.id)}`;
+		}
+	}
+
+	async function pass() {
+		await enter();
+		const { orgs } = await api.sync({
+			keys: 0,
+			vaults: {},
+			...(teamsRevision && { teams: { [orgId]: teamsRevision } }),
+		});
+		const org = orgs?.find(
+			(one) => one.id === orgId && one.memberId === memberId
+		);
+		if (!org || org.resting)
+			return tellOnce('org', 'Waiting: the organisation is suspended.');
+		if (org.teams || !org.teamsRevision) {
+			teams = org.teams ?? [];
+			teamsRevision = org.teamsRevision;
+		}
+		const { orgKey } = org;
+		if (!orgKey?.own)
+			return tellOnce(
+				'org',
+				'Waiting for the key of the organisation: an owner or admin has to open WireLock.'
+			);
+		const vouches = org.vouches
+			? await call(
+					'GET',
+					`/api/v1/${inOrg}/vouches`,
+					undefined,
+					isVouches
+				)
+			: [];
+		if (!Object.hasOwn(pins, ORG)) await pinOrgKey(orgKey, vouches);
+		await takeVouches(vouches);
+		const pair = await openOrg(orgKey);
+		if (!pair) return;
+		await adopt(orgKey, pair);
+		tellOnce('org', 'Ready: new members of a team get its key.');
+		if (org.requests) await giveAll(org.requests, pair);
+	}
+
+	return async () => {
+		try {
+			await pass();
+		} catch (error) {
+			// It has ended, or its proof has
+			if (
+				error instanceof ApiError &&
+				(error.status === 401 || error.code === 'K-PR')
+			)
+				session = null;
+			throw error;
+		}
+	};
+}
+
+// Until the server does not know the provisioner any more. `interval` in seconds.
+export async function repeat(
+	pass: () => Promise<void>,
+	interval: number,
+	tell: (line: string) => void,
+	sleep: (seconds: number) => Promise<unknown>
+): Promise<void> {
+	let failures = 0;
+	for (;;) {
+		let wait = interval;
+		try {
+			await pass();
+			if (failures) tell('The server answers again.');
+			failures = 0;
+		} catch (error) {
+			if (error instanceof Removed) return;
+			const isServer = error instanceof ApiError;
+			if (!isServer && !(error instanceof Unreachable)) throw error;
+			const reason = isServer
+				? `the server refuses with ${/^[\w-]{1,20}$/.test(error.code) ? error.code : 'an unknown code'} (${error.status})`
+				: 'the server does not answer';
+			// A session which has just ended is no reason to wait longer
+			wait = Math.max(
+				Math.min(interval * 2 ** failures, MAX_WAIT_S),
+				isServer ? Math.min(error.retryAfter ?? 0, 3600) : 0
+			);
+			failures = Math.min(failures + 1, 10);
+			tell(`Next try in ${wait} seconds: ${reason}.`);
+		}
+		await sleep(wait);
+	}
+}

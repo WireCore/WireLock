@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+// `wirelock provision init` and `wirelock provision`: docs/provisioner.md
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import { ApiError, Unreachable, createCall } from '@wirelock/client';
+import {
+	createOrgKey,
+	exportUserKey,
+	fingerprint,
+	provisionerTag,
+	readAccess,
+	toBase64Url,
+	wrapMembershipKey,
+	type Access,
+} from '@wirelock/core';
+import {
+	KeyFileError,
+	createKeyFile,
+	readKeyFile,
+	readPins,
+	removeKeyFile,
+	writePins,
+	type KeyFile,
+} from './keyfile.ts';
+import {
+	Removed,
+	anything,
+	createProvisioner,
+	repeat,
+	startSession,
+} from './provision.ts';
+
+const USAGE = `Usage:
+  wirelock provision init --server <url> --key-file <path>
+  wirelock provision --key-file <path> [--interval <seconds>]`;
+
+// What the operator can do something about
+class Failure extends Error {}
+
+const tell = (line: string) => void process.stdout.write(`${line}\n`);
+
+function originOf(server: string): string {
+	const url = URL.parse(server);
+	const isLocal = ['localhost', '127.0.0.1'].includes(url?.hostname ?? '');
+	if (
+		!url ||
+		url.href !== `${url.origin}/` ||
+		(url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal))
+	)
+		throw new Failure(
+			'--server takes the address of the server, like https://lock.example.com. http is only for localhost.'
+		);
+	return url.origin;
+}
+
+// Not an argument: others could see it in the list of processes. Typed in, it is not
+// shown.
+async function askForAccess(): Promise<Access> {
+	const { stdin, stderr } = process;
+	let given: string;
+	if (stdin.isTTY) {
+		stderr.write('The access from the extension: ');
+		const nowhere = new Writable({ write: (_, _encoding, done) => done() });
+		const lines = createInterface({
+			...{ input: stdin, output: nowhere, terminal: true },
+		});
+		lines.once('SIGINT', () => process.exit(130));
+		given = await lines.question('');
+		lines.close();
+		stderr.write('\n');
+	} else given = await text(stdin);
+	return readAccess(given).catch(() => {
+		throw new Failure(
+			'This is no access of a provisioner, or not all of it. Copy it again.'
+		);
+	});
+}
+
+async function init(server: string, path: string) {
+	const origin = originOf(server);
+	const { orgId, memberId, token, secret, orgKeyHash } = await askForAccess();
+	const key = await createOrgKey();
+	const { publicKey } = key;
+	const newToken = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+	const { wrap } = await wrapMembershipKey(memberId, orgId, 1, key, key);
+	const file: KeyFile = {
+		...{ server: origin, orgId, memberId, publicKey, orgKeyHash },
+		...{ privateKey: await exportUserKey(key), token: newToken },
+	};
+	// Before the setup, so that no answer which gets lost can lose the key
+	await createKeyFile(path, file);
+	const call = createCall(origin, async () => null);
+	const setup = {
+		...{ token, newToken, key: { publicKey, wrap } },
+		tag: await provisionerTag(secret, orgId, memberId, publicKey),
+	};
+	try {
+		await call(
+			...(['POST', '/api/v1/service/setup', setup] as const),
+			anything
+		).catch(async (error: unknown) => {
+			if (!(error instanceof Unreachable)) throw error;
+			// It may have arrived
+			await startSession(file);
+		});
+	} catch (error) {
+		if (error instanceof Unreachable)
+			throw new Failure(
+				'The server does not answer, and may have used the access or not. Start `wirelock provision`: if it ends with code 3, delete the key file and its list of pins, and make a new access.'
+			);
+		await removeKeyFile(path);
+		const isWrong =
+			error instanceof Removed ||
+			(error instanceof ApiError && error.code === 'PV-IV');
+		if (isWrong)
+			throw new Failure(
+				'The access is wrong, used or older than 24 hours. Make a new one in the extension.'
+			);
+		if (error instanceof ApiError)
+			throw new Failure(
+				`The server refuses the setup (${error.status}).`
+			);
+		throw error;
+	}
+	tell('The provisioner is set up. Its key has the fingerprint');
+	tell(`  ${await fingerprint(publicKey)}`);
+	tell('Start it with `wirelock provision`.');
+}
+
+async function provision(path: string, interval: number) {
+	const file = await readKeyFile(path);
+	const pass = await createProvisioner({
+		...{ file, pins: await readPins(path), tell },
+		savePins: (pins) => writePins(path, pins),
+	}).catch((error: unknown) => {
+		if (error instanceof KeyFileError) throw error;
+		throw new KeyFileError('The key file is damaged.');
+	});
+	tell('Started.');
+	await repeat(pass, interval, tell, (seconds) => sleep(seconds * 1000));
+	throw new Removed();
+}
+
+// `docker stop`. Whatever it is doing can end anywhere: nothing is half done then.
+for (const signal of ['SIGTERM', 'SIGINT'] as const)
+	process.on(signal, () => process.exit(0));
+
+try {
+	let args;
+	try {
+		args = parseArgs({
+			allowPositionals: true,
+			options: {
+				server: { type: 'string' },
+				'key-file': { type: 'string' },
+				interval: { type: 'string' },
+			},
+		});
+	} catch {
+		throw new Failure(USAGE);
+	}
+	const { server, 'key-file': path, interval = '10' } = args.values;
+	const command = args.positionals.join(' ');
+	const isInit = command === 'provision init';
+	if (
+		(!isInit && command !== 'provision') ||
+		!path ||
+		isInit !== (server !== undefined) ||
+		!/^[1-9]\d{0,3}$/.test(interval)
+	)
+		throw new Failure(USAGE);
+	if (isInit) await init(server!, path);
+	else await provision(path, Number(interval));
+} catch (error) {
+	const isKnown = error instanceof Failure || error instanceof KeyFileError;
+	// An unexpected error can hold anything, so only its kind is told
+	process.stderr.write(
+		error instanceof Removed
+			? 'The organisation has removed this provisioner, or it was never set up. Delete its key file.\n'
+			: isKnown
+				? `${error.message}\n`
+				: `Unexpected error: ${(error as Error).name}\n`
+	);
+	process.exitCode =
+		error instanceof KeyFileError ? 2 : error instanceof Removed ? 3 : 1;
+}

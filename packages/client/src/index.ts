@@ -12,7 +12,13 @@ export {
 	isVaultSet,
 	isVouches,
 } from './check.ts';
-export { ApiError, createCall, INVALID, Unreachable } from './http.ts';
+export {
+	ApiError,
+	createCall,
+	INVALID,
+	Unreachable,
+	type Fetch,
+} from './http.ts';
 export {
 	chooseSide,
 	compareEntries,

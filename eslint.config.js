@@ -85,6 +85,11 @@ export default defineConfig(
 		},
 	},
 	{
+		// The operator names the key file.
+		files: ['apps/cli/src/keyfile.ts'],
+		rules: { 'security/detect-non-literal-fs-filename': 0 },
+	},
+	{
 		// Parsed JSON and mocks are untyped by design.
 		files: ['**/*.test.ts', '**/test/**/*.ts'],
 		rules: {
