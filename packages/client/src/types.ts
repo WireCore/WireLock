@@ -109,6 +109,8 @@ export interface ProvisionerDto {
 	tag: string | null;
 	// When its last session began
 	seenAt: number | null;
+	// Whether somebody has given it the org key
+	hasKey: boolean;
 }
 
 // Who renewed a key tells it to each member: `subject` is a member id or `org`

@@ -37,6 +37,7 @@ export async function get(userId: string, organizationId: string) {
 		tag,
 		expiresAt: expiresAt?.getTime() ?? null,
 		seenAt: seenAt?.getTime() ?? null,
+		hasKey: !!(await prisma.orgKeyGrant.count({ where: { memberId } })),
 	};
 }
 

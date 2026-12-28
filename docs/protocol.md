@@ -860,6 +860,7 @@ interface Provisioner {
 	expiresAt: number | null; // of the access, in ms; null: it is set up
 	tag: string | null; // from the setup
 	seenAt: number | null; // when its last session began
+	hasKey: boolean; // somebody has given it the org key
 }
 ```
 

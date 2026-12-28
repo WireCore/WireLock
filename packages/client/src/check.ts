@@ -265,6 +265,7 @@ export const isProvisioner = nullable(
 		expiresAt: nullable(isCount),
 		tag: nullable(isBytes(32)),
 		seenAt: nullable(isCount),
+		hasKey: isBoolean,
 	} satisfies Record<keyof ProvisionerDto, Check>)
 ) as (value: unknown) => value is ProvisionerDto | null;
 

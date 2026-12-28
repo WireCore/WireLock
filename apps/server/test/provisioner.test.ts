@@ -129,6 +129,7 @@ async function setUp(): Promise<Provisioner> {
 async function running(): Promise<Provisioner> {
 	const found = await setUp();
 	await giveOrgKey(ann, found.id);
+	expect(await see()).toMatchObject({ hasKey: true });
 	return found;
 }
 
@@ -171,7 +172,7 @@ describe('the access', () => {
 		const memberId = base64(16);
 		await access(memberId);
 		expect(await see()).toEqual({
-			...{ memberId, tag: null, seenAt: null },
+			...{ memberId, tag: null, seenAt: null, hasKey: false },
 			expiresAt: expect.any(Number),
 		});
 		await prisma.provisioner.updateMany({
@@ -253,6 +254,7 @@ describe('the setup', () => {
 		expect(await requestsOf(ann)).toEqual([
 			expect.objectContaining({ kind: 'org_key', memberId, publicKey }),
 		]);
+		expect(await see()).toMatchObject({ expiresAt: null, hasKey: false });
 		const data = { memberId };
 		expect(await logOf(org, 'provisioner.')).toEqual([
 			{ actorId: ann.userId, action: 'provisioner.create', data },
