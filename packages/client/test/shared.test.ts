@@ -1,6 +1,6 @@
 import type { BookmarkContent } from '@wirelock/core';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ITEM, VAULT } from '../src/draft.ts';
+import { ACCOUNT, ITEM, VAULT } from '../src/draft.ts';
 import * as client from '../src/index.ts';
 import type {
 	ChangesRequest,
@@ -9,6 +9,7 @@ import type {
 	SyncRequest,
 } from '../src/types.ts';
 import {
+	ACCOUNT_ID,
 	accountRecord,
 	contentOf,
 	id,
@@ -1877,6 +1878,8 @@ describe('after a recovery', () => {
 			...ben.server.data.keys!,
 			...{ record, revision: 2, sealed: [sealed] },
 		};
+		// As the host has taken it over
+		ben.records.set(ACCOUNT + ACCOUNT_ID, record as object);
 		await ben.sync();
 		ben.requests = [];
 	});
@@ -1896,10 +1899,13 @@ describe('after a recovery', () => {
 		await ann.sync();
 		ann.write(X, 'waits');
 		org.renew(V);
+		await ann.sync();
 		const record = { ...accountRecord, keyId: 2 };
 		const keys = ann.server.data.keys!;
 		// The server has nothing that is sealed to the first key
 		ann.server.data.keys = { ...keys, record, revision: 2 };
+		ann.records.set(ACCOUNT + ACCOUNT_ID, record as object);
+		ann.sealed = [sealed];
 		await ann.sync();
 		const [grant] = ann.kept.get(V)!.grants;
 		expect(grant!.member!.userKeyId).toBe(1);
@@ -1950,6 +1956,40 @@ describe('after a recovery', () => {
 		ben.server.data.keys = keys;
 		await ben.sync();
 		expect(ben.sealed).toEqual([own]);
+	});
+
+	it('keeps what is sealed to the old key marked as long as it is the same wrap', async () => {
+		sealVault(ben);
+		await ben.sync();
+		const [org] = ben.orgs;
+		const { key } = org!;
+		const own = { ...sealed, own: true as const };
+		ben.sealed = [own];
+		ben.orgs = [{ ...org!, key: { ...key!, userKeyId: 1 } }];
+		ben.network = ({ send }) => send();
+		ben.server.data.vaults.get(P)!.seq++;
+		const keys = { ...ben.server.data.keys!, revision: 9 };
+		delete keys.sealed;
+		ben.server.data.keys = keys;
+		await ben.sync();
+		expect(ben.vault(P)!.sealed).toBe(1);
+		expect(ben.orgs[0]!.key!.userKeyId).toBe(1);
+		// Only a page with the key in use can tell whether that opens
+		const vault = ben.server.data.vaults.get(P)!;
+		const { key: wrap } = vaultRecord('new');
+		const [seq, revision] = [vault.seq + 1, vault.revision + 1];
+		Object.assign(vault, { key: wrap, seq, revision });
+		await ben.sync();
+		// The wrap here stays until such a page has opened the other one
+		expect(ben.vault(P)!.sealed).toBe(1);
+		expect(ben.sealed).toEqual([own]);
+	});
+
+	it('takes no other number for the key in use', async () => {
+		const keys = ben.server.data.keys!;
+		const record = { ...keys.record, keyId: 9 };
+		ben.server.data.keys = { ...keys, record, revision: 9 };
+		expect((await ben.sync()).keys).toBe('other');
 	});
 
 	it('leaves a sealed vault alone, and drops the old record with it', async () => {

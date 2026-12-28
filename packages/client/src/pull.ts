@@ -189,6 +189,8 @@ export function checkKeys(
 	if (keys.accountId !== id) return 'other';
 	if (keys.record.publicKey !== mine.publicKey)
 		return keys.record.keyId > mine.keyId ? 'recovered' : 'other';
+	// The number belongs to the key: with another one the server only makes older ones count
+	if (keys.record.keyId !== mine.keyId) return 'other';
 	const known = now.revisions.get(key) ?? 0;
 	if (keys.revision < known) return 'older';
 	return now.marks.has(key) && keys.revision > known ? 'waiting' : undefined;
@@ -325,8 +327,16 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 		draft.patch.sealed = keys.sealed ?? [];
 		pulled++;
 	}
-	if (orgs && JSON.stringify(orgs) !== JSON.stringify(now.orgs))
-		draft.patch.orgs = orgs;
+	const named = orgs?.map((org) => {
+		const before = now.orgs.find(({ id }) => id === org.id)?.key;
+		const { key } = org;
+		if (!key || key.userKeyId !== undefined || before?.wrap !== key.wrap)
+			return org;
+		const { userKeyId } = before;
+		return { ...org, key: { ...key, ...(userKeyId && { userKeyId }) } };
+	});
+	if (named && JSON.stringify(named) !== JSON.stringify(now.orgs))
+		draft.patch.orgs = named;
 
 	for (const id of lost) {
 		if (now.records.get(VAULT + id)) pulled++;
@@ -340,8 +350,13 @@ function applyTo(draft: Draft, pass: Pass, missing: Set<string>) {
 			.filter((id) => !now.vaults.has(id))
 	);
 	for (const vault of vaults.values()) {
-		const { id, key, name, revision, seq, epoch, sealed } = vault;
+		const { id, key, name, revision, seq, epoch } = vault;
 		const local = draft.local(VAULT + id);
+		// The same wrap is still sealed to the old key, whatever the server says
+		const sealed =
+			vault.sealed ??
+			[local.record, local.mark?.base].find((one) => one?.key === key)
+				?.sealed;
 		// What waits in a private one must not go to an organisation, nor the other
 		// way round
 		const isKnown = sharedVault(draft, id) || draft.kept.has(id);
@@ -541,20 +556,18 @@ function dropRecords(draft: Draft): void {
 	const orgs = patch.orgs ?? now.orgs;
 	const before = oldKeysIn(now);
 	const after = oldKeysIn({ records, marks, kept, orgs });
-	const recordIn = (all: Replica['records']) =>
-		[...all].find(([key]) => key.startsWith(ACCOUNT))?.[1] as
-			AccountRecord | undefined;
-	const mine = recordIn(now.records);
-	const active = recordIn(records)?.keyId;
-	const known: SealedKeys[] = [
-		...now.sealed,
-		...(mine ? [{ keyId: mine.keyId, record: mine }] : []),
-	];
+	const active = (
+		[...records].find(([key]) => key.startsWith(ACCOUNT))?.[1] as
+			AccountRecord | undefined
+	)?.keyId;
 	// The server does not always tell that nothing is sealed to one any more, nor does it
-	// name one that only an old grant here still needs
-	const isNeeded = ({ keyId }: SealedKeys) =>
-		after.has(keyId) || (!patch.sealed && !before.has(keyId));
-	const here = known.filter((one) => one.keyId !== active && isNeeded(one));
+	// name one that only an old grant here still needs. The own ones do not go on its word:
+	// the host drops them once the key in use has opened everything.
+	const isNeeded = ({ keyId, own }: SealedKeys) =>
+		own || after.has(keyId) || (!patch.sealed && !before.has(keyId));
+	const here = now.sealed.filter(
+		(one) => one.keyId !== active && isNeeded(one)
+	);
 	const next = besideKnown(
 		here,
 		patch.sealed?.map(({ keyId, record }) => ({ keyId, record })) ?? here
