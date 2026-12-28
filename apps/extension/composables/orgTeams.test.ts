@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { createMembershipKey, createTeamKey } from '@wirelock/core';
 import { PASSWORD, closePages, type Page } from '../test/pages';
-import { Person, type OrgServer } from '../test/orgServer';
+import { Person, idOf, type OrgServer } from '../test/orgServer';
 import {
 	addTeam,
 	confirm,
@@ -18,7 +18,7 @@ import {
 	work,
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
-import { syncOrgKeys } from '../utils/orgKeys';
+import { acceptPin, syncOrgKeys } from '../utils/orgKeys';
 import { abandoned } from '../utils/orgSettings';
 import { canRenew } from '../utils/orgTeams';
 import { readPending } from '../utils/serverArea';
@@ -838,4 +838,76 @@ describe('one request which fails', () => {
 			expect(teamOf('T').wraps.has('cem')).toBe(true);
 		}
 	);
+
+	// Cem is an admin whom Ann has not compared yet
+	async function promote() {
+		org.members.get('cem')!.role = 'admin';
+		org.touch();
+		await work(ann);
+		const open = await warnings(ann);
+		expect(open).toMatchObject([
+			{ reason: 'confirm', member: org.memberId('cem') },
+		]);
+		return open;
+	}
+	const wrapOf = ({ grants }: ReturnType<typeof markStale>) =>
+		[...grants.values()][0].wrap;
+	const bareTeam = () =>
+		org.teams.set('T', {
+			...{ id: 'T', members: new Set(['ann']), key: null },
+			wraps: new Map(),
+		});
+
+	it.each(ANSWERS)(
+		'for the list of what others wait for holds up nothing else: %s',
+		async (_, answer) => {
+			const open = await promote();
+			const vault = markStale();
+			bareTeam();
+			failAt('/key-requests', answer);
+			await work(ann);
+			expect(vault).toMatchObject({ stale: false, version: 2 });
+			expect(teamOf('T').key).toMatchObject({ keyId: 1 });
+			expect(await warnings(ann)).toEqual(open);
+		}
+	);
+
+	// A server which says that it is gone is believed until the next sync
+	it.each(ANSWERS.slice(0, 2))(
+		'for a vouch which is done holds up nothing else: %s',
+		async (_, answer) => {
+			const vault = markStale();
+			org.members.get('ann')!.vouches.push({
+				...{ id: 'V', subject: idOf('gone'), keyId: 1 },
+				...{ from: keyOf('ben').publicKey, wrap: wrapOf(vault) },
+			});
+			failAt('vouches/V', answer);
+			await work(ann);
+			expect(vault).toMatchObject({ stale: false, version: 2 });
+		}
+	);
+
+	it('does not hide a question while something is renewed', async () => {
+		const open = await promote();
+		const vault = markStale();
+		await pass(ann);
+		// The pass ended with the renewal
+		expect(vault).toMatchObject({ stale: false, version: 2 });
+		expect(await warnings(ann)).toEqual(open);
+		// But not one which is settled
+		const [{ key }] = open;
+		await ann.on(() => acceptPin(ann.opened, open[0], key!));
+		vault.stale = true;
+		org.touch();
+		await pass(ann);
+		expect(await warnings(ann)).toEqual([]);
+	});
+
+	it('for being one too many is the last until the next sync', async () => {
+		markStale();
+		bareTeam();
+		failAt('/renew', () => Response.json({ code: 'RL' }, { status: 429 }));
+		await work(ann);
+		expect(teamOf('T').key).toBeNull();
+	});
 });

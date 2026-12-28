@@ -1328,7 +1328,7 @@
 		"notAdded": "Der Server nennt inzwischen einen anderen Schlüssel als den, den du gesehen hast. Diese Person wurde nicht aufgenommen.",
 		"goneAgain": "Inzwischen hat noch jemand den Zugriff verloren, oder jemand anderes hat die Liste schon abgehakt. Es wurde nichts abgehakt. Sieh dir den neuen Stand an.",
 		"teamHasHolder": "Jemand im Team hat diesen Schlüssel noch. Er lässt sich nur ersetzen, wenn ihn niemand mehr hat. Nimm dich oder einen anderen Inhaber oder Admin ins Team auf. Danach geht es von selbst weiter, sobald erst die Person mit dem Schlüssel und dann der Inhaber oder Admin WireLock öffnet.",
-		"unsent": "{n} Änderung in den betroffenen Tresoren ist noch nicht auf dem Server. Danach nimmt er sie nicht mehr an, und sie bleibt nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun. | {n} Änderungen in den betroffenen Tresoren sind noch nicht auf dem Server. Danach nimmt er sie nicht mehr an, und sie bleiben nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun."
+		"unsent": "{n} Änderung in den betroffenen Tresoren ist noch nicht auf dem Server. Nach diesem Schritt nimmt er sie nicht mehr an, und sie bleibt nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun. | {n} Änderungen in den betroffenen Tresoren sind noch nicht auf dem Server. Nach diesem Schritt nimmt er sie nicht mehr an, und sie bleiben nur auf diesem Gerät. Es wurde nichts geändert. Klicke noch einmal, um es trotzdem zu tun."
 	},
 	"right": {
 		"read": "Lesen",

@@ -348,18 +348,18 @@ async function fulfil(
 	known: Known,
 	keys: Keys,
 	members: MemberDto[],
-	warn: (warning: Omit<OrgWarning, 'org'>) => void
+	warn: (warning: Omit<OrgWarning, 'org'>) => void,
+	keepAsked: () => void
 ): Promise<void> {
 	const path = `orgs/${inUrl(org.id)}/key-requests`;
 	let after = '';
 	// The list cannot be longer, whatever the server says
 	for (let seen = 0; seen < (org.requests ?? 0); seen += PAGE) {
-		const page = await pass.ask(
-			'GET',
-			path + (after && `?after=${inUrl(after)}`),
-			undefined,
-			isKeyRequests
-		);
+		let page: { id: string; kind: string }[] = [];
+		const url = path + (after && `?after=${inUrl(after)}`);
+		const list = pass.ask('GET', url, undefined, isKeyRequests);
+		const task = list.then((found) => (page = found));
+		if (await tryOnce(pass, task)) return keepAsked();
 		for (const request of page) {
 			if (!isKnownRequest(request)) continue;
 			const id = 'memberId' in request ? request.memberId : undefined;
@@ -585,7 +585,7 @@ async function runOrg(
 		if (pass.left > 0) {
 			pass.left--;
 			const gone = ask('DELETE', `${path}/vouches/${inUrl(id)}`);
-			if (!(await refusalOf(gone))) pass.hasChanged = true;
+			if (!(await tryOnce(pass, gone))) pass.hasChanged = true;
 		}
 
 	const keys = await openKeys(org, known);
@@ -606,8 +606,21 @@ async function runOrg(
 	// it changes is not what is known here, so the rest is for the next pass.
 	const hadChanged = pass.hasChanged;
 	await renew();
+	// What the steps from here on ask about, if they do not come to it this time
+	const keepAsked = () => {
+		for (const { org: of, ...warning } of last?.warnings ?? []) {
+			const { reason, member = ORG, key } = warning;
+			const isOpen =
+				reason === 'confirm'
+					? checkPin(pins, member, key!) === 'same' &&
+						!isConfirmed(pins, member)
+					: reason === 'changed' && !key;
+			if (of === org.id && isOpen) warn(warning);
+		}
+	};
 	// With a stale own key nothing else is sealed any more
-	if (isStale || (pass.hasChanged && !hadChanged)) return;
+	if (isStale || pass.isOver || (pass.hasChanged && !hadChanged))
+		return keepAsked();
 	await adopt(pass, org, known, keys);
 	if (
 		org.recovery &&
@@ -629,7 +642,8 @@ async function runOrg(
 			if (wrap) await give(pass, `${path}/membership-key/recovery`, body);
 		}
 	}
-	if (org.requests) await fulfil(pass, org, known, keys, members, warn);
+	if (org.requests)
+		await fulfil(pass, org, known, keys, members, warn, keepAsked);
 	if (isManager) await startTeams(pass, org, known, warn);
 }
 
