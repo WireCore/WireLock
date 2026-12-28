@@ -14,7 +14,8 @@ All text files use LF, see `.gitattributes`.
 
 - `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
   full page: entries, `#settings`, `#tags`, `#trash`, `#transfer`,
-  `#duplicates`, `#conflicts`; while locked `#recover` and `#setup`),
+  `#duplicates`, `#conflicts`, `#org`, `#invites`, `#keys`, `#exposed`; while
+  locked `#recover` and `#setup`),
   `background.ts` (locks on the session alarm, clears the expired trash, context
   menu, shortcut, the page waiting to be saved, and the sync with the server,
   which sees ciphertext only).
@@ -25,7 +26,9 @@ All text files use LF, see `.gitattributes`.
   `useStorageMove`, `useSearch`, `useTrashList`, `useImport`, `useTransfer`,
   `useDuplicates`, `usePlace` (vault and folder of a form), `useRowLimit` (100
   rows at first), `useDragMove`, `usePageView`. For the server: `useServer`,
-  `useSync`, `useSyncNotice`, `useConflicts`, `useFresh`.
+  `useSync`, `useSyncNotice`, `useConflicts`, `useFresh`. For organisations:
+  `useOrg` (the only way of the views to them), `useExposed` (what to change after
+  somebody left), `useRecovery`.
 - `utils/`: `records.ts` is the only writer of `wl1:` records, `transfer.ts`
   plans imports and restores, `trash.ts` has the 30 days. For the server:
   `serverArea.ts` (the copy on the device and its `srv:` keys), `syncRunner.ts`,
@@ -33,6 +36,11 @@ All text files use LF, see `.gitattributes`.
   `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`, `enter.ts` (the
   end of every sign-in), `wirecloud.ts` (the sign-in window and the silent
   renewal). Texts are in `locales/{de,en}.json`.
+- `utils/` for organisations: `orgKeys.ts` (the pass over the keys after a sync),
+  `renew.ts` (new keys for stale ones), `sharedKeys.ts` (opens shared vaults),
+  `anchors.ts` (the last accepted key of each vault), `rights.ts`, `orgs.ts`
+  (requests), `orgVaults.ts`, `orgTeams.ts`, `orgSettings.ts`, `orgLog.ts`,
+  `recovery.ts`, `provisioner.ts`.
 - The popup never opens the sign-in window, which would close it: it leads to the
   full page. "Use another account" sends `prompt=select_account`, never
   `prompt=login`, which strands people in WireCloud.
@@ -47,13 +55,17 @@ browsers and Node: WebCrypto and `hash-wasm` only, relative imports with
 `.ts`. A format change needs new vectors: `node
 packages/core/test/vectors/generate.mjs`.
 
-## Structure (`packages/client`, `apps/server`)
+## Structure (`packages/client`, `apps/server`, `apps/cli`)
 
 - `docs/protocol.md` is the contract between both. A change of it goes into the
   document, the server and the client together.
 - `packages/client`: `@wirelock/client`, requests and the rules of syncing and
   merging, without browser APIs. `sync.ts` and its neighbours decide, the
-  extension stores.
+  extension stores. `shared.ts`, `moves.ts` and `pins.ts` are for vaults of
+  organisations.
+- `apps/cli`: the provisioner, a service of its own which gives new members of a
+  team its key. Guide: `docs/provisioner.md`. Its session reaches only the
+  routes of `SERVICE_ROUTES` (`lib/fresh.ts`).
 - `apps/server`: Fastify, Prisma and better-auth. `routes/` check the input,
   `services/` do the work, `scripts/` are commands for the operator.
 - The server never gets plaintext, the master password or the recovery key.
@@ -63,9 +75,9 @@ packages/core/test/vectors/generate.mjs`.
   limits of the core; a test ties them together.
 - `routes/auth.route.ts` has the closed list of better-auth routes with their
   exact fields. A new one is added there on purpose, never by a wildcard.
-- Vaults and entries change only inside `withKeys` (`KeyService`) or `withVaults`
-  (`ChangeService`): one writer per account. Inside of it, never enter `inTurn`
-  again, it would wait for itself.
+- Private vaults and entries change only inside `withKeys` (`KeyService`) or
+  `withVaults` (`ChangeService`): one writer per account. Inside of it, never enter
+  `inTurn` again, it would wait for itself.
 - `AUTH_MODE` is `local` (default, own accounts) or `wirecloud`: the server signs
   people in at WireCloud as an OpenID Connect client and hands the extension a
   one-time code for a session of at most 12 hours. Tokens of WireCloud are never
@@ -74,8 +86,37 @@ packages/core/test/vectors/generate.mjs`.
   `wirecloud/`, the guide for operators is `docs/wirecloud.md`.
 - Events lock in this order: `inTurn` for the events, people, companies (only the
   second pass of `org.deleted` differs, see its comment).
+- For organisations the server locks in this order: keys of the person, people
+  (`lockUser`), organisation (`lockOrg`). Whoever changes members, rights or teams
+  takes `lockOrg`; whoever writes into shared vaults takes `shareOrgs` and reads
+  the access only then. `lockProvisioner` comes before `lockOrg` wherever the
+  provisioner may end.
 - IDs are `ascii_bin` in the migrations, edited by hand: check a new
   migration for it.
+
+## Organisations, teams and shared vaults
+
+The rules are in `docs/format.md` and `docs/protocol.md`, the guide for operators
+in `docs/organisations.md`. What is easy to break:
+
+- The server may lie. It can name any member, key or right, so nothing it says
+  replaces a pin, deletes something on the device or gives more than the device
+  already knows. A key is sealed only to a pinned public key; the org key goes to a
+  new admin only after a confirmation by click.
+- Keys of vaults are opened only through `openShared` (`sharedKeys.ts`), rights are
+  decided only in `rights.ts`, and again under the lock before each write.
+- Whoever loses access makes the keys they could open stale. Nothing new is
+  wrapped for a stale key, it is renewed first. On the server `dropOrgKey` comes
+  before `dropTeamKeys`.
+- A renewal is one request, stored as a whole or not at all, with exactly the
+  recipients the server has (`requireSet`, under the lock).
+- Changes of organisation keys need a proof of the user key (`withProof`).
+- `wrap: ''` is a closed vault, `wrap: null` in a renewal a wrap which did not
+  open. Public keys are checked in one place, `publicKey` in `lib/format.ts`.
+- When WireCloud takes access, it ends at once, but keys and grants stay for 48
+  hours in case it was a mistake.
+- Every action of the log (`AuditService`) needs words in `utils/orgLog.ts` and in
+  both languages. Titles never get into it.
 
 ## Data that must not get lost
 
@@ -101,7 +142,9 @@ packages/core/test/vectors/generate.mjs`.
   `wirelock-items`, `wirelock-session` (`utils/syncRunner.ts`, `utils/vault.ts`,
   `utils/session.ts`). `wirelock-attempt` and `wirelock-window`
   (`utils/wirecloud.ts`) belong to the sign-in window: never open it while
-  holding one of the four.
+  holding one of the four. `wirelock-orgs` (`utils/orgKeys.ts`) comes before the
+  vault lock and is never held together with `wirelock-sync`; `wirelock-restore`
+  (`utils/recovery.ts`) comes before all others, `wirelock-anchors` after all.
 
 ## Environment
 
@@ -133,7 +176,8 @@ maildev for `apps/server`.
 `.docker/db/init.sql` creates the test databases (`wirelock_test`,
 `wirelock_e2e_test`, both emptied by the tests) and the shadow-database grant
 for `prisma migrate dev`; it runs only when `db-data/` is empty.
-`npm test` needs the running database.
+`npm test` needs the running database, whose memory grows with each run: restart
+`wirelock_db` before and after it.
 
 The production image is checked with `sh scripts/prod-smoke.sh` (own project
 `wirelock-smoke`), in both modes. `overrides` in the root `package.json` hold patched versions
@@ -180,4 +224,4 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 - Start agents one at a time, never several in parallel.
 - vitest `--maxWorkers=2`; never run a Docker build, vitest and Playwright at
   the same time. Stop containers that are no longer needed.
-- The dev container has `mem_limit: 4g`. Check `free -h` before heavy steps.
+- The dev container has `mem_limit: 4g`, the one of the browser tests `5g`. Check `free -h` before heavy steps.
