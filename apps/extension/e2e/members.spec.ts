@@ -1,16 +1,16 @@
 // Creating an organisation, inviting, joining, the members, and the warnings about
 // changed keys: with two or three people, each in a browser of their own
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
 	PASSWORD,
 	launchExtension,
 	openApp,
 	openPopup,
 	readRecoveryKey,
+	wirelock,
 } from './helpers';
 import { LOGIN_PASSWORD, Line, ServerAccount, ServerOrg } from './server';
 
@@ -411,18 +411,6 @@ test('says each reason in words of its own, and to a manager what to do', async 
 	await expect(all.nth(4)).toContainText('Du kannst weitermachen');
 	expect(await button(all.nth(5), ACCEPT).isEnabled()).toBe(true);
 });
-
-// `wirelock`, as somebody types it on a server
-function wirelock(args: string[], input = '') {
-	const main = resolve(import.meta.dirname, '../../cli/src/main.ts');
-	const child = spawn(process.execPath, [main, 'provision', ...args]);
-	child.stdin.end(input);
-	const said = { text: '' };
-	for (const stream of [child.stdout, child.stderr])
-		stream.on('data', (data: Buffer) => (said.text += data.toString()));
-	const code = new Promise((done) => child.on('close', done));
-	return { said, code };
-}
 
 test('sets up a provisioner, gives it the key by itself, and removes it', async () => {
 	const { ann, org } = await pair();

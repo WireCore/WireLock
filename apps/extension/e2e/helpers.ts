@@ -5,6 +5,7 @@ import {
 	type Page,
 	type Worker,
 } from '@playwright/test';
+import { spawn } from 'node:child_process';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { CLOUD_EXTENSION } from './cloud';
@@ -246,4 +247,16 @@ export async function holdReading(page: Page): Promise<() => Promise<void>> {
 		page.evaluate(() =>
 			(window as unknown as { release(): void }).release()
 		);
+}
+
+// `wirelock`, as somebody types it on a server
+export function wirelock(args: string[], input = '') {
+	const main = resolve(import.meta.dirname, '../../cli/src/main.ts');
+	const child = spawn(process.execPath, [main, 'provision', ...args]);
+	child.stdin.end(input);
+	const said = { text: '' };
+	for (const stream of [child.stdout, child.stderr])
+		stream.on('data', (data: Buffer) => (said.text += data.toString()));
+	const code = new Promise((done) => child.on('close', done));
+	return { said, code };
 }

@@ -10,6 +10,7 @@ import {
 } from 'node:http';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import { text as readAll } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 import { createApi, type MemberDto, type Right } from '@wirelock/client';
 import {
@@ -58,6 +59,10 @@ export class Line {
 	refuses?: RegExp;
 	// What was asked for
 	readonly paths: string[] = [];
+	// Of a hostile server: what arrives instead of its answers in JSON
+	rewrites?: (path: string, answer: unknown) => unknown;
+	// What was sent, while there is `rewrites`
+	readonly bodies: string[] = [];
 
 	private constructor(private readonly server: Server) {
 		const { port } = server.address() as AddressInfo;
@@ -75,6 +80,14 @@ export class Line {
 				return;
 			}
 			line.paths.push(path!);
+			const { rewrites } = line;
+			if (rewrites) {
+				delete headers['accept-encoding'];
+				void readAll(incoming).then(
+					(body) => line.bodies.push(body),
+					() => {}
+				);
+			}
 			const outgoing = request(
 				{
 					host: '127.0.0.1',
@@ -89,6 +102,18 @@ export class Line {
 				if (line.held?.path.test(path!)) await line.held.released;
 				if (line.losesAnswer?.test(path!)) {
 					incoming.socket.destroy();
+					return;
+				}
+				const type = response.headers['content-type'];
+				if (rewrites && type?.includes('json')) {
+					const real: unknown = JSON.parse(await readAll(response));
+					const body = JSON.stringify(rewrites(path!, real));
+					const length = String(Buffer.byteLength(body));
+					answer.writeHead(response.statusCode!, {
+						...response.headers,
+						'content-length': length,
+					});
+					answer.end(body);
 					return;
 				}
 				answer.writeHead(response.statusCode!, response.headers);
@@ -326,8 +351,11 @@ export class ServerOrg {
 	}
 
 	// The server names another public key for this person from now on
-	async swapKey(person: ServerAccount): Promise<string> {
-		const { id } = await this.memberOf(person);
+	async swapKey(person: ServerAccount | { id: string }): Promise<string> {
+		const { id } =
+			person instanceof ServerAccount
+				? await this.memberOf(person)
+				: person;
 		const { publicKey } = await createTeamKey();
 		await sql(
 			`UPDATE MembershipKey SET publicKey = '${publicKey}' WHERE memberId = '${id}'`
@@ -532,6 +560,10 @@ export class ServerOrg {
 			`UPDATE MembershipKey SET stale = 1 WHERE memberId = '${id}'`
 		);
 	}
+
+	// As after somebody has gone who could read it
+	markVault = (id: string) =>
+		sql(`UPDATE Vault SET keyStale = 1 WHERE id = '${id}'`);
 
 	// With the owner in it
 	async addTeam(name: string): Promise<{ id: string; publicKey: string }> {
