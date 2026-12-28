@@ -188,9 +188,12 @@ better shared with single people whose keys were compared.
   delete it.
 - **Of a vault from somebody unknown, WireLock asks what to do.** The keys that depend on it wait for the answer.
   Whoever says yes takes a key that somebody unknown has made, perhaps the server, who can read what is
-  saved in that vault. The vault gets a new key at once, but an entry that was not saved since stays readable
-  with the old one. The answer counts for this one key only, and does not make its sender known. The same goes
-  for the key of a team, and then for all its vaults.
+  saved in that vault. The vault gets a new key at once, but **that does not shut out whoever made the old one
+  if they are at the server**: with the old key they can name somebody of their own as a member with access, who
+  then gets the new key too. So look under **Sharing** afterwards who has access, or move the entries to a
+  vault of your own. An entry that was not saved since also stays readable with the old key. The answer counts for
+  this one key only, and does not make its sender known. The same goes for the key of a team, and then for all
+  its vaults: look at the members of the team.
 - **An admin can keep giving another one a useless key of the organisation.** Each time the other device renews its
   own key to get rid of it, at most 10 times an hour. It costs time, not data; remove the admin.
 - **Public keys to which nothing can be encrypted** are refused by the server and by WireLock.

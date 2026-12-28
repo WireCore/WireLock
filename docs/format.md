@@ -274,6 +274,8 @@ an admin or a member with a grant, or show a new member an org key of its own:
   one.
 - Something is sealed to the org key, a recovery wrap or the key of a vault or a team, only if
   the pin of `org` is confirmed. Who makes an org key has it confirmed at once.
+  With such a pin the sender of the own wrap of the org key does not matter, as the opened
+  private key must belong to the pinned public key; this goes for no team key and no vault key.
 - A new vault key is sealed to a member only if the pin of that member is confirmed, unless a
   [proof](#proofs-of-grants) names the pinned key, or one that it came from. Until then the
   vault keeps the old key. Somebody else who may manage it and has confirmed them all can renew

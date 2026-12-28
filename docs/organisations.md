@@ -117,7 +117,8 @@ mistake or on purpose:
   it, and nobody else manages it. All other keys are renewed. Owners and admins see it as closed under
   **Organisation → Vaults**, and WireLock says so under **Check keys**. Nobody in the organisation who
   manages it can open it, and WireLock cannot bring its contents back. If somebody still has access of their
-  own, WireLock names them before you delete the vault: ask them first what they need from it.
+  own, WireLock names them before you delete the vault: ask them first what they need from it. The
+  button to delete it only appears after the key of the organisation has been renewed the next time.
 - **A vault or the key of a team comes from somebody WireLock does not know**, because they joined and
   left before your device had seen them. Then WireLock asks under **Check keys**, and **until you answer,
   the keys that depend on it are not renewed**, not even that of the organisation. Ask who made it. If you accept

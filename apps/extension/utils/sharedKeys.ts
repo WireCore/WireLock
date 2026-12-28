@@ -9,6 +9,7 @@ import {
 	ORG,
 	cameFrom,
 	checkPin,
+	isConfirmed,
 	isDisputed,
 	isPinned,
 	laterPins,
@@ -539,7 +540,10 @@ export async function openKeys(org: OrgDto, known: Known): Promise<Keys> {
 		open: () => Promise<KeyPair>,
 		team?: string
 	): Promise<KeyPair | null> {
-		const isTrusted = trusts(known, sent, subjects);
+		// There is only one private key for the public one which the user has compared, and
+		// `open` checks that it is that: whoever passes it on does not matter
+		const isCompared = !team && isConfirmed(pins, ORG);
+		const isTrusted = isCompared || trusts(known, sent, subjects);
 		const opened =
 			isTrusted || team ? await open().catch(() => null) : null;
 		if (isTrusted && opened) return opened;

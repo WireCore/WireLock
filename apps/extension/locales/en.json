@@ -1208,13 +1208,13 @@
 			"title": "A vault comes from somebody WireLock does not know",
 			"text": "This device has never seen the person who passed on the key of this vault. Perhaps they have left the organisation already. Perhaps somebody at the server has slipped the vault in. Until you decide, it stays closed, and keys which need it are not renewed, not even that of the organisation.",
 			"todo": "Ask in the organisation who made this vault. If nobody knows it, delete it under “Organisation” in the list of vaults. Whoever manages it can do that.",
-			"result": "If you accept it, the vault opens, and the renewal goes on. Whoever made this key, perhaps somebody at the server, can read what is saved in this vault. Your answer only counts for this key. The person gets nothing by it."
+			"result": "If you accept it, the vault opens, and the renewal goes on. Whoever made this key, perhaps somebody at the server, can read what is saved in this vault. If it is somebody at the server, the new key does not stop that. Afterwards, look under “Sharing” who has access to the vault. Your answer only counts for this key."
 		},
 		"strangerTeam": {
 			"title": "The key of the team “{name}” comes from somebody WireLock does not know",
 			"text": "This device has never seen the person who passed on the key of this team. Perhaps they have left the organisation already. Perhaps somebody at the server has slipped it in. Until you decide, the team and the organisation get no new keys.",
 			"todo": "Ask somebody in the team whether the person was in it. If nobody needs the team, you can delete it under “Organisation” instead.",
-			"result": "If you accept it, the renewal goes on, and the team gets a new key. Whoever made the present one, perhaps somebody at the server, can read what is saved in the vaults of this team. Your answer only counts for this key. The person gets nothing by it."
+			"result": "If you accept it, the renewal goes on, and the team gets a new key. Whoever made the present one, perhaps somebody at the server, can read what is saved in the vaults of this team. If it is somebody at the server, the new key does not stop that. Afterwards, look who is a member of the team. Your answer only counts for this key."
 		},
 		"released": {
 			"title": "An admin has given you your key back",

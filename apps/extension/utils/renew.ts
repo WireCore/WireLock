@@ -863,17 +863,21 @@ function hindrance(place: Place, { kind, id }: StaleKey): Stop | undefined {
 				? !isManager || !teamPair(place, id)
 				: kind === 'vault' && pass.vaults.get(id)?.right !== 'manage';
 	if (mayNot) return new Stop('right');
-	if (kind === 'org' && !keys.org) return new Stop('closed', { ids: [id] });
-	if ((kind !== 'team' && kind !== 'vault') || !org.adminsSeeAll)
+	const isClosed = kind === 'org' && !keys.org;
+	if (
+		!isClosed &&
+		((kind !== 'team' && kind !== 'vault') || !org.adminsSeeAll)
+	)
 		return undefined;
-	// The org gets nearly all of them: one question before a request for each
+	// The org gets nearly all of them: one question before a request for each. And its own
+	// key can be closed only because the user has not compared it yet.
 	try {
 		check(place, orgRecipient(org));
 	} catch (error) {
 		if (error instanceof Stop) return error;
 		throw error;
 	}
-	return undefined;
+	return isClosed ? new Stop('closed', { ids: [id] }) : undefined;
 }
 
 // What it depends on whether another try can end otherwise. At the latest the next day:

@@ -1083,7 +1083,9 @@ one, it compares it with the last one that it has accepted:
   in it may be honest. The client asks the person, and the renewal waits for the answer, as the sets
   are exact. A yes counts for this one wrap, byte for byte, and with it for its vault or team,
   version, key and sender. It is kept on the device only and pins nobody. The other way is to delete
-  the vault or the team. The server cannot check it, but whoever may renew the key could also withdraw
+  the vault or the team. The own wrap of the org key needs no such question: once the person has
+  compared the org key, it counts from any sender, and until then the client asks for that
+  comparison. The server cannot check a `null`, but whoever may renew the key could also withdraw
   the access or seal garbage.
     - **The own wrap of the org key** goes, and a request `org_key` takes its place. If
       nobody else holds the key, any manager can replace it as [above](#keys-of-an-organisation).

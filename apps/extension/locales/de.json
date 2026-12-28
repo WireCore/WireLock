@@ -1208,13 +1208,13 @@
 			"title": "Ein Tresor kommt von jemandem, den WireLock nicht kennt",
 			"text": "Dieses Gerät hat die Person nie gesehen, die den Schlüssel dieses Tresors weitergegeben hat. Vielleicht hat sie die Organisation schon verlassen. Vielleicht hat auch jemand am Server den Tresor untergeschoben. Bis du dich entscheidest, bleibt er geschlossen, und Schlüssel, für die er gebraucht wird, werden nicht erneuert, auch nicht der der Organisation.",
 			"todo": "Frage in der Organisation nach, wer diesen Tresor angelegt hat. Kennt ihn niemand, lösche ihn unter „Organisation“ in der Liste der Tresore. Das kann, wer ihn verwaltet.",
-			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und die Erneuerung geht weiter. Wer diesen Schlüssel gemacht hat, vielleicht jemand am Server, kann lesen, was in diesem Tresor gespeichert ist. Deine Antwort gilt nur für diesen Schlüssel. Die Person bekommt dadurch nichts."
+			"result": "Wenn du ihn annimmst, öffnet sich der Tresor, und die Erneuerung geht weiter. Wer diesen Schlüssel gemacht hat, vielleicht jemand am Server, kann lesen, was in diesem Tresor gespeichert ist. Ist es jemand am Server, hilft auch der neue Schlüssel nicht dagegen. Sieh danach unter „Freigaben“ nach, wer Zugriff auf den Tresor hat. Deine Antwort gilt nur für diesen Schlüssel."
 		},
 		"strangerTeam": {
 			"title": "Der Schlüssel des Teams „{name}“ kommt von jemandem, den WireLock nicht kennt",
 			"text": "Dieses Gerät hat die Person nie gesehen, die den Schlüssel dieses Teams weitergegeben hat. Vielleicht hat sie die Organisation schon verlassen. Vielleicht hat auch jemand am Server ihn untergeschoben. Bis du dich entscheidest, bekommen das Team und die Organisation keine neuen Schlüssel.",
 			"todo": "Frage jemanden aus dem Team, ob die Person darin war. Braucht niemand das Team, kannst du es stattdessen unter „Organisation“ löschen.",
-			"result": "Wenn du ihn annimmst, geht die Erneuerung weiter, und das Team bekommt einen neuen Schlüssel. Wer den jetzigen gemacht hat, vielleicht jemand am Server, kann lesen, was in den Tresoren dieses Teams gespeichert ist. Deine Antwort gilt nur für diesen Schlüssel. Die Person bekommt dadurch nichts."
+			"result": "Wenn du ihn annimmst, geht die Erneuerung weiter, und das Team bekommt einen neuen Schlüssel. Wer den jetzigen gemacht hat, vielleicht jemand am Server, kann lesen, was in den Tresoren dieses Teams gespeichert ist. Ist es jemand am Server, hilft auch der neue Schlüssel nicht dagegen. Sieh danach nach, wer Mitglied des Teams ist. Deine Antwort gilt nur für diesen Schlüssel."
 		},
 		"released": {
 			"title": "Ein Admin hat dir deinen Schlüssel zurückgegeben",

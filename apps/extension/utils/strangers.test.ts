@@ -3,8 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
+	createOrgKey,
 	createSharedVault,
 	createTeamKey,
+	wrapOrgKey,
 	wrapTeamKey,
 	wrapVaultKey,
 } from '@wirelock/core';
@@ -22,16 +24,18 @@ import {
 } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
 import { acceptStranger, readKnown, type OrgWarning } from './orgKeys';
+import { openKeys } from './sharedKeys';
 
 let org: OrgServer;
 let ann: Person;
+let cem: Person;
 beforeEach(async () => {
 	fakeBrowser.reset();
 	keepNull();
 	org = new OrgServer();
 	ann = await join('ann', 'owner');
 	await work(ann);
-	const cem = await join('cem', 'admin');
+	cem = await join('cem', 'admin');
 	await work(cem);
 	await work(ann);
 	await confirm(ann);
@@ -175,8 +179,6 @@ describe('a vault from somebody who has left unseen', () => {
 
 describe('the key of a team from somebody who has left unseen', () => {
 	it('is asked about, as nobody can replace it, and is renewed after a yes', async () => {
-		const cem = org.members.get('cem')!;
-		expect(cem.key).toBeTruthy();
 		const eve = await join('eve');
 		await work(eve);
 		const by = await keyOf(eve);
@@ -219,4 +221,86 @@ describe('the key of a team from somebody who has left unseen', () => {
 		expect(await warnings(ann)).toEqual([]);
 		expect(await isPinned(by.publicKey)).toBe(false);
 	});
+});
+
+describe('the key of the organisation from somebody who has left unseen', () => {
+	it('opens if it is the one which the user has compared', async () => {
+		const eve = await join('eve', 'admin');
+		await work(eve);
+		await rounds(cem, 2);
+		await rounds(eve, 2);
+		await rounds(cem, 1);
+		org.leave('cem');
+		await rounds(eve, 3);
+		expect(org.orgKey).toMatchObject({ keyId: 2, stale: false });
+		const { publicKey } = await keyOf(eve);
+		expect(org.orgKey!.wraps.get('ann')!.from).toBe(publicKey);
+		await share('Honest', eve, { org: 'manage' });
+		org.leave('eve');
+		await rounds(ann);
+		// That does not make the sender known: the vault of the same person is asked about
+		expect(await isPinned(publicKey)).toBe(false);
+		const [question] = await asked();
+		await accept(question);
+		await rounds(ann);
+		expect(org.orgKey).toMatchObject({ keyId: 3, stale: false });
+		expect(await shown(ann)).toEqual([['Honest', 'In Honest']]);
+		expect(await warnings(ann)).toEqual([]);
+		expect(await isPinned(publicKey)).toBe(false);
+	});
+
+	it('waits for the comparison if it was only seen', async () => {
+		const bob = await join('bob');
+		await work(bob);
+		const eve = await join('eve', 'owner');
+		await work(eve);
+		await rounds(cem, 2);
+		await rounds(eve, 2);
+		org.members.get('bob')!.role = 'owner';
+		org.touch();
+		await rounds(eve, 2);
+		const { publicKey } = await keyOf(eve);
+		expect(org.orgKey!.wraps.get('bob')!.from).toBe(publicKey);
+		for (const name of ['eve', 'cem', 'ann']) org.leave(name);
+		for (let n = 0; n < 3; n++) await work(bob);
+		expect(org.orgKey).toMatchObject({ keyId: 1, stale: true });
+		const { keyId, publicKey: orgKey } = org.orgKey!;
+		expect(await warnings(bob)).toContainEqual({
+			...{ org: org.id, reason: 'confirm' },
+			key: { keyId, publicKey: orgKey },
+		});
+		await rounds(bob);
+		expect(org.orgKey).toMatchObject({ keyId: 2, stale: false });
+		expect(await warnings(bob)).toEqual([]);
+	});
+
+	it.each([
+		{ what: 'the pinned key', isReal: true, isCompared: true },
+		{ what: 'another key', isReal: false, isCompared: true },
+		{ what: 'a key only seen', isReal: true, isCompared: false },
+	])(
+		'opens only as the compared one: $what',
+		async ({ isReal, isCompared }) => {
+			const known = await ann.on(() => readKnown(ann.opened, org.id));
+			if (!known || typeof known === 'string') throw new Error();
+			const dto = org.orgFor('ann')!;
+			const pair = (await openKeys(dto, known)).org!;
+			const by = await createTeamKey();
+			const { keyId, publicKey } = dto.orgKey!;
+			// The server still names the real public key
+			const wrap = await wrapOrgKey(
+				...([org.id, keyId, dto.memberId] as const),
+				...([isReal ? pair : await createOrgKey(), by] as const),
+				known.key.publicKey
+			);
+			dto.orgKey!.own = { from: by.publicKey, wrap };
+			if (!isCompared) delete known.pins.org.confirmed;
+			const pins = JSON.stringify(known.pins);
+			const keys = await openKeys(dto, known);
+			const isOpen = isReal && isCompared;
+			expect(keys.org?.publicKey).toBe(isOpen ? publicKey : undefined);
+			expect(keys.isRefused).toBe(!isOpen);
+			expect(JSON.stringify(known.pins)).toBe(pins);
+		}
+	);
 });
