@@ -952,6 +952,7 @@
 		"moving": "The new place has another version of it. For each field, choose what should stay.",
 		"oneClosed": "One of the two versions does not open here. Choose which one should stay. The other one is gone afterwards.",
 		"bothClosed": "Neither version opens here. It may work on another device; if so, decide there. Otherwise choose which one should stay. The other one is gone afterwards.",
+		"bothClosedKeys": "Neither version opens here. A key of an organisation is not settled yet: look under “Check keys” first, perhaps they open afterwards. If you choose now, the other version is gone afterwards.",
 		"denied": "You can only read in this shared vault now. So the version of the server stays. Copy what you need from yours first.",
 		"since": "there since {date}",
 		"trashed": "in the trash since {date}",

@@ -68,7 +68,7 @@ function create() {
 		warnings,
 	} = useSync();
 	const { openMove, isMoving } = useStorageMove();
-	const { vaults, closedVaults } = useItems();
+	const { vaults, closedVaults, isLoaded } = useItems();
 	const { start: startRecovery, alarm, isOpenHere } = useRecovery();
 	void startRecovery();
 
@@ -161,8 +161,10 @@ function create() {
 	);
 	// One which does not open may do so once the keys of the organisations are settled
 	const lostHere = computed(() => {
+		// Which of them open is not known yet
+		if (!isLoaded.value) return [];
 		const isSettled = warnings.value.every(
-			({ reason }) => reason === 'confirm'
+			({ reason }) => reason === 'confirm' || reason === 'closedVault'
 		);
 		return lostVaults.value.filter(
 			(id) =>

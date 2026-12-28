@@ -30,6 +30,7 @@
 		type ConflictSource,
 		type FieldName,
 	} from '@@/composables/useConflicts';
+	import { useSync } from '@@/composables/useSync';
 	import type { OpenMerge } from '@@/utils/afterSync';
 	import { titleOf } from '@@/utils/items';
 	import { StorageError } from '@@/utils/records';
@@ -63,6 +64,8 @@
 		settle,
 		keepBoth,
 	} = useConflicts(props.source);
+
+	const { warnings } = useSync();
 
 	const merge = shallowRef<OpenMerge>();
 	const choices = ref<Choices>({});
@@ -118,7 +121,11 @@
 		if (!now) return '';
 		if (isDenied(now)) return t('conflict.denied');
 		if (now.mine === null && now.theirs === null)
-			return t('conflict.bothClosed');
+			return t(
+				warnings.value.some(({ reason }) => reason !== 'closedVault')
+					? 'conflict.bothClosedKeys'
+					: 'conflict.bothClosed'
+			);
 		if (now.mine === null || now.theirs === null)
 			return t('conflict.oneClosed');
 		if (now.kind === 'vault') return t('conflict.vault');

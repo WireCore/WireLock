@@ -952,6 +952,7 @@
 		"moving": "Am neuen Ort liegt davon eine andere Fassung. Wähle je Feld, was bleiben soll.",
 		"oneClosed": "Eine der beiden Fassungen lässt sich hier nicht öffnen. Wähle, welche bleiben soll. Die andere ist danach weg.",
 		"bothClosed": "Hier lässt sich keine der beiden Fassungen öffnen. Vielleicht klappt es auf einem anderen Gerät, dann entscheide dort. Sonst wähle, welche bleiben soll. Die andere ist danach weg.",
+		"bothClosedKeys": "Hier lässt sich keine der beiden Fassungen öffnen. Bei einer Organisation ist noch ein Schlüssel ungeklärt: Sieh zuerst unter „Schlüssel prüfen“ nach, vielleicht öffnen sie sich danach. Wenn du jetzt schon wählst, ist die andere Fassung danach weg.",
 		"denied": "In diesem geteilten Tresor darfst du nur noch lesen. Darum bleibt die Fassung vom Server. Kopiere vorher, was du von deiner brauchst.",
 		"since": "dort seit {date}",
 		"trashed": "im Papierkorb seit {date}",

@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 async function open(method: 'server' | 'local' = 'server') {
-	await openVault(method);
+	await (await openVault(method)).store.load();
 	const { useSyncNotice } = await import('./useSyncNotice');
 	vi.useFakeTimers();
 	asked = [];
@@ -253,6 +253,18 @@ describe('a vault', () => {
 		expect(lostClosed.value).toEqual([id]);
 		await seen();
 		expect(notice.value).toBeUndefined();
+	});
+
+	it('is not called gone before the vaults have been read', async () => {
+		const { notice } = await open();
+		const { _isLoaded, _vaults } = await import('./itemStore');
+		const id = await vaultId();
+		[_isLoaded.value, _vaults.value] = [false, []];
+		await setStatus({ lostVaults: [id] });
+		expect(notice.value).toBeUndefined();
+		const { useItems } = await import('./useItems');
+		await useItems().load();
+		await vi.waitFor(() => expect(notice.value).toBe('lostVault'));
 	});
 
 	it('which is back is told until the user has seen it', async () => {
