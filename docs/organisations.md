@@ -50,9 +50,14 @@ Keys are passed on by the devices of people, not by the server. So somebody has 
 
 | What for                    | Who has to open WireLock                                               | Compare first? |
 | --------------------------- | ---------------------------------------------------------------------- | -------------- |
-| the vaults of a team        | somebody of the team or an admin, or the [provisioner](provisioner.md) | no             |
+| the vaults of a team        | somebody of the team or an admin, or the [provisioner](provisioner.md) | no, see below  |
 | a vault shared with them    | nobody: whoever shares it gives the key at once                        | no             |
 | the key of the organisation | an owner or admin who has it                                           | yes            |
+
+**Nobody is asked before a new member of a team gets its key, and the server says who is in the
+team.** So a server in the wrong hands can [invent a member](security-notes.md#keys-of-teams) and read
+the vaults of that team. Share what must not depend on that with single people whose fingerprint
+you have compared.
 
 You can share with a person only once they have opened WireLock after joining. In our
 test, one open device gave the key of a team to 169 people in 13 seconds.
@@ -121,9 +126,14 @@ who did so before they lost their access.
 3. The person has the vaults of the organisation again. **Private vaults stay locked** until they find the
    old master password or recovery key.
 
-Think before you switch it on: everybody who has the key of the organisation can then get at the keys
-of all members in it. [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key) has the
-details.
+Think before you switch it on:
+
+- Everybody who has the key of the organisation can then read what is shared with any member, and pass on
+  keys in their name.
+- **An admin together with somebody who knows the login of a member can take over their whole account and
+  delete their private vaults.** Nobody can read private vaults.
+
+[format.md](format.md#what-recovery-gives-the-holders-of-an-org-key) has the details.
 
 If nobody can help, remove the person and invite them again. What is shared with a team or with the
 organisation then opens again, the rest has to be shared anew.
@@ -158,9 +168,9 @@ These are limits of the server; a plan of WireCloud can allow [fewer vaults](wir
 Two things get slow before that. We measured them on a computer with 6 CPUs, with the server on the same
 machine:
 
-- **Many entries in one vault.** With 5,000 entries, new keys for a vault took 2 to 3 seconds. With 50,000 they
-  took 20 seconds, WireLock stood still for up to 8 of them, and opening it took 17. Better use several
-  vaults with up to 10,000 entries each.
+- **Many entries in one vault.** With 5,000 entries, new keys for a vault took 2.4 seconds. With 50,000 they
+  took 20 seconds, WireLock stood still for up to 8 of them, and opening it took 17. Our advice, not
+  measured: several vaults with up to 10,000 entries each.
 - **A slow upload.** New keys for a vault are sent in one piece, which may take 2 minutes. For 50,000
   entries that needs about 0.45 Mbit/s. Below that, somebody with a better connection has to have WireLock
   open.
