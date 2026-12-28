@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Listed explicitly on purpose; version.test.mjs checks it against the real workspaces.
 export const VERSION_FILES = [
+	'apps/cli/package.json',
 	'apps/extension/package.json',
 	'apps/server/package.json',
 	'packages/client/package.json',

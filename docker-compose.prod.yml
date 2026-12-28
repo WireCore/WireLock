@@ -66,5 +66,21 @@ services:
             start_period: 60s
             start_interval: 2s
 
+    # Only with `--profile provisioner`, and after its setup: docs/provisioner.md. It
+    # reaches the server like any other client, under its public address.
+    provisioner:
+        profiles: [provisioner]
+        build:
+            context: .
+            dockerfile: apps/cli/Dockerfile
+        restart: unless-stopped
+        logging: *logging
+        read_only: true
+        cap_drop: [ALL]
+        security_opt: ['no-new-privileges:true']
+        volumes:
+            - provisioner-data:/data
+
 volumes:
     mariadb-data:
+    provisioner-data:

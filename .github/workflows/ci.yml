@@ -48,7 +48,7 @@ jobs:
             - run: npm run zip -w @wirelock/extension
             - run: npm run zip:firefox -w @wirelock/extension
 
-    # Builds the production image and tries it out; nothing is pushed.
+    # Builds the production images and tries them out; nothing is pushed.
     image:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
