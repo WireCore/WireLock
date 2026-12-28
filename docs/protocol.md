@@ -1,8 +1,8 @@
 # The protocol of the server
 
 How a client talks to the WireLock server (`apps/server`). The server stores what
-[format.md](format.md) describes and cannot open any of it. What it sees is in
-[security-notes.md](security-notes.md).
+[format.md](format.md) describes and has no key to open it. What it sees, and what a
+malicious one could do, is in [security-notes.md](security-notes.md).
 
 ## Basics
 

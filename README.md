@@ -23,7 +23,7 @@ You choose a master password; titles, addresses, notes and the names of folders
 and vaults are encrypted in the browser before they are stored. You decide
 whether they stay on this device, go into the browser's own sync storage or to a
 server which you [run yourself](docs/self-hosting.md). The server is in this
-repository too. It syncs several devices and never gets a readable entry.
+repository too. It syncs several devices and stores entries only encrypted.
 
 The extension is not publicly listed in a browser store; to use it, build it
 yourself (see [Development](#development)). In Chrome, keep the build folder
@@ -136,8 +136,11 @@ interface is available in English and German.
   be removed at once.
 - **Organisations** – on a server, share vaults with other people. Invite members,
   put them into teams, and give a person or a team the right to read, edit or manage
-  a vault. Every vault key is encrypted for each of them on your device, so the
-  server cannot read shared vaults either. When somebody leaves, WireLock renews the
+  a vault. Every vault key is encrypted for each of them on your device, so neither the
+  server nor somebody who steals its data can read shared vaults. **A malicious server
+  can**, for vaults of a team: it says who is in the team, and
+  [can invent somebody](docs/security-notes.md#keys-of-teams). Your private vaults stay
+  closed to it. When somebody leaves, WireLock renews the
   keys and lists what that person could know. If you allow it, admins can give a
   member back the access to the vaults of the organisation; private vaults stay
   closed to them. A small service, the [provisioner](docs/provisioner.md), can hand
@@ -308,8 +311,8 @@ and tries it out, with accounts of its own and with WireCloud. It removes only w
 
 ## Self-hosting
 
-The server keeps the encrypted vaults of several devices and accounts, and never
-gets a master password or readable entries. [docs/self-hosting.md](docs/self-hosting.md)
+The server keeps the encrypted vaults of several devices and accounts, and gets neither
+a master password nor readable entries. [docs/self-hosting.md](docs/self-hosting.md)
 leads from the first start to backups and updates. The server has accounts of its own,
 or signs people in through WireCloud: [docs/wirecloud.md](docs/wirecloud.md).
 

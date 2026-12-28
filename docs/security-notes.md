@@ -11,7 +11,8 @@ independently audited.
 Titles, addresses, notes, tags, the names of folders and vaults, whether an entry
 is a bookmark, a note, a folder or a tag, the master password and the recovery
 key. All of it is encrypted on the device before it is sent, and the server has
-no key.
+no key. That is true for a server that does what it should, and for somebody who steals its
+data. [A malicious one](#if-the-server-is-malicious) can get at vaults of teams.
 
 ## What it sees
 
@@ -75,7 +76,8 @@ a mail.
 
 A server can sign people in through WireCloud instead of having accounts of its own,
 see [wirecloud.md](wirecloud.md). The encryption is the same: the master password still
-never leaves the device, and neither the server nor WireCloud can open an entry.
+never leaves the device, and neither the server nor WireCloud gets a key. But WireCloud
+says who is in a company and a team, see below.
 
 **The server knows more about people.** Its database also has their **names**, the
 **names of their companies and teams**, their roles, the **plan** of a company or
@@ -105,7 +107,9 @@ withdrawn meanwhile. Taking access deletes nothing: the vaults stay on the serve
 the copy on a device can still be opened there with the master password.
 
 **Whoever controls WireCloud can sign in as anyone** on this server: read the encrypted
-data, change or delete it, and take access from people. They cannot open the entries.
+data, change or delete it, and take access from people. They cannot open private vaults.
+**Vaults of teams they can read:** they put somebody of their own into the team, who gets its
+key [like every new member](#keys-of-teams).
 The same goes for someone who gets into a person's WireCloud account, so protect it with
 a second factor. The server never connects a WireCloud account to one that was there
 before by its e-mail address.
@@ -177,8 +181,9 @@ better shared with single people whose keys were compared.
 - **Who holds the key of the organisation** (owners, admins, the provisioner) can open every vault that is
   encrypted for the organisation. By default these are all of them.
 - **With recovery switched on**, they can also get at the membership key of every member, and with a copy of the
-  database without anybody noticing: [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key).
-  It is off by default.
+  database without anybody noticing. And one of them together with somebody who knows the login of a member **can
+  take over that member's whole account and delete the private vaults**, but not read them:
+  [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key). It is off by default.
 - **Who has the key file of the provisioner and access to the stored data** can open every vault of the
   organisation.
 
@@ -225,7 +230,8 @@ better shared with single people whose keys were compared.
 
 Or if someone has taken it over. It **cannot**:
 
-- read entries, names, the master password or the recovery key,
+- read your private vaults, their names, the master password or the recovery key. For vaults of
+  an organisation that is different, see the next list,
 - change the content of an entry, or put vaults or entries of its own among your
   private ones which open: they are bound to their ID, their vault and your key. In an
   organisation, somebody it has invented could share a vault with you, like any other
@@ -234,6 +240,8 @@ Or if someone has taken it over. It **cannot**:
 
 It **can**:
 
+- **read the vaults of a team**, by [inventing a member](#keys-of-teams), and vaults for which somebody
+  trusts [a key without comparing it](#keys-of-other-people),
 - withhold changes, and show different devices different states,
 - roll back: give an old version of an entry, a vault name or the account record,
 - keep what was deleted, and the wrap of an old master password: a new master

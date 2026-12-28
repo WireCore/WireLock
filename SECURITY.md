@@ -59,8 +59,9 @@ implemented in `packages/core`.
   and a proof that the device holds your user key.
 - In an organisation, each member, the organisation and each team have an X25519 key pair of
   their own. The key of a shared vault is sealed to those who have access, on the device of
-  the person who shares it, and proves who has sealed it. The server never has a key. When
-  somebody loses the access, the vault gets a new key.
+  the person who shares it, and proves who has sealed it. The server is given no key, but a
+  malicious one [can get at vaults of teams](#known-limitations). When somebody loses the
+  access, the vault gets a new key as soon as somebody who manages it has WireLock open.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -107,7 +108,8 @@ These are known; a report that goes beyond them is welcome.
   a wrong one and then enter your old master password, somebody else could read your private
   vaults.
 - **In an organisation, a public key is trusted at first sight** unless people compare
-  fingerprints, the server says who is in a team, and who leaves may know what they could read.
+  fingerprints. The server says who is in a team, so **a malicious one can invent a member and
+  read the vaults of that team**. Who leaves may know what they could read.
   Admins see all vaults of the organisation by default. All limits of sharing are in
   [docs/security-notes.md](docs/security-notes.md#vaults-of-an-organisation).
 - In the browser cloud, account changes made on two devices before they have
