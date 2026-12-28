@@ -24,6 +24,7 @@ import type {
 	KeysDto,
 	OrgDto,
 	Replica,
+	SealedKeys,
 	StoredRecord,
 	SyncAnswer,
 	SyncRequest,
@@ -513,6 +514,28 @@ export function oldKeysIn({
 	return new Set(keyIds.filter((keyId) => keyId !== undefined));
 }
 
+const isSameRecord = (a: SealedKeys, b: SealedKeys) =>
+	a.keyId === b.keyId &&
+	a.record.publicKey === b.record.publicKey &&
+	a.record.password.data === b.record.password.data &&
+	a.record.recovery.data === b.record.recovery.data;
+
+// The old account records on a device, with those the server names. One of those stands
+// beside the known one with its `keyId` and never takes its place: it may open nothing.
+export function besideKnown(
+	here: SealedKeys[],
+	named: SealedKeys[]
+): SealedKeys[] {
+	const known = here.filter(
+		({ keyId, own }, i) =>
+			own || here.findIndex((one) => one.keyId === keyId) === i
+	);
+	return [
+		...known,
+		...named.filter((one) => !known.some((old) => isSameRecord(old, one))),
+	];
+}
+
 function dropRecords(draft: Draft): void {
 	const { now, patch, records, marks, kept } = draft;
 	const orgs = patch.orgs ?? now.orgs;
@@ -521,27 +544,23 @@ function dropRecords(draft: Draft): void {
 	const recordIn = (all: Replica['records']) =>
 		[...all].find(([key]) => key.startsWith(ACCOUNT))?.[1] as
 			AccountRecord | undefined;
-	// The server does not tell that nothing is sealed to one any more
-	const named =
-		patch.sealed ??
-		now.sealed.filter(
-			({ keyId }) => !before.has(keyId) || after.has(keyId)
-		);
-	// Nor does it name one that only an old grant here still needs
 	const mine = recordIn(now.records);
-	const known = [
+	const active = recordIn(records)?.keyId;
+	const known: SealedKeys[] = [
 		...now.sealed,
 		...(mine ? [{ keyId: mine.keyId, record: mine }] : []),
 	];
-	const active = recordIn(records)?.keyId;
-	const missing = known.filter(
-		({ keyId }) =>
-			keyId !== active &&
-			after.has(keyId) &&
-			!named.some((old) => old.keyId === keyId)
+	// The server does not always tell that nothing is sealed to one any more, nor does it
+	// name one that only an old grant here still needs
+	const isNeeded = ({ keyId }: SealedKeys) =>
+		after.has(keyId) || (!patch.sealed && !before.has(keyId));
+	const here = known.filter((one) => one.keyId !== active && isNeeded(one));
+	const next = besideKnown(
+		here,
+		patch.sealed?.map(({ keyId, record }) => ({ keyId, record })) ?? here
 	);
-	if (patch.sealed || missing.length > 0 || named.length < now.sealed.length)
-		patch.sealed = [...named, ...missing];
+	if (patch.sealed || JSON.stringify(next) !== JSON.stringify(now.sealed))
+		patch.sealed = next;
 }
 
 // What a pass says about the vaults the device knew

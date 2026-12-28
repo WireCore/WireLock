@@ -232,6 +232,40 @@ export async function openPending(
 	);
 }
 
+const oldKeyAad = (id: string, keyId: number) =>
+	aad('wirelock/old-user-key/v1', asId(id), asVersion(keyId));
+
+// The user key from before a recovery, from the one of today to itself
+export const sealOldKey = async (
+	id: string,
+	keyId: number,
+	old: UserKey,
+	userKey: UserKey
+): Promise<string> =>
+	sealTo(
+		userKey,
+		userKey.publicKey,
+		await privateKeyBytes(old),
+		oldKeyAad(id, keyId)
+	);
+
+export const openOldKey = async (
+	id: string,
+	keyId: number,
+	publicKey: string,
+	sealed: string,
+	userKey: UserKey
+): Promise<UserKey> =>
+	userKeyFrom(
+		await openWith(
+			userKey,
+			userKey.publicKey,
+			sealed,
+			oldKeyAad(id, keyId)
+		),
+		publicKey
+	);
+
 export async function privateKeyBytes(userKey: UserKey): Promise<Bytes> {
 	return new Uint8Array(
 		await crypto.subtle.exportKey('pkcs8', userKey.privateKey)

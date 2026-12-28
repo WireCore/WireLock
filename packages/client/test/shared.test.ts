@@ -1913,8 +1913,8 @@ describe('after a recovery', () => {
 		expect(ann.sealed).toEqual([]);
 	});
 
-	it('leaves a sealed vault alone, and drops the old record with it', async () => {
-		ben.network = async ({ path, send }) => {
+	const sealVault = (person: Person) => {
+		person.network = async ({ path, send }) => {
 			const response = await send();
 			if (path !== 'sync') return response;
 			const body = (await response.json()) as {
@@ -1924,7 +1924,36 @@ describe('after a recovery', () => {
 				if (vault.id === P) vault.sealed = 1;
 			return Response.json(body);
 		};
-		ben.server.data.vaults.get(P)!.seq++;
+		person.server.data.vaults.get(P)!.seq++;
+	};
+
+	it.each([
+		['of this device', { ...sealed, own: true as const }],
+		['which it has seen first', sealed],
+	])('keeps the old record %s, whatever the server names', async (_, own) => {
+		ben.sealed = [own];
+		sealVault(ben);
+		await ben.sync();
+		for (const [revision, letter] of ['X', 'Y'].entries()) {
+			const publicKey = letter.repeat(42) + 'A';
+			const other = { keyId: 1, record: { ...accountRecord, publicKey } };
+			ben.server.data.keys = {
+				...ben.server.data.keys!,
+				...{ revision: revision + 3, sealed: [other] },
+			};
+			await ben.sync();
+			// Only the last one of the server: they must not pile up
+			expect(ben.sealed).toEqual([own, other]);
+		}
+		const keys = { ...ben.server.data.keys!, revision: 9 };
+		delete keys.sealed;
+		ben.server.data.keys = keys;
+		await ben.sync();
+		expect(ben.sealed).toEqual([own]);
+	});
+
+	it('leaves a sealed vault alone, and drops the old record with it', async () => {
+		sealVault(ben);
 		await ben.sync();
 		expect(ben.vault(P)!.sealed).toBe(1);
 		ben.write(id('own'), 'own', P);

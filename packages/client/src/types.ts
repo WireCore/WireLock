@@ -13,6 +13,8 @@ export interface KeysDto {
 export interface SealedKeys {
 	keyId: number;
 	record: AccountRecord;
+	// Only on a device: it was the one in use there, and stays whatever the server names
+	own?: true;
 }
 
 export type Right = 'read' | 'write' | 'manage';

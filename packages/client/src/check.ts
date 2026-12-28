@@ -134,7 +134,7 @@ export const isKeys = has({
 	sealed: optional(
 		list(
 			has({ keyId: isNumber, record: isRecord } satisfies Record<
-				keyof SealedKeys,
+				Exclude<keyof SealedKeys, 'own'>,
 				Check
 			>)
 		)
