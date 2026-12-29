@@ -24,6 +24,13 @@ export class LargeTabsError extends StorageError {
 	}
 }
 
+export class ClosedWindowError extends Error {
+	constructor(cause: unknown) {
+		super('The window is closed', { cause });
+		this.name = 'ClosedWindowError';
+	}
+}
+
 // What can be saved of this window, or of the one with the id: each address once,
 // in the order of the tabs
 async function readTabs(windowId?: number): Promise<OpenTab[]> {
@@ -32,6 +39,11 @@ async function readTabs(windowId?: number): Promise<OpenTab[]> {
 			i.type === 'bookmark' ? urlKey(i.url) : []
 		)
 	);
+	// Asked for the tabs of a closed window, Chrome says that there are none
+	if (windowId !== undefined)
+		await browser.windows.get(windowId).catch((cause: unknown) => {
+			throw new ClosedWindowError(cause);
+		});
 	const tabs = await browser.tabs.query(
 		windowId === undefined ? { currentWindow: true } : { windowId }
 	);

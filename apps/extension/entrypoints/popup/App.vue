@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { ArrowLeft } from '@lucide/vue';
+	import { ArrowLeft, Fingerprint } from '@lucide/vue';
 	import { Button, IconButton } from '@wirecore/wirelayer-vue';
 	import StartState from '@@/components/StartState.vue';
 	import StartView from '@@/components/popup/StartView.vue';
@@ -13,11 +13,15 @@
 	import { useServer } from '@@/composables/useServer';
 	import { report } from '@@/utils/report';
 	import { openPage } from '@@/utils/pages';
-	import { takeQuickSave, type Waiting } from '@@/utils/quickSave';
+	import {
+		openPasskeyTab,
+		takeQuickSave,
+		type Waiting,
+	} from '@@/utils/quickSave';
 
 	const { t } = useI18n();
 	const { state, savingMethod, lock } = useApp();
-	const { enteredHere } = useAuth();
+	const { enteredHere, passkeys } = useAuth();
 	const { login, start: startServer } = useServer();
 
 	// What the context menu or the shortcut wants saved. Unlocking in this window
@@ -25,7 +29,7 @@
 	// window may stay open, and nothing is saved without a click in it.
 	const quickSave = ref<Waiting | null>(null);
 	let dropped = false;
-	void takeQuickSave().then((page) => {
+	const taken = takeQuickSave().then((page) => {
 		if (!dropped) quickSave.value = page;
 	});
 	function dropPage() {
@@ -55,6 +59,12 @@
 		await startServer().catch(report);
 		if (login.value?.cloud) void openPage('recover');
 		else recovering.value = true;
+	}
+	// Its prompt would close the popup, which comes back after it
+	async function unlockWithPasskey() {
+		await taken;
+		await openPasskeyTab(quickSave.value ?? undefined);
+		window.close();
 	}
 	function createVault() {
 		dropPage();
@@ -108,13 +118,27 @@
 			</main>
 		</template>
 
-		<main v-else class="flex flex-1 flex-col justify-center px-7">
+		<!-- With a notice of the server it can be higher than the popup -->
+		<main
+			v-else
+			class="flex flex-1 flex-col justify-center-safe overflow-y-auto px-7 py-3"
+		>
 			<UnlockForm
 				:page="waitingPage"
 				@recover="recover"
 				@help="openPage('help')"
 				@create="createVault"
-			/>
+			>
+				<Button
+					v-if="passkeys.length > 0"
+					variant="outline"
+					block
+					@click="unlockWithPasskey().catch(report)"
+				>
+					<Fingerprint class="size-4" aria-hidden="true" />
+					{{ t('passkey.unlock') }}
+				</Button>
+			</UnlockForm>
 		</main>
 	</div>
 </template>

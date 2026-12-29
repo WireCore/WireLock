@@ -15,9 +15,14 @@
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { usePlace } from '@@/composables/usePlace';
-	import { useTabs, type OpenTab } from '@@/composables/useTabs';
+	import {
+		ClosedWindowError,
+		useTabs,
+		type OpenTab,
+	} from '@@/composables/useTabs';
 	import { vFocus } from '@@/utils/focus';
 	import { domainOf, longDate } from '@@/utils/items';
+	import { sourceWindow } from '@@/utils/quickSave';
 	import { report } from '@@/utils/report';
 
 	const props = defineProps<{
@@ -52,15 +57,16 @@
 	const ticked = computed(() =>
 		(tabs.value ?? []).filter(({ id }) => !unticked.value.has(id))
 	);
-	const unread = ref(false);
-	// In a window of its own the popup is told which one is meant: `background.ts`
-	const source = new URLSearchParams(location.search).get('window');
+	const unread = ref<'tabs.unread' | 'tabs.closedWindow'>();
 	onMounted(async () => {
 		try {
-			tabs.value = await readTabs(source ? Number(source) : undefined);
+			tabs.value = await readTabs(sourceWindow());
 		} catch (error) {
 			report(error);
-			unread.value = true;
+			unread.value =
+				error instanceof ClosedWindowError
+					? 'tabs.closedWindow'
+					: 'tabs.unread';
 		}
 	});
 
@@ -130,7 +136,7 @@
 					{{ t('tabs.inWindow') }}
 				</legend>
 				<Alert v-if="unread" status="danger">
-					{{ t('tabs.unread') }}
+					{{ t(unread) }}
 				</Alert>
 				<p v-else-if="tabs?.length === 0" class="text-muted">
 					{{ t('tabs.none') }}

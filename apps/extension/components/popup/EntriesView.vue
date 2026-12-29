@@ -67,6 +67,7 @@
 		defaultPlace,
 		defaultPlaceItem,
 		isOtherPlace,
+		sourceWindow,
 		type DefaultPlace,
 		type Waiting,
 	} from '@@/utils/quickSave';
@@ -291,9 +292,12 @@
 	});
 
 	async function findCurrentPage() {
+		const windowId = sourceWindow();
 		const [tab] = await browser.tabs.query({
 			active: true,
-			currentWindow: true,
+			...(windowId === undefined
+				? { currentWindow: true }
+				: { windowId }),
 		});
 		const url = tab?.url;
 		if (canSave(url)) current.value = { title: tab.title ?? url, url };

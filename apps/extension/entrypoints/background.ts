@@ -3,13 +3,17 @@ import { contextMenu as en } from '@@/locales/en.json';
 import { dropBookmarks } from '@@/utils/browserBookmarks';
 import { language, resolveLanguage } from '@@/utils/preferences';
 import {
+	END_PASSKEY_WAY,
+	OPEN_PASSKEY_TAB,
+	TAKE_PASSKEY_WAY,
 	TAKE_QUICK_SAVE,
 	canSave,
 	contextMenuItem,
+	type PasskeyWay,
 	type Waiting,
 } from '@@/utils/quickSave';
 import { report } from '@@/utils/report';
-import { SESSION_ALARM, onSessionAlarm } from '@@/utils/session';
+import { SESSION_ALARM, SESSION_KEY, onSessionAlarm } from '@@/utils/session';
 import { startSyncing } from '@@/utils/syncRunner';
 import { TRASH_ALARM, purgeExpired } from '@@/utils/trash';
 import { startRenewing } from '@@/utils/wirecloud';
@@ -53,13 +57,54 @@ const rebuildMenu = () =>
 	void (building = building.then(buildMenu).catch(report));
 
 const EXPIRES_MS = 60_000;
-// Until the popup asks for it; in memory only
-let pending: { waiting: Waiting; at: number } | undefined;
+const isFresh = ({ at }: { at: number }) => Date.now() - at <= EXPIRES_MS;
+// Until the popup asks for it; in memory only. `isUnlocked`: a passkey has just opened
+// WireLock for it, so it goes when the user locks.
+let pending: { waiting: Waiting; at: number; isUnlocked: boolean } | undefined;
 
 function takePending(): Waiting | null {
 	const taken = pending;
 	pending = undefined;
-	return taken && Date.now() - taken.at <= EXPIRES_MS ? taken.waiting : null;
+	return taken && isFresh(taken) ? taken.waiting : null;
+}
+
+// Until the tab opened for the passkey asks for it; in memory only
+let passkeyTab:
+	| { id: Promise<number | undefined>; way: PasskeyWay; at: number }
+	| undefined;
+
+async function createPasskeyTab(windowId: number): Promise<number | undefined> {
+	const url = browser.runtime.getURL('/app.html#passkey');
+	const beside = async () => {
+		const [from] = await browser.tabs.query({ active: true, windowId });
+		// Closing the tab leads back to its opener
+		const openerTabId = from?.id;
+		return browser.tabs.create({ url, windowId, openerTabId });
+	};
+	// That window may be closed, or a private one
+	const tab = await beside().catch(() => browser.tabs.create({ url }));
+	await browser.windows.update(tab.windowId, { focused: true }).catch(report);
+	return tab.id;
+}
+
+function openPasskeyTab(way: PasskeyWay): void {
+	const id = createPasskeyTab(way.windowId);
+	id.catch(report);
+	passkeyTab = { id, way, at: Date.now() };
+}
+
+async function takePasskeyWay(tabId?: number): Promise<PasskeyWay | null> {
+	const taken = passkeyTab;
+	const id = await taken?.id;
+	if (!taken || taken !== passkeyTab || id !== tabId) return null;
+	passkeyTab = undefined;
+	return isFresh(taken) ? taken.way : { windowId: taken.way.windowId };
+}
+
+async function endPasskeyWay(tabId: number, way: PasskeyWay): Promise<void> {
+	// First: a popup closes when the tab below it changes
+	await browser.tabs.remove(tabId).catch(report);
+	await handOver(way.waiting, way.windowId, true);
 }
 
 const quickSave = (
@@ -73,12 +118,16 @@ const quickSave = (
 		windowId
 	);
 
-// `windowId`: where the user was
-async function handOver(waiting?: Waiting, windowId?: number): Promise<void> {
-	pending = waiting && { waiting, at: Date.now() };
+// `windowId`: where the user was. `isUnlocked`: they may be elsewhere now.
+async function handOver(
+	waiting?: Waiting,
+	windowId?: number,
+	isUnlocked = false
+): Promise<void> {
+	pending = waiting && { waiting, at: Date.now(), isUnlocked };
 	try {
 		// Before anything else is awaited: Firefox wants the user's click
-		await browser.action.openPopup();
+		await browser.action.openPopup(isUnlocked ? { windowId } : undefined);
 	} catch {
 		try {
 			await browser.windows.create({
@@ -133,13 +182,29 @@ export default defineBackground(() => {
 				report
 			);
 	});
+	browser.storage.onChanged.addListener((changes, area) => {
+		if (area !== 'session' || !pending?.isUnlocked) return;
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		const session = changes[SESSION_KEY];
+		if (session && session.newValue == null) pending = undefined;
+	});
 	browser.runtime.onMessage.addListener(
-		(message: { type?: string }, sender, sendResponse) => {
-			if (
-				sender.id === browser.runtime.id &&
-				message.type === TAKE_QUICK_SAVE
-			)
-				sendResponse(takePending());
+		(
+			message: { type?: string; way?: PasskeyWay },
+			sender,
+			sendResponse
+		) => {
+			if (sender.id !== browser.runtime.id) return;
+			const { type, way } = message;
+			const tabId = sender.tab?.id;
+			if (type === TAKE_QUICK_SAVE) sendResponse(takePending());
+			if (type === OPEN_PASSKEY_TAB && way) openPasskeyTab(way);
+			if (type === END_PASSKEY_WAY && way && tabId !== undefined)
+				void endPasskeyWay(tabId, way).catch(report);
+			if (type !== TAKE_PASSKEY_WAY) return;
+			takePasskeyWay(tabId).then(sendResponse, () => sendResponse(null));
+			// The answer comes later
+			return true;
 		}
 	);
 });

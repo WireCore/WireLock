@@ -11,6 +11,7 @@ import {
 	isOtherPlace,
 	takeQuickSave,
 } from './quickSave';
+import { SESSION_KEY } from './session';
 
 const PAGE = { title: 'Worker threads', url: 'https://nodejs.org/api' };
 const LINK = 'https://example.com/linked';
@@ -259,6 +260,144 @@ describe('a quick save', () => {
 		expect(kept).not.toContain(PAGE.title);
 		// It was not shown, so it must not come up later
 		expect(await ask()).toEqual([null]);
+	});
+});
+
+describe('unlocking with a passkey by way of the popup', () => {
+	const WAITING = { ...PAGE, choose: false };
+	const own = { id: fakeBrowser.runtime.id };
+	const inTab = (id: number) => ({ ...own, tab: { id, windowId: 7 } });
+	const createTab = vi.fn();
+	const removeTab = vi.fn();
+	const focusWindow = vi.fn();
+
+	const openTab = (way: object = { waiting: WAITING, windowId: 7 }) =>
+		ask(own, { type: 'openPasskeyTab', way });
+	// What the tab `id` is told
+	async function takeWay(id = 5, sender: object = inTab(id)) {
+		const answer = vi.fn();
+		await (
+			fakeBrowser.runtime.onMessage as unknown as {
+				trigger: (...args: unknown[]) => Promise<unknown>;
+			}
+		).trigger({ type: 'takePasskeyWay' }, sender, answer);
+		await vi.waitFor(() => expect(answer).toHaveBeenCalled());
+		return answer.mock.calls[0][0] as unknown;
+	}
+	const endWay = (sender: object = inTab(5)) =>
+		ask(sender, {
+			type: 'endPasskeyWay',
+			way: { waiting: WAITING, windowId: 7 },
+		});
+
+	beforeEach(async () => {
+		vi.spyOn(fakeBrowser.tabs, 'query').mockResolvedValue([
+			{ id: 3 },
+		] as never);
+		createTab.mockReset().mockResolvedValue({ id: 5, windowId: 7 });
+		vi.spyOn(fakeBrowser.tabs, 'create').mockImplementation(createTab);
+		removeTab.mockReset().mockResolvedValue(undefined);
+		vi.spyOn(fakeBrowser.tabs, 'remove').mockImplementation(removeTab);
+		focusWindow.mockReset().mockResolvedValue({});
+		vi.spyOn(fakeBrowser.windows, 'update').mockImplementation(focusWindow);
+		await start();
+	});
+
+	it('opens a tab beside the page of the user, in its window', async () => {
+		await openTab();
+		await vi.waitFor(() =>
+			expect(focusWindow).toHaveBeenCalledWith(7, { focused: true })
+		);
+		expect(createTab).toHaveBeenCalledExactlyOnceWith({
+			url: 'chrome-extension://id/app.html#passkey',
+			windowId: 7,
+			openerTabId: 3,
+		});
+	});
+
+	it('opens it elsewhere if that window takes no tab, and keeps its id', async () => {
+		createTab
+			.mockRejectedValueOnce(new Error('no window'))
+			.mockResolvedValue({ id: 5, windowId: 9 });
+		await openTab();
+		await vi.waitFor(() =>
+			expect(focusWindow).toHaveBeenCalledWith(9, { focused: true })
+		);
+		expect(await takeWay()).toEqual({ waiting: WAITING, windowId: 7 });
+	});
+
+	it('tells its tab once what waits, and no other', async () => {
+		await openTab();
+		expect(await takeWay(6)).toBeNull();
+		expect(await takeWay()).toEqual({ waiting: WAITING, windowId: 7 });
+		expect(await takeWay()).toBeNull();
+	});
+
+	it('forgets what waits after 60 seconds, not the way back', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		await openTab();
+		vi.advanceTimersByTime(60_001);
+		expect(await takeWay()).toEqual({ windowId: 7 });
+	});
+
+	it('closes the tab, then opens the popup again, which takes it once', async () => {
+		await endWay();
+		await vi.waitFor(() => expect(openPopup).toHaveBeenCalled());
+		expect(removeTab).toHaveBeenCalledExactlyOnceWith(5);
+		expect(removeTab.mock.invocationCallOrder[0]).toBeLessThan(
+			openPopup.mock.invocationCallOrder[0]
+		);
+		expect(openPopup).toHaveBeenCalledExactlyOnceWith({ windowId: 7 });
+		expect(await ask()).toEqual([WAITING]);
+		expect(await ask()).toEqual([null]);
+	});
+
+	it('gives it out for 60 seconds after the unlocking', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		await endWay();
+		await vi.waitFor(() => expect(openPopup).toHaveBeenCalled());
+		vi.advanceTimersByTime(60_001);
+		expect(await ask()).toEqual([null]);
+	});
+
+	it('drops it when the user locks', async () => {
+		await fakeBrowser.storage.session.set({ [SESSION_KEY]: 'key' });
+		await endWay();
+		await vi.waitFor(() => expect(openPopup).toHaveBeenCalled());
+		await fakeBrowser.storage.session.remove(SESSION_KEY);
+		expect(await ask()).toEqual([null]);
+	});
+
+	// An old session is cleared by the popup which is about to take the page
+	it('keeps a page which waits for the unlocking', async () => {
+		await fakeBrowser.storage.session.set({ [SESSION_KEY]: 'key' });
+		command('save-page', PAGE);
+		await fakeBrowser.storage.session.remove(SESSION_KEY);
+		expect(await ask()).toEqual([WAITING]);
+	});
+
+	it('opens a small window for the same tabs where the popup is refused', async () => {
+		openPopup.mockRejectedValue(new Error('no window'));
+		await endWay();
+		await vi.waitFor(() =>
+			expect(createWindow).toHaveBeenCalledWith(
+				expect.objectContaining({
+					url: 'chrome-extension://id/popup.html?window=7',
+				})
+			)
+		);
+	});
+
+	it('listens to the extension only', async () => {
+		const other = { id: 'another-extension', tab: { id: 5 } };
+		await ask(other, { type: 'openPasskeyTab', way: { windowId: 7 } });
+		await endWay(other);
+		// Not from a tab
+		await endWay(own);
+		await new Promise((done) => setTimeout(done));
+		expect(createTab).not.toHaveBeenCalled();
+		expect(removeTab).not.toHaveBeenCalled();
+		expect(openPopup).not.toHaveBeenCalled();
 	});
 });
 

@@ -692,7 +692,8 @@ export function useAuth() {
 
 	// Only an account which is here, never one that the server offers after a recovery:
 	// that takes its password. `false`: the passkey has opened nothing, also if this page
-	// was unlocked meanwhile. After `signal` it opens nothing.
+	// was unlocked meanwhile. `signal` before the account is being opened: it opens
+	// nothing.
 	async function unlockWithPasskey(signal?: AbortSignal): Promise<boolean> {
 		const known = await withVaultLock(async () =>
 			readUsable(areaOf(await storedMethod()))

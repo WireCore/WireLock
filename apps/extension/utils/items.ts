@@ -137,7 +137,7 @@ function pathIn(folders: Map<string, Folder>, id: string | null): Folder[] {
 	return path;
 }
 
-// Also of the folders inside, in the order of the lists
+// Also of the folders inside: all links together, the oldest first
 export function folderUrls(items: ReadableItem[], id: string): string[] {
 	const ids = new Set(descendantIds(items, id));
 	return items

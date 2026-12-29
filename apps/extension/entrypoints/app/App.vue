@@ -5,6 +5,7 @@
 	import StartState from '@@/components/StartState.vue';
 	import SetupView from '@@/components/page/SetupView.vue';
 	import UnlockForm from '@@/components/UnlockForm.vue';
+	import PasskeyUnlock from '@@/components/PasskeyUnlock.vue';
 	import RecoverForm from '@@/components/RecoverForm.vue';
 	import AdminHelp from '@@/components/enter/AdminHelp.vue';
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
@@ -107,6 +108,19 @@
 		)
 			showLocked('');
 	});
+
+	// app.html#passkey, from the popup: unlocking goes on here, and starts by itself.
+	// Else, and once it is open, it is the normal page.
+	const isFromPopup = ref(false);
+	watch(
+		[state, hash],
+		([value, view]) => {
+			if (view !== '#passkey' || value === 'loading') return;
+			isFromPopup.value = value === 'locked';
+			showLocked('');
+		},
+		{ immediate: true }
+	);
 
 	const stepIndex = computed(() => {
 		if (state.value === 'setup') return step.value === 'password' ? 1 : 0;
@@ -222,7 +236,14 @@
 				@recover="showLocked('#recover')"
 				@help="showLocked('#help')"
 				@create="showLocked('#setup')"
-			/>
+			>
+				<template #default="{ isTyping }">
+					<PasskeyUnlock
+						:is-from-popup="isFromPopup"
+						:is-typing="isTyping"
+					/>
+				</template>
+			</UnlockForm>
 		</main>
 	</div>
 </template>

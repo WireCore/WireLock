@@ -17,6 +17,17 @@ export type Waiting = QuickSave | { tabs: true };
 
 export const TAKE_QUICK_SAVE = 'takeQuickSave';
 
+// Unlocking with a passkey by way of the popup, which the prompt would close: a tab does
+// it, then the popup opens again. The tab keeps this only until its prompt has ended.
+export interface PasskeyWay {
+	// Whose tabs the popup is about
+	windowId: number;
+	waiting?: Waiting;
+}
+export const OPEN_PASSKEY_TAB = 'openPasskeyTab';
+export const TAKE_PASSKEY_WAY = 'takePasskeyWay';
+export const END_PASSKEY_WAY = 'endPasskeyWay';
+
 export const contextMenuItem = storage.defineItem<boolean>(
 	'local:contextMenu',
 	{ fallback: true }
@@ -46,6 +57,27 @@ export async function takeQuickSave(): Promise<Waiting | null> {
 	} catch {
 		return null;
 	}
+}
+
+// The window whose tabs the popup is about, if it is in one of its own: `background.ts`
+export function sourceWindow(): number | undefined {
+	const id = new URLSearchParams(location.search).get('window');
+	return id ? Number(id) : undefined;
+}
+
+export async function openPasskeyTab(waiting?: Waiting): Promise<void> {
+	const windowId = sourceWindow() ?? (await browser.windows.getCurrent()).id!;
+	const way: PasskeyWay = { windowId, waiting };
+	await browser.runtime.sendMessage({ type: OPEN_PASSKEY_TAB, way });
+}
+
+// Only for the tab which was opened for it, and once
+export const takePasskeyWay = (): Promise<PasskeyWay | null> =>
+	browser.runtime.sendMessage({ type: TAKE_PASSKEY_WAY });
+
+// Closes this tab
+export async function endPasskeyWay(way: PasskeyWay): Promise<void> {
+	await browser.runtime.sendMessage({ type: END_PASSKEY_WAY, way });
 }
 
 // Where `stored` puts a new entry: into its folder, also if that is in another

@@ -22,7 +22,7 @@
 	const open = defineModel<boolean>('open', { required: true });
 
 	const { t } = useI18n();
-	const { changePassword } = useAuth();
+	const { changePassword, passkeys } = useAuth();
 	const { isCutOff } = useApp();
 	const { login } = useServer();
 	const fresh = useFresh();
@@ -66,6 +66,9 @@
 				? [t('changePassword.devices')]
 				: []),
 			t('changePassword.keyStays'),
+			...(passkeys.value.length > 0
+				? [t('changePassword.passkeysStay')]
+				: []),
 		].join(' ')
 	);
 

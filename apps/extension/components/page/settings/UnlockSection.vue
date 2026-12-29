@@ -1,26 +1,29 @@
 <script lang="ts" setup>
 	import { ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { KeyRound, LockKeyhole } from '@lucide/vue';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { Fingerprint, KeyRound, LockKeyhole } from '@lucide/vue';
+	import { Alert, Badge, Button } from '@wirecore/wirelayer-vue';
 	import SettingsRow from './SettingsRow.vue';
 	import SettingsSection from './SettingsSection.vue';
 	import ChangePasswordDialog from '@@/components/page/ChangePasswordDialog.vue';
+	import PasskeyDialog from '@@/components/page/PasskeyDialog.vue';
 	import NewKeyDialog from '@@/components/page/server/NewKeyDialog.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
 	import { needsLogin } from '@@/composables/useFresh';
 	import { useServer } from '@@/composables/useServer';
+	import { canUsePasskeys } from '@@/utils/passkey';
 	import type { SavingMethod } from '@@/types/items';
 
 	defineProps<{ savingMethod: SavingMethod }>();
 
 	const { t } = useI18n();
-	const { createRecoveryKey } = useAuth();
+	const { createRecoveryKey, passkeys } = useAuth();
 	const { isCutOff } = useApp();
 	const { status } = useServer();
 
 	const passwordOpen = ref(false);
+	const passkeyOpen = ref(false);
 	// The server wants the login password before
 	const keyOpen = ref(false);
 	const creating = ref(false);
@@ -68,6 +71,32 @@
 			</Button>
 		</SettingsRow>
 		<SettingsRow
+			v-if="canUsePasskeys()"
+			:icon="Fingerprint"
+			:title="t('passkey.title')"
+			:text="t('passkey.rowText')"
+		>
+			<Badge v-if="passkeys.length > 0" variant="success">
+				{{ t('passkey.isSetUp') }}
+			</Badge>
+			<Button
+				variant="outline"
+				size="sm"
+				:aria-label="
+					t(
+						passkeys.length > 0
+							? 'passkey.manageLabel'
+							: 'passkey.setUpLabel'
+					)
+				"
+				@click="passkeyOpen = true"
+			>
+				{{
+					t(passkeys.length > 0 ? 'passkey.manage' : 'passkey.setUp')
+				}}
+			</Button>
+		</SettingsRow>
+		<SettingsRow
 			:icon="KeyRound"
 			:title="t('recover.key')"
 			:text="t('settings.recoveryText')"
@@ -90,6 +119,7 @@
 			v-model:open="passwordOpen"
 			:saving-method="savingMethod"
 		/>
+		<PasskeyDialog v-if="passkeyOpen" v-model:open="passkeyOpen" />
 		<NewKeyDialog v-if="keyOpen" v-model:open="keyOpen" />
 	</SettingsSection>
 </template>

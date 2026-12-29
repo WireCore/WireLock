@@ -8,6 +8,7 @@ import { childrenOf, folderUrls, readable } from '../utils/items';
 import { SYNC_QUOTA, SYNC_RESERVE } from '../utils/records';
 
 const query = vi.fn();
+const getWindow = vi.fn();
 beforeEach(() => {
 	fakeBrowser.reset();
 	keepNull();
@@ -16,6 +17,8 @@ beforeEach(() => {
 	);
 	vi.spyOn(fakeBrowser.tabs, 'query').mockImplementation(query);
 	query.mockReset().mockResolvedValue([]);
+	vi.spyOn(fakeBrowser.windows, 'get').mockImplementation(getWindow);
+	getWindow.mockReset().mockResolvedValue({});
 });
 afterEach(() => {
 	closePages();
@@ -66,6 +69,15 @@ describe('readTabs', () => {
 		expect(query).toHaveBeenLastCalledWith({ currentWindow: true });
 		await readTabs(7);
 		expect(query).toHaveBeenLastCalledWith({ windowId: 7 });
+	});
+
+	it('says that the window it is given has been closed', async () => {
+		const { readTabs } = await open();
+		getWindow.mockRejectedValue(new Error('No window with id: 7.'));
+		await expect(readTabs(7)).rejects.toMatchObject({
+			name: 'ClosedWindowError',
+		});
+		expect(getWindow).toHaveBeenCalledWith(7);
 	});
 
 	it('knows what is saved already, by the page and not by the letter', async () => {

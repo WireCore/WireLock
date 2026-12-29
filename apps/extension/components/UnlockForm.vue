@@ -179,6 +179,8 @@
 				{{ t(page ? 'quickSave.unlockSubmit' : 'unlock.submit') }}
 			</Button>
 		</form>
+		<!-- The way with a passkey, which differs in the popup -->
+		<slot :is-typing="!!password" />
 		<!-- Signed out, this device cannot know of a new access -->
 		<Alert v-if="error && isServer && state === 'signedOut'" status="info">
 			{{ t('access.maybeNew') }}
