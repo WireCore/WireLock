@@ -220,6 +220,9 @@ test('opens the licences of everything in the package', async () => {
 		// Inside of other packages
 		'dequal',
 		'Go cryptography',
+		'tailwind-merge',
+		'focus-trap (',
+		'React Spectrum',
 	]) {
 		expect(titles).toContainEqual(expect.stringContaining(name));
 	}
@@ -229,6 +232,7 @@ test('opens the licences of everything in the package', async () => {
 	// Another kind has to be looked at before it is shipped
 	const kinds = titles.map((title) => /\((.+)\)$/.exec(title)?.[1]);
 	expect([...new Set(kinds)].sort()).toEqual([
+		'Apache-2.0',
 		'BSD-3-Clause',
 		'ISC',
 		'MIT',

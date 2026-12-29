@@ -11,6 +11,13 @@ const STYLES = {
 	'@wirecore/wirelayer-tokens': '',
 	tailwindcss: '',
 };
+// They name their licence, but bring no text
+const WITHOUT_TEXT = new Map(
+	['wxt', '@wxt-dev/browser'].map((name) => [
+		name,
+		'This package has no licence file. The text of the same repository is at @wxt-dev/storage.',
+	])
+);
 
 // Not `build.license` of Vite: pages and background are two builds, of which the
 // second would overwrite the file of the first, and it knows no fonts or styles.
@@ -34,6 +41,14 @@ async function writeLicences(wxt: Wxt, output: BuildOutput) {
 						.exec(id)?.[0]
 						.replace('\0', `${installed}/`);
 				if (dir && !names.has(dir)) names.set(dir, '');
+				if (
+					!dir &&
+					id.startsWith('\0') &&
+					!id.startsWith('\0virtual:wxt-')
+				)
+					throw new Error(
+						`The licence of the module ${id.slice(1)} is not known. See "licences" in CONTRIBUTING.md.`
+					);
 			}
 		}
 	}
@@ -58,11 +73,16 @@ async function writeLicences(wxt: Wxt, output: BuildOutput) {
 			const texts = await Promise.all(
 				files.map((file) => readFile(join(dir, file), 'utf8'))
 			);
-			const text = texts
+			const found = texts
 				.join('\n\n')
 				// Vite adds those of its own tools, which are not in the extension
 				.split('# Licenses of bundled dependencies')[0]
 				.trim();
+			const text = found || WITHOUT_TEXT.get(name);
+			if (!text)
+				throw new Error(
+					`${name} has no licence file. See "licences" in CONTRIBUTING.md.`
+				);
 			const title = `${font && `${font}, `}${name} ${version} (${license})`;
 			return `${line}\n${title}\n${source}\n${line}\n\n${text}\n`;
 		})
