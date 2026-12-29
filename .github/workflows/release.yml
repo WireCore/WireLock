@@ -1,7 +1,8 @@
 # Publishes a version when its tag is pushed: X.Y.Z or X.Y.Z-rc.N, without a "v".
-# Nobody sees anything of it before `publish`: until then the images have no tag and the
-# release is a draft. `publish` runs only if every job before it has succeeded; no `if`
-# here may use always(), failure() or cancelled(), which would change that.
+# Nothing of it is published before `publish`: until then the images have no tag, the release
+# is a draft, and the zips are only files of the run. `publish` runs only if every job before
+# it has succeeded; no `if` here may use always(), failure() or cancelled(), which would
+# change that.
 # After a failure, "Re-run failed jobs" goes on where it stopped. A version that has tags
 # never gets other images: `verify` and `publish` stop before that.
 # Every job is skipped while the repository is private.
@@ -162,9 +163,44 @@ jobs:
                     says "$platform" 'Usage:' "$CLI" --help
                   done
 
-    # The extension for Chrome and Firefox, in a draft.
+    # The extension for Chrome and Firefox. Installed packages run here, so nothing in this
+    # job may write.
     packages:
         needs: [verify, checks]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        env:
+            VERSION: ${{ needs.verify.outputs.version }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - run: npm ci
+            - run: npm run zip -w @wirelock/extension
+            - name: Add the checksums
+              working-directory: apps/extension/.output
+              # Not from here: the upload skips folders whose name begins with a dot.
+              run: |
+                  zips=("wirelock-extension-$VERSION-chrome.zip" "wirelock-extension-$VERSION-firefox.zip")
+                  sha256sum "${zips[@]}" | tee SHA256SUMS
+                  mkdir "$RUNNER_TEMP/extension"
+                  cp "${zips[@]}" SHA256SUMS "$RUNNER_TEMP/extension"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: extension
+                  path: ${{ runner.temp }}/extension
+                  if-no-files-found: error
+                  # As long as `draft` can be run again
+                  retention-days: 30
+                  # If this job is run again
+                  overwrite: true
+
+    # Puts what `packages` has made into a draft. It may write, so it installs and builds nothing.
+    draft:
+        needs: [verify, checks, packages]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         permissions:
@@ -173,16 +209,15 @@ jobs:
             VERSION: ${{ needs.verify.outputs.version }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  # Not for the scripts of installed packages: it may write.
-                  persist-credentials: false
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
-            - run: npm ci
-            - run: npm run zip -w @wirelock/extension
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: extension
+                  path: ${{ runner.temp }}/extension
             - name: Put it into the draft
-              working-directory: apps/extension/.output
+              working-directory: ${{ runner.temp }}/extension
               env:
                   GH_TOKEN: ${{ github.token }}
                   GH_REPO: ${{ github.repository }}
@@ -191,7 +226,6 @@ jobs:
               # list yet. An earlier attempt can have left one.
               run: |
                   zips=("wirelock-extension-$VERSION-chrome.zip" "wirelock-extension-$VERSION-firefox.zip")
-                  sha256sum "${zips[@]}" | tee SHA256SUMS
                   node "$GITHUB_WORKSPACE/scripts/release-notes.mjs" "$VERSION" > "$RUNNER_TEMP/notes.md"
                   about=(--title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$PRERELEASE")
                   if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/error"); then
@@ -206,7 +240,7 @@ jobs:
 
     # Until the last step has succeeded, it can run again with the same result.
     publish:
-        needs: [verify, checks, images, packages]
+        needs: [verify, checks, images, packages, draft]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         environment: release

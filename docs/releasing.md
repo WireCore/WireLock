@@ -85,7 +85,8 @@ the changelog change.
     | `verify`   | The tag fits the source, is on `main`, has a changelog section and was not published before.      |
     | `checks`   | The whole CI once more.                                                                           |
     | `images`   | Tries the server out, then pushes both images to both registries, without a tag, and starts them. |
-    | `packages` | Packs the extension for Chrome and Firefox, checks it, and puts it into a draft of the release.   |
+    | `packages` | Packs the extension for Chrome and Firefox, checks it, and keeps the zips with the run.           |
+    | `draft`    | Puts the zips into a draft of the release.                                                        |
     | `publish`  | Gives the images their tags, then publishes the release.                                          |
 
 7. **Look at the result:** the release has two zips, `SHA256SUMS` and the right text. A candidate is marked as
@@ -98,15 +99,17 @@ the changelog change.
 | It stopped in                   | What is public                     | What to do                                                                                                          |
 | ------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `verify`, `checks`              | Nothing                            | For a passing cause such as the network: **Re-run failed jobs**. If the source has to change: see below.            |
-| `images`, `packages`            | Nothing. Perhaps there is a draft. | **Re-run failed jobs**. If the source has to change: see below.                                                     |
+| `images`, `packages`, `draft`   | Nothing. Perhaps there is a draft. | **Re-run failed jobs**. If the source has to change: see below.                                                     |
 | `publish`                       | Perhaps images, but no release yet | **Re-run failed jobs** in this same run. It has the same images and finishes the work. If it cannot: a new version. |
 | `publish`, "nothing left to do" | Everything                         | Nothing. The release is there.                                                                                      |
 
-- **Re-run failed jobs** works for 30 days.
+- **Re-run failed jobs** works for 30 days. The zips stay with the run as long, unless the repository is set to
+  keep artifacts for less time (_Settings → Actions → General_). Until then, whoever is signed in to GitHub can
+  download them there.
 - **Never use "Re-run all jobs"**, and never run the single job `images` or `checks` again, once `publish` has
   begun. That makes new images, and the workflow then refuses the version for good, because a published
   version never gets other images.
-- **If the source has to change** and `publish` has not begun, nobody has seen this version. Delete its draft on
+- **If the source has to change** and `publish` has not begun, this version is not published yet. Delete its draft on
   the page of releases, if there is one, and the tag, as an admin of the repository. Then correct `main` and tag
   again:
 
