@@ -43,7 +43,8 @@
 
 	const { t } = useI18n();
 	const {
-		notice,
+		notice: first,
+		isCutOff,
 		isAboutKeys,
 		alarm,
 		asksAccess,
@@ -65,6 +66,12 @@
 		goOn,
 	} = useSyncNotice();
 	const { login, allowServer } = useServer();
+	// Not shown in the view of the keys, so it hides nothing there
+	const notice = computed(() =>
+		props.checking && first.value === 'keys' && isCutOff.value
+			? 'noAccess'
+			: first.value
+	);
 	const { items, trash, tags, vaults } = useItems();
 
 	// One which does not open has no name

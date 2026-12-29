@@ -56,6 +56,32 @@ export function isPublic(url: string): boolean {
 	);
 }
 
+// These the browser closes to every extension, whatever access it has: they would look
+// silent. The default of `extensions.webextensions.restrictedDomains` in Firefox, and in
+// Chromium `CreateCorsOriginAccessBlockList`, which also counts for subdomains.
+const CLOSED_IN_FIREFOX = [
+	'accounts-static.cdn.mozilla.net',
+	'accounts.firefox.com',
+	'addons.cdn.mozilla.net',
+	'addons.mozilla.org',
+	'api.accounts.firefox.com',
+	'content.cdn.mozilla.net',
+	'discovery.addons.mozilla.org',
+	'oauth.accounts.firefox.com',
+	'profile.accounts.firefox.com',
+	'support.mozilla.org',
+	'sync.services.mozilla.com',
+];
+function isClosed(url: string): boolean {
+	const host = new URL(url).hostname.replace(/\.$/, '');
+	return import.meta.env.CHROME
+		? /(^|\.)(chrome|chromewebstore)\.google\.com$/.test(host)
+		: CLOSED_IN_FIREFOX.includes(host);
+}
+
+export const canCheck = (url: string): boolean =>
+	isPublic(url) && !isClosed(url);
+
 // Some servers know only GET
 const ASK_AGAIN = [404, 405, 410, 501];
 

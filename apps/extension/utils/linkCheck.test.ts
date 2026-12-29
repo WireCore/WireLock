@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { checkUrl, dropResults, isPublic, linksItem } from './linkCheck';
+import {
+	canCheck,
+	checkUrl,
+	dropResults,
+	isPublic,
+	linksItem,
+} from './linkCheck';
 
 const URL = 'https://example.com/page';
 const answer = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -17,6 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -68,6 +75,43 @@ it.each([
 	'chrome://settings',
 	'no address',
 ])('is not public: %s', (url) => expect(isPublic(url)).toBe(false));
+
+describe('what the browser closes to extensions is not checked', () => {
+	const CHROME = [
+		'https://chromewebstore.google.com/detail/abc',
+		'https://chrome.google.com/webstore/detail/abc',
+		'https://www.chrome.google.com./',
+	];
+	const FIREFOX = [
+		'accounts-static.cdn.mozilla.net',
+		'accounts.firefox.com',
+		'addons.cdn.mozilla.net',
+		'addons.mozilla.org',
+		'api.accounts.firefox.com',
+		'content.cdn.mozilla.net',
+		'discovery.addons.mozilla.org',
+		'oauth.accounts.firefox.com',
+		'profile.accounts.firefox.com',
+		'support.mozilla.org',
+		'sync.services.mozilla.com',
+	].map((host) => `https://${host}/page`);
+	const OTHERS = [
+		'https://www.google.com/chrome',
+		'https://notchrome.google.com',
+		'https://chrome.google.com.example.org',
+		'https://www.mozilla.org',
+		'https://new.addons.mozilla.org',
+	];
+	it.each([
+		['Chrome', 'true', CHROME, FIREFOX],
+		['Firefox', '', FIREFOX, CHROME],
+	])('in %s', (_, isChrome, closed, open) => {
+		vi.stubEnv('CHROME', isChrome);
+		expect(closed.filter(canCheck)).toEqual([]);
+		for (const url of [...open, ...OTHERS]) expect(url).toSatisfy(canCheck);
+		expect(canCheck('http://router/')).toBe(false);
+	});
+});
 
 describe('checkUrl', () => {
 	it('asks for the head only, with nothing which names the user', async () => {

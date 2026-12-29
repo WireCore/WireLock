@@ -613,7 +613,7 @@
 		"others": "The other bookmark can be reached. | The other {n} bookmarks can be reached.",
 		"nothingDeleted": "Nothing is deleted by itself.",
 		"unchecked": "{n} bookmark is new or changed and not checked yet. | {n} bookmarks are new or changed and not checked yet.",
-		"skipped": "WireLock does not check {n} bookmark: it leads to your own network or not to the web. | WireLock does not check {n} bookmarks: they lead to your own network or not to the web.",
+		"skipped": "WireLock does not check {n} bookmark: it leads to your own network, not to the web, or to a site your browser closes to extensions. | WireLock does not check {n} bookmarks: they lead to your own network, not to the web, or to a site your browser closes to extensions.",
 		"offline": "You are offline. Nothing was saved.",
 		"unanswered": "No address has answered. You may be offline. Nothing was saved.",
 		"stopped": "Checking was stopped. Its results were not saved.",

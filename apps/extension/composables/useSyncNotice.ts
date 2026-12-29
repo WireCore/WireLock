@@ -104,6 +104,9 @@ function create() {
 		{ immediate: true, flush: 'sync' }
 	);
 
+	// Waits behind a warning about a key: the view of the keys shows it all the same
+	const isCutOff = computed(() => isOffline.value && isServerCut.value);
+
 	// Each try changes the status
 	watch([status, login], () => void checkAccess().catch(report), {
 		immediate: true,
@@ -194,7 +197,7 @@ function create() {
 			({ reason }) => reason !== 'released'
 		);
 		if (isOffline.value) {
-			if (!isServerCut.value) return 'offline';
+			if (!isCutOff.value) return 'offline';
 			return hasKeyWarning ? 'keys' : 'noAccess';
 		}
 		const { keys, error, failures = 0, refused = {} } = status.value;
@@ -319,6 +322,7 @@ function create() {
 
 	return {
 		notice,
+		isCutOff,
 		isAboutKeys,
 		alarm,
 		asksAccess,

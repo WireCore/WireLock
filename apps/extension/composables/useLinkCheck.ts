@@ -5,8 +5,8 @@ import type { Bookmark } from '../types/items';
 import { byOrder } from '../utils/items';
 import {
 	addressOf,
+	canCheck,
 	checkUrl,
-	isPublic,
 	linksItem,
 	withLinksLock,
 	type LinkAnswer,
@@ -39,7 +39,7 @@ const bookmarks = computed(() =>
 	_items.value.filter((i): i is Bookmark => i.type === 'bookmark')
 );
 const checkable = computed(() =>
-	bookmarks.value.filter((i) => isPublic(i.url))
+	bookmarks.value.filter((i) => canCheck(i.url))
 );
 const skipped = computed(() => bookmarks.value.length - checkable.value.length);
 const results = computed(() => {
