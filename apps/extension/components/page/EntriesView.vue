@@ -596,7 +596,7 @@
 			<template #search>
 				<SearchField
 					v-model="query"
-					as="div"
+					autocomplete="off"
 					:disabled="busy"
 					:label="t('search.label')"
 					:placeholder="t('search.placeholder')"

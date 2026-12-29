@@ -170,7 +170,7 @@
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 				<SearchField
 					v-model="query"
-					as="div"
+					autocomplete="off"
 					class="min-w-0 flex-[0_1_320px]"
 					:label="t('member.search')"
 					:placeholder="t('member.search')"

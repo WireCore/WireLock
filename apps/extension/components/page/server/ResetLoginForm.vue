@@ -1,12 +1,8 @@
 <script lang="ts" setup>
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Button,
-		Field,
-		Input,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Button, Field, Input } from '@wirecore/wirelayer-vue';
+	import LoginPassword from './LoginPassword.vue';
 	import { vFocus } from '@@/utils/focus';
 
 	const email = defineModel<string>('email', { required: true });
@@ -82,13 +78,13 @@
 				:helper-text="t('password.minLength')"
 				:error="errors.password"
 			>
-				<PasswordInput v-model="password" autocomplete="new-password" />
+				<LoginPassword v-model="password" autocomplete="new-password" />
 			</Field>
 			<Field
 				:label="t('password.repeat')"
 				:error="isDifferent ? t('password.mismatch') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="new-password" />
+				<LoginPassword v-model="repeat" autocomplete="new-password" />
 			</Field>
 		</template>
 		<Button type="submit" :loading="busy" :disabled="!valid">

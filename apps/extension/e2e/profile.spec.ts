@@ -1,0 +1,136 @@
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page,
+} from '@playwright/test';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createVault, launchExtension, openApp } from './helpers';
+import { Line } from './server';
+
+let userDataDir: string;
+let context: BrowserContext;
+let extensionId: string;
+
+test.beforeEach(async () => {
+	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
+	({ context, extensionId } = await launchExtension(
+		userDataDir,
+		'de-DE',
+		true
+	));
+});
+test.afterEach(async () => {
+	await context.close();
+	await rm(userDataDir, { recursive: true, force: true });
+});
+
+// Which of the texts lie readable anywhere in the browser profile
+async function onDisk(texts: string[]): Promise<string[]> {
+	const found = new Set<string>();
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- the directory of the test
+	const entries = await readdir(userDataDir, {
+		recursive: true,
+		withFileTypes: true,
+	});
+	for (const entry of entries) {
+		if (!entry.isFile()) continue;
+		// eslint-disable-next-line security/detect-non-literal-fs-filename -- in the directory of the test
+		const data = await readFile(join(entry.parentPath, entry.name));
+		for (const text of texts)
+			if (data.includes(text) || data.includes(text, 0, 'utf16le'))
+				found.add(text);
+	}
+	return [...found].sort();
+}
+
+const field = (root: Page | Locator, label: string) =>
+	root.getByLabel(label, { exact: true });
+const button = (page: Page, name: string) =>
+	page.getByRole('button', { name, exact: true });
+
+// Closes the browser once it knows the fields of the page, about a second after the
+// last change, and looks which of the texts it has kept. A field of the test, which it
+// does keep, shows that it has stored them.
+async function keptOf(page: Page, texts: string[]): Promise<string[]> {
+	await page.evaluate(() =>
+		document.body.append(document.createElement('textarea'))
+	);
+	await page.locator('body > textarea').fill('CONTROL');
+	await page.waitForTimeout(3000);
+	await context.close();
+	const kept = await onDisk(['CONTROL', ...texts]);
+	expect(kept).toContain('CONTROL');
+	return kept.filter((text) => text !== 'CONTROL');
+}
+
+test('the browser keeps nothing of a typed bookmark', async () => {
+	const page = await openApp(context, extensionId);
+	await createVault(page);
+	await button(page, 'Neu').click();
+	const form = page.getByRole('dialog').locator('form');
+	await field(form, 'Titel').fill('MARKtitle');
+	await field(form, 'Adresse').fill('MARKaddress');
+	await field(form, 'Notiz').fill('MARKcomment');
+	await field(form, 'Tags').fill('MARKtagdone');
+	await field(form, 'Tags').press('Enter');
+	// A tag can be changed in its place
+	await form.getByText('MARKtagdone').dblclick();
+	await page.keyboard.type('MARKtagchanged');
+	await field(form, 'Tags').fill('MARKtagopen');
+
+	const typed = ['title', 'address', 'comment'].concat(
+		...['tagdone', 'tagchanged', 'tagopen']
+	);
+	expect(
+		await keptOf(
+			page,
+			typed.map((name) => `MARK${name}`)
+		)
+	).toEqual([]);
+});
+
+test('the browser keeps nothing of a typed note', async () => {
+	const page = await openApp(context, extensionId);
+	await createVault(page);
+	await button(page, 'Neu').click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Art des Eintrags').getByText('Notiz').click();
+	await field(dialog.locator('form'), 'Notiz').fill('MARKnote');
+	expect(await keptOf(page, ['MARKnote'])).toEqual([]);
+});
+
+test('the browser keeps nothing of a search', async () => {
+	const page = await openApp(context, extensionId);
+	await createVault(page);
+	await page.getByRole('searchbox').fill('MARKsearch');
+	expect(await keptOf(page, ['MARKsearch'])).toEqual([]);
+});
+
+test('the browser keeps no login password, also while it is shown', async () => {
+	const line = await Line.open();
+	const page = await openApp(context, extensionId);
+	await page
+		.getByRole('radio', { name: 'WireLock-Server' })
+		.check({ force: true });
+	await button(page, 'Weiter').click();
+	await field(page, 'Server-Adresse').fill(line.origin);
+	await button(page, 'Weiter').click();
+
+	const password = field(page, 'Login-Passwort');
+	await password.fill('MARKlogin');
+	// What the password manager of the browser goes by
+	await expect(password).toHaveAttribute('autocomplete', 'current-password');
+	const toggle = page.locator('[data-part="visibility-trigger"]');
+	await toggle.click();
+	await expect(password).toHaveAttribute('type', 'text');
+	await expect(password).toHaveAttribute('autocomplete', 'off');
+	await toggle.click();
+	await expect(password).toHaveAttribute('autocomplete', 'current-password');
+	await toggle.click();
+	expect(await keptOf(page, ['MARKlogin'])).toEqual([]);
+	line.close();
+});

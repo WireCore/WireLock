@@ -1,13 +1,8 @@
 <script lang="ts" setup>
 	import { computed } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Button,
-		Divider,
-		Field,
-		Input,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Button, Divider, Field, Input } from '@wirecore/wirelayer-vue';
+	import LoginPassword from './LoginPassword.vue';
 	import { vFocus } from '@@/utils/focus';
 
 	const email = defineModel<string>('email', { required: true });
@@ -43,7 +38,11 @@
 			:helper-text="t('server.passwordHint')"
 			:error="errors.password"
 		>
-			<PasswordInput v-model="password" v-focus="!!email" />
+			<LoginPassword
+				v-model="password"
+				v-focus="!!email"
+				autocomplete="current-password"
+			/>
 		</Field>
 		<Button type="submit" :loading="busy" :disabled="!valid">
 			{{ t('server.signIn') }}

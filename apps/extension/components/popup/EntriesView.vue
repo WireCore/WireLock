@@ -805,7 +805,7 @@
 				<SearchField
 					v-if="!folder && stored.length > 0"
 					v-model="query"
-					as="div"
+					autocomplete="off"
 					:label="t('search.label')"
 					:placeholder="t('search.placeholder')"
 					:clear-label="t('search.empty')"

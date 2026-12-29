@@ -1,12 +1,8 @@
 <script lang="ts" setup>
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Button,
-		Field,
-		Input,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Button, Field, Input } from '@wirecore/wirelayer-vue';
+	import LoginPassword from './LoginPassword.vue';
 	import { vFocus } from '@@/utils/focus';
 	import type { Instance } from '@@/utils/server';
 
@@ -72,7 +68,7 @@
 			:helper-text="`${t('password.minLength')} ${t(again ? 'server.passwordHint' : 'server.newPasswordHint')}`"
 			:error="errors.password"
 		>
-			<PasswordInput v-model="password" autocomplete="new-password" />
+			<LoginPassword v-model="password" autocomplete="new-password" />
 		</Field>
 		<!-- Of an organisation. The server does not need one for the account. -->
 		<Field v-if="isOpen && !again" :label="t('joining.optional')">
@@ -88,7 +84,7 @@
 			:label="t('password.repeat')"
 			:error="isDifferent ? t('password.mismatch') : undefined"
 		>
-			<PasswordInput v-model="repeat" autocomplete="new-password" />
+			<LoginPassword v-model="repeat" autocomplete="new-password" />
 		</Field>
 		<Button type="submit" :loading="busy" :disabled="!valid">
 			{{ t(isFirst ? 'server.createAdmin' : 'server.create') }}

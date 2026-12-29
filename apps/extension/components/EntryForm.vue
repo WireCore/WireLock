@@ -249,7 +249,13 @@
 </script>
 
 <template>
-	<form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+	<!-- `autocomplete`: the browser would keep what is typed on the disk, also in the
+		fields for a tag -->
+	<form
+		class="flex min-h-0 flex-1 flex-col"
+		autocomplete="off"
+		@submit.prevent="submit"
+	>
 		<div
 			class="flex min-h-0 flex-1 flex-col gap-3.5"
 			:class="{ 'overflow-y-auto p-3.5': !bare }"
@@ -297,6 +303,7 @@
 						v-model="content"
 						v-focus="!noFocus"
 						data-autofocus
+						autocomplete="off"
 						:rows="bare ? 8 : 12"
 					/>
 				</Field>
@@ -317,7 +324,7 @@
 			/>
 			<TagField v-model="tagNames" :vault-id="target.vaultId" />
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
-				<Textarea v-model="note" :rows="3" />
+				<Textarea v-model="note" autocomplete="off" :rows="3" />
 			</Field>
 			<OtherValue
 				v-if="others.note !== undefined"
