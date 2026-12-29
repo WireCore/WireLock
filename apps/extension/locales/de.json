@@ -252,6 +252,7 @@
 		"after15": "Nach 15 Minuten",
 		"after60": "Nach 1 Stunde",
 		"untilClose": "Beim Schließen des Browsers",
+		"untilCloseText": "Manche Browser laufen weiter, wenn das letzte Fenster zu ist, zum Beispiel auf dem Mac. WireLock bleibt dann entsperrt.",
 		"display": "Darstellung",
 		"language": "Sprache",
 		"browserLanguage": "Wie der Browser ({language})",

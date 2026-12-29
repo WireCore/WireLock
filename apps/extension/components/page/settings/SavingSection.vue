@@ -138,7 +138,12 @@
 <template>
 	<SettingsSection :title="t('settings.lockAndSave')">
 		<div class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-			<Field :label="t('settings.autoLock')">
+			<Field
+				:label="t('settings.autoLock')"
+				:helper-text="
+					timeout === -1 ? t('settings.untilCloseText') : undefined
+				"
+			>
 				<NativeSelect v-model="timeout" :items="timeouts" />
 			</Field>
 			<Field :label="t('settings.defaultFolder')">

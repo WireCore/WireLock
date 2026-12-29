@@ -69,7 +69,9 @@ implemented in `packages/core`.
   date are not protected. Setting one up takes the master password.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
-  closes.
+  closes. **A browser can keep running after its last window is closed**, on macOS
+  and where background apps are allowed. Then WireLock stays unlocked until the lock
+  time is up, and with "When the browser closes" until the browser really quits.
 
 The design has **not been independently audited**.
 

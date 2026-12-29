@@ -952,7 +952,10 @@ test('sets the time until it locks and shows the one which applies', async () =>
 		.toBe(60);
 	const other = await openPage('settings');
 	await expect(field('Automatisch sperren', other)).toHaveValue('60');
+	const isLeftOpen = page.getByText('WireLock bleibt dann entsperrt.');
+	await expect(isLeftOpen).toHaveCount(0);
 	await timeout().selectOption('-1');
+	await expect(isLeftOpen).toBeVisible();
 	await expect(field('Automatisch sperren', other)).toHaveValue('-1');
 
 	await failWrites('local');

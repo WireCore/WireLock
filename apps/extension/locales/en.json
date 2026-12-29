@@ -252,6 +252,7 @@
 		"after15": "After 15 minutes",
 		"after60": "After 1 hour",
 		"untilClose": "When the browser closes",
+		"untilCloseText": "Some browsers keep running after the last window is closed, for example on a Mac. WireLock then stays unlocked.",
 		"display": "Appearance",
 		"language": "Language",
 		"browserLanguage": "Match browser ({language})",
