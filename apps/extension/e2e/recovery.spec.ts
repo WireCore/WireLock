@@ -500,6 +500,26 @@ test('leads to the old access when another device has deleted a closed vault', a
 	await field(form, 'Titel').fill('Nie gesendet');
 	await button(form, 'Speichern').click();
 	await expect(row(second, 'Nie gesendet')).toBeVisible();
+	// A passkey of this device, whose prompt waits until it is given up
+	await second.evaluate(async () => {
+		const all = await chrome.storage.local.get<Record<string, unknown>>();
+		const [key, record] = Object.entries(all).find(([key]) =>
+			key.startsWith('srv:wl1:account:')
+		)!;
+		await chrome.storage.local.set({
+			passkeys: [
+				{
+					...{ credentialId: 'AAAA', name: 'Laptop', createdAt: 1 },
+					accountId: key.split(':').at(-1),
+					...{
+						keyId: 1,
+						data: `wl1.a256gcm.${'A'.repeat(16)}.${'A'.repeat(64)}`,
+					},
+					publicKey: (record as { publicKey: string }).publicKey,
+				},
+			],
+		});
+	});
 	await button(second, 'Sperren').click();
 
 	await button(bobPage, 'Sperren').click();
@@ -525,9 +545,28 @@ test('leads to the old access when another device has deleted a closed vault', a
 			timeout: 1_000,
 		})
 	);
+	await second.evaluate(() => {
+		navigator.credentials.get = (options) =>
+			new Promise((_, fail) => {
+				Object.assign(window, { prompt: options!.signal });
+				options!.signal!.addEventListener('abort', () =>
+					fail(new DOMException('', 'AbortError'))
+				);
+			});
+	});
+	const passkey = button(second, 'Mit Passkey entsperren');
+	await passkey.click();
 	await field(second, 'Master-Passwort').fill(NEW_PASSWORD);
 	await second.keyboard.press('Enter');
 	const compare = second.locator('[data-compare]');
+	// No prompt beside the comparison
+	await expect(compare).toBeVisible();
+	await expect(passkey).toHaveCount(0);
+	expect(
+		await second.evaluate(
+			() => (window as unknown as { prompt: AbortSignal }).prompt.aborted
+		)
+	).toBe(true);
 	await compare.getByText('Auf dem anderen Gerät stehen dieselben').click();
 	await button(compare, 'Neuen Zugang übernehmen').click();
 	await expect(button(second, 'Sperren')).toBeVisible();

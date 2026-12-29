@@ -312,7 +312,10 @@
 		"locked": "WireLock wurde inzwischen gesperrt oder mit einem anderen Master-Passwort geöffnet. Es wurde kein Passkey eingerichtet.",
 		"damaged": "Dein Master-Passwort lässt sich nicht prüfen, weil die gespeicherten Schlüssel beschädigt sind. Es wurde kein Passkey eingerichtet.",
 		"failed": "Der Passkey wurde nicht eingerichtet. Versuch es noch einmal.",
-		"opensNothing": "Dieser Passkey öffnet hier keinen Tresor. Nimm dein Master-Passwort."
+		"opensNothing": "Dieser Passkey öffnet hier keinen Tresor. Nimm dein Master-Passwort.",
+		"pageDropped": "Die Seite wartet nicht mehr aufs Speichern. Speichere sie noch einmal.",
+		"tabsDropped": "Deine Tabs warten nicht mehr aufs Speichern. Speichere sie noch einmal.",
+		"tabFailed": "Der Tab für den Passkey ging nicht auf. Versuch es noch einmal oder nimm dein Master-Passwort."
 	},
 	"move": {
 		"title": "Speicherort wechseln",

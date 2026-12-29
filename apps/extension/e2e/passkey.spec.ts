@@ -147,6 +147,10 @@ test('set up in the settings, unlocks the full page beside the password', async 
 	await expect(alertOf(app)).toHaveText(
 		'Auf diesem Gerät ist schon ein Passkey für WireLock eingerichtet.'
 	);
+	// Nobody else can go on with it
+	await expect(field('Master-Passwort', dialog())).toHaveValue('');
+	await expect(field('Master-Passwort', dialog())).toBeFocused();
+	await expect(button('Passkey anlegen', dialog())).toBeDisabled();
 	await button('Abbrechen', dialog()).click();
 	await button('Master-Passwort ändern').click();
 	await expect(dialog()).toContainText(
@@ -211,16 +215,27 @@ for (const [how, leave] of [
 	test(`${how} during the prompt: no passkey is made`, async () => {
 		await addAuthenticator();
 		await setPresence(false);
+		await app.evaluate(() => {
+			const { credentials } = navigator;
+			const create = credentials.create.bind(credentials);
+			credentials.create = (options) => {
+				Object.assign(window, { prompt: options!.signal });
+				return create(options);
+			};
+		});
+		// Whether the prompt was reached, and given up
+		const prompt = () =>
+			app.evaluate(
+				() =>
+					(window as unknown as { prompt?: AbortSignal }).prompt
+						?.aborted
+			);
 		await openDialog();
 		await fillDialog();
-		await expect(button('Passkey anlegen', dialog())).toHaveAttribute(
-			'aria-busy',
-			'true'
-		);
-		// Until the password is checked and the prompt is there
-		await app.waitForTimeout(3000);
+		await expect.poll(prompt).toBe(false);
 		await leave();
 		await expect(dialog()).toHaveCount(0);
+		expect(await prompt()).toBe(true);
 		await setPresence(true);
 		await app.waitForTimeout(500);
 		expect(await credentials()).toBe(0);
@@ -262,16 +277,79 @@ test('two accounts: opens the one it was made for', async () => {
 	expect(await account()).toBe(second);
 });
 
+// Changes the stored passkeys: only here they are not made by the browser
+const changeRecords = (change: 'damaged' | 'ten') =>
+	app.evaluate(async (change) => {
+		type Stored = { credentialId: string; data: string };
+		const { passkeys } = await chrome.storage.local.get<{
+			passkeys: Stored[];
+		}>('passkeys');
+		const [one] = passkeys;
+		await chrome.storage.local.set({
+			passkeys:
+				change === 'ten'
+					? Array.from({ length: 10 }, (_, i) => ({
+							...one,
+							credentialId: `AAA${i}`,
+						}))
+					: [{ ...one, data: `${one.data.slice(0, -4)}AAAA` }],
+		});
+	}, change);
+
+test('says so if the passkey opens nothing here', async () => {
+	await addAuthenticator();
+	await setUpPasskey();
+	await changeRecords('damaged');
+	await lock();
+	await button(UNLOCK).click();
+	const message =
+		'Dieser Passkey öffnet hier keinen Tresor. Nimm dein Master-Passwort.';
+	await expect(alertOf(app)).toHaveText(message);
+
+	// Also if its record goes during the prompt
+	await app.evaluate(() => {
+		const { credentials } = navigator;
+		const get = credentials.get.bind(credentials);
+		credentials.get = async (options) => {
+			const answer = await get(options);
+			await chrome.storage.local.remove('passkeys');
+			await new Promise((done) => setTimeout(done, 500));
+			return answer;
+		};
+	});
+	await button(UNLOCK).click();
+	await expect(button(UNLOCK)).toHaveCount(0);
+	await expect(alertOf(app)).toHaveText(message);
+});
+
+test('takes no more than ten', async () => {
+	await addAuthenticator();
+	await setUpPasskey();
+	await changeRecords('ten');
+	await openDialog('Passkeys verwalten');
+	await expect(dialog()).toContainText(
+		'Mehr als 10 Passkeys sind nicht möglich.'
+	);
+	await expect(field('Master-Passwort', dialog())).toHaveCount(0);
+	await expect(button('Passkey anlegen', dialog())).toHaveCount(0);
+	await button('„Arbeitslaptop“ entfernen', dialog()).first().click();
+	await expect(button('Passkey anlegen', dialog())).toBeVisible();
+});
+
 test.describe('by way of the popup', () => {
+	const DROPPED =
+		'Die Seite wartet nicht mehr aufs Speichern. Speichere sie noch einmal.';
+
 	// An authenticator belongs to one page, but the prompt is in a new tab: `app` asks
-	// for it. `asked` counts, `refuses` is a person who cancels.
+	// for it. `asked` counts, `answers`: the person cancels, or lets the prompt wait.
 	async function lendAuthenticator() {
 		await app.evaluate(() => {
-			const state = Object.assign(window, { asked: 0, refuses: false });
+			const state = Object.assign(window, { asked: 0, answers: 'yes' });
 			const channel = new BroadcastChannel('authenticator');
 			channel.onmessage = async ({ data }) => {
 				state.asked++;
-				if (state.refuses) return channel.postMessage(null);
+				if (state.answers === 'wait') return;
+				if (state.answers === 'no') return channel.postMessage(null);
 				const credential = (await navigator.credentials.get({
 					publicKey: data as PublicKeyCredentialRequestOptions,
 				})) as PublicKeyCredential;
@@ -284,6 +362,10 @@ test.describe('by way of the popup', () => {
 			const channel = new BroadcastChannel('authenticator');
 			navigator.credentials.get = (options) =>
 				new Promise((done, fail) => {
+					options!.signal!.addEventListener('abort', () => {
+						Object.assign(window, { isGivenUp: true });
+						fail(new DOMException('', 'AbortError'));
+					});
 					channel.onmessage = ({ data }) => {
 						const answer = data as {
 							rawId: ArrayBuffer;
@@ -305,11 +387,23 @@ test.describe('by way of the popup', () => {
 	}
 	const asked = () =>
 		app.evaluate(() => (window as unknown as { asked: number }).asked);
-	const refuse = (refuses: boolean) =>
+	const answer = (answers: 'yes' | 'no' | 'wait') =>
 		app.evaluate(
-			(refuses) => void Object.assign(window, { refuses }),
-			refuses
+			(answers) => void Object.assign(window, { answers }),
+			answers
 		);
+	// The tab does not have the focus until `focusTab`
+	const holdFocus = () =>
+		context.addInitScript(() => {
+			document.hasFocus = () => false;
+		});
+	const focusTab = (tab: Page) =>
+		tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+	async function unlockWithPassword(page: Page) {
+		await field('Master-Passwort', page).fill(PASSWORD);
+		await button('Entsperren', page).click();
+		await isOpen(page);
+	}
 
 	// The shortcut or the menu. `real`: whether the browser opens its popup when asked
 	// again; the first time the popup is a tab here.
@@ -403,7 +497,7 @@ test.describe('by way of the popup', () => {
 	});
 
 	test('cancelled: back to the form, and what waited is gone', async () => {
-		await refuse(true);
+		await answer('no');
 		const tab = await clickPasskey(await call('page'));
 		await expect.poll(asked).toBe(1);
 		await expect(button(UNLOCK, tab)).not.toHaveAttribute(
@@ -411,10 +505,14 @@ test.describe('by way of the popup', () => {
 			'true'
 		);
 		await isLocked(tab);
+		// Calmly, but not in silence
 		await expect(alertOf(tab)).toHaveCount(0);
+		await expect(
+			tab.getByRole('status').filter({ hasText: DROPPED }).first()
+		).toBeVisible();
 		await expect(field('Master-Passwort', tab)).toBeFocused();
 		// Once more, by the button
-		await refuse(false);
+		await answer('yes');
 		const closed = tab.waitForEvent('close');
 		await button(UNLOCK, tab).click();
 		await closed;
@@ -424,16 +522,99 @@ test.describe('by way of the popup', () => {
 	});
 
 	test('does not start while a master password is typed', async () => {
-		await context.addInitScript(() => {
-			document.hasFocus = () => false;
-		});
-		const tab = await clickPasskey(await call('nothing'));
+		await holdFocus();
+		const tab = await clickPasskey(await call('page'));
 		await field('Master-Passwort', tab).fill(PASSWORD);
-		await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
-		await tab.waitForTimeout(500);
+		await focusTab(tab);
+		await expect(text(DROPPED, tab)).toBeVisible();
 		expect(await asked()).toBe(0);
 		await button('Entsperren', tab).click();
 		await isOpen(tab);
+		// Said once more where the person goes on
+		await expect(text(DROPPED, tab)).toBeVisible();
+	});
+
+	test('the password during the prompt gives it up, and says what is gone', async () => {
+		await answer('wait');
+		const tab = await clickPasskey(await call('tabs'));
+		await expect.poll(asked).toBe(1);
+		await unlockWithPassword(tab);
+		expect(
+			await tab.evaluate(
+				() => (window as unknown as { isGivenUp?: true }).isGivenUp
+			)
+		).toBe(true);
+		await expect(
+			text(
+				'Deine Tabs warten nicht mehr aufs Speichern. Speichere sie noch einmal.',
+				tab
+			)
+		).toBeVisible();
+		await tab.waitForTimeout(500);
+		expect(tab.isClosed()).toBe(false);
+	});
+
+	test('a way which was not used does not outlive locking', async () => {
+		await holdFocus();
+		const tab = await clickPasskey(await call('page'));
+		await isLocked(tab);
+		await unlockWithPassword(app);
+		await isOpen(tab);
+		await lock();
+		await isLocked(tab);
+		await focusTab(tab);
+		await tab.waitForTimeout(1000);
+		expect(await asked()).toBe(0);
+		expect(tab.isClosed()).toBe(false);
+		await isLocked(tab);
+	});
+
+	test('a recovery key to be confirmed comes first', async () => {
+		await unlockWithPassword(app);
+		await button('Einstellungen').click();
+		await button('Neu erzeugen').click();
+		const confirm = 'Ich habe den Key an einem sicheren Ort abgelegt.';
+		await expect(text('Dein neuer Recovery-Key')).toBeVisible();
+		await app.evaluate(() =>
+			chrome.storage.session.remove('session:userKey')
+		);
+		await isLocked();
+		const tab = await clickPasskey(await call('page'));
+		await text(confirm, tab).click();
+		await tab.getByRole('button', { name: 'WireLock öffnen' }).click();
+		await isOpen(tab);
+		await expect(text(DROPPED, tab)).toBeVisible();
+		expect(await contents(app)).toEqual([]);
+	});
+
+	test('the popup opens one tab, and says when it cannot', async () => {
+		const popup = await call('page');
+		await popup.evaluate(() => {
+			const { runtime } = chrome;
+			const send = runtime.sendMessage.bind(runtime) as unknown;
+			Object.assign(window, { send });
+			runtime.sendMessage = () => Promise.reject(new Error('no'));
+		});
+		await button(UNLOCK, popup).click();
+		await expect(alertOf(popup)).toHaveText(
+			'Der Tab für den Passkey ging nicht auf. Versuch es noch einmal oder nimm dein Master-Passwort.'
+		);
+		await expect(text(PAGE.title, popup)).toBeVisible();
+
+		await answer('wait');
+		await popup.evaluate(() => {
+			const { send } = window as unknown as {
+				send: typeof chrome.runtime.sendMessage;
+			};
+			chrome.runtime.sendMessage = send;
+		});
+		const before = context.pages().length;
+		const closed = popup.waitForEvent('close');
+		await button(UNLOCK, popup).dblclick();
+		await closed;
+		await expect.poll(asked).toBe(1);
+		// One has gone, one has come
+		expect(context.pages()).toHaveLength(before);
 	});
 
 	test('the address alone starts nothing', async () => {

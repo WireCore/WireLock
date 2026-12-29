@@ -115,6 +115,8 @@
 	watch(
 		[state, hash],
 		([value, view]) => {
+			// Not at the next lock screen
+			if (value !== 'locked') isFromPopup.value = false;
 			if (view !== '#passkey' || value === 'loading') return;
 			isFromPopup.value = value === 'locked';
 			showLocked('');

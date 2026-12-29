@@ -27,6 +27,7 @@
 
 	const name = ref('');
 	const password = ref('');
+	const passwordInput = useTemplateRef<{ focus(): void }>('passwordInput');
 	const wrong = ref(false);
 	const failed = ref('');
 	const busy = ref(false);
@@ -71,6 +72,9 @@
 			failed.value = textOf(error);
 		} finally {
 			busy.value = false;
+			// Else somebody else here could add a passkey of their own
+			password.value = '';
+			if (open.value) passwordInput.value?.focus();
 		}
 	}
 
@@ -117,6 +121,7 @@
 						:error="wrong ? t('unlock.wrong') : undefined"
 					>
 						<PasswordInput
+							ref="passwordInput"
 							v-model="password"
 							autocomplete="off"
 							:invalid="wrong"

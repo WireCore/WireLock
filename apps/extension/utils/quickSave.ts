@@ -68,7 +68,11 @@ export function sourceWindow(): number | undefined {
 export async function openPasskeyTab(waiting?: Waiting): Promise<void> {
 	const windowId = sourceWindow() ?? (await browser.windows.getCurrent()).id!;
 	const way: PasskeyWay = { windowId, waiting };
-	await browser.runtime.sendMessage({ type: OPEN_PASSKEY_TAB, way });
+	const isOpen: unknown = await browser.runtime.sendMessage({
+		type: OPEN_PASSKEY_TAB,
+		way,
+	});
+	if (!isOpen) throw new Error('No tab for the passkey');
 }
 
 // Only for the tab which was opened for it, and once

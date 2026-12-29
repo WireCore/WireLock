@@ -2,7 +2,7 @@
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ArrowLeft, Fingerprint } from '@lucide/vue';
-	import { Button, IconButton } from '@wirecore/wirelayer-vue';
+	import { Alert, Button, IconButton } from '@wirecore/wirelayer-vue';
 	import StartState from '@@/components/StartState.vue';
 	import StartView from '@@/components/popup/StartView.vue';
 	import UnlockForm from '@@/components/UnlockForm.vue';
@@ -61,10 +61,22 @@
 		else recovering.value = true;
 	}
 	// Its prompt would close the popup, which comes back after it
+	const openingTab = ref(false);
+	const tabFailed = ref(false);
 	async function unlockWithPasskey() {
-		await taken;
-		await openPasskeyTab(quickSave.value ?? undefined);
-		window.close();
+		if (openingTab.value) return;
+		openingTab.value = true;
+		tabFailed.value = false;
+		try {
+			await taken;
+			await openPasskeyTab(quickSave.value ?? undefined);
+			window.close();
+		} catch (error) {
+			report(error);
+			tabFailed.value = true;
+		} finally {
+			openingTab.value = false;
+		}
 	}
 	function createVault() {
 		dropPage();
@@ -133,11 +145,15 @@
 					v-if="passkeys.length > 0"
 					variant="outline"
 					block
-					@click="unlockWithPasskey().catch(report)"
+					:loading="openingTab"
+					@click="unlockWithPasskey"
 				>
 					<Fingerprint class="size-4" aria-hidden="true" />
 					{{ t('passkey.unlock') }}
 				</Button>
+				<Alert v-if="tabFailed" status="danger">
+					{{ t('passkey.tabFailed') }}
+				</Alert>
 			</UnlockForm>
 		</main>
 	</div>

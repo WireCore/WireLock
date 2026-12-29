@@ -312,7 +312,10 @@
 		"locked": "WireLock was locked meanwhile, or opened with another master password. No passkey was set up.",
 		"damaged": "Your master password cannot be checked because the stored keys are damaged. No passkey was set up.",
 		"failed": "The passkey was not set up. Try again.",
-		"opensNothing": "This passkey opens no vault here. Use your master password."
+		"opensNothing": "This passkey opens no vault here. Use your master password.",
+		"pageDropped": "The page is no longer waiting to be saved. Save it again.",
+		"tabsDropped": "Your tabs are no longer waiting to be saved. Save them again.",
+		"tabFailed": "The tab for the passkey did not open. Try again, or use your master password."
 	},
 	"move": {
 		"title": "Change storage location",

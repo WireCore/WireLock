@@ -60,19 +60,29 @@ async function start() {
 	} as never);
 }
 
+const send = (
+	message: object,
+	sender: object,
+	answer: (value: unknown) => void
+) =>
+	(
+		fakeBrowser.runtime.onMessage as unknown as {
+			trigger: (...args: unknown[]) => Promise<unknown>;
+		}
+	).trigger(message, sender, answer);
+
 // The answer of the background to a message, as the browser passes it on
 async function ask(
 	sender: object = { id: fakeBrowser.runtime.id },
 	message: object = { type: 'takeQuickSave' }
 ) {
 	const answer = vi.fn();
-	await (
-		fakeBrowser.runtime.onMessage as unknown as {
-			trigger: (...args: unknown[]) => Promise<unknown>;
-		}
-	).trigger(message, sender, answer);
+	await send(message, sender, answer);
 	return answer.mock.calls.map(([value]) => value as unknown);
 }
+// One which may come later
+const askLater = (sender: object, message: object) =>
+	new Promise<unknown>((done) => void send(message, sender, done));
 
 beforeEach(() => {
 	fakeBrowser.reset();
@@ -271,19 +281,13 @@ describe('unlocking with a passkey by way of the popup', () => {
 	const removeTab = vi.fn();
 	const focusWindow = vi.fn();
 
-	const openTab = (way: object = { waiting: WAITING, windowId: 7 }) =>
-		ask(own, { type: 'openPasskeyTab', way });
+	const openTab = () =>
+		askLater(own, {
+			type: 'openPasskeyTab',
+			way: { waiting: WAITING, windowId: 7 },
+		});
 	// What the tab `id` is told
-	async function takeWay(id = 5, sender: object = inTab(id)) {
-		const answer = vi.fn();
-		await (
-			fakeBrowser.runtime.onMessage as unknown as {
-				trigger: (...args: unknown[]) => Promise<unknown>;
-			}
-		).trigger({ type: 'takePasskeyWay' }, sender, answer);
-		await vi.waitFor(() => expect(answer).toHaveBeenCalled());
-		return answer.mock.calls[0][0] as unknown;
-	}
+	const takeWay = (id = 5) => askLater(inTab(id), { type: 'takePasskeyWay' });
 	const endWay = (sender: object = inTab(5)) =>
 		ask(sender, {
 			type: 'endPasskeyWay',
@@ -326,6 +330,22 @@ describe('unlocking with a passkey by way of the popup', () => {
 		expect(await takeWay()).toEqual({ waiting: WAITING, windowId: 7 });
 	});
 
+	it('answers the popup once the tab is there, or that there is none', async () => {
+		const { promise, resolve } = Promise.withResolvers<object>();
+		createTab.mockReturnValueOnce(promise);
+		const answer = vi.fn();
+		void openTab().then(answer);
+		await new Promise((done) => setTimeout(done));
+		expect(createTab).toHaveBeenCalled();
+		expect(answer).not.toHaveBeenCalled();
+		resolve({ id: 5, windowId: 7 });
+		await vi.waitFor(() => expect(answer).toHaveBeenCalledWith(true));
+
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		createTab.mockRejectedValue(new Error('no'));
+		expect(await openTab()).toBe(false);
+	});
+
 	it('tells its tab once what waits, and no other', async () => {
 		await openTab();
 		expect(await takeWay(6)).toBeNull();
@@ -338,6 +358,24 @@ describe('unlocking with a passkey by way of the popup', () => {
 		await openTab();
 		vi.advanceTimersByTime(60_001);
 		expect(await takeWay()).toEqual({ windowId: 7 });
+	});
+
+	it('drops the way of a tab which has not asked when the user locks', async () => {
+		await fakeBrowser.storage.session.set({ [SESSION_KEY]: 'key' });
+		await openTab();
+		await fakeBrowser.storage.session.remove(SESSION_KEY);
+		expect(await takeWay()).toBeNull();
+	});
+
+	// The clock stands still here: it does not lie in memory until somebody asks
+	it('clears by itself what nobody fetches', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout'] });
+		await openTab();
+		vi.advanceTimersByTime(60_001);
+		expect(await takeWay()).toEqual({ windowId: 7 });
+		command('save-page', PAGE);
+		vi.advanceTimersByTime(60_001);
+		expect(await ask()).toEqual([null]);
 	});
 
 	it('closes the tab, then opens the popup again, which takes it once', async () => {

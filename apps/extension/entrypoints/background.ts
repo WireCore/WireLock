@@ -57,6 +57,7 @@ const rebuildMenu = () =>
 	void (building = building.then(buildMenu).catch(report));
 
 const EXPIRES_MS = 60_000;
+// The timer clears the memory; the clock also counts while the computer sleeps
 const isFresh = ({ at }: { at: number }) => Date.now() - at <= EXPIRES_MS;
 // Until the popup asks for it; in memory only. `isUnlocked`: a passkey has just opened
 // WireLock for it, so it goes when the user locks.
@@ -68,7 +69,8 @@ function takePending(): Waiting | null {
 	return taken && isFresh(taken) ? taken.waiting : null;
 }
 
-// Until the tab opened for the passkey asks for it; in memory only
+// Until the tab opened for the passkey asks for it; in memory only. The tab keeps what
+// waits during its prompt, and the 60 seconds start anew when it hands that back.
 let passkeyTab:
 	| { id: Promise<number | undefined>; way: PasskeyWay; at: number }
 	| undefined;
@@ -87,10 +89,17 @@ async function createPasskeyTab(windowId: number): Promise<number | undefined> {
 	return tab.id;
 }
 
-function openPasskeyTab(way: PasskeyWay): void {
+async function openPasskeyTab(way: PasskeyWay): Promise<void> {
 	const id = createPasskeyTab(way.windowId);
-	id.catch(report);
-	passkeyTab = { id, way, at: Date.now() };
+	const opened = { id, way, at: Date.now() };
+	passkeyTab = opened;
+	setTimeout(() => (opened.way = { windowId: way.windowId }), EXPIRES_MS);
+	try {
+		await id;
+	} catch (error) {
+		if (passkeyTab === opened) passkeyTab = undefined;
+		throw error;
+	}
 }
 
 async function takePasskeyWay(tabId?: number): Promise<PasskeyWay | null> {
@@ -124,7 +133,11 @@ async function handOver(
 	windowId?: number,
 	isUnlocked = false
 ): Promise<void> {
-	pending = waiting && { waiting, at: Date.now(), isUnlocked };
+	const handed = waiting && { waiting, at: Date.now(), isUnlocked };
+	pending = handed;
+	setTimeout(() => {
+		if (pending === handed) pending = undefined;
+	}, EXPIRES_MS);
 	try {
 		// Before anything else is awaited: Firefox wants the user's click
 		await browser.action.openPopup(isUnlocked ? { windowId } : undefined);
@@ -183,10 +196,12 @@ export default defineBackground(() => {
 			);
 	});
 	browser.storage.onChanged.addListener((changes, area) => {
-		if (area !== 'session' || !pending?.isUnlocked) return;
+		if (area !== 'session') return;
 		// eslint-disable-next-line security/detect-object-injection -- a constant key
 		const session = changes[SESSION_KEY];
-		if (session && session.newValue == null) pending = undefined;
+		if (!session || session.newValue != null) return;
+		passkeyTab = undefined;
+		if (pending?.isUnlocked) pending = undefined;
 	});
 	browser.runtime.onMessage.addListener(
 		(
@@ -198,12 +213,21 @@ export default defineBackground(() => {
 			const { type, way } = message;
 			const tabId = sender.tab?.id;
 			if (type === TAKE_QUICK_SAVE) sendResponse(takePending());
-			if (type === OPEN_PASSKEY_TAB && way) openPasskeyTab(way);
 			if (type === END_PASSKEY_WAY && way && tabId !== undefined)
 				void endPasskeyWay(tabId, way).catch(report);
+			// For these two the answer comes later
+			if (type === OPEN_PASSKEY_TAB && way) {
+				openPasskeyTab(way).then(
+					() => sendResponse(true),
+					(error: unknown) => {
+						report(error);
+						sendResponse(false);
+					}
+				);
+				return true;
+			}
 			if (type !== TAKE_PASSKEY_WAY) return;
 			takePasskeyWay(tabId).then(sendResponse, () => sendResponse(null));
-			// The answer comes later
 			return true;
 		}
 	);
