@@ -14,6 +14,10 @@ key. All of it is encrypted on the device before it is sent, and the server has
 no key. That is true for a server that does what it should, and for somebody who steals its
 data. [A malicious one](#if-the-server-is-malicious) can get at vaults of teams.
 
+It also never hears of two things which stay in the browser: **passkeys**, not even whether there
+are any, and the **check of links**, neither its addresses nor its results. What passkeys mean for
+a lost device is in [SECURITY.md](../SECURITY.md#known-limitations).
+
 ## What it sees
 
 In the database, and so in every backup:
@@ -247,6 +251,38 @@ better shared with single people whose keys were compared.
 - Whether a vault or entry with a certain ID exists: a user who creates one with
   the same ID learns that it is taken. IDs are 128 random bits, so this only
   confirms one that is known already. Its content and owner stay hidden.
+
+## What the check of links gives away
+
+The check runs in the browser of the person, not on the server. It is off until they switch it on, and
+asks only after a click on **Check now**. Then it calls up each address of the bookmarks in all unlocked
+vaults, shared ones too, but not those in the trash.
+
+**Each site sees** the full address with everything after the `?`, but without the part after `#` and
+without a login in it, and the usual data of a request: IP address, time, browser and language. No
+cookies go along, no referrer and nothing which names WireLock or this installation. But the site
+can see that a program asks and not a visitor, and perhaps that it is an extension. If an address was
+made for one person, for example a shared link, the site knows who still has it.
+
+**The network sees** the same for `http`. For `https` it sees which sites are asked, all within a short
+time: a list of the hosts among your bookmarks. That goes for the operator of the network, the
+provider, the name server and a VPN or proxy.
+
+**It asks, so something can happen.** It sends `HEAD`, and `GET` if there is no answer or the status is
+404, 405, 410 or 501. An address which does something when it is opened, for example a link that works once
+or signs you off from a newsletter, can do it then too.
+
+**Your own network** is left out by the address: `localhost`, names without a dot or with `.local`,
+`.internal`, `.lan`, `.home.arpa`, `.localhost` or `fritz.box`, and private, link-local and other
+IP addresses which are not public. WireLock cannot see where a name leads. So **a public address can still
+reach a device at home**, by a redirect or because its name stands for a private IP address. WireLock reads only the
+status of the answer and sends no sign-in, but the device gets the request.
+
+**On the device** stay the ID of each entry asked, the status and the time, not encrypted. A result goes
+when the entry is changed or deleted, not when the check is switched off.
+
+**The access to all websites** which the browser gives for this lasts as long as the check is switched on, not
+only while it runs. What it would allow is in [SECURITY.md](../SECURITY.md#permissions).
 
 ## If the server is malicious
 

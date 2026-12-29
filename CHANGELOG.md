@@ -31,7 +31,8 @@ All notable changes to WireLock. The format follows
 - Lists show 100 entries at a time, so that thousands of them stay usable.
 - New permissions `contextMenus`, `unlimitedStorage` (Chrome otherwise allows
   10 MB on a device) and `identity` (the window for signing in through WireCloud). Optional, asked for only when needed: `bookmarks` for an
-  import from the browser, and the address of your server.
+  import from the browser, the address of your server, and access to all websites for
+  the check of links.
 - Moving to the other storage location checks the copy before it switches, and
   never overwrites a different version of your vaults there.
 - Each device keeps its own choice of the storage location. It used to be
@@ -85,6 +86,11 @@ All notable changes to WireLock. The format follows
 - Encrypted backup of all unlocked vaults in one file with a password of its
   own, and restoring it.
 - Finding bookmarks which are saved twice, to merge or keep them.
+- Saving all tabs of a window into a new folder, from the popup or the context menu.
+- Unlocking with a passkey in Chrome and Edge, beside the master password and for this
+  browser only. It takes an authenticator with the PRF extension of WebAuthn.
+- **Check links** finds bookmarks whose page is gone or does not answer. It is off until you
+  allow the access to all websites, and deletes nothing.
 - _Create a new vault_ on the lock screen, beside vaults which are there already.
 - Firefox build that starts (Firefox 153 or newer).
 

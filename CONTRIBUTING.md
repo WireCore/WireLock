@@ -39,9 +39,11 @@ tests for what you change.
 - A lint warning which cannot be fixed is disabled where it occurs, with the
   reason.
 - The extension's permissions are `storage`, `tabs`, `alarms`,
-  `contextMenus` and `unlimitedStorage`, plus `favicon` in Chrome, the optional `bookmarks`, which is
-  asked for on import and given back right after reading, and no host
-  permissions. A change that needs more has to be discussed first.
+  `contextMenus`, `unlimitedStorage` and `identity`, plus `favicon` in Chrome, the optional
+  `bookmarks`, which is asked for on import and given back right after reading, and no
+  `host_permissions`. The optional ones are `http://*/*` and `https://*/*`: only the address
+  of the user's server is asked for when connecting, and all of them only when the check of
+  links is switched on. A change that needs more has to be discussed first.
 
 ## License
 

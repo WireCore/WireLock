@@ -62,6 +62,11 @@ implemented in `packages/core`.
   the person who shares it, and proves who has sealed it. The server is given no key, but a
   malicious one [can get at vaults of teams](#known-limitations). When somebody loses the
   access, the vault gets a new key as soon as somebody who manages it has WireLock open.
+- In Chrome and Edge, a passkey can open the user key too, in one browser. The authenticator
+  gives a secret of 32 bytes after it has checked the person (the PRF extension of WebAuthn).
+  A key derived from it encrypts the private user key once more, in a record which stays in
+  this browser. A changed record, or one of another account or passkey, opens nothing.
+  Setting one up takes the master password.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -86,10 +91,18 @@ closer look:
   tell this one from its own, and keeps nothing of it. It does not read the page. At the
   end it gets the address to which the window leads back, with a code of your server. It
   does not see your browser's own account.
-- Access to a website is optional and only for a server of your own. The browser
-  asks you for its address when you connect. WireLock accepts only `https`, or
-  `http` on `localhost` and `127.0.0.1`, and gives the permission back when you
-  sign out.
+- Access to websites is optional, for two purposes.
+    - **A server of your own:** the browser asks you for its address when you connect.
+      WireLock accepts only `https`, or `http` on `localhost` and `127.0.0.1`, and gives the
+      permission back when you sign out.
+    - **The check of links** needs access to **all** websites, `http` and `https`. The browser
+      asks when you switch it on, Chrome and Edge only the first time, and switching it off gives
+      the access back. While it is on, the browser would let WireLock call up any site with your
+      cookies and read the answers, also in your own network. WireLock does neither: it asks only
+      after a click, only for the addresses of your bookmarks, without cookies, and looks at
+      nothing but the status. But a flaw in WireLock, or a manipulated version, would have this
+      access too. So switch it off when you do not need it. You can also take it back in the
+      browser at any time.
 
 ## Known limitations
 
@@ -102,6 +115,31 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
+- **A passkey is a second way in**, beside the master password and as strong as what guards
+  it:
+    - Whoever has your device and gets past the question for the passkey opens all your vaults
+      in this browser without the master password. Often the PIN of the device or of the
+      security key is enough for that. Then this PIN guards your vaults, not the length of
+      your master password. If your browser or password manager syncs the
+      passkey, its account counts too, but the record in this browser is needed as well.
+    - A stolen device which is switched off or locked, or a copy of its data, holds the record,
+      but not the secret. It cannot be guessed like a password; how well it is kept is up to
+      the authenticator. The master password can still be guessed as described above.
+    - At an unlocked WireLock nobody can set up a passkey without the master password. But
+      whoever is there can read everything, remove passkeys, and with the developer tools
+      of the browser get at the user key itself.
+    - **A new master password or recovery key does not end a passkey.** If somebody could use one,
+      remove it as well. An old copy of its record still opens with it, as the user key stays.
+    - Removing one in WireLock deletes only the record. The passkey itself stays in the browser or on
+      the security key until you delete it there; it opens nothing here any more. A reset
+      and signing out from the server delete the records of that account in this browser.
+    - It belongs to the ID of the extension. One which you have built yourself has another ID than one
+      from a store, or from another folder, and cannot use its passkeys.
+    - So never rely on a passkey alone: keep the master password and the recovery key.
+- **The check of links tells others about your bookmarks**, and calls up addresses which may do
+  something. What the sites and your network see, and which requests can still reach your own
+  network, is in
+  [docs/security-notes.md](docs/security-notes.md#what-the-check-of-links-gives-away).
 - If an admin gives you a new access, somebody else could be behind it. WireLock takes over
   by itself only what this device asked for. On any other device it first shows a fingerprint:
   go on only if the device where you asked shows the same one in its settings. If you confirm
@@ -137,7 +175,9 @@ These are known; a report that goes beyond them is welcome.
   the exact length of each encrypted entry and vault name, which entry belongs
   to which vault and account, and which entries are in the trash since when.
   Settings are not encrypted either, among them the internal IDs, but not the
-  names, of the default vault and folder for quick save.
+  names, of the default vault and folder for quick save. On the device it also sees the
+  names you gave your passkeys and when they were set up, and of a check of links which
+  entries were asked, when and with which status, also after it was switched off.
 - The browser cloud can hold several accounts side by side, for example of two
   devices which were set up separately. The password or recovery key you enter
   decides which one opens. If two accounts have the same password, WireLock
