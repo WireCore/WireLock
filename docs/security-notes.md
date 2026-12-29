@@ -110,7 +110,9 @@ otherwise **at the latest after 12 hours**, when the session is over. While the 
 cannot load the keys of WireCloud, it goes on trusting the last ones, even if one was
 withdrawn meanwhile. If the report that somebody has joined a team arrives only after a sign-in
 which already knew that they had left it again, they are in the team until the report of that,
-which comes right after it. Taking access deletes nothing: the vaults stay on the server, and
+which comes right after it. If they had lost the whole company instead and got it back without the team,
+that report no longer counts: they stay in the team until their next sign-in for which WireCloud names all
+their teams. Taking access deletes nothing: the vaults stay on the server, and
 the copy on a device can still be opened there with the master password.
 
 **Whoever controls WireCloud can sign in as anyone** on this server: read the encrypted
