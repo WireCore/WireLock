@@ -213,6 +213,9 @@ better shared with single people whose keys were compared.
   [format.md](format.md#what-recovery-gives-the-holders-of-an-org-key). It is off by default.
 - **Who has the key file of the provisioner and access to the stored data** can open every vault of the
   organisation.
+- **Whether admins see all vaults and whether they may recover is kept by the server**, not by a key.
+  Switching either off is no protection against a server that works together with somebody who holds
+  the key of the organisation.
 
 ## Limits against guessing
 
