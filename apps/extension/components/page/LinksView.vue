@@ -81,7 +81,11 @@
 	const deadIds = () => dead.value.map(({ item }) => item.id);
 	watch(
 		dead,
-		() => (places.value = [...new Set([...places.value, ...deadIds()])]),
+		() => {
+			const ids = new Set(results.value.map(({ item }) => item.id));
+			const kept = places.value.filter((id) => ids.has(id));
+			places.value = [...new Set([...kept, ...deadIds()])];
+		},
 		{ immediate: true }
 	);
 	watch(

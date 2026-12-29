@@ -270,7 +270,7 @@ time: a list of the hosts among your bookmarks. That goes for the operator of th
 provider, the name server and a VPN or proxy.
 
 **It asks, so something can happen.** It sends `HEAD`, and `GET` if there is no answer or the status is
-404, 405, 410 or 501. An address which has answered may be asked again, to see whether the connection
+404, 405, 410 or 501. One or two addresses which have answered may be asked again, to see whether the connection
 is still there: at the end of a check, and about every ten seconds at most while nothing else answers. An address which does something when it is opened, for example a link that works once
 or signs you off from a newsletter, can do it then too.
 

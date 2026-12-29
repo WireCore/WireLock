@@ -618,7 +618,7 @@
 		"skipped": "WireLock does not check {n} bookmark: it leads to your own network, not to the web, or to a site your browser closes to extensions. | WireLock does not check {n} bookmarks: they lead to your own network, not to the web, or to a site your browser closes to extensions.",
 		"offline": "You are offline. Saved results stay. A new check asks every link again.",
 		"unanswered": "No address has answered. You may be offline. Nothing was saved.",
-		"lost": "In the end no address answered any more. You may be offline. Saved results stay. A new check asks every link again.",
+		"lost": "For a while no address answered. You may have been offline. Saved results stay. A new check asks every link again.",
 		"stopped": "Checking was stopped. Saved results stay. A new check asks every link again.",
 		"elsewhere": "Checking is already running in another window.",
 		"failed": "Checking did not work. Try again.",

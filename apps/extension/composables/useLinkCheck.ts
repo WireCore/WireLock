@@ -23,7 +23,7 @@ const AT_ONCE = 6;
 // each step reads all entries again: the work stays small with many, the loss as well.
 const STEP = 10_000;
 
-// `elsewhere`: another page is at it. `lost`: at first something has answered.
+// `elsewhere`: another page is at it. `lost`: something has answered, but not all the time.
 type Outcome =
 	| 'done'
 	| 'offline'
@@ -135,6 +135,70 @@ async function store(found: Map<string, LinkAnswer>, signal: AbortSignal) {
 	});
 }
 
+// What a run has heard and not stored yet. Silence counts only once something has answered
+// after it: before that, the connection may be what is gone.
+function listenTo(
+	ask: (address: string, host: string) => Promise<LinkAnswer | undefined>,
+	busy: Set<string>
+) {
+	const found = new Map<string, LinkAnswer>();
+	const silent = new Map<string, LinkAnswer>();
+	// The last address which has answered, of the last two hosts: one may close itself
+	const answered = new Map<string, string>();
+	let hasLost = false;
+	let isProving = false;
+
+	function keep(address: string, answer: LinkAnswer) {
+		if (answer.state === 'silent') {
+			silent.set(address, answer);
+			return;
+		}
+		for (const [before, silence] of silent) found.set(before, silence);
+		silent.clear();
+		found.set(address, answer);
+		const { hostname } = new URL(address);
+		answered.delete(hostname);
+		answered.set(hostname, address);
+		if (answered.size > 2) answered.delete([...answered.keys()][0]);
+	}
+
+	// Is the connection still there? Says whether it has asked. A silence here is no result
+	// of the address, as it has answered before.
+	async function prove(): Promise<boolean> {
+		if (silent.size === 0 || answered.size === 0 || isProving) return false;
+		isProving = true;
+		// What comes meanwhile is not judged by this question
+		const judged = [...silent.keys()];
+		const hosts = [...answered].reverse();
+		let asked = 0;
+		let unanswered = 0;
+		for (const [host, address] of hosts) {
+			// Another one has answered meanwhile, and is perhaps being stored
+			if (!silent.has(judged[0])) break;
+			if (busy.has(host)) continue;
+			asked++;
+			const answer = await ask(address, host);
+			if (answer?.state !== 'silent') {
+				if (answer) keep(address, answer);
+				break;
+			}
+			unanswered++;
+		}
+		isProving = false;
+		// The connection was gone: a later answer says nothing about them
+		if (unanswered === hosts.length)
+			for (const address of judged)
+				hasLost = silent.delete(address) || hasLost;
+		return asked > 0;
+	}
+
+	const outcome = (): Outcome => {
+		if (silent.size === 0 && !hasLost) return 'done';
+		return answered.size > 0 ? 'lost' : 'unanswered';
+	};
+	return { found, keep, prove, outcome };
+}
+
 async function check(signal: AbortSignal): Promise<Outcome> {
 	const byId = new Map(Object.entries(stored.value));
 	// First what has no result, then the oldest: a run goes on where the last one ended
@@ -150,21 +214,18 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 	const show = () => (progress.value = { done, total });
 	show();
 
-	// Not stored yet. Silence counts only once something has answered after it: before
-	// that, the connection may be what is gone.
-	const found = new Map<string, LinkAnswer>();
-	const silent = new Map<string, LinkAnswer>();
-	let answered: string | undefined;
-	function keep(address: string, answer: LinkAnswer) {
-		if (answer.state === 'silent') {
-			silent.set(address, answer);
-			return;
-		}
-		for (const [before, silence] of silent) found.set(before, silence);
-		silent.clear();
-		found.set(address, answer);
-		answered = address;
+	let wentOffline = isOffline();
+	const busy = new Set<string>();
+	// Nothing if the browser is offline: then no silence counts
+	async function ask(address: string, host: string) {
+		busy.add(host);
+		const answer = await checkUrl(address, signal);
+		busy.delete(host);
+		wentOffline ||= isOffline();
+		return wentOffline ? undefined : answer;
 	}
+	const { found, keep, prove, outcome } = listenTo(ask, busy);
+
 	let savedAt = Date.now();
 	let saving = Promise.resolve();
 	async function save() {
@@ -175,24 +236,6 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 		savedAt = Date.now();
 	}
 
-	let wentOffline = isOffline();
-	const busy = new Set<string>();
-	let isProving = false;
-	// Is the connection still there? Another silence proves nothing, and is none of the
-	// address either: it has answered before.
-	async function prove() {
-		if (silent.size === 0 || !answered || isProving) return;
-		const address = answered;
-		const { hostname } = new URL(address);
-		if (busy.has(hostname)) return;
-		isProving = true;
-		busy.add(hostname);
-		const answer = await checkUrl(address, signal);
-		busy.delete(hostname);
-		isProving = false;
-		if ((wentOffline ||= isOffline())) return;
-		if (answer.state !== 'silent') keep(address, answer);
-	}
 	async function work() {
 		for (;;) {
 			// Nothing new is asked while the entries are locked
@@ -202,18 +245,16 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 			const next = queue.findIndex(({ host }) => !busy.has(host));
 			if (next < 0) return;
 			const [{ address, host }] = queue.splice(next, 1);
-			busy.add(host);
-			const answer = await checkUrl(address, signal);
-			busy.delete(host);
-			if ((wentOffline ||= isOffline())) return;
+			const answer = await ask(address, host);
+			if (!answer) return;
 			keep(address, answer);
 			done++;
 			show();
 			await saving;
 			if (Date.now() - savedAt < STEP) continue;
-			// Nothing but silence since the last step. After the last address the question
-			// comes anyway.
-			if (found.size === 0 && done < total) await prove();
+			// Nothing but silence since the last step. If nobody could be asked, the next
+			// one which gets here tries again.
+			if (found.size === 0 && !(await prove())) continue;
 			savedAt = Date.now();
 			saving = saving.then(save);
 		}
@@ -223,8 +264,7 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 	if (!wentOffline) await prove();
 	if (wentOffline || isOffline()) return 'offline';
 	await save();
-	if (silent.size === 0) return 'done';
-	return answered ? 'lost' : 'unanswered';
+	return outcome();
 }
 
 async function run() {

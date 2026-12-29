@@ -404,9 +404,22 @@ test('leaves the rows in their place while results arrive', async () => {
 	await expect(last).toBeFocused();
 	expect(await top()).toBe(before);
 
+	// One whose result goes, as after a change of the entry, comes back at the end
+	const setResults = (names: string) =>
+		page.evaluate((names) => {
+			const gone = { state: 'gone', status: 404, at: 1 };
+			return chrome.storage.local.set({
+				links: Object.fromEntries([...names].map((id) => [id, gone])),
+			});
+		}, names);
+	await setResults('acd');
+	await expect.poll(rows).toEqual(['c', 'd', 'a']);
+	await setResults('abcd');
+	await expect.poll(rows).toEqual(['c', 'd', 'a', 'b']);
+
 	await button('Einstellungen').click();
 	await button('Links prüfen').click();
-	await expect.poll(rows).toEqual(['a', 'b', 'd']);
+	await expect.poll(rows).toEqual(['a', 'b', 'c', 'd']);
 });
 
 test('says that it is offline instead of a list of dead links', async () => {
