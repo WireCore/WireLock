@@ -237,6 +237,9 @@ better shared with single people whose keys were compared.
   per hour. The owner asks for a new code. **Done again and again, this blocks
   confirming the address and resetting the login password** for as long as it goes
   on. Signing in with a confirmed address still works.
+- **Only two vaults on a server can get a new key at the same moment.** Two accounts that each manage a
+  vault can keep both places taken, and then no vault gets its new key, for example after somebody
+  has left. The vaults stay usable. The log shows their requests to `/renew`.
 - The limits are counted in the memory of the server and start again with it.
 
 ## What others can find out
