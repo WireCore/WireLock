@@ -59,7 +59,7 @@ jobs:
                     echo '::error::the commit of this tag is not on main'
                     exit 1
                   fi
-            - name: The changelog has a section for it
+            - name: The changelog has a section for it, with a date for a final version
               run: node scripts/release-notes.mjs "$TAG"
             # This token does not see drafts.
             - name: It is not published yet

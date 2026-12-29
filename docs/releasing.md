@@ -57,7 +57,8 @@ the changelog change.
 
 1. **Changelog.** The version needs a section in `CHANGELOG.md`, which becomes the text of the release. The
    final version has everything new since the last final one. A candidate only says what to try. For the final
-   version, put the date in place of "not released yet". See what it will say:
+   version, put the date in place of "not released yet": without one, no final version is released. See what it
+   will say:
 
     ```bash
     docker compose exec wirelock_dev sh -c 'cd /workspace && node scripts/release-notes.mjs X.Y.Z'
@@ -82,7 +83,7 @@ the changelog change.
 
     | Job        | What it does                                                                                      |
     | ---------- | ------------------------------------------------------------------------------------------------- |
-    | `verify`   | The tag fits the source, is on `main`, has a changelog section and was not published before.      |
+    | `verify`   | The tag fits the source, is on `main` and new. The changelog has it, a final version with a date. |
     | `checks`   | The whole CI once more.                                                                           |
     | `images`   | Tries the server out, then pushes both images to both registries, without a tag, and starts them. |
     | `packages` | Packs the extension for Chrome and Firefox, checks it, and keeps the zips with the run.           |

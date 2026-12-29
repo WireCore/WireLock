@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseNotes } from './release-notes.mjs';
@@ -85,11 +93,12 @@ for (const [name, text] of [
 		);
 	});
 
+const script = join(
+	dirname(fileURLToPath(import.meta.url)),
+	'release-notes.mjs'
+);
+
 test('the command fails without a section or a version', () => {
-	const script = join(
-		dirname(fileURLToPath(import.meta.url)),
-		'release-notes.mjs'
-	);
 	for (const args of [['9.9.9'], []]) {
 		const run = spawnSync('node', [script, ...args], { encoding: 'utf8' });
 		assert.equal(run.status, 1);
@@ -97,3 +106,36 @@ test('the command fails without a section or a version', () => {
 		assert.match(run.stderr, /no section/);
 	}
 });
+
+for (const [version, rest, isOk] of [
+	['0.4.0', ' - not released yet', false],
+	['0.4.0', '', false],
+	['0.4.0', ' - 2027-1-9', false],
+	['0.4.0', ' - 2027-01-09', true],
+	['0.4.0-rc.1', ' - not released yet', true],
+	['0.4.0-rc.1', '', true],
+])
+	test(`the command ${isOk ? 'takes' : 'refuses'} the heading [${version}]${rest}`, () => {
+		// It reads the changelog beside its own folder.
+		const root = mkdtempSync(join(tmpdir(), 'release-notes-'));
+		try {
+			mkdirSync(join(root, 'scripts'));
+			const copy = join(root, 'scripts/release-notes.mjs');
+			copyFileSync(script, copy);
+			writeFileSync(
+				join(root, 'CHANGELOG.md'),
+				`# Changelog\n\n## [${version}]${rest}\n\n- New.\n`
+			);
+			const run = spawnSync('node', [copy, version], {
+				encoding: 'utf8',
+			});
+			assert.equal(run.status, isOk ? 0 : 1);
+			assert.equal(run.stdout, isOk ? '- New.\n' : '');
+			assert.match(
+				run.stderr,
+				isOk ? /^$/ : /"## \[0\.4\.0\] - YYYY-MM-DD"/
+			);
+		} finally {
+			rmSync(root, { recursive: true });
+		}
+	});
