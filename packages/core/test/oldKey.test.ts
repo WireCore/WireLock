@@ -12,11 +12,11 @@ it('keeps the user key from before a recovery for the one of today only', async 
 	const opened = await openOldKey('account', 1, publicKey, sealed, now);
 	expect(opened.publicKey).toBe(publicKey);
 	for (const call of [
-		openOldKey('other', 1, publicKey, sealed, now),
-		openOldKey('account', 2, publicKey, sealed, now),
-		openOldKey('account', 1, publicKey, sealed, other),
+		() => openOldKey('other', 1, publicKey, sealed, now),
+		() => openOldKey('account', 2, publicKey, sealed, now),
+		() => openOldKey('account', 1, publicKey, sealed, other),
 	])
-		await expect(call).rejects.toMatchObject({ code: 'decrypt' });
+		await expect(call()).rejects.toMatchObject({ code: 'decrypt' });
 	await expect(
 		openOldKey('account', 1, other.publicKey, sealed, now)
 	).rejects.toMatchObject({ code: 'key' });

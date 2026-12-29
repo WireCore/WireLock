@@ -13,10 +13,10 @@ describe('what was ticked off after an exit', () => {
 		const sealed = await sealTicked('account', ticked, me);
 		expect(await openTicked('account', sealed, me)).toEqual(ticked);
 		for (const call of [
-			openTicked('other', sealed, me),
-			openTicked('account', sealed, await createOrgKey()),
+			() => openTicked('other', sealed, me),
+			async () => openTicked('account', sealed, await createOrgKey()),
 		])
-			await expect(call).rejects.toMatchObject({ code: 'decrypt' });
+			await expect(call()).rejects.toMatchObject({ code: 'decrypt' });
 	});
 
 	it('is refused in another form', async () => {
