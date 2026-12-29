@@ -283,6 +283,8 @@ jobs:
                   cd "$RUNNER_TEMP/draft"
                   if [ "$(cat SHA256SUMS)" != "$SUMS" ]; then echo "::error::SHA256SUMS in the draft is not the one of the job packages"; exit 1; fi
                   sha256sum --check --strict SHA256SUMS
+                  # The two zips and the sums, which are there by now: any other file was added.
+                  if [ "$(find . -type f | wc -l)" -ne 3 ]; then find . -type f; echo "::error::the draft has other files than those of the job packages"; exit 1; fi
             # `X.Y` and `latest` stay where they are if a higher version is published.
             - name: Choose the tags
               id: tags
