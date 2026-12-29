@@ -9,6 +9,7 @@ import {
 	TAKE_QUICK_SAVE,
 	canSave,
 	contextMenuItem,
+	withoutWaiting,
 	type PasskeyWay,
 	type Waiting,
 } from '@@/utils/quickSave';
@@ -93,7 +94,7 @@ async function openPasskeyTab(way: PasskeyWay): Promise<void> {
 	const id = createPasskeyTab(way.windowId);
 	const opened = { id, way, at: Date.now() };
 	passkeyTab = opened;
-	setTimeout(() => (opened.way = { windowId: way.windowId }), EXPIRES_MS);
+	setTimeout(() => (opened.way = withoutWaiting(way)), EXPIRES_MS);
 	try {
 		await id;
 	} catch (error) {
@@ -107,7 +108,7 @@ async function takePasskeyWay(tabId?: number): Promise<PasskeyWay | null> {
 	const id = await taken?.id;
 	if (!taken || taken !== passkeyTab || id !== tabId) return null;
 	passkeyTab = undefined;
-	return isFresh(taken) ? taken.way : { windowId: taken.way.windowId };
+	return isFresh(taken) ? taken.way : withoutWaiting(taken.way);
 }
 
 async function endPasskeyWay(tabId: number, way: PasskeyWay): Promise<void> {

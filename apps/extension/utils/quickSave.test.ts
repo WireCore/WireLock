@@ -353,11 +353,11 @@ describe('unlocking with a passkey by way of the popup', () => {
 		expect(await takeWay()).toBeNull();
 	});
 
-	it('forgets what waits after 60 seconds, not the way back', async () => {
+	it('forgets what waits after 60 seconds, not the way back or that it was a page', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		await openTab();
 		vi.advanceTimersByTime(60_001);
-		expect(await takeWay()).toEqual({ windowId: 7 });
+		expect(await takeWay()).toEqual({ windowId: 7, dropped: 'page' });
 	});
 
 	it('drops the way of a tab which has not asked when the user locks', async () => {
@@ -372,7 +372,7 @@ describe('unlocking with a passkey by way of the popup', () => {
 		vi.useFakeTimers({ toFake: ['setTimeout'] });
 		await openTab();
 		vi.advanceTimersByTime(60_001);
-		expect(await takeWay()).toEqual({ windowId: 7 });
+		expect(await takeWay()).toEqual({ windowId: 7, dropped: 'page' });
 		command('save-page', PAGE);
 		vi.advanceTimersByTime(60_001);
 		expect(await ask()).toEqual([null]);

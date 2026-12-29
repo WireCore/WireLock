@@ -23,7 +23,17 @@ export interface PasskeyWay {
 	// Whose tabs the popup is about
 	windowId: number;
 	waiting?: Waiting;
+	// What has waited too long: only what it was, so that the tab can say so
+	dropped?: 'page' | 'tabs';
 }
+export const withoutWaiting = ({
+	windowId,
+	waiting,
+	dropped,
+}: PasskeyWay): PasskeyWay => ({
+	windowId,
+	dropped: waiting ? ('tabs' in waiting ? 'tabs' : 'page') : dropped,
+});
 export const OPEN_PASSKEY_TAB = 'openPasskeyTab';
 export const TAKE_PASSKEY_WAY = 'takePasskeyWay';
 export const END_PASSKEY_WAY = 'endPasskeyWay';

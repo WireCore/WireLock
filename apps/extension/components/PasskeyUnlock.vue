@@ -9,6 +9,7 @@
 	import {
 		endPasskeyWay,
 		takePasskeyWay,
+		withoutWaiting,
 		type PasskeyWay,
 	} from '@@/utils/quickSave';
 	import { notify } from '@@/utils/toast';
@@ -28,8 +29,13 @@
 
 	// Also when the page is unlocked in another way: the lock screen goes then
 	const giveUp = new AbortController();
-	onUnmounted(() => {
+	onUnmounted(async () => {
 		giveUp.abort();
+		// Unlocked elsewhere, before this tab has asked
+		if (props.isFromPopup && userKey.value && !busy.value && !way) {
+			way = await takePasskeyWay().catch(() => null);
+			drop();
+		}
 		tellLater();
 	});
 
@@ -37,6 +43,15 @@
 	const error = ref('');
 	// Only if this tab was opened for it
 	let way: PasskeyWay | null = null;
+	// Whether something has gone now
+	function drop(): boolean {
+		const what = way && withoutWaiting(way).dropped;
+		if (way) way = { windowId: way.windowId };
+		if (!what) return false;
+		dropped.value =
+			what === 'tabs' ? 'passkey.tabsDropped' : 'passkey.pageDropped';
+		return true;
+	}
 
 	const textOf = (reason: unknown) => {
 		if (!(reason instanceof PasskeyError)) return 'unlock.failed';
@@ -54,8 +69,8 @@
 				way ??= await takePasskeyWay().catch(() => null);
 			if (byItself && (!way || props.isTyping)) return;
 			if (await unlockWithPasskey(giveUp.signal)) {
-				// Else the recovery key has to be seen first
-				if (way && pendingRecoveryKey.value === null) {
+				// Else the recovery key has to be seen first, or what is gone
+				if (way && !way.dropped && pendingRecoveryKey.value === null) {
 					await endPasskeyWay(way);
 					isHandedBack = true;
 				}
@@ -65,14 +80,7 @@
 		} finally {
 			busy.value = false;
 			// What waits to be saved goes with this attempt
-			if (way?.waiting && !isHandedBack) {
-				dropped.value =
-					'tabs' in way.waiting
-						? 'passkey.tabsDropped'
-						: 'passkey.pageDropped';
-				if (giveUp.signal.aborted) tellLater();
-			}
-			if (way) way = { windowId: way.windowId };
+			if (!isHandedBack && drop() && giveUp.signal.aborted) tellLater();
 		}
 	}
 
@@ -105,8 +113,8 @@
 		</Button>
 		<Alert v-if="error" status="danger">{{ t(error) }}</Alert>
 		<!-- Always there: a new live region is not announced -->
-		<div role="status" :class="{ 'sr-only': !dropped }">
-			<Alert v-if="dropped" status="info">{{ t(dropped) }}</Alert>
-		</div>
+		<p role="status" class="text-pretty empty:sr-only">
+			{{ dropped && t(dropped) }}
+		</p>
 	</div>
 </template>

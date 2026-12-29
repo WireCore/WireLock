@@ -59,6 +59,7 @@
 		wrong.value = false;
 		failed.value = removed.value = '';
 		busy.value = true;
+		let isDone = false;
 		try {
 			wrong.value = !(await addPasskey(
 				password.value,
@@ -66,6 +67,7 @@
 				giveUp.signal
 			));
 			if (wrong.value) return;
+			isDone = true;
 			open.value = false;
 			notify({ title: t('passkey.created'), type: 'success' });
 		} catch (error) {
@@ -74,7 +76,7 @@
 			busy.value = false;
 			// Else somebody else here could add a passkey of their own
 			password.value = '';
-			if (open.value) passwordInput.value?.focus();
+			if (!isDone) passwordInput.value?.focus();
 		}
 	}
 

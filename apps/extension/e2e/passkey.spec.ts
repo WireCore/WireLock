@@ -130,11 +130,23 @@ test('set up in the settings, unlocks the full page beside the password', async 
 	expect(await records()).toBe(0);
 
 	await field('Master-Passwort', dialog()).fill(PASSWORD);
+	await button('Passkey anlegen', dialog()).focus();
+	await field('Master-Passwort', dialog()).evaluate((input) =>
+		input.addEventListener('focus', () =>
+			Object.assign(window, { refocused: true })
+		)
+	);
 	await app.keyboard.press('Enter');
 	await expect(dialog()).toHaveCount(0);
 	await expect(text('Passkey eingerichtet')).toBeVisible();
 	await expect(text('eingerichtet')).toBeVisible();
 	await expect(button('Passkeys verwalten')).toBeVisible();
+	// Not back to the password field on the way out
+	expect(
+		await app.evaluate(
+			() => (window as unknown as { refocused?: true }).refocused
+		)
+	).toBeUndefined();
 	expect(await credentials()).toBe(1);
 
 	// The same device again
@@ -554,12 +566,31 @@ test.describe('by way of the popup', () => {
 		expect(tab.isClosed()).toBe(false);
 	});
 
+	test('says what is gone if the tab got no focus for a minute', async () => {
+		await holdFocus();
+		const popup = await call('page');
+		await expect(text(PAGE.title, popup)).toBeVisible();
+		await worker.evaluate(() => {
+			const { setTimeout } = globalThis;
+			globalThis.setTimeout = ((task: () => void, ms?: number) =>
+				setTimeout(task, ms === 60_000 ? 0 : ms)) as never;
+		});
+		const tab = await clickPasskey(popup);
+		await isLocked(tab);
+		await focusTab(tab);
+		// There is nothing to hand back: the tab stays and says so
+		await isOpen(tab);
+		await expect(text(DROPPED, tab)).toBeVisible();
+		expect(await contents(app)).toEqual([]);
+	});
+
 	test('a way which was not used does not outlive locking', async () => {
 		await holdFocus();
 		const tab = await clickPasskey(await call('page'));
 		await isLocked(tab);
 		await unlockWithPassword(app);
 		await isOpen(tab);
+		await expect(text(DROPPED, tab)).toBeVisible();
 		await lock();
 		await isLocked(tab);
 		await focusTab(tab);
