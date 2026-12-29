@@ -34,8 +34,10 @@ The repository has to be `WireCore/WireLock`: the workflow refuses any other nam
    `e2e` have to be green.
 8. **Rules:** _Settings → Rules → Rulesets_.
     - For the branch `main`: a pull request with the checks `node`, `image` and `e2e`, no deletion, no force
-      push. Put the repository admins on the bypass list if they push to `main` directly.
-    - For the tags `[0-9]*`: restrict updates and deletions, and creation to maintainers.
+      push.
+    - For the tags `[0-9]*`: restrict creations, updates and deletions.
+    - Put _Repository admin_ on the bypass list of both. Admins can then push to `main`, make tags, and take one
+      back after a failed run. Nobody else can.
 9. **Packages:** the organisation has to allow public packages (_Settings → Packages_ of the organisation).
 
 After the first candidate, the packages `wirelock` and `wirelock-cli` on `ghcr.io` are private. Open each one
@@ -104,8 +106,9 @@ the changelog change.
 - **Never use "Re-run all jobs"**, and never run the single job `images` or `checks` again, once `publish` has
   begun. That makes new images, and the workflow then refuses the version for good, because a published
   version never gets other images.
-- **If the source has to change** and `publish` has not begun, nobody has seen this version. Delete the tag
-  (lift the rule for tags for a moment), correct `main`, tag again:
+- **If the source has to change** and `publish` has not begun, nobody has seen this version. Delete its draft on
+  the page of releases, if there is one, and the tag, as an admin of the repository. Then correct `main` and tag
+  again:
 
     ```bash
     git push origin :refs/tags/X.Y.Z
