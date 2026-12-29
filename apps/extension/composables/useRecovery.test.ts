@@ -5,10 +5,14 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
 	createAccount,
 	createMembershipKey,
+	createOrgKey,
+	createTeamKey,
 	createVault,
 	fingerprint,
 	openRecovery,
 	releaseMembershipKey,
+	sealPins,
+	type Pins,
 } from '@wirelock/core';
 import type { SealedKeys } from '@wirelock/client';
 import {
@@ -23,6 +27,7 @@ import {
 import { idOf, type OrgServer, type Person } from '../test/orgServer';
 import { confirm, onPage, shown, team, warnings, work } from '../test/orgSteps';
 import { keepNull } from '../test/storage';
+import { acceptOwn, type OrgWarning } from '../utils/orgKeys';
 import type { RecoveryRequest } from '../utils/orgs';
 import { openOrg } from '../utils/orgVaults';
 import {
@@ -32,6 +37,7 @@ import {
 	readPending,
 } from '../utils/serverArea';
 import type { OldQuestion } from '../utils/recovery';
+import { readOrgs } from '../utils/sharedKeys';
 import { runSync, statusItem } from '../utils/syncRunner';
 
 let org: OrgServer;
@@ -565,28 +571,110 @@ describe('a server which lies', () => {
 		});
 	});
 
-	it('gives a membership key which comes from another org key: only a click takes it', async () => {
-		await released();
+	// The server makes a membership key and an org key, and knows both. `pins`: it has
+	// stored some with it
+	async function forge(
+		keyId: number,
+		pins = true,
+		own?: Awaited<ReturnType<typeof createTeamKey>>
+	) {
 		const { key } = org.members.get('ben')!;
-		const evil = await createMembershipKey('u', 'o', ann.opened.userKey);
-		const own = await createMembershipKey(
-			...(['user-ben', org.id, ann.opened.userKey] as const)
-		);
-		const wrap = await releaseMembershipKey(
-			...(['user-ben', org.id, key!.keyId, own.key, evil.key] as const),
-			ben.server.data.data.keys!.record.publicKey
-		);
+		const evil = await createOrgKey();
+		own ??= await createTeamKey();
+		const about = ['user-ben', org.id] as const;
 		Object.assign(key!, {
-			...{ wrap, from: evil.key.publicKey },
-			publicKey: own.key.publicKey,
+			...{ keyId, from: evil.publicKey, publicKey: own.publicKey },
+			wrap: await releaseMembershipKey(
+				...([...about, keyId, own, evil] as const),
+				ben.server.data.data.keys!.record.publicKey
+			),
 		});
+		const pin = { keyId: 1, publicKey: evil.publicKey, confirmed: true };
+		org.members.get('ben')!.pins = await sealPins(
+			...about,
+			pins ? { org: pin as Pins[string] } : {},
+			own
+		);
+		org.touch();
 		org.writes.length = 0;
-		await opened(ben, async () => {});
-		await work(ben);
-		expect((await warnings(ben)).map(({ reason }) => reason)).toEqual([
-			'own',
-		]);
+		const { publicKey } = own;
+		return {
+			released: {
+				...{ org: org.id, reason: 'released' as const },
+				key: { keyId, publicKey: evil.publicKey },
+			},
+			own: {
+				org: org.id,
+				reason: 'own' as const,
+				key: { keyId, publicKey },
+			},
+			pair: own,
+		};
+	}
+	const take = (warning: OrgWarning) =>
+		opened(ben, async () => (await viewOf()).accept(warning));
+	const ownKey = async () =>
+		(await ben.on(readOrgs)).states.get(org.id)!.own!.publicKey;
+	const expectNothingTaken = async (before: string) => {
 		expect(org.writes).toEqual([]);
+		expect(await ownKey()).toBe(before);
+	};
+
+	it.each([
+		{ what: 'the same number', add: 0 },
+		{ what: 'a higher number', add: 1 },
+		{ what: 'no pins', add: 0, pins: false },
+	])(
+		'names the unknown org key first which has sealed the own key, with $what',
+		async ({ add, pins }) => {
+			await released();
+			await opened(ben, async () => {});
+			const before = await ownKey();
+			const { keyId } = org.members.get('ben')!.key!;
+			const made = await forge(keyId + add, pins);
+			await work(ben);
+			expect(await warnings(ben)).toEqual([made.released]);
+			// The other question was never shown
+			await expect(take(made.own)).rejects.toMatchObject({
+				code: 'changed',
+			});
+			await take(made.released);
+			await expectNothingTaken(before);
+			await work(ben);
+			// A later one is what an admin gives after a recovery
+			if (add) return;
+			expect(await warnings(ben)).toEqual([made.own]);
+			await expectNothingTaken(before);
+			await take(made.own);
+			await work(ben);
+			expect(
+				(await warnings(ben)).filter(({ reason }) =>
+					['released', 'own', 'pins'].includes(reason)
+				)
+			).toEqual([]);
+		}
+	);
+
+	it('takes nothing if another org key has sealed the own one by the time of the click', async () => {
+		await released();
+		await opened(ben, async () => {});
+		const before = await ownKey();
+		const { keyId } = org.members.get('ben')!.key!;
+		const first = await forge(keyId);
+		await work(ben);
+		await take(first.released);
+		await work(ben);
+		expect(await warnings(ben)).toEqual([first.own]);
+
+		// The same key from another org key, which no pass has compared yet
+		const other = await forge(keyId, true, first.pair);
+		await ben.on(() => runSync());
+		await expect(
+			ben.on(() => acceptOwn(ben.opened, first.own, first.own.key))
+		).rejects.toMatchObject({ code: 'changed' });
+		await expectNothingTaken(before);
+		await work(ben);
+		expect(await warnings(ben)).toEqual([other.released]);
 	});
 
 	const swapped = async () => {

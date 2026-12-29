@@ -12,12 +12,15 @@ import type {
 } from '@wirelock/client';
 import {
 	createAccount,
+	createOrgKey,
 	createSharedVault,
 	createTeamKey,
 	createVault,
 	fingerprint,
 	randomId,
+	releaseMembershipKey,
 	sealItem,
+	sealPins,
 	wrapVaultKey,
 	type ItemContent,
 } from '@wirelock/core';
@@ -551,4 +554,87 @@ test('takes no old access which the server has made up with the login password',
 		other.getByText('nimm dein altes Master-Passwort')
 	).toBeVisible();
 	expect(sent(bob.line, /restore/)).toEqual([]);
+});
+
+test('names both keys of a recovery which the server has made up, one after the other', async () => {
+	const { bob, org, two } = await pair();
+	const { memberId, key } = await bob.org(org.id);
+	const { userId } = (await org.members()).find(({ id }) => id === memberId)!;
+	const about = [userId, org.id] as const;
+	const { keyId } = key!;
+	type Pair = Awaited<ReturnType<typeof createTeamKey>>;
+	// The server knows both keys, so that all of it opens
+	async function forge(by: Pair, own: Pair) {
+		const wrap = await releaseMembershipKey(
+			...([...about, keyId, own, by] as const),
+			bob.userKey.publicKey
+		);
+		const pin = { keyId: 1, publicKey: by.publicKey };
+		const pins = await sealPins(...about, { org: pin }, own);
+		const named = { ...key!, publicKey: own.publicKey, wrap };
+		bob.line.rewrites = onSync(({ orgs = [] }) => {
+			for (const one of orgs)
+				Object.assign(one, {
+					key: { ...named, from: by.publicKey },
+					...{ pins, pinsRevision: 99 },
+				});
+		});
+	}
+	// The own key which counts on this device
+	const inUse = () =>
+		two.evaluate(async (id) => {
+			const { 'srv:orgKeys': all } = await chrome.storage.local.get<{
+				'srv:orgKeys': Record<string, { own: { publicKey: string } }>;
+			}>('srv:orgKeys');
+			return new Map(Object.entries(all)).get(id)!.own.publicKey;
+		}, org.id);
+	const FROM = 'Ein Admin hat dir deinen Schlüssel zurückgegeben';
+	const OWN = 'Der Server nennt einen anderen Schlüssel für dich';
+	const all = two.locator('[data-warning]');
+	const expectShown = async (warning: Locator, { publicKey }: Pair) => {
+		await expect(printOf(warning, 'Jetzt nennt der Server')).toHaveText(
+			await fingerprint(publicKey)
+		);
+		await expect(all).toHaveCount(1);
+		expect(await inUse()).toBe(key!.publicKey);
+	};
+	const expectOutdated = async (warning: Locator) => {
+		await synced(two, () =>
+			expect(warning).toContainText(
+				'Inzwischen nennt der Server etwas anderes. Es wurde nichts angenommen.',
+				{ timeout: 2_000 }
+			)
+		);
+		await expect(button(warning, ACCEPT)).toHaveCount(0);
+		await button(warning, 'Neuen Stand zeigen').click();
+	};
+
+	const [first, second] = [await createOrgKey(), await createOrgKey()];
+	const [one, other] = [await createTeamKey(), await createTeamKey()];
+	await forge(first, one);
+	const from = await warned(two, FROM);
+	await expectShown(from, first);
+	await forge(second, one);
+	await expectOutdated(from);
+	await expectShown(from, second);
+	await button(from, ACCEPT).click();
+
+	const own = await warned(two, OWN);
+	await expectShown(own, one);
+	await forge(second, other);
+	await expectOutdated(own);
+	await expectShown(own, other);
+	// The same own key, but from an organisation key which nobody has compared
+	await forge(first, other);
+	await expectShown(await warned(two, FROM), first);
+	await button(from, ACCEPT).click();
+	await expectShown(await warned(two, OWN), other);
+	await button(own, ACCEPT).click();
+	await expect.poll(inUse).toBe(other.publicKey);
+	const seen = sent(bob.line, /\/sync$/).length;
+	await synced(two, async () =>
+		expect(sent(bob.line, /\/sync$/).length).toBeGreaterThan(seen + 1)
+	);
+	await expect(from).toHaveCount(0);
+	await expect(own).toHaveCount(0);
 });

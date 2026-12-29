@@ -1082,6 +1082,8 @@ export const acceptOwn = (
 			const known = await openKnown(
 				...([org, before, opened, await readVaults(), true] as const)
 			);
+			// Another organisation key has sealed it by now, which nobody was shown
+			if (known === 'released') throw new StorageError('changed');
 			if (typeof known === 'string') throw new StorageError('locked');
 			await saveKnown(opened, org, known);
 		}

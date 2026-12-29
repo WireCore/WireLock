@@ -79,6 +79,8 @@ export interface OrgState {
 	isGone?: true;
 	// The key of the organisation from which the user takes `own` after a recovery
 	released?: string;
+	// The same one, once `own` is in use here
+	from?: string;
 	// Of the list on the server which is in `pins`
 	revision?: number;
 	unsent: Unsent;
@@ -199,12 +201,13 @@ export async function saveKnown(
 	{ key, pins, ...known }: Known
 ): Promise<string> {
 	const { userId, own, revision, unsent, sides, managers } = known;
-	const { former, taken } = known;
+	const { former, taken, from } = known;
 	const sealed = await sealPins(userId, id, pins, key);
 	await saveState(opened, id, {
 		...{ userId, own, pins: sealed, revision },
 		...{ unsent, sides, managers, former },
 		...(taken && { taken }),
+		...(from && { from }),
 	});
 	return sealed;
 }
@@ -448,7 +451,12 @@ export async function openKnown(
 	const isSame = own?.keyId === keyId && own.publicKey === publicKey;
 	const isKnown = isSame || made === publicKey;
 	const isMine = isKnown || isAccepted;
-	if (own && !isMine && keyId <= own.keyId) return 'own';
+	// Which organisation key has sealed it is the first question: `isAccepted` answers
+	// only the one after it
+	const { from } = record;
+	const isNamed = from === undefined || before.released === from;
+	if (own && !isMine && keyId <= own.keyId)
+		return isNamed ? 'own' : 'released';
 	const key = await openOwn(id, record, userId, opened.userKey);
 	if (!key) return 'closed';
 	const open = (pins: string, by: KeyPair) =>
@@ -458,7 +466,8 @@ export async function openKnown(
 	if (!theirs) return 'closed';
 	// Whoever makes or renews a key stores pins with it. Those here may be of a key
 	// which this device made only because the server hid the real one.
-	if (!isMine && Object.keys(theirs).length === 0) return 'pins';
+	if (isNamed && !isMine && Object.keys(theirs).length === 0) return 'pins';
+	let isLost = false;
 	let mine: Pins | null = {};
 	if (own && sealed) {
 		const by = isSame
@@ -468,14 +477,16 @@ export async function openKnown(
 		// The user has given up a key which does not open any more, and its pins with it.
 		// This device has made the next one.
 		const isGivenUp = before.isGone && made === publicKey;
-		if (!mine && !isAccepted && !isGivenUp) return 'own';
+		isLost = !mine && !isAccepted && !isGivenUp;
 	}
 	// Whoever has the login can ask for a recovery, and the server can invent one. Only the
 	// key which was in use here, from the org key which is known here, speaks for itself.
-	const { from } = record;
-	const isFromOrg = isSame && !!from && cameFrom(mine ?? {}, ORG, from);
-	if (from && !isFromOrg && !isAccepted && before.released !== from)
-		return 'released';
+	const isFromOrg =
+		isSame &&
+		!!from &&
+		(before.from === from || cameFrom(mine ?? {}, ORG, from));
+	if (!isNamed && !isFromOrg) return 'released';
+	if (isLost) return 'own';
 	// The same after a click: only what the list leads to goes along
 	if (!isKnown && isAccepted) mine = laterPins(mine ?? {}, theirs);
 
@@ -486,6 +497,7 @@ export async function openKnown(
 		anchors: { now: anchors.now, moved: new Map(), refused: new Map() },
 		former: isKnown || !isAccepted ? [...before.former] : [],
 		taken: isKnown || !isAccepted ? before.taken : undefined,
+		from: isNamed ? from : isSame ? before.from : undefined,
 		strangers: { vaults: new Map(), teams: new Map() },
 		...{ wrong: new Set(), disputed: new Set() },
 		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
