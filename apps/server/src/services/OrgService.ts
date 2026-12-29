@@ -310,13 +310,14 @@ const find = (
 
 /// After these were removed, rest or became a member: a manager has seen every open code
 /// and could come back with one or let others in, so all are withdrawn. The same goes for
-/// an access for a provisioner that is not used yet.
+/// an access for a provisioner that is not used yet. Whoever rests already went then: what
+/// others have made since stays.
 export async function managersGone(
 	tx: Tx,
 	gone: Member[],
 	actorId: string | null
 ): Promise<void> {
-	if (!gone.some(({ role }) => MANAGERS.includes(role))) return;
+	if (!gone.some((m) => MANAGERS.includes(m.role) && !m.restingAt)) return;
 	const { organizationId } = gone[0]!;
 	await withdrawOpen(tx, organizationId, actorId);
 	const where = { organizationId, expiresAt: { not: null } };

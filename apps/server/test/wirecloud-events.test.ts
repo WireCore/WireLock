@@ -16,7 +16,7 @@ import { buildApp } from '../src/server.js';
 import { transaction } from '../src/services/KeyService.js';
 import * as provisioners from '../src/services/ServiceAccountService.js';
 import { lockUser } from '../src/wirecloud/access.js';
-import { clearEvents } from '../src/wirecloud/events.js';
+import { clearEvents, endDue } from '../src/wirecloud/events.js';
 import { bearerOf, userOf } from './helpers/auth.js';
 import {
 	deliver,
@@ -593,6 +593,45 @@ describe('a provisioner', () => {
 			})
 		).toMatchObject([{ actorId: null, data: { memberId } }]);
 	});
+
+	it.each([
+		['the end of the membership', false],
+		['another role before that', true],
+	])(
+		'keeps what was made since the admin rests at %s',
+		async (_, isDemoted) => {
+			const [a, b] = [
+				await newPerson('a', [company('c1', { tool_role: 'admin' })]),
+				await newPerson('b', [company('c1', { tool_role: 'admin' })]),
+			];
+			const organizationId = await localId('company', 'c1');
+			const orgKey = { keyId: 1, publicKey: 'org' };
+			await prisma.orgKey.create({ data: { organizationId, ...orgKey } });
+			const create = (userId: string, name: string) =>
+				provisioners.create(userId, organizationId, id(name));
+			await create(a.userId, 'first');
+			await deliver([event('membership.revoked', about)]);
+			expect(await prisma.provisioner.count()).toBe(0);
+
+			await create(b.userId, 'second');
+			const role = event('membership.role_changed', {
+				...about,
+				role: 'member',
+			});
+			if (isDemoted) await deliver([role]);
+			await prisma.member.updateMany({
+				where: { userId: a.userId },
+				data: { endsAt: new Date(0) },
+			});
+			await endDue(log);
+			expect(
+				await prisma.member.count({ where: { userId: a.userId } })
+			).toBe(0);
+			expect(await prisma.provisioner.findMany()).toMatchObject([
+				{ memberId: id('second') },
+			]);
+		}
+	);
 
 	it('goes with the company after what it does at that moment', async () => {
 		const id = await addProvisioner();
