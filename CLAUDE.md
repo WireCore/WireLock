@@ -34,7 +34,12 @@ All text files use LF, see `.gitattributes`.
   somebody left), `useRecovery`.
 - `utils/`: `records.ts` is the only writer of `wl1:` records, `transfer.ts`
   plans imports and restores, `trash.ts` has the 30 days, `passkey.ts` the records
-  and prompts of passkeys, `linkCheck.ts` what is asked and the results. For the server:
+  and prompts of passkeys, `linkCheck.ts` what is asked and the results.
+  `open.ts` remembers what a page has opened. It counts only while `v`, `k`, `d`,
+  `kv` and the source of the vault key are the same, and only for keys which
+  `openVaults` has opened: a key from elsewhere (recovery) must never read it.
+  `forget` runs in the same tick as the lists are emptied. `openItems` can end with
+  `StorageError('locked')`. For the server:
   `serverArea.ts` (the copy on the device and its `srv:` keys), `syncRunner.ts`,
   `afterSync.ts` (merging in an unlocked page), `serverMove.ts`, `movePlan.ts`,
   `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`, `enter.ts` (the
@@ -48,9 +53,14 @@ All text files use LF, see `.gitattributes`.
 - The popup never opens the sign-in window, which would close it: it leads to the
   full page. "Use another account" sends `prompt=select_account`, never
   `prompt=login`, which strands people in WireCloud.
+- Nothing in a row (`EntryRow.vue`, the sidebar) may go through all entries: the
+  list works it out once.
 - `e2e/` Playwright (`cloud.ts` for the fake WireCloud), `test/` setup and helpers of the unit tests, which replace
   Argon2id by a fast function. Unit tests can render views with
   `vue/server-renderer`; `e2e/passkey.spec.ts` uses a virtual authenticator.
+  `e2e/measure.ts` measures large vaults, only with `MEASURE=1`, about 35 minutes. A
+  browser test which writes `srv:orgReport` calls `passEnded` first or holds
+  `wirelock-orgs`.
 
 ## Structure (`packages/core`)
 
@@ -155,7 +165,8 @@ break:
   changes the address would leave an old result.
 - `turnOff` asks for the server again in the same click, never after an `await`:
   Chromium takes that access along. The browser tests replace the permission API, so
-  check this by hand in Chrome, Edge and Firefox before a release.
+  check this by hand in Chrome, Edge and Firefox before a release. The whole list is
+  in `docs/releasing.md`.
 - Chromium asks only once for what was allowed before: a granted request is no
   confirmation by the user.
 
@@ -201,8 +212,6 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm test'
 
 ## Ports
 
-Never use 8080, 8081, 8082, 1025.
-
 | Port | Service                     |
 | ---- | --------------------------- |
 | 8100 | server                      |
@@ -224,8 +233,10 @@ for `prisma migrate dev`; it runs only when `db-data/` is empty.
 `npm test` needs the running database, whose memory grows with each run: restart
 `wirelock_db` before and after it.
 
-The production image is checked with `sh scripts/prod-smoke.sh` (own project
-`wirelock-smoke`), in both modes. `overrides` in the root `package.json` hold patched versions
+The production images are checked with `sh scripts/prod-smoke.sh` (own project
+`wirelock-smoke`, images with the tag `smoke`, removed at the end), in both modes.
+`docker-compose.prod.yml` only names images. The build stage runs on the platform of
+the build machine, so no native module may get into `dist/`. `overrides` in the root `package.json` hold patched versions
 of indirect dependencies.
 
 ## Browser test (e2e)
@@ -233,7 +244,7 @@ of indirect dependencies.
 Playwright builds the extension and drives it in Chromium, in its own
 container, with a real server beside it (`first.setup.ts` makes
 its first account). Not started by `docker compose up`; never run it next to heavy jobs
-(little RAM):
+(memory):
 
 ```bash
 docker compose --profile e2e run --rm wirelock_e2e sh -c 'cd /workspace && npm run e2e -w @wirelock/extension'
@@ -244,11 +255,19 @@ The browser tests run in Chromium only. Firefox is checked by hand.
 The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 `.docker/e2e/Dockerfile`.
 
-## Version
+## Version and release
 
 `node scripts/version.mjs check` and `node scripts/version.mjs set X.Y.Z[-rc.N]`
 (in the container). The extension manifest takes the version from
-`apps/extension/package.json`.
+`apps/extension/package.json`. `node scripts/release-notes.mjs X.Y.Z` prints the
+section of the changelog, without which no release starts; a final version also needs
+its date in the heading. `npm run zip -w @wirelock/extension` packs both browsers and
+checks them. A pushed tag starts `.github/workflows/release.yml`, in which no `if` may
+use `always()`, `failure()` or `cancelled()`, and no job that may write runs `npm ci`
+or a build outside of Docker. Guide: `docs/releasing.md`.
+
+`licences.txt` is made in `wxt.config.ts`. The build stops at a package without a
+licence text and at an unknown virtual module. What to add is in `CONTRIBUTING.md`.
 
 ## Rules
 
@@ -258,15 +277,17 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
   `host_permissions`; `optional_host_permissions` are exactly `http://*/*` and
   `https://*/*`: only the origin of the user's own server is requested when
   connecting, both only by the switch of the check of links. Never add a manifest `key`.
+- The list of permissions is also in `scripts/extension-check.mjs`. A test compares it
+  with the point above, so keep its form and add no other name in backticks there.
+- Whoever changes permissions, requests or stored data also changes `docs/privacy.md`
+  and `docs/store.md`.
 - Vaults in the `wl1` format must stay readable. Data of versions before it is
   neither read nor deleted.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
-- Code, identifiers and docs are English; the local `BAUPLAN.md` (not in git)
-  stays German.
+- Code, identifiers and docs are English.
 
-## Low RAM
+## Memory
 
-- Start agents one at a time, never several in parallel.
 - vitest `--maxWorkers=2`; never run a Docker build, vitest and Playwright at
-  the same time. Stop containers that are no longer needed.
+  the same time.
 - The dev container has `mem_limit: 4g`, the one of the browser tests `5g`. Check `free -h` before heavy steps.
