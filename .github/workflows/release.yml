@@ -2,7 +2,8 @@
 # Nobody sees anything of it before `publish`: until then the images have no tag and the
 # release is a draft. `publish` runs only if every job before it has succeeded; no `if`
 # here may use always(), failure() or cancelled(), which would change that.
-# After a failure, "Re-run failed jobs" goes on where it stopped.
+# After a failure, "Re-run failed jobs" goes on where it stopped. A version that has tags
+# never gets other images: `verify` and `publish` stop before that.
 # Every job is skipped while the repository is private.
 name: Release
 
@@ -13,7 +14,8 @@ on:
 
 permissions: {}
 
-# One release after the other, so that `latest` ends at the right one.
+# One release after the other, so that `latest` ends at the right one. A third tag cancels the
+# one which waits. `queue: max` would keep it, but actionlint 1.7.12 does not know that yet.
 concurrency:
     group: release
     cancel-in-progress: false
@@ -68,6 +70,21 @@ jobs:
                     echo "::error::$TAG is published already, make a new version"
                     exit 1
                   fi
+            # The first name which `publish` tags
+            - name: Its images have no tag yet
+              run: |
+                  status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/wirecore/wirelock/tags/$TAG")
+                  case "$status" in
+                    404) ;; # neither the tag nor, before the first release, the repository
+                    200)
+                      echo "::error::the images of $TAG have tags already. If an earlier run stopped in publish, use \"Re-run failed jobs\" there, otherwise make a new version"
+                      exit 1
+                      ;;
+                    *)
+                      echo "::error::Docker Hub answers $status"
+                      exit 1
+                      ;;
+                  esac
 
     checks:
         needs: verify
@@ -130,6 +147,21 @@ jobs:
                       org.opencontainers.image.version=${{ needs.verify.outputs.version }}
                       org.opencontainers.image.revision=${{ github.sha }}
 
+            # Without settings, both load their program and then stop with these words.
+            - name: Start what was pushed
+              env:
+                  SERVER: ghcr.io/wirecore/wirelock@${{ steps.server.outputs.digest }}
+                  CLI: ghcr.io/wirecore/wirelock-cli@${{ steps.cli.outputs.digest }}
+              run: |
+                  says() {
+                    out=$(docker run --rm --pull always --platform "$1" "${@:3}" 2>&1 || true)
+                    if ! grep -Fq -- "$2" <<< "$out"; then echo "::error::$3 does not start on $1"; echo "$out"; exit 1; fi
+                  }
+                  for platform in linux/amd64 linux/arm64; do
+                    says "$platform" 'missing or invalid: ' "$SERVER" node dist/index.js
+                    says "$platform" 'Usage:' "$CLI" --help
+                  done
+
     # The extension for Chrome and Firefox, in a draft.
     packages:
         needs: [verify, checks]
@@ -162,15 +194,17 @@ jobs:
                   sha256sum "${zips[@]}" | tee SHA256SUMS
                   node "$GITHUB_WORKSPACE/scripts/release-notes.mjs" "$VERSION" > "$RUNNER_TEMP/notes.md"
                   about=(--title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$PRERELEASE")
-                  if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft); then
+                  if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> "$RUNNER_TEMP/error"); then
                     if [ "$draft" != true ]; then echo "::error::$VERSION is published already"; exit 1; fi
                     gh release edit "$VERSION" "${about[@]}"
                     gh release upload "$VERSION" "${zips[@]}" SHA256SUMS --clobber
                   else
+                    # Any other error could hide a draft.
+                    if ! grep -Fxq 'release not found' "$RUNNER_TEMP/error"; then cat "$RUNNER_TEMP/error"; exit 1; fi
                     gh release create "$VERSION" "${zips[@]}" SHA256SUMS "${about[@]}" --draft --verify-tag
                   fi
 
-    # Each step can run again with the same result.
+    # Until the last step has succeeded, it can run again with the same result.
     publish:
         needs: [verify, checks, images, packages]
         if: ${{ !github.event.repository.private }}
@@ -187,6 +221,14 @@ jobs:
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
+            # A single job can be run again at any time, and this one runs after it without `verify`.
+            - name: It is still a draft, and the tag still at this commit
+              run: |
+                  draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft)
+                  if [ "$draft" != true ]; then echo "::error::$VERSION is published already, there is nothing left to do"; exit 1; fi
+                  # For a tag with a message, the second line is the commit.
+                  commit=$(git ls-remote origin "refs/tags/$VERSION" "refs/tags/$VERSION^{}" | tail -n 1 | cut -f 1)
+                  if [ "$commit" != "$(git rev-parse HEAD)" ]; then echo "::error::the tag $VERSION has been moved, make a new version"; exit 1; fi
             - name: The draft is complete
               run: |
                   gh release download "$VERSION" --dir "$RUNNER_TEMP/draft"
@@ -217,11 +259,18 @@ jobs:
                   CLI: ${{ needs.images.outputs.cli }}
                   TAGS: ${{ steps.tags.outputs.tags }}
               run: |
+                  images=("wirecore/wirelock@$SERVER" "wirecore/wirelock-cli@$CLI" "ghcr.io/wirecore/wirelock@$SERVER" "ghcr.io/wirecore/wirelock-cli@$CLI")
+                  for image in "${images[@]}"; do
+                    name="${image%@*}:$VERSION"
+                    if digest=$(docker buildx imagetools inspect "$name" --format '{{.Manifest.Digest}}' 2> "$RUNNER_TEMP/error"); then
+                      if [ "$digest" != "${image#*@}" ]; then echo "::error::$name is another image already, make a new version"; exit 1; fi
+                    elif ! grep -Fq "$name: not found" "$RUNNER_TEMP/error"; then
+                      cat "$RUNNER_TEMP/error"
+                      exit 1
+                    fi
+                  done
                   for tag in $TAGS; do
-                    for registry in '' ghcr.io/; do
-                      docker buildx imagetools create -t "${registry}wirecore/wirelock:$tag" "${registry}wirecore/wirelock@$SERVER"
-                      docker buildx imagetools create -t "${registry}wirecore/wirelock-cli:$tag" "${registry}wirecore/wirelock-cli@$CLI"
-                    done
+                    for image in "${images[@]}"; do docker buildx imagetools create -t "${image%@*}:$tag" "$image"; done
                   done
             - name: Publish the release
               env:
