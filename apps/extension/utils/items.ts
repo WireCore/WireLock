@@ -147,6 +147,23 @@ export function folderUrls(items: ReadableItem[], id: string): string[] {
 		.map((i) => i.url);
 }
 
+// `folderUrls` of any folder, but goes through all entries only once
+export function urlsOfFolders(items: ReadableItem[]): (id: string) => string[] {
+	const sorted = [...items].sort(byOrder).map((item, at) => ({ item, at }));
+	const inside = Map.groupBy(sorted, ({ item }) => item.parentId);
+	return (id) => {
+		// A Set visits every member once, so cycles end
+		const ids = new Set([id]);
+		const found: { url: string; at: number }[] = [];
+		for (const parent of ids)
+			for (const { item, at } of inside.get(parent) ?? []) {
+				ids.add(item.id);
+				if (item.type === 'bookmark') found.push({ url: item.url, at });
+			}
+		return found.sort((a, b) => a.at - b.at).map(({ url }) => url);
+	};
+}
+
 const linesOf = (note: Note) =>
 	note.content
 		.split('\n')

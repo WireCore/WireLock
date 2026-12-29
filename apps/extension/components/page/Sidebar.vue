@@ -19,7 +19,7 @@
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import TagToggles from '@@/components/TagToggles.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
-	import { folderLabel, folderTree, folderUrls } from '@@/utils/items';
+	import { folderTree, labelsOf, urlsOfFolders } from '@@/utils/items';
 	import type { ReadableItem, Kind, Unreadable, Vault } from '@@/types/items';
 
 	// A component name needs two words
@@ -86,28 +86,34 @@
 					: count((i) => i.type === kind),
 		}))
 	);
-	const foldersOf = (vaultId: string) =>
-		folderTree(props.items.filter((i) => i.vaultId === vaultId)).map(
-			({ folder, depth }) => ({
-				folder,
-				// The indent says it only to the eye
-				parents: folderLabel(props.items, folder.parentId),
-				// Deeper ones stay readable
-				indent: `${26 + Math.min(depth, 5) * 16}px`,
-				count: count(
-					(i) => i.type !== 'folder' && i.parentId === folder.id
-				),
-			})
+	const tree = computed(() => {
+		// Once per change: per folder it would walk all entries again for each one
+		const labels = labelsOf(props.items);
+		const urlsIn = urlsOfFolders(props.items);
+		const inside = Map.groupBy(
+			props.items.filter((i) => i.type !== 'folder'),
+			(i) => i.parentId
 		);
-	const tree = computed(() =>
-		props.vaults.map((vault) => ({
+		const foldersOf = (vaultId: string) =>
+			folderTree(props.items.filter((i) => i.vaultId === vaultId)).map(
+				({ folder, depth }) => ({
+					folder,
+					// The indent says it only to the eye
+					parents: labels.get(folder.parentId ?? ''),
+					// Deeper ones stay readable
+					indent: `${26 + Math.min(depth, 5) * 16}px`,
+					count: inside.get(folder.id)?.length ?? 0,
+					urls: urlsIn(folder.id),
+				})
+			);
+		return props.vaults.map((vault) => ({
 			vault,
 			folders: foldersOf(vault.id),
 			count:
 				count((i) => i.type !== 'folder' && i.vaultId === vault.id) +
 				props.unreadable.filter((i) => i.vaultId === vault.id).length,
-		}))
-	);
+		}));
+	});
 
 	const entry =
 		'focus-visible:outline-fg hover:bg-line flex min-h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left focus-visible:outline-2';
@@ -202,10 +208,11 @@
 							parents,
 							indent,
 							count: size,
+							urls,
 						} in folders"
 						:key="folder.id"
 					>
-						<OpenMenu :urls="folderUrls(items, folder.id)">
+						<OpenMenu :urls="urls">
 							<button
 								type="button"
 								:data-folder="folder.id"

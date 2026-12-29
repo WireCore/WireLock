@@ -387,6 +387,31 @@ test('opens all links of a folder from its actions', async () => {
 	);
 });
 
+test('opens the links of a folder from its menu in the sidebar', async () => {
+	await addFolder('Docs');
+	const menu = page.getByRole('menuitem', { name: 'In Fenster öffnen' });
+	await side('Docs').click({ button: 'right' });
+	// Nothing to open yet
+	await expect(menu).toBeHidden();
+
+	await addBookmark('First', 'example.com/1', 'Docs');
+	await addBookmark('Elsewhere', 'example.com/2');
+	await addBookmark('Second', 'example.com/3', 'Docs');
+	await page.evaluate(() => {
+		chrome.windows.create = ((options: { url: string[] }) => {
+			document.body.dataset.opened = options.url.join(' ');
+			return Promise.resolve({});
+		}) as typeof chrome.windows.create;
+	});
+	await side('Docs').click({ button: 'right' });
+	await menu.click();
+
+	await expect(page.locator('body')).toHaveAttribute(
+		'data-opened',
+		'https://example.com/1 https://example.com/3'
+	);
+});
+
 test('moves entries by dragging onto the sidebar', async () => {
 	await addFolder('Docs');
 	await addBookmark('Example', 'example.com');

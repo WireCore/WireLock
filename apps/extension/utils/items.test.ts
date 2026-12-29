@@ -13,6 +13,7 @@ import {
 	previewOf,
 	folderTree,
 	labelsOf,
+	urlsOfFolders,
 	readable,
 	tagsOf,
 } from './items';
@@ -316,6 +317,39 @@ describe('the tags of an entry', () => {
 		]);
 		expect(tagsOf(bookmark('a'), tags)).toEqual([]);
 		expect(tagsOf(folder('f'), tags)).toEqual([]);
+	});
+});
+
+describe('urlsOfFolders', () => {
+	it('gives every folder what folderUrls does, also in a cycle', () => {
+		const items = [
+			// Of the same age: they stay in the order of the list
+			bookmark('late', 'b', 5),
+			bookmark('one', 'b', 2),
+			bookmark('two', 'a', 2),
+			bookmark('three', 'b', 2),
+			folder('a'),
+			folder('b', 'a'),
+			folder('empty', 'a'),
+			{ ...note('Not a link'), parentId: 'a' },
+			bookmark('top', null, 1),
+			bookmark('lost', 'gone', 1),
+			folder('orphan', 'gone'),
+			bookmark('kept', 'orphan', 3),
+			...cycle.map((i) => ({
+				...i,
+				id: `cycle-${i.id}`,
+				parentId: i.parentId && `cycle-${i.parentId}`,
+			})),
+		];
+		const urlsIn = urlsOfFolders(items);
+		expect(urlsIn('a')).toEqual(
+			['one', 'two', 'three', 'late'].map((i) => `https://${i}.example/`)
+		);
+		expect(urlsIn('empty')).toEqual([]);
+		expect(urlsIn('cycle-a')).toHaveLength(1);
+		for (const { id } of items)
+			expect(urlsIn(id)).toEqual(folderUrls(items, id));
 	});
 });
 

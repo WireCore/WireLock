@@ -2,7 +2,7 @@ import { computed, nextTick, ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isDate } from '@wirelock/core';
 import type { Item, SavingMethod, Trashed } from '../types/items';
-import { folderLabel, readable, titleOf, vaultLabel } from '../utils/items';
+import { labelsOf, readable, titleOf, vaultLabel } from '../utils/items';
 import { daysLeft, trashGroup, trashRoots } from '../utils/trash';
 import { useItems } from './useItems';
 import { useRowLimit } from './useRowLimit';
@@ -39,7 +39,7 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 	// How many are not shown yet
 	const rest = computed(() => Math.max(0, roots.value.length - limit.value));
 	const rows = computed(() => {
-		const live = readable(items.value);
+		const labels = labelsOf(readable(items.value));
 		const date = new Intl.DateTimeFormat(locale.value, {
 			day: 'numeric',
 			month: 'long',
@@ -53,7 +53,7 @@ export function useTrashList(root: Readonly<Ref<HTMLElement | null>>) {
 			const place = [
 				vaultLabel(vaults.value, item.vaultId),
 				item.type !== 'unreadable' &&
-					(folderLabel(live, item.parentId) ||
+					(labels.get(item.parentId ?? '') ||
 						(!folder && t('entry.noFolder'))),
 			]
 				.filter(Boolean)
