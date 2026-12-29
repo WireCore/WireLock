@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
+import { large } from '../lib/body.js';
 import {
 	accountRecord,
 	id,
@@ -74,7 +75,7 @@ export function registerRecoveryRoutes(app: FastifyInstance): void {
 		return reply.status(204).send();
 	});
 
-	app.post('/api/v1/keys/me/restore', async (request) => {
+	app.post('/api/v1/keys/me/restore', large, async (request) => {
 		const caller = callerOf(await requireSession(request));
 		const sent = restored.parse(request.body);
 		return { revision: await recovery.restore(caller, sent) };

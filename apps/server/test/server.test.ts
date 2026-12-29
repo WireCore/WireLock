@@ -158,7 +158,7 @@ describe('errors', () => {
 		expect(bad.json()).toEqual({ code: 'V-IP' });
 	});
 
-	it('takes bodies up to 1 MB', async () => {
+	it('takes bodies up to 64 KiB', async () => {
 		const app = await buildApp();
 		app.post('/echo', () => ({}));
 		const post = (payload: string) =>
@@ -168,7 +168,7 @@ describe('errors', () => {
 				headers: { 'content-type': 'application/json' },
 				payload,
 			});
-		const max = JSON.stringify('x'.repeat(1024 * 1024 - 2));
+		const max = JSON.stringify('x'.repeat(64 * 1024 - 2));
 		expect((await post(max)).statusCode).toBe(200);
 		const large = await post(`${max} `);
 		expect(large.statusCode).toBe(413);

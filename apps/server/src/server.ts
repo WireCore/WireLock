@@ -8,6 +8,7 @@ import Fastify, {
 } from 'fastify';
 import { ZodError } from 'zod';
 import prisma from './database.js';
+import { BODY_LIMIT } from './lib/body.js';
 import { env } from './lib/env.js';
 import { ApiError } from './lib/errors.js';
 import { registerAuthRoutes } from './routes/auth.route.js';
@@ -26,13 +27,16 @@ import { onRepeat } from './services/KeyService.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 /// `renewalBodyMs`: see `registerVaultRoutes`, for tests.
+/// `requestMs`: how long a request may take to arrive. A client gives up after two minutes.
 export async function buildApp(
 	options: {
 		log?: { write(line: string): void };
 		renewalBodyMs?: number;
+		requestMs?: number;
 	} = {}
 ): Promise<FastifyInstance> {
 	const trust = env.TRUST_PROXY;
+	const { requestMs = 2 * 60_000 } = options;
 	const app: FastifyInstance = Fastify({
 		logger: options.log
 			? {
@@ -47,6 +51,14 @@ export async function buildApp(
 				? (_address: string, hop: number) => hop < trust
 				: trust,
 		frameworkErrors: sendError,
+		bodyLimit: BODY_LIMIT,
+		// Without it there is no end: a body that stalls would stay in memory.
+		requestTimeout: requestMs,
+		http: {
+			// The default of Node. It must not be longer than the whole request.
+			headersTimeout: requestMs / 2,
+			connectionsCheckingInterval: requestMs / 20,
+		},
 	});
 	app.setErrorHandler(sendError);
 	onRepeat((code) => app.log.warn({ code }, 'transaction repeated'));

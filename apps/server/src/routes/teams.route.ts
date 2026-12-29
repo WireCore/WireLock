@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { large } from '../lib/body.js';
 import { id, publicKey, teamId } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { forTeamKey, renewTeamKey } from '../services/RenewService.js';
@@ -77,12 +78,16 @@ export function registerTeamRoutes(app: FastifyInstance): void {
 		return forTeamKey(caller, teamId.parse(request.params.id));
 	});
 
-	app.post<Params>('/api/v1/teams/:id/keys/renew', async (request, reply) => {
-		const caller = callerOf(await requireSession(request));
-		const team = teamId.parse(request.params.id);
-		await renewTeamKey(caller, team, renewedKey.parse(request.body));
-		return reply.status(204).send();
-	});
+	app.post<Params>(
+		'/api/v1/teams/:id/keys/renew',
+		large,
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const team = teamId.parse(request.params.id);
+			await renewTeamKey(caller, team, renewedKey.parse(request.body));
+			return reply.status(204).send();
+		}
+	);
 
 	const member = '/api/v1/teams/:id/members/:memberId';
 	app.post<Member>(member, async (request, reply) => {

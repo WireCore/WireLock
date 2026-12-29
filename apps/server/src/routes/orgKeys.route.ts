@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
+import { large } from '../lib/body.js';
 import {
 	id,
 	memberProof,
@@ -140,12 +141,16 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 		}
 	);
 
-	app.put<Params>('/api/v1/orgs/:id/membership-key/pins', async (request) => {
-		const caller = callerOf(await requireSession(request));
-		const body = newPins.parse(request.body);
-		const { id } = request.params;
-		return { revision: await orgKeys.putPins(caller, id, body) };
-	});
+	app.put<Params>(
+		'/api/v1/orgs/:id/membership-key/pins',
+		large,
+		async (request) => {
+			const caller = callerOf(await requireSession(request));
+			const body = newPins.parse(request.body);
+			const { id } = request.params;
+			return { revision: await orgKeys.putPins(caller, id, body) };
+		}
+	);
 
 	app.get<Params>(
 		'/api/v1/orgs/:id/membership-key/renew',
@@ -157,6 +162,7 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 
 	app.post<Params>(
 		'/api/v1/orgs/:id/membership-key/renew',
+		large,
 		async (request, reply) => {
 			const caller = callerOf(await requireSession(request));
 			const key = renewedMembershipKey.parse(request.body);
@@ -186,12 +192,16 @@ export function registerOrgKeyRoutes(app: FastifyInstance): void {
 		return renewals.forOrgKey(caller, request.params.id);
 	});
 
-	app.post<Params>('/api/v1/orgs/:id/keys/renew', async (request, reply) => {
-		const caller = callerOf(await requireSession(request));
-		const key = renewedOrgKey.parse(request.body);
-		await renewals.renewOrgKey(caller, request.params.id, key);
-		return reply.status(204).send();
-	});
+	app.post<Params>(
+		'/api/v1/orgs/:id/keys/renew',
+		large,
+		async (request, reply) => {
+			const caller = callerOf(await requireSession(request));
+			const key = renewedOrgKey.parse(request.body);
+			await renewals.renewOrgKey(caller, request.params.id, key);
+			return reply.status(204).send();
+		}
+	);
 
 	app.put<Params>('/api/v1/orgs/:id/keys', async (request, reply) => {
 		const caller = callerOf(await requireSession(request));

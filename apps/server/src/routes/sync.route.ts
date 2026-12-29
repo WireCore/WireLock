@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import prisma from '../database.js';
+import { large } from '../lib/body.js';
 import { change, id } from '../lib/format.js';
 import { requireSession } from '../lib/fresh.js';
 import { apply } from '../services/ChangeService.js';
@@ -28,7 +29,7 @@ const outbox = z.strictObject({
 });
 
 export function registerSyncRoutes(app: FastifyInstance): void {
-	app.post('/api/v1/sync', async (request) => {
+	app.post('/api/v1/sync', large, async (request) => {
 		const { user, session } = await requireSession(request);
 		const body = known.parse(request.body);
 		if (user.role !== 'service') return sync(user.id, body);
@@ -40,7 +41,7 @@ export function registerSyncRoutes(app: FastifyInstance): void {
 
 	app.post(
 		'/api/v1/changes',
-		{ bodyLimit: 4 * 1024 * 1024 },
+		{ ...large, bodyLimit: 4 * 1024 * 1024 },
 		async (request) => {
 			const { user } = await requireSession(request);
 			const { epochs, changes, keys } = outbox.parse(request.body);

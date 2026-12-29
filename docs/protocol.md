@@ -156,10 +156,12 @@ a vault is [renewed](#renewing-keys).
 | `POST …/recovery-requests`                 | 5 per hour, account and organisation      |
 | A new record or a request for recovery     | 7 days, then it ends                      |
 | `sync` and writing of one account at once  | 1 runs, 30 wait, then `RL`                |
-| Body                                       | 1 MiB; `changes` 4 MiB; `auth` 16 KiB     |
-| Body of `POST /vaults/<id>/renew`          | 16 MiB                                    |
-| Such renewals at once                      | 1 per account, 2 in all, or `RL`          |
-| Time for the body of such a renewal        | 2 minutes, then the connection is closed  |
+| Body                                       | 64 KiB; `/api/auth/…` 16 KiB              |
+| Body of `sync`, `POST /keys/me`, `restore` | 1 MiB                                     |
+| Body of `PUT …/pins`, `POST …/renew`       | 1 MiB, but that of a vault 16 MiB         |
+| Body of `changes`                          | 4 MiB                                     |
+| Renewals of vault keys at once             | 1 per account, 2 in all, or `RL`          |
+| Time until a request has arrived           | 2 minutes, then the connection is closed  |
 | Body of `/wc/v1/events`                    | 64 MiB, at most 100 events                |
 | Changes per request                        | 1 to 200                                  |
 | `d` of an entry                            | 1,048,576 characters                      |
@@ -176,6 +178,9 @@ a vault is [renewed](#renewing-keys).
 | Organisations a person owns, to create one | 20                                        |
 | Name of an organisation or a team          | 1 to 255 characters                       |
 | Events per answer of `audit`               | 100, kept for 90 days                     |
+
+Where a body can be larger than 64 KiB, the server checks the session, or the token of WireCloud, before it
+reads it: without one the answer is `A-UA`, whatever the body is.
 
 Vaults of organisations and their entries do not count for the account. Two members who
 write at the same moment can exceed the entries of an organisation a little.

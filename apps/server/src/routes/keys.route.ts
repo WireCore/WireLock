@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { large } from '../lib/body.js';
 import { accountRecord, bytes, id, userKeyId, vault } from '../lib/format.js';
 import { requireFresh, requireSession } from '../lib/fresh.js';
 import * as proofs from '../services/KeyProofService.js';
@@ -44,7 +45,7 @@ export function registerKeyRoutes(app: FastifyInstance): void {
 		return keys.get(user.id);
 	});
 
-	app.post('/api/v1/keys/me', async (request, reply) => {
+	app.post('/api/v1/keys/me', large, async (request, reply) => {
 		const { user } = await requireSession(request);
 		const revision = await keys.create(
 			user.id,
