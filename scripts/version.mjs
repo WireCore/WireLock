@@ -1,4 +1,5 @@
-// Single tool for the release version: `check [--tag <tag>]` and `set <version>`.
+// Single tool for the release version: `check [--tag <tag>]`, `set <version>` and
+// `tags <version>` with the published versions on standard input.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -54,6 +55,23 @@ export function setVersion(root, version) {
 	}
 }
 
+// The tags of an image. `X.Y` and `latest` never go back to an older version.
+export function imageTags(version, published) {
+	if (version.includes('-')) return [version];
+	const higher = published.filter(
+		(v) =>
+			isValidVersion(v) &&
+			!v.includes('-') &&
+			v.localeCompare(version, 'en', { numeric: true }) > 0
+	);
+	const minor = version.replace(/\.[0-9]+$/, '');
+	return [
+		version,
+		...(higher.some((v) => v.startsWith(`${minor}.`)) ? [] : [minor]),
+		...(higher.length ? [] : ['latest']),
+	];
+}
+
 function main(args) {
 	const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 	const [cmd, arg, extra] = args;
@@ -81,9 +99,13 @@ function main(args) {
 			stdio: 'inherit',
 		});
 		console.log(arg);
+	} else if (cmd === 'tags' && isValidVersion(arg)) {
+		console.log(
+			imageTags(arg, readFileSync(0, 'utf8').split('\n')).join('\n')
+		);
 	} else {
 		throw new Error(
-			'usage: version.mjs check [--tag <tag>] | set <X.Y.Z[-rc.N]>'
+			'usage: version.mjs check [--tag <tag>] | set <X.Y.Z[-rc.N]> | tags <X.Y.Z[-rc.N]>'
 		);
 	}
 }

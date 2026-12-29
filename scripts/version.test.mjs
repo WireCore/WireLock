@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
 	VERSION_FILES,
 	checkVersions,
+	imageTags,
 	isValidVersion,
 	readVersion,
 	setVersion,
@@ -82,6 +83,70 @@ test('set rejects v1.2.3, 1.2 and 1.2.3-beta', () => {
 		assert.throws(() => setVersion(dir, bad), /invalid version/);
 		assert.equal(readVersion(dir, VERSION_FILES[0]), '0.1.0');
 	}
+});
+
+test('set takes a final version and a candidate', () => {
+	for (const version of ['0.3.0', '0.3.0-rc.1']) {
+		const dir = fixture('0.2.0');
+		setVersion(dir, version);
+		assert.deepEqual(checkVersions(dir, version), { version, diffs: [] });
+	}
+});
+
+for (const tag of [
+	'v0.3.0',
+	'0.3',
+	'0.3.0x',
+	'0.3.0-beta',
+	'0.3.0-rc',
+	'0.3.0-rc.1.2',
+	'0.3.0\n',
+	'0.3.0;id',
+	'',
+])
+	test(`check refuses the tag ${JSON.stringify(tag)}`, () => {
+		const { diffs } = checkVersions(fixture('0.3.0'), tag);
+		assert.ok(diffs.some((d) => d.file === '--tag'));
+	});
+
+test('check refuses a tag which is only the start of the version', () => {
+	assert.notEqual(
+		checkVersions(fixture('0.3.0-rc.1'), '0.3.0').diffs.length,
+		0
+	);
+	assert.notEqual(
+		checkVersions(fixture('0.3.0-rc.10'), '0.3.0-rc.1').diffs.length,
+		0
+	);
+});
+
+test('a candidate gets only its own tag', () => {
+	assert.deepEqual(imageTags('0.3.0-rc.1', []), ['0.3.0-rc.1']);
+});
+
+test('the highest final version gets all tags', () => {
+	const all = ['0.3.0', '0.3', 'latest'];
+	assert.deepEqual(imageTags('0.3.0', []), all);
+	assert.deepEqual(imageTags('0.3.0', ['0.2.9', '0.3.0']), all);
+	assert.deepEqual(imageTags('0.10.0', ['0.9.0']), [
+		'0.10.0',
+		'0.10',
+		'latest',
+	]);
+});
+
+test('an older version takes no tag from a higher one', () => {
+	assert.deepEqual(imageTags('0.3.1', ['0.3.0', '0.4.0']), ['0.3.1', '0.3']);
+	assert.deepEqual(imageTags('0.3.9', ['0.3.10']), ['0.3.9']);
+	assert.deepEqual(imageTags('1.0.1', ['1.1.0', '1.0.2']), ['1.0.1']);
+});
+
+test('published candidates and other tags do not count', () => {
+	assert.deepEqual(imageTags('0.3.0', ['0.4.0-rc.1', 'old', '']), [
+		'0.3.0',
+		'0.3',
+		'latest',
+	]);
 });
 
 test('the list of version files covers every workspace package.json', () => {
