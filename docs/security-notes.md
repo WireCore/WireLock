@@ -108,7 +108,9 @@ read, saved or synced: the extension and the server never tell it.
 **Access that is taken ends at once** when WireCloud reports it, within seconds, and
 otherwise **at the latest after 12 hours**, when the session is over. While the server
 cannot load the keys of WireCloud, it goes on trusting the last ones, even if one was
-withdrawn meanwhile. Taking access deletes nothing: the vaults stay on the server, and
+withdrawn meanwhile. If the report that somebody has joined a team arrives only after a sign-in
+which already knew that they had left it again, they are in the team until the report of that,
+which comes right after it. Taking access deletes nothing: the vaults stay on the server, and
 the copy on a device can still be opened there with the master password.
 
 **Whoever controls WireCloud can sign in as anyone** on this server: read the encrypted
