@@ -73,16 +73,24 @@ the changelog change.
     docker compose exec wirelock_dev sh -c 'cd /workspace && node scripts/version.mjs set X.Y.Z && node scripts/version.mjs check'
     ```
 
-3. **Commit and push to `main`**, and wait until the CI is green.
-4. **[Check by hand](#check-by-hand)** what no test can.
-5. **Tag.** One tag at a time: if one release runs and another one waits, a third tag cancels the waiting one.
+3. **Helper images.** Before a candidate, look whether the three images with a digest in `release.yml` (QEMU,
+   BuildKit and the scanner for the SBOM) have a newer version, and put in its tag and digest. Dependabot
+   renews only the actions.
+
+    ```bash
+    docker buildx imagetools inspect moby/buildkit:vX.Y.Z --format '{{.Manifest.Digest}}'
+    ```
+
+4. **Commit and push to `main`**, and wait until the CI is green.
+5. **[Check by hand](#check-by-hand)** what no test can.
+6. **Tag.** One tag at a time: if one release runs and another one waits, a third tag cancels the waiting one.
 
     ```bash
     git tag X.Y.Z
     git push origin X.Y.Z
     ```
 
-6. **Watch the run** under _Actions → Release_:
+7. **Watch the run** under _Actions → Release_:
 
     | Job        | What it does                                                                                      |
     | ---------- | ------------------------------------------------------------------------------------------------- |
@@ -93,10 +101,10 @@ the changelog change.
     | `draft`    | Puts the zips into a draft of the release.                                                        |
     | `publish`  | Compares the draft with what `packages` has made, tags the images, then publishes the release.    |
 
-7. **Look at the result:** the release has two zips, `SHA256SUMS` and the right text. A candidate is marked as
+8. **Look at the result:** the release has two zips, `SHA256SUMS` and the right text. A candidate is marked as
    a pre-release. Both images can be pulled from both registries. A final version is also `X.Y` and `latest`,
    a candidate is not.
-8. For a final version: [the store](#the-chrome-web-store).
+9. For a final version: [the store](#the-chrome-web-store).
 
 ## When a run stops
 
