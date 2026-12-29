@@ -61,9 +61,10 @@ In the database, and so in every backup:
   passwords offline, slowed down by Argon2id. A long master password is the
   protection against that.
 
-While it runs, the server also sees the login password when someone signs in, and
-when which account writes how much. Therefore the login password must not be the
-master password. WireLock checks that wherever it can, but not if someone changes
+While it runs, the server also sees the login password when someone signs in,
+when which account writes how much, and with each request the language in which WireLock
+is shown, for the language of its mails. It does not store the language. Therefore the
+login password must not be the master password. WireLock checks that wherever it can, but not if someone changes
 the master password to the login password while a move to the server is
 interrupted: then the server knows both. Choose another master password after
 that.
@@ -237,6 +238,11 @@ better shared with single people whose keys were compared.
 
 ## What others can find out
 
+- **In an organisation, every member sees** the e-mail address, role, teams and public key of all others,
+  with WireCloud also their names and whether their access rests or ends. Whoever can open a
+  vault sees who else has access to it. Owners and admins also see the log and the invitations
+  with their addresses and codes. The admin of the server sees the invitations to the server.
+  Whoever has a code to join an organisation sees its name, the role and the team before joining.
 - Whether an address has an account: not from signing in or from the codes by
   mail. **A server without e-mail reveals it when someone signs up**, because it
   has to say that the address is taken. With `REGISTRATION=invite` only someone

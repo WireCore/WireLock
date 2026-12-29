@@ -117,7 +117,7 @@ shows an extension after those that have one.
 
 | Permission                                             | Reason to enter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                                              | Stores the encrypted vaults and the settings. While WireLock is unlocked, the key is in the session storage, which is only in memory.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `storage`                                              | Stores the encrypted vaults and the settings. If the user connects to a server, also its address, the user's e-mail address, the session token and, for organisations, their names, teams and roles, all of this without encryption, because the sync also works while WireLock is locked. While WireLock is unlocked, the key is in the session storage, which is only in memory.                                                                                                                                                      |
 | `tabs`                                                 | Reads the address and title of the current tab when the user opens the popup or saves the page, and those of all tabs of the window when the user chooses "Save tabs". Also finds an open WireLock tab, to switch to it instead of opening another one, and recognises its own sign-in window by its address. Only what the user saves is stored.                                                                                                                                                                                       |
 | `alarms`                                               | Locks WireLock after the time the user has chosen, deletes entries after 30 days in the trash, and syncs with the user's server at regular times.                                                                                                                                                                                                                                                                                                                                                                                       |
 | `contextMenus`                                         | Adds "Save to WireLock" to the menu of pages and links. The user can switch it off.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -138,17 +138,17 @@ that before a package is made.
 The form asks which types of data the extension collects. The policy of the store also counts what is only
 handled on the device or sent to the user's own server, so these are ticked:
 
-| Type in the form                    | Answer | Why                                                                                                                             |
-| ----------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Personally identifiable information | Yes    | The e-mail address for signing in to the user's server.                                                                         |
-| Health information                  | No     |                                                                                                                                 |
-| Financial and payment information   | No     |                                                                                                                                 |
-| Authentication information          | Yes    | Login password, codes and session token for the user's server. The master password is used on the device only.                  |
-| Personal communications             | No     |                                                                                                                                 |
-| Location                            | No     | It is not asked for. A server sees the IP address of each request, as always on the web.                                        |
-| Web history                         | Yes    | Not the history of the browser, but addresses and titles of pages which the user saves, and requests to them by the link check. |
-| User activity                       | No     | Clicks and input are not recorded.                                                                                              |
-| Website content                     | Yes    | Titles and links which the user saves. The content of pages is not read.                                                        |
+| Type in the form                    | Answer | Why                                                                                                                                                                                   |
+| ----------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Personally identifiable information | Yes    | The e-mail address for signing in to the user's server. In an organisation also the e-mail addresses of other members and of invited people, and with WireCloud the names of members. |
+| Health information                  | No     |                                                                                                                                                                                       |
+| Financial and payment information   | No     |                                                                                                                                                                                       |
+| Authentication information          | Yes    | Login password, codes and session token for the user's server. The master password is used on the device only.                                                                        |
+| Personal communications             | No     |                                                                                                                                                                                       |
+| Location                            | No     | It is not asked for. A server sees the IP address of each request, as always on the web.                                                                                              |
+| Web history                         | Yes    | Not the history of the browser, but addresses and titles of pages which the user saves, and requests to them by the link check.                                                       |
+| User activity                       | No     | Clicks and input are not recorded. The server of an organisation notes who changed which entry, for its owners and admins, see below.                                                 |
+| Website content                     | Yes    | Titles and links which the user saves. The content of pages is not read.                                                                                                              |
 
 All three statements below it are true, tick them: no sale or transfer to third parties outside of the approved
 use cases, no use for anything but the single purpose, no use for creditworthiness or lending.
@@ -179,9 +179,13 @@ verification, without which nothing can be published.
   `https` only, except on `localhost`. The link check does call up bookmarks which are saved with `http`, as
   their page has no other address.
 - **Data at rest:** the FAQ of the store asks for strong encryption. Vaults and entries have that. The session
-  token, the e-mail address, the address of the server and the settings are in the storage of the extension
-  without it, because the sync also works while WireLock is locked. [privacy.md](privacy.md#what-is-not-encrypted)
-  says so.
+  token, the e-mail address, the address of the server, the names, teams and roles of organisations and the
+  settings are in the storage of the extension without it, because the sync also works while WireLock is
+  locked. [privacy.md](privacy.md#what-is-not-encrypted) says so.
+- **User activity:** in an organisation, the server keeps for 90 days who created, changed or deleted which entry,
+  by internal IDs, and shows it to owners and admins. The answer above takes the type to mean clicks, mouse
+  movements and keystrokes. Compare that with the examples in the form, which the pages below do not show. If
+  they include such a log, tick it: the policy describes it.
 - **Consent:** WireLock asks in its own pages before it handles anything: where to store the entries, which
   server to connect to, and, for the link check, with a text about what others see.
 

@@ -168,11 +168,15 @@ These are known; a report that goes beyond them is welcome.
   such changes, check that your recovery key still works, or create a new one
   once the devices have synced. A server refuses the second change instead.
 - With a server, the device keeps its address, your e-mail address and the token
-  of the session unencrypted in the browser's storage. The token gives access to
-  the encrypted entries, and lets someone change or delete them. It does not give
+  of the session unencrypted in the browser's storage. For an
+  organisation it also keeps its name, those of its teams, your role and rights, and
+  by internal IDs who is in which team and who is owner or admin. The token gives
+  access to the encrypted entries, and lets someone change or delete them. It does not give
   the login password, the master password or a readable entry. The token of an
   admin also lets someone list the invitation codes with the e-mail addresses
-  they are for, create codes and withdraw them. Signing out
+  they are for, create codes and withdraw them. In an organisation, a
+  token shows the members with their e-mail addresses, and that of an owner or admin
+  also the log and the invitations. Signing out
   first removes it and the copy from the device and only then ends the session on
   the server. If the server cannot be reached at that moment, or the page is closed
   before, the session stays valid there for up to 30 days, with WireCloud for up to

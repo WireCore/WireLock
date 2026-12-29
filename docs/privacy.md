@@ -22,6 +22,8 @@ independently audited.
   readable form.
 - **With a server of your own:** its address, your e-mail address, your login password and, if you use
   them, codes for signing in.
+- **In an organisation:** the e-mail addresses, roles and teams of the other members, with WireCloud also
+  their names, and the e-mail addresses of people who are invited.
 
 WireLock uses all this only to keep, find, sync and share your entries.
 
@@ -47,8 +49,13 @@ On your device:
   and since when an entry has been in the trash,
 - the names you gave your passkeys, and when you set them up,
 - the results of the link check: which entry, by its internal ID, answered when and with which status,
-- with a server: its address, your e-mail address, the token of your session, the state of the sync, and
-  for organisations their names, those of their teams and your role.
+- with a server: its address, your e-mail address, the token of your session, the state of the sync, and when
+  entries and vaults were last changed,
+- in an organisation: its name and those of all its teams, your role, which vaults belong to it and what you may
+  do in them, and, by internal IDs without names, who is in which team, who is an owner or admin, whose keys
+  need a look, and where you have asked for a new access.
+
+The list of members with their names and e-mail addresses is only in memory, not stored on your device.
 
 In the browser cloud, the maker of the browser sees the numbers, sizes and times of the second point.
 
@@ -65,12 +72,35 @@ Only if you choose _WireLock server_. The browser asks you first for access to t
 then signs you in and syncs changes, also at regular times in the background and while it is locked. The
 server gets your entries only encrypted. It never gets the master password or the recovery key.
 
-It does see your e-mail address and login password, when you sign in and write, your IP address, how many
-entries you have and how large they are, and in an organisation who shares which vault with whom. The login
-password is stored there as a hash. The full list is in
-[security-notes.md](security-notes.md#what-it-sees).
+It does see your e-mail address and login password, when you sign in and write, your IP address, the language
+WireLock is set to, how many entries you have and how large they are. The login password is stored there as a
+hash. The full list is in [security-notes.md](security-notes.md#what-it-sees).
 
 Whoever runs the server is responsible for it, and can tell you how long its logs and backups are kept.
+
+#### In an organisation
+
+On a server, people can share vaults in an organisation. Then others learn more about you. Your private vaults
+stay closed to all of them.
+
+- **The server** gets, readable, the names of the organisation and its teams, the e-mail addresses of people who
+  are invited, who is a member with which role and in which team, and who shares which vault with whom. Never the
+  name of a vault or what is in it.
+- **Every member** sees the e-mail address, role, teams and public key of all other members, with WireCloud also
+  their names and whether their access rests or ends. Whoever can open a vault also sees who else has access
+  to it and with which right.
+- **Owners and admins can read every vault of the organisation,** also if nobody has shared it with them. An
+  organisation starts like this. They can switch it off, and then read only what is shared with them or their
+  teams. What they have read before stays known to them.
+- **A provisioner,** a service which owners and admins can set up to hand out keys, can open all these vaults too.
+- **Owners and admins can read a log** of who changed members, roles, teams, vaults and shares, and who created,
+  changed or deleted which entry, and when. It names entries by their internal ID, never says who has read
+  something, and is deleted after 90 days.
+- **Owners and admins also see the invitations** with e-mail address and code. If they may restore access and you
+  ask for it, those who can help see that, and get an e-mail with your address if the server sends mail.
+
+If a server is in the wrong hands, it can invent a member of a team and read the vaults of that team. What
+this and restoring access mean is in [security-notes.md](security-notes.md#vaults-of-an-organisation).
 
 ### WireCloud
 
@@ -110,7 +140,9 @@ WireLock looks only at the status of the answer.
 
 WireLock passes data on only as described above: to the maker of your browser if you choose the browser
 cloud, to your server, to WireCloud if your server uses it, and to the sites of your bookmarks if you check
-links. In an organisation, the people with whom you share a vault can read it. Nothing is sold, and nothing
+links. In an organisation, a vault can be read by the people and teams it is shared with and, unless that is
+switched off, by all owners and admins and a provisioner, and the other members see
+[some data about you](#in-an-organisation). Nothing is sold, and nothing
 is used for advertising or for judging whether somebody is creditworthy.
 
 The use of information received from Google APIs will adhere to the
@@ -121,7 +153,8 @@ including the Limited Use requirements.
 
 - Deleted entries stay in the trash for 30 days, or until you empty it.
 - **Reset vaults** in the settings deletes your vaults, entries and keys from the place you use. With a server,
-  they are deleted there for all your devices.
+  they are deleted there for all your devices. Vaults of an organisation stay, with what you have saved in them,
+  and so does your membership.
 - **Signing out** of a server removes the copy and the token from the device. If the server cannot be reached
   at that moment, the session ends there after 30 days at the latest.
 - On a server, a small record without content stays for each deleted entry and vault, and so does your account
