@@ -176,7 +176,15 @@ These are known; a report that goes beyond them is welcome.
   admin also lets someone list the invitation codes with the e-mail addresses
   they are for, create codes and withdraw them. In an organisation, a
   token shows the members with their e-mail addresses, and that of an owner or admin
-  also the log and the invitations. Signing out
+  also the log and the invitations. **On a server with accounts of its own, the token of an
+  owner or admin can also change the organisation:** rename it, invite and remove members, change
+  roles, rename and delete teams and change who is in them. The other devices give the key of a team to
+  whoever is put into it, so that person can then read its vaults. The token of an owner
+  can also delete the organisation, once nobody has access to a vault in it any more. Making a team,
+  and giving, changing or withdrawing access to a vault, need a proof of your user key as well. It
+  counts for 10 minutes in the session in which your device gave it, also for somebody else with
+  the token. Whether admins see all vaults, whether they may restore access, and setting up or
+  removing a provisioner need a sign-in which is at most 10 minutes old. Signing out
   first removes it and the copy from the device and only then ends the session on
   the server. If the server cannot be reached at that moment, or the page is closed
   before, the session stays valid there for up to 30 days, with WireCloud for up to
