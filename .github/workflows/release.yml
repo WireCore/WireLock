@@ -1,0 +1,229 @@
+# Publishes a version when its tag is pushed: X.Y.Z or X.Y.Z-rc.N, without a "v".
+# Nobody sees anything of it before `publish`: until then the images have no tag and the
+# release is a draft. `publish` runs only if every job before it has succeeded; no `if`
+# here may use always(), failure() or cancelled(), which would change that.
+# After a failure, "Re-run failed jobs" goes on where it stopped.
+# Every job is skipped while the repository is private.
+name: Release
+
+on:
+    push:
+        # Wider than the format, so that a tag like 1.2.3x fails instead of doing nothing.
+        tags: ['[0-9]+.[0-9]+.[0-9]+*']
+
+permissions: {}
+
+# One release after the other, so that `latest` ends at the right one.
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+# With pipefail, unlike the default.
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    verify:
+        # A fork has no use for it.
+        if: ${{ !github.event.repository.private && github.repository == 'WireCore/WireLock' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            prerelease: ${{ steps.version.outputs.prerelease }}
+        env:
+            TAG: ${{ github.ref_name }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # The branch `main` as well
+                  fetch-depth: 0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: The tag has the right format and is the version of the source
+              id: version
+              run: |
+                  node scripts/version.mjs check --tag "$TAG"
+                  echo "version=$TAG" >> "$GITHUB_OUTPUT"
+                  case "$TAG" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+                  echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+            - name: The tag is on main
+              run: |
+                  if ! git merge-base --is-ancestor HEAD origin/main; then
+                    echo '::error::the commit of this tag is not on main'
+                    exit 1
+                  fi
+            - name: The changelog has a section for it
+              run: node scripts/release-notes.mjs "$TAG"
+            # This token does not see drafts.
+            - name: It is not published yet
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+                  if grep -Fxq -- "$TAG" <<< "$published"; then
+                    echo "::error::$TAG is published already, make a new version"
+                    exit 1
+                  fi
+
+    checks:
+        needs: verify
+        if: ${{ !github.event.repository.private }}
+        permissions:
+            contents: read
+        uses: ./.github/workflows/ci.yml
+
+    # Pushes both images to both registries, but only by digest, without a tag.
+    images:
+        needs: [verify, checks]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: read
+            packages: write
+        outputs:
+            server: ${{ steps.server.outputs.digest }}
+            cli: ${{ steps.cli.outputs.digest }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            # Before buildx, whose builder keeps no image for Compose
+            - run: sh scripts/prod-smoke.sh
+            - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  username: ${{ secrets.DOCKERHUB_USERNAME }}
+                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ github.token }}
+            - id: server
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+              with:
+                  context: .
+                  file: .docker/prod/Dockerfile
+                  platforms: linux/amd64,linux/arm64
+                  outputs: type=image,"name=wirecore/wirelock,ghcr.io/wirecore/wirelock",push-by-digest=true,name-canonical=true,push=true
+                  provenance: mode=max
+                  sbom: true
+                  labels: |
+                      org.opencontainers.image.source=https://github.com/WireCore/WireLock
+                      org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+            - id: cli
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+              with:
+                  context: .
+                  file: apps/cli/Dockerfile
+                  platforms: linux/amd64,linux/arm64
+                  outputs: type=image,"name=wirecore/wirelock-cli,ghcr.io/wirecore/wirelock-cli",push-by-digest=true,name-canonical=true,push=true
+                  provenance: mode=max
+                  sbom: true
+                  labels: |
+                      org.opencontainers.image.source=https://github.com/WireCore/WireLock
+                      org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+
+    # The extension for Chrome and Firefox, in a draft.
+    packages:
+        needs: [verify, checks]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            VERSION: ${{ needs.verify.outputs.version }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # Not for the scripts of installed packages: it may write.
+                  persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - run: npm ci
+            - run: npm run zip -w @wirelock/extension
+            - name: Put it into the draft
+              working-directory: apps/extension/.output
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+              # Creating it with its files spares looking for a draft which GitHub does not
+              # list yet. An earlier attempt can have left one.
+              run: |
+                  zips=("wirelock-extension-$VERSION-chrome.zip" "wirelock-extension-$VERSION-firefox.zip")
+                  sha256sum "${zips[@]}" | tee SHA256SUMS
+                  node "$GITHUB_WORKSPACE/scripts/release-notes.mjs" "$VERSION" > "$RUNNER_TEMP/notes.md"
+                  about=(--title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$PRERELEASE")
+                  if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft); then
+                    if [ "$draft" != true ]; then echo "::error::$VERSION is published already"; exit 1; fi
+                    gh release edit "$VERSION" "${about[@]}"
+                    gh release upload "$VERSION" "${zips[@]}" SHA256SUMS --clobber
+                  else
+                    gh release create "$VERSION" "${zips[@]}" SHA256SUMS "${about[@]}" --draft --verify-tag
+                  fi
+
+    # Each step can run again with the same result.
+    publish:
+        needs: [verify, checks, images, packages]
+        if: ${{ !github.event.repository.private }}
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: write
+            packages: write
+        env:
+            VERSION: ${{ needs.verify.outputs.version }}
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26
+            - name: The draft is complete
+              run: |
+                  gh release download "$VERSION" --dir "$RUNNER_TEMP/draft"
+                  cd "$RUNNER_TEMP/draft"
+                  sha256sum --check --strict SHA256SUMS
+            # `X.Y` and `latest` stay where they are if a higher version is published.
+            - name: Choose the tags
+              id: tags
+              run: |
+                  gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/published"
+                  tags=$(node scripts/version.mjs tags "$VERSION" < "$RUNNER_TEMP/published")
+                  echo "$tags"
+                  echo "tags=${tags//$'\n'/ }" >> "$GITHUB_OUTPUT"
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  username: ${{ secrets.DOCKERHUB_USERNAME }}
+                  password: ${{ secrets.DOCKERHUB_TOKEN }}
+            - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ github.token }}
+            # The version first, everywhere, and only then `X.Y` and `latest`.
+            - name: Tag the images
+              env:
+                  SERVER: ${{ needs.images.outputs.server }}
+                  CLI: ${{ needs.images.outputs.cli }}
+                  TAGS: ${{ steps.tags.outputs.tags }}
+              run: |
+                  for tag in $TAGS; do
+                    for registry in '' ghcr.io/; do
+                      docker buildx imagetools create -t "${registry}wirecore/wirelock:$tag" "${registry}wirecore/wirelock@$SERVER"
+                      docker buildx imagetools create -t "${registry}wirecore/wirelock-cli:$tag" "${registry}wirecore/wirelock-cli@$CLI"
+                    done
+                  done
+            - name: Publish the release
+              env:
+                  LATEST: ${{ contains(steps.tags.outputs.tags, 'latest') }}
+              run: gh release edit "$VERSION" --draft=false --latest="$LATEST" --tag "$VERSION" --verify-tag

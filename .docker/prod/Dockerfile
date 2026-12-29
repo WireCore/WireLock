@@ -2,7 +2,9 @@
 # docker build -f .docker/prod/Dockerfile .
 
 # ---------- Build Stage ----------
-FROM node:26-bookworm-slim AS builder
+# On the platform of the machine: what it builds is JavaScript only, the same for all, and
+# `prisma generate` fails when arm64 is emulated.
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS builder
 
 WORKDIR /app
 
