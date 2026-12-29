@@ -171,7 +171,9 @@ These are known; a report that goes beyond them is welcome.
   of the session unencrypted in the browser's storage. For an
   organisation it also keeps its name, those of its teams, your role and rights, and
   by internal IDs who is in which team and who is owner or admin. The token gives
-  access to the encrypted entries, and lets someone change or delete them. It does not give
+  access to the encrypted entries, and lets someone change or delete them. It also lets them
+  delete whole vaults, those of an organisation too if you may manage them, without any
+  further proof. It does not give
   the login password, the master password or a readable entry. The token of an
   admin also lets someone list the invitation codes with the e-mail addresses
   they are for, create codes and withdraw them. In an organisation, a
