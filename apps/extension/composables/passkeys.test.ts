@@ -409,10 +409,17 @@ describe('unlocking', () => {
 
 	it('opens nothing with the ID of another passkey of the same person', async () => {
 		const { auth } = await openWithPasskey();
-		const secrets = [...device.secrets];
+		const [[id, secret]] = device.secrets;
 		device.secrets.clear();
+		// Both give the same value, so only the ID in the record tells them apart
+		device.isPrompt = false;
+		device.during = () => {
+			for (const key of device.secrets.keys())
+				device.secrets.set(key, secret);
+		};
 		expect(await auth.addPasskey(PASSWORD, 'Key')).toBe(true);
-		for (const [id, secret] of secrets) device.secrets.set(id, secret);
+		device.secrets.set(id, secret);
+		expect(device.given[1]).toEqual(device.given[0]);
 		const [one, two] = await stored();
 		await auth.lock();
 		await passkeysItem.setValue([
@@ -429,10 +436,32 @@ describe('unlocking', () => {
 	it('opens nothing without an answer of the device, whatever is stored', async () => {
 		const { auth } = await openWithPasskey();
 		const [good] = await stored();
+		const other = (await addAccount(NEW_PASSWORD)).auth;
+		const foreign = {
+			accountId: other.accountId.value!,
+			publicKey: other.userKey.value!.publicKey,
+		};
+		await other.lock();
 		await auth.lock();
 		device.choose = () => undefined;
+		device.get.mockClear();
+		// Nobody is even asked for these
+		for (const value of [
+			{},
+			[null, 'text'],
+			[{ ...good, data: 'damaged' }],
+			[{ ...good, accountId: randomId() }],
+			[{ ...good, publicKey: foreign.publicKey }],
+		]) {
+			await browser.storage.local.set({ passkeys: value });
+			expect(await auth.unlockWithPasskey()).toBe(false);
+			expect(auth.userKey.value).toBeNull();
+			expect(await session()).toEqual({});
+		}
+		expect(device.get).not.toHaveBeenCalled();
 		for (const record of [
 			good,
+			{ ...good, ...foreign },
 			{ ...good, credentialId: randomId() },
 			{ ...good, name: '', createdAt: 0, keyId: 0 },
 		]) {
