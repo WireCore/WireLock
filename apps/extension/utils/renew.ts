@@ -51,6 +51,7 @@ import {
 	type KeyPair,
 } from '@wirelock/core';
 import type { Opened } from '../composables/useAuth';
+import { pause } from './open';
 import type { OrgWarning } from './orgKeys';
 import { ITEM, StorageError, VAULT, type AnyVault } from './records';
 import { report } from './report';
@@ -733,18 +734,6 @@ const recipientOf =
 		return { subject: ORG, keyId, publicKey, needsClick: true };
 	};
 
-// The answers of the crypto alone leave no gap for clicks and drawing. No timer: in a
-// tab in the background each would take a second or more.
-const letOthersRun = () =>
-	new Promise<void>((done) => {
-		const { port1, port2 } = new MessageChannel();
-		port1.onmessage = () => {
-			port1.close();
-			done();
-		};
-		port2.postMessage(null);
-	});
-
 // Only the item keys are sealed anew: the server has the contents. What waits here
 // follows in `sealWaiting`.
 async function renewVault(place: Place, id: string): Promise<void> {
@@ -819,7 +808,8 @@ async function renewVault(place: Place, id: string): Promise<void> {
 			Math.min(start + PORTION, entries.length),
 			entries.length
 		);
-		await letOthersRun();
+		// The answers of the crypto alone leave no gap for clicks and drawing
+		await pause();
 	}
 	if (closed.length > 0)
 		throw new Stop('items', { ids: closed.slice(0, MAX_IDS) });

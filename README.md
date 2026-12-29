@@ -221,11 +221,12 @@ interface is available in English and German.
   as they are asked one after the other. A check ends when WireLock locks or the page is
   closed. What was stored by then stays, and a new check asks every link again.
 - **Very many entries make it slow.** With 5,000 entries, unlocking took about 2
-  seconds, saving 0.4 and the first sync on a new device 1.5. With 50,000,
-  unlocking took 12 seconds, saving 4 and the first sync 21. After a change,
-  WireLock stood still for about 0.1 seconds with 5,000 entries and 0.7 with
-  50,000. Measured on 2026-12-29 in Chromium on a computer with an Intel Core
-  i5-8600T, with the server on the same machine.
+  seconds and saving 0.4, and a new device showed the entries after 3.5. With
+  50,000, unlocking took 11 to 12 seconds and saving 4, and a new device showed
+  the entries after 33. After a change, WireLock stood still for about 0.1
+  seconds with 5,000 entries and 0.7 with 50,000. Measured on 2026-12-29 in
+  Chromium on a computer with an Intel Core i5-8600T, with the server on the same
+  machine.
 
 ## Privacy
 

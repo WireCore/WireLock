@@ -599,7 +599,9 @@ export class ServerOrg {
 
 	// As after somebody has gone who could read it
 	markVault = (id: string) =>
-		sql(`UPDATE Vault SET keyStale = 1, seq = seq + 1 WHERE id = '${id}'`);
+		sql(
+			`UPDATE Vault SET keyStale = 1, revision = revision + 1, seq = seq + 1 WHERE id = '${id}'`
+		);
 
 	// With the owner in it
 	async addTeam(name: string): Promise<{ id: string; publicKey: string }> {

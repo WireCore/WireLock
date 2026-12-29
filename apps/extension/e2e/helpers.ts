@@ -193,7 +193,8 @@ async function openStored(page: Page, id?: string) {
 }
 
 // Waits until the pass over the keys of organisations for the last sync has ended. Until
-// then its report can still replace one which a test writes.
+// then its report can still replace one which a test writes. Not for a pass which has
+// changed something: it syncs again, and just before that this can see an end too early.
 export const passEnded = (page: Page) =>
 	expect
 		.poll(() =>

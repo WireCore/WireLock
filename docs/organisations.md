@@ -191,9 +191,10 @@ Two things get slow before that. We measured them on a computer with 6 CPUs, wit
 machine:
 
 - **Many entries in one vault.** With 5,000 entries, new keys for a vault took 1.4 seconds. With 50,000 they
-  took 13 seconds, WireLock stood still for about half a second at a time, and opening it afterwards took 16.
-  Measured on 2026-12-29 in Chromium on an Intel Core i5-8600T. Our advice, not measured: several vaults with
-  up to 10,000 entries each.
+  took 13 seconds, and the device went on working for about 26 seconds afterwards. All that time, WireLock
+  stood still for up to 0.4 seconds at a time. Opening it afterwards took 16 seconds. Measured on 2026-12-29
+  in Chromium on an Intel Core i5-8600T. Our advice, not measured: several vaults with up to 10,000 entries
+  each.
 - **A slow upload.** New keys for a vault are sent in one piece, which may take 2 minutes. For 50,000
   entries that needs about 0.45 Mbit/s. Below that, somebody with a better connection has to have WireLock
   open.

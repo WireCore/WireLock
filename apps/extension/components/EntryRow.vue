@@ -12,7 +12,8 @@
 
 	const props = defineProps<{
 		item: Item;
-		// Of a folder, by its id
+		// Of a folder, by its id. Needed wherever folders are shown: without it, one seems
+		// to have no links.
 		urlsOf?: (folder: string) => string[];
 		sub?: string;
 		drag: ReturnType<typeof useDragMove>;
