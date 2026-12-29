@@ -20,7 +20,7 @@ The repository has to be `WireCore/WireLock`: the workflow refuses any other nam
     The last commit comes in step 7. It starts the first CI run, which this push cannot do: a run keeps the
     state "private" of the moment when it was made, and running it again later skips its jobs again.
 
-3. **Docker Hub:** the organisation `wirecore` with the public repositories `wirelock` and `wirelock-cli`, and
+3. **Docker Hub:** the account or organisation `wirecore` with the public repositories `wirelock` and `wirelock-cli`, and
    an access token which can read and write there.
 4. **Make the repository public:** _Settings → General → Danger Zone → Change visibility_. On the free plan of
    GitHub, the next steps exist only for public repositories.
