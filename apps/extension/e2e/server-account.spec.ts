@@ -642,10 +642,16 @@ test.describe('signing out', () => {
 			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
 		).toBeVisible();
 		await expect.poll(isEmpty).toBe(true);
-		const ended = await fetch(`${account.line.origin}/api/v1/keys/me`, {
-			headers: { authorization: `Bearer ${old}` },
-		});
-		expect(ended.status).toBe(401);
+		// The app asks for it only after the copy is gone
+		await expect
+			.poll(async () => {
+				const { status } = await fetch(
+					`${account.line.origin}/api/v1/keys/me`,
+					{ headers: { authorization: `Bearer ${old}` } }
+				);
+				return status;
+			})
+			.toBe(401);
 		await account.connect(page);
 		await expect(page.getByText('Unsent').first()).toBeVisible();
 	});
