@@ -1,6 +1,6 @@
 // Checks a build of the extension before it is packed: `extension-check.mjs <dir>`.
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Written down a second time on purpose, apart from wxt.config.ts: a new permission
@@ -29,21 +29,47 @@ export const EXPECTED = {
 	firefox,
 };
 
+// What else a manifest may have. Any other key is refused: `content_scripts`, for
+// example, would reach websites without a permission.
+const OTHER_KEYS = [
+	'manifest_version',
+	'name',
+	'description',
+	'version',
+	'icons',
+	'default_locale',
+	'action',
+	'commands',
+	'background',
+];
+const KEYS = {
+	chrome: [...OTHER_KEYS, 'version_name', 'minimum_chrome_version'],
+	firefox: [...OTHER_KEYS, 'browser_specific_settings'],
+};
+
+// Finds what is written out, not an address put together at run time, in a variable, or
+// after a `)` within the same call. The policy checked above blocks those in the browser.
 const FOREIGN_SCRIPT = [
-	/<script\b[^>]*\ssrc\s*=\s*["']?(?:[a-z-]+:|\/\/)/i,
-	/\b(?:import|from|importScripts)\s*\(?\s*["'`](?:http:|https:)?\/\//,
+	/<[^<]*[\s"'/]src\s*=\s*["']?\s*(?:[a-z-]+:|\/\/)/i,
+	/\b(?:import|importScripts|Worker)\s*\([^)]*["'`](?:http:|https:)?\/\//,
+	/\bSharedWorker\s*\([^)]*["'`](?:http:|https:)?\/\//,
+	/\bimport\s*["'](?:http:|https:)?\/\//,
+	/\b(?:import|export)[\w\s{},*$]*\bfrom\s*["'](?:http:|https:)?\/\//,
+	/\.src\s*=\s*["'`](?:http:|https:)?\/\//,
 ];
 
 // `files`: the text of each file by its path in the build.
-export function findProblems(files) {
+export function findProblems(files, browser) {
 	const problems = [];
 	const text = files['manifest.json'];
 	const manifest = JSON.parse(text);
-	for (const field of ['host_permissions', 'key'])
-		if (field in manifest)
-			problems.push(`manifest.json: ${field} is not allowed`);
-	const expected =
-		EXPECTED[manifest.browser_specific_settings ? 'firefox' : 'chrome'];
+	const [expected, keys] =
+		browser === 'firefox'
+			? [EXPECTED.firefox, KEYS.firefox]
+			: [EXPECTED.chrome, KEYS.chrome];
+	for (const key of Object.keys(manifest))
+		if (!keys.includes(key) && !Object.hasOwn(expected, key))
+			problems.push(`manifest.json: ${key} is not allowed`);
 	for (const [field, value] of Object.entries(expected)) {
 		// eslint-disable-next-line security/detect-object-injection -- a field of the list above
 		const is = JSON.stringify(manifest[field]);
@@ -58,10 +84,10 @@ export function findProblems(files) {
 
 	for (const [name, content] of Object.entries(files)) {
 		if (name.endsWith('.map')) problems.push(`${name}: is a source map`);
-		if (/\.(js|css)$/.test(name) && content.includes('sourceMappingURL='))
+		if (/\.(m?js|css)$/.test(name) && content.includes('sourceMappingURL='))
 			problems.push(`${name}: has a source map`);
 		if (
-			/\.(html|js)$/.test(name) &&
+			/\.(html|m?js)$/.test(name) &&
 			FOREIGN_SCRIPT.some((script) => script.test(content))
 		)
 			problems.push(`${name}: loads a script from another origin`);
@@ -69,7 +95,7 @@ export function findProblems(files) {
 	return problems;
 }
 
-export function checkBuild(dir) {
+export function checkBuild(dir, browser) {
 	const files = readdirSync(dir, { recursive: true, withFileTypes: true })
 		.filter((entry) => entry.isFile())
 		.map((entry) => join(entry.parentPath, entry.name));
@@ -79,7 +105,8 @@ export function checkBuild(dir) {
 				file.slice(join(dir, '/').length),
 				readFileSync(file, 'utf8'),
 			])
-		)
+		),
+		browser
 	);
 }
 
@@ -88,9 +115,13 @@ if (
 	import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
 	try {
-		if (!process.argv[2])
-			throw new Error('usage: extension-check.mjs <dir>');
-		const problems = checkBuild(process.argv[2]);
+		const dir = process.argv[2];
+		if (!dir) throw new Error('usage: extension-check.mjs <dir>');
+		// As WXT names its folders: chrome-mv3, firefox-mv3
+		const [browser] = basename(dir).split('-');
+		if (!Object.hasOwn(EXPECTED, browser))
+			throw new Error(`${dir}: expected a folder chrome-… or firefox-…`);
+		const problems = checkBuild(dir, browser);
 		if (problems.length) throw new Error(problems.join('\n'));
 	} catch (e) {
 		console.error(e.message);

@@ -74,6 +74,17 @@ test('an empty section gives nothing, nor does one with headings only', () => {
 	assert.equal(releaseNotes(changelog, '0.2.0'), undefined);
 });
 
+for (const [name, text] of [
+	['a comment', '<!-- to be\nwritten -->'],
+	['a definition of a link', '[0.4.0]: https://example.com/0.4.0'],
+])
+	test(`a section with only ${name} gives nothing`, () => {
+		assert.equal(
+			releaseNotes(`# Changelog\n\n## [0.4.0]\n\n${text}\n`, '0.4.0'),
+			undefined
+		);
+	});
+
 test('the command fails without a section or a version', () => {
 	const script = join(
 		dirname(fileURLToPath(import.meta.url)),

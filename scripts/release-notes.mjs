@@ -3,14 +3,18 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// The section without its heading, or undefined if it is missing or has no text.
+// The section without its heading, or undefined if it is missing or has no text
+// besides headings, comments and definitions of links.
 export function releaseNotes(changelog, version) {
 	const section = changelog
 		.split(/^## /m)
 		.find((part) => part.startsWith(`[${version}]`))
 		?.replace(/^.*\n?/, '')
 		.trim();
-	if (!section || !/^[^#\s]/m.test(section)) return undefined;
+	const text = section
+		?.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/^\[[^\]]+\]:.*$/gm, '');
+	if (!text || !/^[^#\s]/m.test(text)) return undefined;
 	// A link relative to the repository leads nowhere on the page of a release.
 	return `${section}\n`.replaceAll(
 		/\]\((?![a-z]+:|#)/g,

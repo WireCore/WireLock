@@ -21,7 +21,7 @@ for (const browser of browsers) {
 		cwd,
 		stdio: 'inherit',
 	});
-	const problems = checkBuild(join(cwd, `.output/${browser}-mv3`));
+	const problems = checkBuild(join(cwd, `.output/${browser}-mv3`), browser);
 	if (problems.length) {
 		rmSync(zip(browser), { force: true });
 		console.error(`${browser}:\n${problems.join('\n')}`);

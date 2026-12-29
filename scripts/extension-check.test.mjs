@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,8 +31,26 @@ const build = (manifest, files = {}) => ({
 });
 
 test('a good build of each browser has no problems', () => {
-	assert.deepEqual(findProblems(build(chrome)), []);
-	assert.deepEqual(findProblems(build(firefox)), []);
+	assert.deepEqual(findProblems(build(chrome), 'chrome'), []);
+	assert.deepEqual(findProblems(build(firefox), 'firefox'), []);
+});
+
+test('text which only looks like loading a script is fine', () => {
+	const text = [
+		'/* adapted from "https://example.com/x.js" */',
+		'export const a="https://example.com"',
+		'import{b}from"./b.js";const c="https://example.com"',
+		'new Worker("/worker.js");d("https://example.com")',
+	].join('\n');
+	assert.deepEqual(
+		findProblems(build(chrome, { 'chunks/app.js': text }), 'chrome'),
+		[]
+	);
+});
+
+test('refuses a build of the other browser', () => {
+	assert.notDeepEqual(findProblems(build(chrome), 'firefox'), []);
+	assert.notDeepEqual(findProblems(build(firefox), 'chrome'), []);
 });
 
 // name, manifest, further files, the only problem
@@ -49,6 +67,14 @@ const bad = [
 		{},
 		/^manifest\.json: key is not allowed$/,
 	],
+	...['content_scripts', 'externally_connectable', 'update_url'].map(
+		(key) => [
+			`the unexpected key ${key}`,
+			{ ...chrome, [key]: [] },
+			{},
+			/^manifest\.json: [a-z_]+ is not allowed$/,
+		]
+	),
 	[
 		'a permission too many',
 		{ ...chrome, permissions: [...chrome.permissions, 'cookies'] },
@@ -92,7 +118,7 @@ const bad = [
 	],
 	[
 		'localhost in the manifest',
-		{ ...chrome, homepage_url: 'http://localhost:8103' },
+		{ ...chrome, description: 'http://localhost:8103' },
 		{},
 		/^manifest\.json: names localhost$/,
 	],
@@ -138,6 +164,35 @@ const bad = [
 		{ 'background.js': 'importScripts("https://example.com/x.js")' },
 		/^background\.js: loads a script from another origin$/,
 	],
+	...[
+		[
+			'a page with a slash before src',
+			'app.html',
+			'<script/src=https://e.com/x>',
+		],
+		[
+			'a page with a > in an earlier attribute',
+			'app.html',
+			'<script data-a=">" src="https://e.com/x.js">',
+		],
+		['an import without names', 'a.js', 'import"https://e.com/x.js"'],
+		[
+			'an import with a comment',
+			'a.js',
+			'import(/* x */ "https://e.com/x")',
+		],
+		['an export', 'a.js', 'export*from"https://e.com/x.js"'],
+		['a worker', 'a.js', 'new Worker("https://e.com/x.js")'],
+		['a shared worker', 'a.js', "new SharedWorker('//e.com/x.js')"],
+		['a second script', 'a.js', 'importScripts("/a.js","https://e.com/x")'],
+		['a script element', 'a.js', 's.src = "https://e.com/x.js"'],
+		['a module file', 'a.mjs', 'import{a}from"https://e.com/x.js"'],
+	].map(([name, file, content]) => [
+		`${name}, with a script from another origin`,
+		chrome,
+		{ [file]: content },
+		/^[a-z.]+: loads a script from another origin$/,
+	]),
 	[
 		'an empty licence file',
 		chrome,
@@ -147,7 +202,10 @@ const bad = [
 ];
 for (const [name, manifest, files, problem] of bad)
 	test(`refuses ${name}`, () => {
-		const problems = findProblems(build(manifest, files));
+		const problems = findProblems(
+			build(manifest, files),
+			manifest.browser_specific_settings ? 'firefox' : 'chrome'
+		);
 		assert.equal(problems.length, 1, problems.join('\n'));
 		assert.match(problems[0], problem);
 	});
@@ -155,7 +213,7 @@ for (const [name, manifest, files, problem] of bad)
 test('refuses a missing licence file', () => {
 	const files = build(chrome);
 	delete files['licences.txt'];
-	assert.deepEqual(findProblems(files), [
+	assert.deepEqual(findProblems(files, 'chrome'), [
 		'licences.txt: is missing or empty',
 	]);
 });
@@ -184,7 +242,8 @@ test('the list is that of CLAUDE.md', () => {
 });
 
 test('the command prints the problems of a folder and fails', () => {
-	const dir = mkdtempSync(join(tmpdir(), 'extension-'));
+	const dir = join(mkdtempSync(join(tmpdir(), 'extension-')), 'chrome-mv3');
+	mkdirSync(dir);
 	const run = () =>
 		spawnSync('node', [join(root, 'scripts/extension-check.mjs'), dir], {
 			encoding: 'utf8',
