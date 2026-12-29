@@ -291,6 +291,7 @@ test('confirms an admin with the fingerprint, and removes them later', async () 
 	await expect(removal).toContainText('Gemeinsam');
 	await expect(removal).toContainText('Alle offenen Einladungen');
 	await expect(removal).toContainText('Es kann weitere geben');
+	await expect(removal).not.toContainText('Provisioner');
 	await expect(button(removal, 'Abbrechen')).toBeFocused();
 	await removal.getByText('Danach die Einträge zeigen').click();
 	await button(removal, 'Entfernen').click();
@@ -425,7 +426,7 @@ test('says each reason in words of its own, and to a manager what to do', async 
 });
 
 test('sets up a provisioner, gives it the key by itself, and removes it', async () => {
-	const { ann, org } = await pair();
+	const { ann, bob, org } = await pair();
 	const { page } = ann;
 	await inMenu(page, 'Organisation');
 	const openSettings = () =>
@@ -518,6 +519,21 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	const service = wirelock([...file, '--interval', '1']);
 	await expect.poll(() => service.said.text).toContain('Ready');
 	await comesTo('Zuletzt gesehen');
+
+	// Whoever could get at it keeps what it gets
+	const { id: admin } = (await org.members()).find(
+		({ email }) => email === bob.who.email
+	)!;
+	const about = `orgs/${org.id}/members/${admin}`;
+	await ann.who.ask('PATCH', about, { role: 'admin' });
+	await askForSync(page);
+	await page.getByRole('tab', { name: 'Mitglieder', exact: true }).click();
+	await expect(memberRow(page, bob.who.email)).toContainText('Admin');
+	await button(memberRow(page, bob.who.email), /verwalten$/).click();
+	await button(dialog, 'Aus der Organisation entfernen').click();
+	await expect(dialog).toContainText('die Schlüsseldatei des Provisioners');
+	await button(dialog, 'Abbrechen').click();
+	await openSettings();
 
 	await button(settings, 'Entfernen: Provisioner').click();
 	await expect(dialog).toContainText('Schlüsseldatei');

@@ -1386,6 +1386,7 @@
 		"seen": "The vaults are gone at once. What the person had opened already, they can still know.",
 		"renew": "WireLock then renews the keys by itself as soon as somebody with the necessary right has the page open.",
 		"invites": "All open invitations of the organisation are withdrawn, because this person may have seen the codes.",
+		"provisioner": "If this person could get at the machine or the key file of the provisioner, also remove the provisioner and set up a new one. Otherwise the renewed keys do not shut them out.",
 		"ownInvites": "All open invitations of the organisation are withdrawn, because you may have seen the codes.",
 		"showEntries": "Afterwards show the entries which this person could see",
 		"remove": "Remove",

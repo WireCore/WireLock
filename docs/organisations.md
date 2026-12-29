@@ -96,7 +96,10 @@ server with WireCloud, do it [there](wirecloud.md#what-a-change-in-wirecloud-doe
 3. **The keys are renewed** by themselves, as soon as somebody who may do that has WireLock open: owners
    and admins for the organisation and the teams, whoever manages a vault for the vault. Until then, a
    person who has kept an old key could read new entries too, if they also get at the stored data.
-4. **Change what the person could know.** What somebody has read stays known. WireLock lists the
+4. **Set up the provisioner again** if there is one and the person could get at its machine or its
+   [key file](provisioner.md#the-key-file): remove it and set up a new one. Otherwise it gets the new
+   keys too, and so does whoever has a copy of the file.
+5. **Change what the person could know.** What somebody has read stays known. WireLock lists the
    entries of these vaults that have not changed since: change the passwords and secret links in them
    at the service itself, then in WireLock. Mark what is done. **Done for everyone** ends the list for
    all who manage the vault.

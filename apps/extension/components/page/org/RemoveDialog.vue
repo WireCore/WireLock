@@ -29,7 +29,7 @@
 
 	const { t } = useI18n();
 	const { items, trash } = useItems();
-	const { vaultsOf, remove } = useOrg();
+	const { vaultsOf, remove, provisioner } = useOrg();
 	// Who it was, also once they are gone from the list
 	const { id, role } = props.member;
 	const name = memberName(props.member) ?? '';
@@ -42,6 +42,13 @@
 				return { ids: [], isAll: false };
 			}
 		);
+	});
+
+	const hasProvisioner = ref(false);
+	onMounted(async () => {
+		if (role === 'member') return;
+		const running = await provisioner(props.org.id).catch(report);
+		hasProvisioner.value = running?.expiresAt === null;
 	});
 
 	const showsEntries = ref(false);
@@ -143,6 +150,9 @@
 				<p class="text-pretty">{{ t('leaving.renew') }}</p>
 				<p v-if="role !== 'member'" class="text-pretty">
 					{{ t('leaving.invites') }}
+				</p>
+				<p v-if="hasProvisioner" class="text-pretty">
+					{{ t('leaving.provisioner') }}
 				</p>
 				<Checkbox v-model:checked="showsEntries">
 					{{ t('leaving.showEntries') }}

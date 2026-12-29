@@ -1386,6 +1386,7 @@
 		"seen": "Die Tresore sind sofort weg. Was die Person schon geöffnet hatte, kann sie weiter kennen.",
 		"renew": "WireLock erneuert danach die Schlüssel von selbst, sobald jemand mit dem nötigen Recht die Seite offen hat.",
 		"invites": "Alle offenen Einladungen der Organisation werden zurückgezogen, weil diese Person die Codes gesehen haben kann.",
+		"provisioner": "Konnte diese Person an den Rechner oder die Schlüsseldatei des Provisioners, entferne auch den Provisioner und richte ihn neu ein. Sonst sperren die erneuerten Schlüssel sie nicht aus.",
 		"ownInvites": "Alle offenen Einladungen der Organisation werden zurückgezogen, weil du die Codes gesehen haben kannst.",
 		"showEntries": "Danach die Einträge zeigen, die diese Person sehen konnte",
 		"remove": "Entfernen",
