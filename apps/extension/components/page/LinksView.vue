@@ -74,6 +74,29 @@
 	}
 
 	const dead = computed(() => results.value.filter((i) => i.state !== 'ok'));
+	// While results arrive, rows keep their place, also one which answers again, and new
+	// ones come at the end: nothing moves under the pointer. The usual order returns with
+	// the next visit or run.
+	const places = ref<string[]>([]);
+	const deadIds = () => dead.value.map(({ item }) => item.id);
+	watch(
+		dead,
+		() => (places.value = [...new Set([...places.value, ...deadIds()])]),
+		{ immediate: true }
+	);
+	watch(
+		() => !!progress.value,
+		(isRunning) => isRunning && (places.value = deadIds())
+	);
+	const rows = computed(() => {
+		const byId = new Map(results.value.map((i) => [i.item.id, i]));
+		return places.value.flatMap((id) => byId.get(id) ?? []);
+	});
+	const BADGES = {
+		ok: { variant: 'success', text: 'links.ok' },
+		gone: { variant: 'danger', text: 'links.gone' },
+		silent: { variant: 'warn', text: 'links.silent' },
+	} as const;
 	const { limit, more } = useRowLimit([]);
 	const root = useTemplateRef<HTMLElement>('root');
 	async function showMore() {
@@ -204,7 +227,8 @@
 			:aria-label="t('links.result')"
 			class="border-line flex flex-col gap-4 border-t pt-7"
 		>
-			<div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+			<!-- As high as the heading with its date, so that the rows stay when a run ends -->
+			<div class="flex min-h-12.5 flex-wrap items-center gap-x-4 gap-y-3">
 				<Progress
 					v-if="progress"
 					class="min-w-48 flex-1"
@@ -245,9 +269,9 @@
 				</div>
 			</div>
 			<p role="status" class="empty:sr-only">{{ message }}</p>
-			<ul v-if="dead.length > 0">
+			<ul v-if="rows.length > 0">
 				<li
-					v-for="{ item, state, status } in dead.slice(0, limit)"
+					v-for="{ item, state, status } in rows.slice(0, limit)"
 					:key="item.id"
 					class="border-line flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2"
 				>
@@ -266,12 +290,8 @@
 							</span>
 						</span>
 					</div>
-					<Badge :variant="state === 'gone' ? 'danger' : 'warn'">
-						{{
-							state === 'gone'
-								? t('links.gone', { status })
-								: t('links.silent')
-						}}
+					<Badge :variant="BADGES[state].variant">
+						{{ t(BADGES[state].text, { status }) }}
 					</Badge>
 					<div
 						v-if="mayIn(item.vaultId)"
@@ -298,13 +318,13 @@
 				</li>
 			</ul>
 			<Button
-				v-if="dead.length > limit"
+				v-if="rows.length > limit"
 				variant="soft"
 				size="sm"
 				class="self-start"
 				@click="showMore"
 			>
-				{{ t('search.more', { n: dead.length - limit }) }}
+				{{ t('search.more', { n: rows.length - limit }) }}
 			</Button>
 			<div
 				class="text-muted flex flex-col gap-1.5 text-[13px] text-pretty"

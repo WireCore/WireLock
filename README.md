@@ -190,6 +190,11 @@ interface is available in English and German.
   authenticator has to support the PRF extension of WebAuthn; WireLock says so if
   it does not. Not in Firefox. What it means for a lost device is in
   [SECURITY.md](SECURITY.md#known-limitations).
+- **Master password from a password manager** – you can keep the master password as an
+  entry in WireVault or another password manager and copy it from there. An extension
+  cannot fill in the page of another one, so you paste it yourself. Other programs can
+  read the clipboard, and your system may keep it or sync it to other devices. In Chrome
+  and Edge a passkey is more convenient.
 - **Locking** – WireLock stays unlocked until you have not used it for 15
   minutes (also 5 minutes, 1 hour, or until the browser closes). The popup and
   the full page share this session, and _Lock_ ends it at once.
@@ -214,7 +219,7 @@ interface is available in English and German.
   blocks, a redirect to a site it closes to extensions, or a connection which was
   lost for a moment. Look before you delete. Many bookmarks at one host take long,
   as they are asked one after the other. A check ends when WireLock locks or the page is
-  closed. What was stored by then stays, and the next one goes on with the rest.
+  closed. What was stored by then stays, and a new check asks every link again.
 - **Very many entries make it slow.** Measured with 5,000 entries, unlocking took
   1.5 seconds and saving a quarter of a second. With 50,000, both took about 10
   seconds, and the first sync 16.

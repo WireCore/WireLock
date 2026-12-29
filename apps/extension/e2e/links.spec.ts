@@ -356,6 +356,59 @@ test('keeps what it has when WireLock locks during a run, and goes on there', as
 	await button('Stopp').click();
 });
 
+test('leaves the rows in their place while results arrive', async () => {
+	test.setTimeout(60_000);
+	await openLinks({
+		a: 'http://gone.example/a',
+		b: 'http://gone.example/b',
+		c: 'http://c.example/',
+		d: 'http://gone.example/d',
+		// The answer of the first one ends a step, that of the second one the run
+		slow1: 'http://slow.example/1',
+		slow2: 'http://slow.example/2',
+	});
+	await page.evaluate(() => {
+		const gone = { state: 'gone', status: 404, at: 1 };
+		return chrome.storage.local.set({
+			links: { b: gone, c: gone, d: gone },
+		});
+	});
+	await toggle();
+	const rows = () =>
+		page
+			.locator('li [data-title]')
+			.evaluateAll((titles) =>
+				titles.map((title) => title.textContent.trim().slice(-1))
+			);
+	const last = button('Löschen: Seite d');
+	const top = async () => (await last.boundingBox())!.y;
+	await expect.poll(rows).toEqual(['b', 'c', 'd']);
+
+	await button('Erneut prüfen').click();
+	await expect(button('Stopp')).toBeVisible();
+	await last.focus();
+	const before = await top();
+	await expect.poll(rows, { timeout: 14_000 }).toEqual(['b', 'c', 'd', 'a']);
+	await expect(button('Stopp')).toBeVisible();
+	await expect(
+		page.getByRole('listitem').filter({ hasText: 'Seite c' })
+	).toContainText('antwortet wieder');
+	await expect(last).toBeFocused();
+	expect(await top()).toBe(before);
+
+	// Nor when the run ends
+	await expect(count('3 von 6 antworten nicht')).toBeVisible({
+		timeout: 14_000,
+	});
+	expect(await rows()).toEqual(['b', 'c', 'd', 'a']);
+	await expect(last).toBeFocused();
+	expect(await top()).toBe(before);
+
+	await button('Einstellungen').click();
+	await button('Links prüfen').click();
+	await expect.poll(rows).toEqual(['a', 'b', 'd']);
+});
+
 test('says that it is offline instead of a list of dead links', async () => {
 	await openLinks({ a: 'http://silent.example/', b: 'http://b.example/' });
 	await toggle();

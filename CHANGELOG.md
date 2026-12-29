@@ -90,7 +90,8 @@ All notable changes to WireLock. The format follows
 - Unlocking with a passkey in Chrome and Edge, beside the master password and for this
   browser only. It takes an authenticator with the PRF extension of WebAuthn.
 - **Check links** finds bookmarks whose page is gone or does not answer. It is off until you
-  allow the access to all websites, and deletes nothing.
+  allow the access to all websites, and deletes nothing. Results are kept while it runs, also
+  those of sites which do not answer.
 - _Create a new vault_ on the lock screen, beside vaults which are there already.
 - Firefox build that starts (Firefox 153 or newer).
 

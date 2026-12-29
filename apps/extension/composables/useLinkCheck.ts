@@ -168,7 +168,6 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 	let savedAt = Date.now();
 	let saving = Promise.resolve();
 	async function save() {
-		savedAt = Date.now();
 		const step = new Map(found);
 		found.clear();
 		if (step.size > 0) await store(step, signal);
@@ -178,6 +177,22 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 
 	let wentOffline = isOffline();
 	const busy = new Set<string>();
+	let isProving = false;
+	// Is the connection still there? Another silence proves nothing, and is none of the
+	// address either: it has answered before.
+	async function prove() {
+		if (silent.size === 0 || !answered || isProving) return;
+		const address = answered;
+		const { hostname } = new URL(address);
+		if (busy.has(hostname)) return;
+		isProving = true;
+		busy.add(hostname);
+		const answer = await checkUrl(address, signal);
+		busy.delete(hostname);
+		isProving = false;
+		if ((wentOffline ||= isOffline())) return;
+		if (answer.state !== 'silent') keep(address, answer);
+	}
 	async function work() {
 		for (;;) {
 			// Nothing new is asked while the entries are locked
@@ -194,13 +209,18 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 			keep(address, answer);
 			done++;
 			show();
-			if (Date.now() - savedAt >= STEP) saving = save();
+			await saving;
+			if (Date.now() - savedAt < STEP) continue;
+			// Nothing but silence since the last step. After the last address the question
+			// comes anyway.
+			if (found.size === 0 && done < total) await prove();
+			savedAt = Date.now();
+			saving = saving.then(save);
 		}
 	}
 	await Promise.all(Array.from({ length: AT_ONCE }, work));
-	// Those which wait for 15 seconds often come last: is the connection still there?
-	if (!wentOffline && silent.size > 0 && answered)
-		keep(answered, await checkUrl(answered, signal));
+	// Those which wait for 15 seconds often come last
+	if (!wentOffline) await prove();
 	if (wentOffline || isOffline()) return 'offline';
 	await save();
 	if (silent.size === 0) return 'done';
