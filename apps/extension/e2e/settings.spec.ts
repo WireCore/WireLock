@@ -192,6 +192,50 @@ test('has a heading for the page and each section', async () => {
 	await expect(page.getByText(/bei jedem/)).toHaveCount(0);
 });
 
+test('opens the licences of everything in the package', async () => {
+	await vault();
+	await toSettings();
+	const link = page.getByRole('link', { name: 'Open-Source-Lizenzen' });
+	await link.focus();
+	const [opened] = await Promise.all([
+		context.waitForEvent('page'),
+		page.keyboard.press('Enter'),
+	]);
+	await expect(opened).toHaveURL(/^chrome-extension:.*\/licences\.txt$/);
+
+	const content = await opened.locator('body').innerText();
+	const titles = content
+		.split('\n')
+		.filter(
+			(line, index, lines) => line && /^={20,}$/.test(lines[index - 1])
+		);
+	for (const name of [
+		'@vue/runtime-dom',
+		'hash-wasm',
+		// Only in the stylesheet
+		'Schibsted Grotesk',
+		'JetBrains Mono',
+		'tailwindcss',
+		'@wirecore/wirelayer-tokens',
+		// Inside of other packages
+		'dequal',
+		'Go cryptography',
+	]) {
+		expect(titles).toContainEqual(expect.stringContaining(name));
+	}
+	expect(content).toContain('SIL OPEN FONT LICENSE Version 1.1');
+	expect(content).toContain('Dani Biró');
+	expect(content).not.toMatch(/node_modules|\/workspace|\/home\//);
+	// Another kind has to be looked at before it is shipped
+	const kinds = titles.map((title) => /\((.+)\)$/.exec(title)?.[1]);
+	expect([...new Set(kinds)].sort()).toEqual([
+		'BSD-3-Clause',
+		'ISC',
+		'MIT',
+		'OFL-1.1',
+	]);
+});
+
 test('follows the address, also after unlocking and with back and forward', async () => {
 	await vault();
 	await toSettings();

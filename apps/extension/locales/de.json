@@ -273,7 +273,8 @@
 		"setShortcut": "Festlegen",
 		"setShortcutLabel": "Tastenkürzel festlegen",
 		"lockAndSave": "Sperren und Speichern",
-		"defaultGone": "Im Tresor deines Standardordners kannst du nicht mehr speichern. Bis du einen anderen wählst, gilt der hier gezeigte."
+		"defaultGone": "Im Tresor deines Standardordners kannst du nicht mehr speichern. Bis du einen anderen wählst, gilt der hier gezeigte.",
+		"licences": "Open-Source-Lizenzen"
 	},
 	"changePassword": {
 		"title": "Master-Passwort ändern",

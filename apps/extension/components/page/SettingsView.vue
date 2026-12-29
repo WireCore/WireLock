@@ -79,6 +79,12 @@
 			</div>
 		</section>
 
+		<Button as-child variant="link" size="sm" class="self-start">
+			<a href="/licences.txt" target="_blank" rel="noopener noreferrer">
+				{{ t('settings.licences') }}
+			</a>
+		</Button>
+
 		<ResetDialog v-model:open="resetOpen" />
 	</div>
 </template>

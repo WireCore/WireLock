@@ -1,6 +1,83 @@
-import { defineConfig } from 'wxt';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { defineConfig, type BuildOutput, type Wxt } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
 import { wirelayer } from '@wirecore/wirelayer-recipes/vite';
+
+// Only the stylesheet has them, so they are no modules of the build
+const STYLES = {
+	'@fontsource-variable/jetbrains-mono': 'JetBrains Mono',
+	'@fontsource-variable/schibsted-grotesk': 'Schibsted Grotesk',
+	'@wirecore/wirelayer-tokens': '',
+	tailwindcss: '',
+};
+
+// Not `build.license` of Vite: pages and background are two builds, of which the
+// second would overwrite the file of the first, and it knows no fonts or styles.
+async function writeLicences(wxt: Wxt, output: BuildOutput) {
+	const installed = join(wxt.config.root, '../../node_modules');
+	const names = new Map(
+		Object.entries(STYLES).map(([name, font]) => [
+			join(installed, name),
+			font,
+		])
+	);
+	for (const { chunks } of output.steps) {
+		for (const chunk of chunks) {
+			if (chunk.type !== 'chunk') continue;
+			for (const id of chunk.moduleIds) {
+				const dir =
+					// eslint-disable-next-line security/detect-unsafe-regex -- only paths of the build
+					/^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/.exec(id)?.[0] ??
+					// Small helpers, such as `\0vite/modulepreload-polyfill.js`
+					/^\0(?:vite|rolldown)(?=\/)/
+						.exec(id)?.[0]
+						.replace('\0', `${installed}/`);
+				if (dir && !names.has(dir)) names.set(dir, '');
+			}
+		}
+	}
+
+	/* eslint-disable security/detect-non-literal-fs-filename -- installed packages and the build */
+	const line = '='.repeat(72);
+	const entries = await Promise.all(
+		[...names].map(async ([dir, font]) => {
+			const { name, version, license, repository } = JSON.parse(
+				await readFile(join(dir, 'package.json'), 'utf8')
+			) as {
+				name: string;
+				version: string;
+				license: string;
+				repository: string | { url: string };
+			};
+			const source =
+				typeof repository === 'string' ? repository : repository.url;
+			const files = (await readdir(dir)).filter((file) =>
+				/^(licen[cs]e|copying|notice)/i.test(file)
+			);
+			const texts = await Promise.all(
+				files.map((file) => readFile(join(dir, file), 'utf8'))
+			);
+			const text = texts
+				.join('\n\n')
+				// Vite adds those of its own tools, which are not in the extension
+				.split('# Licenses of bundled dependencies')[0]
+				.trim();
+			const title = `${font && `${font}, `}${name} ${version} (${license})`;
+			return `${line}\n${title}\n${source}\n${line}\n\n${text}\n`;
+		})
+	);
+	const byHand = await readFile(join(wxt.config.root, 'notices.txt'), 'utf8');
+
+	const fileName = 'licences.txt';
+	await writeFile(
+		join(wxt.config.outDir, fileName),
+		// The mark at the start makes browsers read it as UTF-8
+		`\uFEFFWireLock contains the following work of others.\n\n${[...entries.sort(), byHand].join('\n')}`
+	);
+	/* eslint-enable security/detect-non-literal-fs-filename */
+	output.publicAssets.push({ type: 'asset', fileName });
+}
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
@@ -14,6 +91,7 @@ export default defineConfig({
 		},
 	},
 	webExt: { disabled: true },
+	hooks: { 'build:done': writeLicences },
 	manifest: ({ browser }) => ({
 		name: 'WireLock',
 		description: '__MSG_description__',

@@ -38,6 +38,11 @@ tests for what you change.
   on.
 - A lint warning which cannot be fixed is disabled where it occurs, with the
   reason.
+- The build of the extension collects the licences of what it bundles in
+  `licences.txt`. Add by hand what it cannot see: packages which only the
+  stylesheet imports to `STYLES` in `apps/extension/wxt.config.ts`, work which
+  is inside of other packages to `apps/extension/notices.txt`. A browser test
+  fails for a new kind of licence: check first that it fits the AGPL.
 - The extension's permissions are `storage`, `tabs`, `alarms`,
   `contextMenus`, `unlimitedStorage` and `identity`, plus `favicon` in Chrome, the optional
   `bookmarks`, which is asked for on import and given back right after reading, and no

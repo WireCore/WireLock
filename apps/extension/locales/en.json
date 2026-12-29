@@ -273,7 +273,8 @@
 		"setShortcut": "Set",
 		"setShortcutLabel": "Set shortcut",
 		"lockAndSave": "Locking and saving",
-		"defaultGone": "You can no longer save to the vault of your default folder. Until you choose another one, the one shown here applies."
+		"defaultGone": "You can no longer save to the vault of your default folder. Until you choose another one, the one shown here applies.",
+		"licences": "Open source licences"
 	},
 	"changePassword": {
 		"title": "Change master password",
