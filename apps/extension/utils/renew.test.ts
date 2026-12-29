@@ -765,9 +765,9 @@ describe('a renewal', () => {
 		expect(await stale(ann)).toEqual([]);
 	});
 
-	it('tells how far it is, with many entries', async () => {
-		const { ann, id } = await begin();
-		const { key } = await openVault(ann, id);
+	// So that it takes three portions
+	async function fill(person: Person, id: string) {
+		const { key } = await openVault(person, id);
 		for (let n = 0; n < 450; n++) {
 			const item = randomId();
 			org.items.set(item, {
@@ -777,6 +777,11 @@ describe('a renewal', () => {
 			});
 		}
 		markStale(id);
+	}
+
+	it('tells how far it is, with many entries', async () => {
+		const { ann, id } = await begin();
+		await fill(ann, id);
 		const seen: [string, number, number][] = [];
 		await ann.on(async () => {
 			await runSync();
@@ -788,6 +793,25 @@ describe('a renewal', () => {
 		});
 		expect(seen).toEqual([0, 200, 400, 451].map((done) => [id, done, 451]));
 		expect(vaultOf(id).version).toBe(2);
+	});
+
+	it('sends nothing if the page is locked between two portions', async () => {
+		const { ann, id } = await begin();
+		await fill(ann, id);
+		await ann.on(() => runSync());
+		for (const end of [0, 200, 400, 451]) {
+			const seen: number[] = [];
+			await ann.on(() =>
+				syncOrgKeys(
+					ann.opened,
+					() => seen.at(-1) !== end,
+					(_, done) => seen.push(done)
+				)
+			);
+			expect(seen.at(-1)).toBe(end);
+			expect(renewals()).toEqual([]);
+			expect(vaultOf(id)).toMatchObject({ version: 1, stale: true });
+		}
 	});
 
 	it('of many vaults goes on after 50, and after one which cannot be', async () => {

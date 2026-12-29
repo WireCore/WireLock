@@ -89,10 +89,12 @@
 		labelsOf,
 		folderPath,
 		folderUrls,
+		groupByParent,
 		placeIn,
 		previewOf,
 		shortUrl,
 		unreadableOf,
+		urlsOfFolders,
 		vaultLabel,
 	} from '@@/utils/items';
 	import type {
@@ -233,6 +235,8 @@
 	);
 	// Once per change: per row it would walk all entries again for each one
 	const folderLabels = computed(() => labelsOf(items.value));
+	const inside = computed(() => groupByParent(items.value));
+	const urlsOf = computed(() => urlsOfFolders(items.value));
 	const placeName = ({ vaultId, parentId }: Place) =>
 		[
 			vaultLabel(vaults.value, vaultId),
@@ -679,7 +683,6 @@
 			:choices="choices"
 			:results="results"
 			:limit="limit"
-			:items="items"
 			:drag="drag"
 			:place-name="placeName"
 			@more="showMore"
@@ -933,7 +936,9 @@
 								v-for="item in rows.slice(0, limit)"
 								:key="item.id"
 								:item="item"
-								:items="items"
+								:urls-of="
+									item.type === 'folder' ? urlsOf : undefined
+								"
 								:drag="drag"
 								:sub="subOf(item)"
 								@pick="pick(item)"
@@ -956,8 +961,7 @@
 											class="text-muted font-mono text-[11px]"
 										>
 											{{
-												childrenOf(items, item.id)
-													.length
+												inside.get(item.id)?.length ?? 0
 											}}
 										</span>
 										<ChevronRight

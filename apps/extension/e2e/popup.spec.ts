@@ -577,6 +577,35 @@ test('opens all links of a folder, asking from eleven on', async () => {
 	await expect.poll(opened).toBe(10);
 });
 
+test('counts what is in a folder, and opens the links of those inside it too', async () => {
+	const countOf = (name: string) => row(name).locator('.font-mono');
+	await addFolder('Docs');
+	await expect(countOf('Docs')).toHaveText('0');
+	await addBookmark('First', 'example.com/1', 'Docs');
+	await row('Docs').click();
+	await button('Ordner bearbeiten').click();
+	await popup.getByRole('menuitem', { name: 'Unterordner anlegen' }).click();
+	await field('Name').fill('Inner');
+	await button('Ordner anlegen').click();
+	await button('Zurück').click();
+	await addBookmark('Second', 'example.com/2', 'Docs / Inner');
+	await addBookmark('Third', 'example.com/3', 'Docs');
+	await expect(countOf('Docs')).toHaveText('3');
+
+	await popup.evaluate(() => {
+		chrome.windows.create = ((options: { url: string[] }) => {
+			document.body.dataset.opened = options.url.join(' ');
+			return Promise.resolve({});
+		}) as typeof chrome.windows.create;
+	});
+	await row('Docs').click({ button: 'right' });
+	await popup.getByRole('menuitem', { name: 'In Fenster öffnen' }).click();
+	await expect(popup.locator('body')).toHaveAttribute(
+		'data-opened',
+		'https://example.com/1 https://example.com/2 https://example.com/3'
+	);
+});
+
 test('says when the browser refuses to open an address', async () => {
 	await addBookmark('Example', 'example.com');
 	await popup.evaluate(() => {

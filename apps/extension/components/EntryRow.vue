@@ -6,13 +6,14 @@
 	import OpenMenu from '@@/components/OpenMenu.vue';
 	import type { useDragMove } from '@@/composables/useDragMove';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
-	import { folderUrls, titleOf } from '@@/utils/items';
+	import { titleOf } from '@@/utils/items';
 	import { ITEM } from '@@/utils/records';
-	import type { Item, ReadableItem } from '@@/types/items';
+	import type { Item } from '@@/types/items';
 
 	const props = defineProps<{
 		item: Item;
-		items: ReadableItem[];
+		// Of a folder, by its id
+		urlsOf?: (folder: string) => string[];
 		sub?: string;
 		drag: ReturnType<typeof useDragMove>;
 		selected?: boolean;
@@ -29,7 +30,7 @@
 
 	const urls = computed(() => {
 		if (props.item.type === 'folder')
-			return folderUrls(props.items, props.item.id);
+			return props.urlsOf?.(props.item.id) ?? [];
 		return props.item.type === 'bookmark' ? [props.item.url] : [];
 	});
 </script>

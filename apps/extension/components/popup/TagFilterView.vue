@@ -15,7 +15,6 @@
 		results: ReadableItem[];
 		// How many of them are rendered
 		limit: number;
-		items: ReadableItem[];
 		drag: ReturnType<typeof useDragMove>;
 		placeName: (item: ReadableItem) => string;
 	}>();
@@ -66,7 +65,6 @@
 				v-for="item in results.slice(0, limit)"
 				:key="item.id"
 				:item="item"
-				:items="items"
 				:drag="drag"
 				:sub="placeName(item)"
 				@pick="emit('pick', item)"

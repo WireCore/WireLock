@@ -690,7 +690,6 @@
 			<EntryList
 				v-else
 				:view="view"
-				:items="items"
 				:drag="drag"
 				:selected-id="!narrow || detailOpen ? selected?.id : undefined"
 				:loaded="loaded"

@@ -281,15 +281,15 @@ export class ServerAccount {
 	}
 
 	// Writes new entries as another device
-	async add(contents: ItemContent[]): Promise<void> {
+	async add(contents: ItemContent[], ids: string[] = []): Promise<void> {
 		const api = createApi(this.line.origin, async () => this.token);
 		const { accountId, vaultId } = this;
 		const { vaults } = await api.sync({ accountId, keys: 0, vaults: {} });
 		const epochs = { [vaultId]: vaults[0].epoch };
 		for (let i = 0; i < contents.length; i += 200) {
 			const changes = await Promise.all(
-				contents.slice(i, i + 200).map(async (content) => {
-					const id = randomId();
+				contents.slice(i, i + 200).map(async (content, n) => {
+					const id = ids.at(i + n) ?? randomId();
 					const { k, d } = await sealItem(
 						vaultId,
 						this.vaultKey,
@@ -562,6 +562,27 @@ export class ServerOrg {
 		await writeNote(person, note, { ...vault, key });
 	}
 
+	// Many entries at once, by id
+	async fillVault(
+		id: string,
+		contents: [id: string, content: ItemContent][]
+	): Promise<void> {
+		const { epoch, version: kv, key } = await this.openAs(this.owner, id);
+		for (let at = 0; at < contents.length; at += 200) {
+			const changes = await Promise.all(
+				contents.slice(at, at + 200).map(async ([item, content]) => ({
+					...{ kind: 'item' as const, id: item, revision: 0, v: id },
+					...(await sealItem(id, key, item, content, kv)),
+					...{ t: null, kv },
+				}))
+			);
+			const results = await this.owner
+				.api()
+				.changes({ epochs: { [id]: epoch }, changes });
+			expect(results.every(({ ok }) => ok)).toBe(true);
+		}
+	}
+
 	// The membership ends, and with it all access
 	async remove(person: ServerAccount): Promise<void> {
 		const { id } = await this.memberOf(person);
@@ -578,7 +599,7 @@ export class ServerOrg {
 
 	// As after somebody has gone who could read it
 	markVault = (id: string) =>
-		sql(`UPDATE Vault SET keyStale = 1 WHERE id = '${id}'`);
+		sql(`UPDATE Vault SET keyStale = 1, seq = seq + 1 WHERE id = '${id}'`);
 
 	// With the owner in it
 	async addTeam(name: string): Promise<{ id: string; publicKey: string }> {

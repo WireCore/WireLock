@@ -14,11 +14,10 @@
 	import type { Entry, usePageView } from '@@/composables/usePageView';
 	import { previewOf, shortUrl } from '@@/utils/items';
 	import { useItems } from '@@/composables/useItems';
-	import type { ReadableItem, Unreadable } from '@@/types/items';
+	import type { Unreadable } from '@@/types/items';
 
 	const props = defineProps<{
 		view: ReturnType<typeof usePageView>;
-		items: ReadableItem[];
 		drag: ReturnType<typeof useDragMove>;
 		// Of the row which shows as chosen
 		selectedId?: string;
@@ -165,7 +164,6 @@
 				v-for="item in list.slice(0, limit)"
 				:key="item.id"
 				:item="item"
-				:items="items"
 				:drag="drag"
 				:selected="selectedId === item.id"
 				:sub="

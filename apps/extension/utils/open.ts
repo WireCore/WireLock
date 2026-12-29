@@ -150,7 +150,7 @@ export async function openContent(
 // What this page opens at once, before it does anything else
 const PORTION = 200;
 // Not a timer: those of a hidden page wait for a second
-const pause = () =>
+export const pause = () =>
 	new Promise<void>((done) => {
 		const { port1, port2 } = new MessageChannel();
 		port1.onmessage = () => {

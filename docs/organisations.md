@@ -190,9 +190,10 @@ These are limits of the server; a plan of WireCloud can allow [fewer vaults](wir
 Two things get slow before that. We measured them on a computer with 6 CPUs, with the server on the same
 machine:
 
-- **Many entries in one vault.** With 5,000 entries, new keys for a vault took 2.4 seconds. With 50,000 they
-  took 20 seconds, WireLock stood still for up to 8 of them, and opening it took 17. Our advice, not
-  measured: several vaults with up to 10,000 entries each.
+- **Many entries in one vault.** With 5,000 entries, new keys for a vault took 1.4 seconds. With 50,000 they
+  took 13 seconds, WireLock stood still for about half a second at a time, and opening it afterwards took 16.
+  Measured on 2026-12-29 in Chromium on an Intel Core i5-8600T. Our advice, not measured: several vaults with
+  up to 10,000 entries each.
 - **A slow upload.** New keys for a vault are sent in one piece, which may take 2 minutes. For 50,000
   entries that needs about 0.45 Mbit/s. Below that, somebody with a better connection has to have WireLock
   open.

@@ -5,6 +5,7 @@ import {
 	forget,
 	openItems,
 	openVaults,
+	pause,
 	sealContent,
 	type OpenVaults,
 } from '../utils/open';
@@ -155,6 +156,8 @@ async function read(call: number) {
 			throw error;
 		}
 	);
+	// Drawing the lists is a stall of its own
+	await pause();
 	// A newer call has read newer data, and a locked page shows nothing
 	if (!lists || call !== generation || isLocked()) return;
 	const { items, trash, tags } = lists;

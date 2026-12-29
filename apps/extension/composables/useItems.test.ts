@@ -221,6 +221,48 @@ describe('useItems', () => {
 		expect(store.items.value).toEqual([]);
 	});
 
+	it('shows nothing older or after a lock once it has paused before the lists', async () => {
+		const { app, store, add } = await openVault();
+		await add(bookmark('old'));
+		await store.load();
+		// Instead of the next pause, which is the only one of a short load
+		let meanwhile: (() => Promise<unknown>) | undefined;
+		class Held extends MessageChannel {
+			constructor() {
+				super();
+				const now = meanwhile;
+				meanwhile = undefined;
+				if (!now) return;
+				const post = this.port2.postMessage.bind(this.port2);
+				this.port2.postMessage = () =>
+					void now().then(() => post(null));
+			}
+		}
+		vi.stubGlobal('MessageChannel', Held);
+		const shown: string[][] = [];
+		const stop = watch(
+			store.items,
+			(items) => shown.push(items.map(({ id }) => id)),
+			{ flush: 'sync' }
+		);
+
+		meanwhile = async () => {
+			await put({ new: bookmark('new') });
+			await store.load();
+		};
+		await store.load();
+		expect(shown.length).toBeGreaterThan(0);
+		for (const ids of shown) expect(ids).toContain('new');
+
+		shown.length = 0;
+		meanwhile = () => app.lock();
+		await store.load();
+		expect(meanwhile).toBeUndefined();
+		expect(shown).toEqual([[]]);
+		stop();
+		vi.unstubAllGlobals();
+	});
+
 	it('writes nothing if it locks while a write still opens entries', async () => {
 		const { app } = await openVault();
 		await put({
