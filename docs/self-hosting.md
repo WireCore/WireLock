@@ -277,7 +277,8 @@ and everything in [security-notes.md](security-notes.md), `.env` the secrets.
 ## Restore
 
 On a new machine, make a folder with `docker-compose.prod.yml` as for the first start, in the
-version which the saved `.env` names, and copy that `.env` into it. To go back to an older
+version which the saved `.env` names, and copy that `.env` into it. If it names `source`, get the source
+in the version you had and [build it](#building-it-yourself) first instead. To go back to an older
 version of the server, first follow [Going back](#going-back).
 
 **If there are organisations on the server, have an owner of each one ready before you run this.** The
@@ -427,8 +428,8 @@ would start the newer server again, which changes the restored database at once.
 
 ## Building it yourself
 
-Instead of using the images of WireCore, you can build the server from the source. This needs `git`
-and about 1 GB more disk space:
+Instead of using the images of WireCore, you can build the server from the source. This needs `git`,
+the buildx plugin of Docker (`docker buildx version` shows it) and about 1 GB more disk space:
 
 ```bash
 git clone https://github.com/WireCore/WireLock.git && cd WireLock

@@ -84,8 +84,9 @@ The container runs as the user `node`, writes only to `/data` and opens no port.
 the server under its public `https` address. `http` works for `localhost` only.
 
 To build the image yourself, get the source as in
-[self-hosting.md](self-hosting.md#building-it-yourself) and run this in its top folder. The version is
-`source` then, in `.env` as well as in the commands above:
+[self-hosting.md](self-hosting.md#building-it-yourself) and run this in its top folder.
+It needs the buildx plugin of Docker. The version is `source` then, in `.env` as well as in the
+commands above:
 
 ```bash
 docker build --pull -t wirecore/wirelock-cli:source -f apps/cli/Dockerfile .
