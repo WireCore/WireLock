@@ -2,7 +2,7 @@
 	"name": "@wirelock/cli",
 	"description": "The provisioner of WireLock: it gives new members of a team its key.",
 	"private": true,
-	"version": "0.2.0",
+	"version": "0.3.0-rc.1",
 	"license": "AGPL-3.0-only",
 	"author": "WireCore GmbH",
 	"type": "module",

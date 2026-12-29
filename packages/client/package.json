@@ -2,7 +2,7 @@
 	"name": "@wirelock/client",
 	"description": "The sync client of WireLock and the merging of changes.",
 	"private": true,
-	"version": "0.2.0",
+	"version": "0.3.0-rc.1",
 	"license": "AGPL-3.0-only",
 	"author": "WireCore GmbH",
 	"type": "module",
