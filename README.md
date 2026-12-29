@@ -269,7 +269,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 In short: nobody but you can read the entries in your private vaults, apart from the
 [known limitations](SECURITY.md#known-limitations). Vaults of an organisation can be read by those they are
-shared with and, unless that is switched off, by all its owners and admins. The privacy policy is
+shared with and, unless that is switched off, by all its owners and admins and by a
+[provisioner](docs/provisioner.md), if there is one. The privacy policy is
 [docs/privacy.md](docs/privacy.md). In more detail:
 
 - **Vault data** is stored encrypted: on this device, in the browser's sync
