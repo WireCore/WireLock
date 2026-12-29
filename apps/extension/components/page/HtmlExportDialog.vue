@@ -14,7 +14,7 @@
 	import { useOrg } from '@@/composables/useOrg';
 	import { toBookmarksHtml } from '@@/utils/bookmarksHtml';
 	import { download } from '@@/utils/download';
-	import { readable, unreadableOf } from '@@/utils/items';
+	import { normalizeUrl, readable, unreadableOf } from '@@/utils/items';
 	import { report } from '@@/utils/report';
 
 	// Exists only while open: no password stays behind
@@ -41,9 +41,13 @@
 	// What the file cannot hold
 	const missing = computed(() => {
 		const notes = items.value.filter((i) => i.type === 'note').length;
+		const refused = readable(items.value).filter(
+			(i) => i.type === 'bookmark' && !normalizeUrl(i.url)
+		).length;
 		const unreadable = unreadableOf(items.value).length;
 		return [
 			notes && t('transfer.noNotes', { n: notes }, notes),
+			refused && t('transfer.noAddress', { n: refused }, refused),
 			unreadable &&
 				t('transfer.noUnreadable', { n: unreadable }, unreadable),
 			closed.value.length > 0 &&

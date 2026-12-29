@@ -530,6 +530,7 @@
 		"unprotected": "Die Datei ist nicht geschützt",
 		"unprotectedText": "Titel, Adressen, Notizen und Tags stehen lesbar darin. Lösche sie, sobald du sie nicht mehr brauchst.",
 		"noNotes": "{n} Notiz fehlt in dieser Datei. Sie steht nur im verschlüsselten Backup. | {n} Notizen fehlen in dieser Datei. Sie stehen nur im verschlüsselten Backup.",
+		"noAddress": "{n} Lesezeichen fehlt in dieser Datei, weil WireLock seine Adresse nicht öffnet. | {n} Lesezeichen fehlen in dieser Datei, weil WireLock ihre Adressen nicht öffnet.",
 		"noUnreadable": "{n} unlesbarer Eintrag fehlt in dieser Datei. | {n} unlesbare Einträge fehlen in dieser Datei.",
 		"noVaults": "{n} Tresor lässt sich hier nicht öffnen und fehlt in dieser Datei: {names}. | {n} Tresore lassen sich hier nicht öffnen und fehlen in dieser Datei: {names}.",
 		"confirm": "Zur Bestätigung: Master-Passwort",

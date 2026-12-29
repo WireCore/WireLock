@@ -1,6 +1,6 @@
 // The bookmark file which every browser reads and writes ("Netscape" format)
 import type { ReadableItem, Tag, Vault } from '../types/items';
-import { groupByParent, tagsOf } from './items';
+import { groupByParent, normalizeUrl, tagsOf } from './items';
 
 export interface ImportNode {
 	type: 'folder' | 'bookmark';
@@ -122,8 +122,9 @@ function tagAttributes(names: string[]): string {
 	return ` TAGS="${escape(plain.filter(Boolean).join(','))}"${own}`;
 }
 
-// Bookmarks and folders of all `vaults`, not encrypted. The format has no
-// place for notes: the caller says how many are missing.
+// Bookmarks and folders of all `vaults`, not encrypted. The format has no place for
+// notes, and an address which WireLock would not open, for example of a script, must
+// not get into a browser this way: the caller says how many are missing.
 export function toBookmarksHtml(
 	vaults: Vault[],
 	items: ReadableItem[],
@@ -154,9 +155,11 @@ export function toBookmarksHtml(
 						write(item.id)
 					);
 				else if (item.type === 'bookmark') {
+					const url = normalizeUrl(item.url);
+					if (!url) continue;
 					const names = tagsOf(item, tags).map(({ name }) => name);
 					lines.push(
-						`<DT><A HREF="${escape(item.url)}"${date(item.createdAt)}${tagAttributes(names)}>${escape(item.title)}</A>`
+						`<DT><A HREF="${escape(url)}"${date(item.createdAt)}${tagAttributes(names)}>${escape(item.title)}</A>`
 					);
 					if (item.note) lines.push(`<DD>${escape(item.note)}`);
 				}

@@ -740,6 +740,7 @@ test('exports bookmarks unencrypted after the password', async () => {
 			tags: ['t'],
 			createdAt: 1_600_000_000_000,
 		}),
+		bookmark('s', 'javascript:alert(1)', { title: 'Skript' }),
 		{
 			id: 'n',
 			type: 'note',
@@ -793,6 +794,9 @@ test('exports bookmarks unencrypted after the password', async () => {
 	await expect(dialog()).toContainText(
 		'1 unlesbarer Eintrag fehlt in dieser Datei.'
 	);
+	await expect(dialog()).toContainText(
+		'1 Lesezeichen fehlt in dieser Datei, weil WireLock seine Adresse nicht öffnet.'
+	);
 	const password = dialog().getByLabel('Zur Bestätigung: Master-Passwort');
 	await expect(password).toBeFocused();
 	await expect(button('HTML-Datei speichern')).toBeDisabled();
@@ -814,7 +818,12 @@ test('exports bookmarks unencrypted after the password', async () => {
 	expect(html).toContain('<H3 ADD_DATE="0">Ordner</H3>');
 	expect(html).toContain('Müller &amp; &lt;Co&gt;</A>\n<DD>Eins\nzwei');
 	expect(html).toContain('TAGS="Berlin Mitte"');
-	for (const missing of ['Eigene Notiz', 'trash.example', 'broken.example'])
+	for (const missing of [
+		'Eigene Notiz',
+		'trash.example',
+		'broken.example',
+		'Skript',
+	])
 		expect(html).not.toContain(missing);
 	await expect(dialog()).toHaveCount(0);
 	await expect(button('Unverschlüsselt exportieren')).toBeFocused();

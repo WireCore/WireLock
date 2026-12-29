@@ -530,6 +530,7 @@
 		"unprotected": "The file is not protected",
 		"unprotectedText": "Titles, addresses, notes and tags can be read in it. Delete it as soon as you no longer need it.",
 		"noNotes": "{n} note is missing from this file. It is only in the encrypted backup. | {n} notes are missing from this file. They are only in the encrypted backup.",
+		"noAddress": "{n} bookmark is missing from this file, as WireLock does not open its address. | {n} bookmarks are missing from this file, as WireLock does not open their addresses.",
 		"noUnreadable": "{n} unreadable entry is missing from this file. | {n} unreadable entries are missing from this file.",
 		"noVaults": "{n} vault does not open here and is missing from this file: {names}. | {n} vaults do not open here and are missing from this file: {names}.",
 		"confirm": "To confirm: master password",

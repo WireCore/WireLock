@@ -270,6 +270,34 @@ describe('bookmarks as HTML', () => {
 		expect(html).not.toContain('A secret note');
 	});
 
+	// Somebody else can have put it into a shared vault with a client of their own
+	it('leaves out addresses which would run script', () => {
+		const urls = [
+			'javascript:alert(1)',
+			' JavaScript:alert(1)',
+			'java\tscript:alert(1)',
+			'data:text/html,x',
+			'https://a.example/',
+		];
+		const html = toBookmarksHtml(
+			[vault('v')],
+			urls.map((url, n) => ({
+				...place,
+				id: `${n}`,
+				type: 'bookmark',
+				title: `Title ${n}`,
+				url,
+				note: `Note ${n}`,
+				createdAt: 1,
+			})),
+			[]
+		);
+		expect(parseBookmarksHtml(html)).toMatchObject([
+			{ title: 'Title 4', url: 'https://a.example/', note: 'Note 4' },
+		]);
+		expect(html).not.toMatch(/script|data:|Title [0-3]|Note [0-3]/i);
+	});
+
 	it('writes every folder of a cycle once', () => {
 		const folder = (id: string, parentId: string): ReadableItem => ({
 			id,
