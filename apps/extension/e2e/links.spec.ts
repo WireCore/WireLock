@@ -350,9 +350,11 @@ test('keeps what it has when WireLock locks during a run, and goes on there', as
 	await expect(count('Alle 3 antworten')).toBeVisible();
 	await expect(text('1 Lesezeichen ist noch nicht geprüft')).toBeVisible();
 	expect(await kept()).toEqual(['a', 'b', 'slow']);
-	asked = [];
+	// What it asks first, not what arrives first: `slow` still has an open connection,
+	// which can overtake
+	const first = context.waitForEvent('request');
 	await button('Erneut prüfen').click();
-	await expect.poll(() => asked[0]).toBe('HEAD waits/');
+	expect((await first).url()).toBe('http://waits.example/');
 	await button('Stopp').click();
 });
 
