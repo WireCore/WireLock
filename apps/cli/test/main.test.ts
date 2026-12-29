@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, chmod } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -23,6 +23,7 @@ let http: Server;
 let origin: string;
 let folder: string;
 let path: string;
+let started: { child: ChildProcess; code: Promise<number | null> }[] = [];
 beforeEach(async () => {
 	fake = await FakeServer.create();
 	http = createServer((request, response) => {
@@ -48,6 +49,12 @@ beforeEach(async () => {
 	path = join(folder, 'key.json');
 });
 afterEach(async () => {
+	// A failed test leaves them running.
+	for (const { child, code } of started) {
+		child.kill('SIGKILL');
+		await code;
+	}
+	started = [];
 	http.closeAllConnections();
 	http.close();
 	await rm(folder, { recursive: true });
@@ -60,6 +67,7 @@ function start(args: string[], input = '') {
 	for (const stream of [child.stdout, child.stderr])
 		stream.on('data', (data: Buffer) => (found.output += data.toString()));
 	const code = new Promise<number | null>((done) => child.on('close', done));
+	started.push({ child, code });
 	return { child, code, found };
 }
 async function run(args: string[], input?: string) {
