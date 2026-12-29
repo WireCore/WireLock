@@ -145,6 +145,12 @@ break:
 - It asks with `mode: 'same-origin'`, never `cors`, which sends the ID of the extension
   to sites without access. Results are kept by entry ID, never with an address or title.
   No answer counts only once something has answered after it.
+- If a step brings only silence, one or two addresses which have answered are asked
+  again (`prove`), one question at a time, never at a busy host; their own silence is
+  no result. If none answers, no silence counts whose request began before the
+  question ended, and the run ends as `lost`.
+- The list keeps its rows in place until the next visit or run (`places` in
+  `LinksView.vue`), also a row which answers again.
 - `dropResults` compares only the sealed content (`d`): a field outside of it which
   changes the address would leave an old result.
 - `turnOff` asks for the server again in the same click, never after an `await`:
