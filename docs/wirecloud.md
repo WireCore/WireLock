@@ -222,7 +222,8 @@ there is another, it works, but the membership in the company that demands the s
 
 **A membership that rests** gives no access to the vaults of the company, but keeps
 everything: role, teams, keys and shares are there again after the next sign-in with
-access. That goes for every company that WireCloud leaves out at a sign-in, and for all
+access. Only an access for a [provisioner](provisioner.md) that is not used yet is withdrawn if the person is
+an owner or admin. That goes for every company that WireCloud leaves out at a sign-in, and for all
 companies of somebody whose account is suspended. For the others nothing changes
 meanwhile. One thing can wait for the person: if nobody else holds the key of the
 organisation, no other owner or admin can replace it. So give it to at least two people.
