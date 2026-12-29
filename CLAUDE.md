@@ -14,23 +14,27 @@ All text files use LF, see `.gitattributes`.
 
 - `entrypoints/popup` (`popup.html`) and `entrypoints/app` (`app.html`, the
   full page: entries, `#settings`, `#tags`, `#trash`, `#transfer`,
-  `#duplicates`, `#conflicts`, `#org`, `#invites`, `#keys`, `#exposed`; while
-  locked `#recover` and `#setup`),
+  `#duplicates`, `#conflicts`, `#org`, `#invites`, `#keys`, `#exposed`, `#links`;
+  while locked `#recover`, `#setup` and `#passkey`, which starts nothing by its
+  address alone),
   `background.ts` (locks on the session alarm, clears the expired trash, context
-  menu, shortcut, the page waiting to be saved, and the sync with the server,
-  which sees ciphertext only).
+  menu, shortcut, the page or tabs waiting to be saved, the tab for a passkey,
+  dropping the results of changed links, and the sync with the server; it sees
+  ciphertext only).
 - `components/popup`, `components/page` (`server/` for sign-in and account,
   `settings/`), shared ones in `components/`.
-- `composables/`: `useApp` state, `useAuth` accounts and session, `useItems`
+- `composables/`: `useApp` state, `useAuth` accounts, session and passkeys, `useItems`
   vaults and entries (one store per page, its state in `itemStore.ts`),
   `useStorageMove`, `useSearch`, `useTrashList`, `useImport`, `useTransfer`,
   `useDuplicates`, `usePlace` (vault and folder of a form), `useRowLimit` (100
-  rows at first), `useDragMove`, `usePageView`. For the server: `useServer`,
+  rows at first), `useDragMove`, `usePageView`, `useTabs` (the tabs of a window into
+  a new folder), `useLinkCheck` (its switch and its run). For the server: `useServer`,
   `useSync`, `useSyncNotice`, `useConflicts`, `useFresh`. For organisations:
   `useOrg` (the only way of the views to them), `useExposed` (what to change after
   somebody left), `useRecovery`.
 - `utils/`: `records.ts` is the only writer of `wl1:` records, `transfer.ts`
-  plans imports and restores, `trash.ts` has the 30 days. For the server:
+  plans imports and restores, `trash.ts` has the 30 days, `passkey.ts` the records
+  and prompts of passkeys, `linkCheck.ts` what is asked and the results. For the server:
   `serverArea.ts` (the copy on the device and its `srv:` keys), `syncRunner.ts`,
   `afterSync.ts` (merging in an unlocked page), `serverMove.ts`, `movePlan.ts`,
   `cancelMove.ts`, `server.ts`, `account.ts`, `serverErrors.ts`, `enter.ts` (the
@@ -45,7 +49,8 @@ All text files use LF, see `.gitattributes`.
   full page. "Use another account" sends `prompt=select_account`, never
   `prompt=login`, which strands people in WireCloud.
 - `e2e/` Playwright (`cloud.ts` for the fake WireCloud), `test/` setup and helpers of the unit tests, which replace
-  Argon2id by a fast function.
+  Argon2id by a fast function. Unit tests can render views with
+  `vue/server-renderer`; `e2e/passkey.spec.ts` uses a virtual authenticator.
 
 ## Structure (`packages/core`)
 
@@ -118,6 +123,36 @@ in `docs/organisations.md`. What is easy to break:
 - Every action of the log (`AuditService`) needs words in `utils/orgLog.ts` and in
   both languages. Titles never get into it.
 
+## Passkeys and the check of links
+
+Limits are described in `SECURITY.md` and `docs/security-notes.md`. What is easy to
+break:
+
+- Passkeys are in the Chrome build only (`import.meta.env.CHROME`); the Firefox build
+  shows nothing of them. A prompt runs in a tab, never in the popup, each with an
+  `AbortSignal`. No lock is held during it, everything is checked again after it.
+- Records are in `local:passkeys`, for this browser only, and not trusted: one counts
+  only if its `publicKey` equals that of its account (`readUsable`). They are written
+  only inside `wirelock-vault`. Whoever removes an account for good calls
+  `dropPasskeys` there; a move never does.
+- Setting up a passkey takes the master password. No passkey step changes a password
+  or recovery wrap.
+- What waits to be saved is given out once, lives in memory for 60 seconds before and
+  after a prompt, and goes on locking. If it is dropped, the user is told.
+- The check of links never starts by itself, deletes nothing and never extends the
+  session. `canCheck` decides what is asked, not `isPublic`; its lists of sites closed
+  to extensions are copied from the browsers and can age.
+- It asks with `mode: 'same-origin'`, never `cors`, which sends the ID of the extension
+  to sites without access. Results are kept by entry ID, never with an address or title.
+  No answer counts only once something has answered after it.
+- `dropResults` compares only the sealed content (`d`): a field outside of it which
+  changes the address would leave an old result.
+- `turnOff` asks for the server again in the same click, never after an `await`:
+  Chromium takes that access along. The browser tests replace the permission API, so
+  check this by hand in Chrome, Edge and Firefox before a release.
+- Chromium asks only once for what was allowed before: a granted request is no
+  confirmation by the user.
+
 ## Data that must not get lost
 
 - `writeRecords` runs only inside `wirelock-items`. No network call while that
@@ -145,6 +180,10 @@ in `docs/organisations.md`. What is easy to break:
   holding one of the four. `wirelock-orgs` (`utils/orgKeys.ts`) comes before the
   vault lock and is never held together with `wirelock-sync`; `wirelock-restore`
   (`utils/recovery.ts`) comes before all others, `wirelock-anchors` after all.
+  `wirelock-linkrun` is held during a whole check of links. `wirelock-links` comes
+  before `wirelock-items`; no new address is asked while it is held, and its holder
+  never waits for a request.
+- An `Alert` never goes inside a `role="status"`: it is a live region itself.
 
 ## Environment
 
@@ -210,9 +249,9 @@ The `@playwright/test` version must match `PLAYWRIGHT_VERSION` in
 - Package scope `@wirelock/*`, license `AGPL-3.0-only`, author `WireCore GmbH`.
 - Manifest permissions are exactly `storage`, `tabs`, `alarms`, `contextMenus`,
   `unlimitedStorage`, `identity` (the sign-in window of WireCloud), plus `favicon` in Chrome only, and the optional `bookmarks`. No
-  `host_permissions`; `optional_host_permissions` are exactly `https://*/*`,
-  `http://localhost/*` and `http://127.0.0.1/*`, and only the origin of the
-  user's own server is requested. Never add a manifest `key`.
+  `host_permissions`; `optional_host_permissions` are exactly `http://*/*` and
+  `https://*/*`: only the origin of the user's own server is requested when
+  connecting, both only by the switch of the check of links. Never add a manifest `key`.
 - Vaults in the `wl1` format must stay readable. Data of versions before it is
   neither read nor deleted.
 - Commits: short lowercase English sentences, signed off (`git commit -s`).
