@@ -578,32 +578,70 @@ describe('a long run', () => {
 		});
 	});
 
-	it('goes on waiting with a silence which came during the question', async () => {
-		const { check } = await open({ ...SILENT, t1: T1, z: Z });
+	it('stores none of those asked in an outage, but the silence after it', async () => {
+		const others = [2, 3, 4, 5, 6].map((i) => `https://s${i}.example/`);
+		const { check } = await open({
+			...{ a: TWO.a, s1: 'https://s1.example/' },
+			...Object.fromEntries(others.map((url, i) => [`s${i + 2}`, url])),
+			// Asked only after the question, as it is the same host
+			a2: A2,
+		});
 		await check.turnOn();
-		const [question, silence, back] = [1, 2, 3].map(() =>
-			Promise.withResolvers<void>()
-		);
 		answer({
 			[TWO.a]: async (time) => {
-				if (time === 2) await question.promise;
-				return once(time, undefined as never);
+				// A step of its own, so that `s1` ends one with silence only
+				if (time === 1) vi.setSystemTime(Date.now() + 11_000);
+				if (time !== 2 && time !== 3) return new Response();
+				await wait(50);
+				return fail();
 			},
-			[T1]: () => silence.promise.then(fail),
-			[Z]: () => back.promise.then(() => new Response()),
+			// They end during the question which `s1` starts
+			...Object.fromEntries(
+				others.map((url) => [url, () => wait(20).then(fail)])
+			),
 		});
-		const run = check.run();
-		await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(2));
-		silence.resolve();
-		await vi.waitFor(() => expect(check.progress.value?.done).toBe(4));
-		question.resolve();
-		await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(3));
-		await wait(10);
-		back.resolve();
-		await run;
+		await check.run();
+		expect(timesOf(TWO.a)).toBe(4);
 		expect(check.outcome.value).toBe('lost');
-		expect(await statesOf()).toEqual({ a: 'ok', t1: 'silent', z: 'ok' });
+		expect(await statesOf()).toEqual({ a: 'ok', a2: 'silent' });
 	});
+
+	it.each(['during', 'after'])(
+		'stores no silence which was asked before a failed question and ends %s it',
+		async (when) => {
+			const { check } = await open({ ...SILENT, t1: T1, z: Z });
+			await check.turnOn();
+			const [question, silence, back] = [1, 2, 3].map(() =>
+				Promise.withResolvers<void>()
+			);
+			answer({
+				[TWO.a]: async (time) => {
+					if (time === 2) await question.promise;
+					return once(time, undefined as never);
+				},
+				[T1]: () => silence.promise.then(fail),
+				[Z]: () => back.promise.then(() => new Response()),
+			});
+			const run = check.run();
+			await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(2));
+			const end = async () => {
+				silence.resolve();
+				await vi.waitFor(() =>
+					expect(check.progress.value?.done).toBe(4)
+				);
+			};
+			if (when === 'during') await end();
+			question.resolve();
+			await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(3));
+			await wait(10);
+			if (when === 'after') await end();
+			back.resolve();
+			await run;
+			expect(check.outcome.value).toBe('lost');
+			// `z` was asked before it too, but has answered
+			expect(await statesOf()).toEqual({ a: 'ok', z: 'ok' });
+		}
+	);
 
 	// Answers after the others, so that it is asked first
 	const last =
@@ -629,31 +667,37 @@ describe('a long run', () => {
 		});
 	});
 
-	it('leaves out the second host once another one has answered', async () => {
-		const { check } = await open({ ...SILENT, b: B, z: Z });
-		await check.turnOn();
-		const [question, back] = [1, 2].map(() =>
-			Promise.withResolvers<void>()
-		);
-		answer({
-			[TWO.a]: last(async (time) => {
-				if (time === 2) await question.promise;
-				return time === 1 ? new Response() : fail();
-			}),
-			[B]: () => new Response(),
-			[Z]: () => back.promise.then(() => new Response()),
-		});
-		const run = check.run();
-		await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(2));
-		back.resolve();
-		await vi.waitFor(async () =>
-			expect(await statesOf()).toHaveProperty('s2', 'silent')
-		);
-		question.resolve();
-		await run;
-		expect(timesOf(B)).toBe(1);
-		expect(check.outcome.value).toBe('done');
-	});
+	it.each([
+		['the only host', {}, 0],
+		['the first of two hosts, and leaves out the second', { b: B }, 1],
+	])(
+		'decides nothing once another one has answered: %s',
+		async (_, more, times) => {
+			const { check } = await open({ ...SILENT, ...more, z: Z });
+			await check.turnOn();
+			const [question, back] = [1, 2].map(() =>
+				Promise.withResolvers<void>()
+			);
+			answer({
+				[TWO.a]: last(async (time) => {
+					if (time === 2) await question.promise;
+					return time === 1 ? new Response() : fail();
+				}),
+				[B]: () => new Response(),
+				[Z]: () => back.promise.then(() => new Response()),
+			});
+			const run = check.run();
+			await vi.waitFor(() => expect(timesOf(TWO.a)).toBe(2));
+			back.resolve();
+			await vi.waitFor(async () =>
+				expect(await statesOf()).toHaveProperty('s2', 'silent')
+			);
+			question.resolve();
+			await run;
+			expect(timesOf(B)).toBe(times);
+			expect(check.outcome.value).toBe('done');
+		}
+	);
 
 	it('decides nothing while one of the two hosts is busy', async () => {
 		const b2 = 'https://b.example/2';

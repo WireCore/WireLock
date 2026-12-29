@@ -145,7 +145,8 @@ function listenTo(
 	const silent = new Map<string, LinkAnswer>();
 	// The last address which has answered, of the last two hosts: one may close itself
 	const answered = new Map<string, string>();
-	let hasLost = false;
+	// Questions which nobody has answered: the connection was gone
+	let failures = 0;
 	let isProving = false;
 
 	function keep(address: string, answer: LinkAnswer) {
@@ -162,19 +163,29 @@ function listenTo(
 		if (answered.size > 2) answered.delete([...answered.keys()][0]);
 	}
 
+	// Says whether it could ask, which it cannot offline
+	async function hear(address: string, host: string): Promise<boolean> {
+		const before = failures;
+		const answer = await ask(address, host);
+		if (!answer) return false;
+		// Asked before a failure, so its silence may be that of the connection
+		if (answer.state !== 'silent' || failures === before)
+			keep(address, answer);
+		return true;
+	}
+
 	// Is the connection still there? Says whether it has asked. A silence here is no result
 	// of the address, as it has answered before.
 	async function prove(): Promise<boolean> {
 		if (silent.size === 0 || answered.size === 0 || isProving) return false;
 		isProving = true;
-		// What comes meanwhile is not judged by this question
-		const judged = [...silent.keys()];
+		const [first] = silent.keys();
 		const hosts = [...answered].reverse();
 		let asked = 0;
 		let unanswered = 0;
 		for (const [host, address] of hosts) {
 			// Another one has answered meanwhile, and is perhaps being stored
-			if (!silent.has(judged[0])) break;
+			if (!silent.has(first)) break;
 			if (busy.has(host)) continue;
 			asked++;
 			const answer = await ask(address, host);
@@ -185,18 +196,19 @@ function listenTo(
 			unanswered++;
 		}
 		isProving = false;
-		// The connection was gone: a later answer says nothing about them
-		if (unanswered === hosts.length)
-			for (const address of judged)
-				hasLost = silent.delete(address) || hasLost;
+		// A later answer says nothing about what was asked until now
+		if (unanswered === hosts.length && silent.has(first)) {
+			failures++;
+			silent.clear();
+		}
 		return asked > 0;
 	}
 
 	const outcome = (): Outcome => {
-		if (silent.size === 0 && !hasLost) return 'done';
+		if (silent.size === 0 && failures === 0) return 'done';
 		return answered.size > 0 ? 'lost' : 'unanswered';
 	};
-	return { found, keep, prove, outcome };
+	return { found, hear, prove, outcome };
 }
 
 async function check(signal: AbortSignal): Promise<Outcome> {
@@ -224,7 +236,7 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 		wentOffline ||= isOffline();
 		return wentOffline ? undefined : answer;
 	}
-	const { found, keep, prove, outcome } = listenTo(ask, busy);
+	const { found, hear, prove, outcome } = listenTo(ask, busy);
 
 	let savedAt = Date.now();
 	let saving = Promise.resolve();
@@ -245,9 +257,7 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 			const next = queue.findIndex(({ host }) => !busy.has(host));
 			if (next < 0) return;
 			const [{ address, host }] = queue.splice(next, 1);
-			const answer = await ask(address, host);
-			if (!answer) return;
-			keep(address, answer);
+			if (!(await hear(address, host))) return;
 			done++;
 			show();
 			await saving;
