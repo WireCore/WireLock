@@ -407,6 +407,44 @@ describe('unlocking', () => {
 		}
 	);
 
+	it('opens nothing with the ID of another passkey of the same person', async () => {
+		const { auth } = await openWithPasskey();
+		const secrets = [...device.secrets];
+		device.secrets.clear();
+		expect(await auth.addPasskey(PASSWORD, 'Key')).toBe(true);
+		for (const [id, secret] of secrets) device.secrets.set(id, secret);
+		const [one, two] = await stored();
+		await auth.lock();
+		await passkeysItem.setValue([
+			{ ...one, credentialId: two.credentialId },
+			{ ...two, credentialId: one.credentialId },
+		]);
+		for (const { credentialId } of [one, two]) {
+			device.choose = () => credentialId;
+			expect(await auth.unlockWithPasskey()).toBe(false);
+		}
+		expect(await session()).toEqual({});
+	});
+
+	it('opens nothing without an answer of the device, whatever is stored', async () => {
+		const { auth } = await openWithPasskey();
+		const [good] = await stored();
+		await auth.lock();
+		device.choose = () => undefined;
+		for (const record of [
+			good,
+			{ ...good, credentialId: randomId() },
+			{ ...good, name: '', createdAt: 0, keyId: 0 },
+		]) {
+			await passkeysItem.setValue([record]);
+			await expect(auth.unlockWithPasskey()).rejects.toMatchObject({
+				reason: 'cancelled',
+			});
+			expect(auth.userKey.value).toBeNull();
+			expect(await session()).toEqual({});
+		}
+	});
+
 	it('opens nothing with another value of the authenticator', async () => {
 		const { auth } = await openWithPasskey();
 		await auth.lock();

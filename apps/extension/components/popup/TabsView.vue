@@ -131,7 +131,8 @@
 					{{ t('tabs.reach', { name: target.name }) }}
 				</Alert>
 			</div>
-			<fieldset>
+			<!-- Else as wide as its longest title -->
+			<fieldset class="min-w-0">
 				<legend class="pb-1 text-[13px] font-medium">
 					{{ t('tabs.inWindow') }}
 				</legend>
@@ -157,7 +158,7 @@
 					"
 				>
 					<span class="flex min-w-0 flex-1 flex-col">
-						<span class="truncate font-semibold">
+						<span class="text-fg truncate font-semibold">
 							{{ tab.title }}
 						</span>
 						<span class="text-muted truncate text-xs">

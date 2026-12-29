@@ -433,6 +433,10 @@ async function openTabs() {
 test('saves the tabs of the window, and opens them again', async () => {
 	await seed(app, [{ ...STORED, url: 'http://www.a.example/x#top' }]);
 	await openTabs();
+	await context
+		.pages()
+		.at(-1)!
+		.evaluate(() => (document.title += ' and more'.repeat(20)));
 	await openPopup();
 	await button('Tabs speichern').click();
 
@@ -446,6 +450,9 @@ test('saves the tabs of the window, and opens them again', async () => {
 	await expect(boxes).toHaveCount(3);
 	for (const box of await boxes.all()) await expect(box).toBeChecked();
 	await expect(tabBox('schon gespeichert')).toHaveCount(1);
+	// A long title pushes nothing out
+	await popup.setViewportSize({ width: 380, height: 600 });
+	await expect(text('schon gespeichert')).toBeInViewport({ ratio: 1 });
 	await expect(tabBox('Page of a.example')).toHaveAccessibleName(
 		/schon gespeichert/
 	);
