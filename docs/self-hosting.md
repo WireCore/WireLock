@@ -197,7 +197,8 @@ code** when they set up WireLock.
 
 With `REGISTRATION=open`, anyone can create an account. **Do not use it without
 e-mail:** signing up then reveals which addresses have an account, and nobody
-checks that an address belongs to the one who uses it.
+checks that an address belongs to the one who uses it. **Watch the disk space, too:** each account
+can store 50,000 entries of up to 1 MB, so a few strangers can fill the disk.
 
 ## E-mail
 
