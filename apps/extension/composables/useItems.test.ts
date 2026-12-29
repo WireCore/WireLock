@@ -176,6 +176,51 @@ describe('useItems', () => {
 		await expect(page.store.load()).rejects.toMatchObject(locked);
 	});
 
+	it('opens again only what has changed, until it locks', async () => {
+		const page = await openVault();
+		await put({ a: bookmark('a'), b: bookmark('b'), c: bookmark('c') });
+		await page.store.load();
+		const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
+		const load = async () => {
+			decrypt.mockClear();
+			await page.store.load();
+			return decrypt.mock.calls.length;
+		};
+		const vaultOnly = await load();
+		await put({ b: { ...bookmark('b'), title: 'Changed' } });
+		// Not by the event of that write
+		await vi.waitFor(() =>
+			expect(page.store.items.value).toContainEqual(
+				expect.objectContaining({ title: 'Changed' })
+			)
+		);
+		expect(await load()).toBe(vaultOnly);
+
+		await page.app.lock();
+		expect(await page.auth.unlock(PASSWORD)).toBe(true);
+		// The key and the content of each
+		expect(await load()).toBe(vaultOnly + 3 * 2);
+	});
+
+	it('shows nothing of a long load during which it locks', async () => {
+		const page = await openVault();
+		await put(
+			Object.fromEntries(
+				Array.from({ length: 700 }, (_, i) => [`e${i}`, bookmark()])
+			)
+		);
+		const { store } = await openPage();
+		const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
+		const loading = store.load();
+		await vi.waitFor(() =>
+			expect(decrypt.mock.calls.length).toBeGreaterThan(50)
+		);
+		await page.app.lock();
+		await loading;
+		expect(decrypt.mock.calls.length).toBeLessThan(1000);
+		expect(store.items.value).toEqual([]);
+	});
+
 	it('shows nothing of a save which ends after locking', async () => {
 		const page = await openVault();
 		const item = await page.add();

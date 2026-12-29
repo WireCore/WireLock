@@ -26,6 +26,16 @@ export default defineConfig({
 		// Makes the first account of the server, the admin: only once per run
 		{ name: 'first', testMatch: 'first.setup.ts' },
 		{ name: 'all', testMatch: '*.spec.ts', dependencies: ['first'] },
+		// Never by itself: see there
+		...(process.env.MEASURE
+			? [
+					{
+						name: 'measure',
+						testMatch: 'measure.ts',
+						dependencies: ['first'],
+					},
+				]
+			: []),
 	],
 	// Three servers with the database of `wirelock_e2e`, which starts empty
 	webServer: [

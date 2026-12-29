@@ -2,6 +2,7 @@
 import { shallowRef, watch } from 'vue';
 import type { Item, ReadableItem, Tag, Trashed, Vault } from '../types/items';
 import {
+	forget,
 	openItems,
 	openVaults,
 	sealContent,
@@ -73,7 +74,8 @@ let clearing: Promise<void> | undefined;
 // Nothing readable stays behind when the page locks
 watch(
 	accountId,
-	() => {
+	(account) => {
+		forget(account);
 		_items.value = [];
 		_trash.value = [];
 		_tags.value = [];
@@ -145,9 +147,17 @@ async function read(call: number) {
 		return { records, rights, exposed };
 	});
 	const vaults = await openVaults(records, opened);
-	const { items, trash, tags } = await openItems(records, vaults, opened);
+	const isLocked = () => accountId.value !== opened.accountId;
+	if (isLocked()) return;
+	const lists = await openItems(records, vaults, opened).catch(
+		(error: unknown) => {
+			if (isLocked()) return null;
+			throw error;
+		}
+	);
 	// A newer call has read newer data, and a locked page shows nothing
-	if (call !== generation || accountId.value !== opened.accountId) return;
+	if (!lists || call !== generation || isLocked()) return;
+	const { items, trash, tags } = lists;
 	for (const id of vaults.keys()) if (!rights.has(id)) privateIds.add(id);
 	// An entry does not change its vault across the border of an organisation: it is
 	// another one, and shows only once nothing here remembers the old one
