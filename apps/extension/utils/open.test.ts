@@ -160,6 +160,31 @@ describe('what a page has opened', () => {
 		]);
 	});
 
+	it('is left alone by keys from elsewhere, also if none opens', async () => {
+		await open();
+		const other = await createSharedVault('Before a recovery');
+		const sealed = await sealItem(other.id, other.key, 'c', bookmark('C'));
+		records.items.set('c', sealed);
+		records.vaults.set(other.id, {
+			...{ account: opened.accountId, key: 'old', name: '' },
+		});
+		const vaults = new Map([[other.id, { name: '', key: other.key }]]);
+		for (const calls of [1, 1]) {
+			vi.mocked(openItem).mockClear();
+			const { items } = await openItems(records, vaults, opened);
+			expect(items).toContainEqual(
+				expect.objectContaining({ id: 'c', title: 'C' })
+			);
+			expect(openItem).toHaveBeenCalledTimes(calls);
+		}
+		await openItems(records, new Map(), opened);
+
+		const next = await open();
+
+		expect(next.calls).toBe(0);
+		expect(titles(next)).toEqual(['A', 'B', 'unreadable']);
+	});
+
 	it('stays as it was stored, whatever happens to a list', async () => {
 		const vaults = await openVaults(records, opened);
 		for (let n = 0; n < 2; n++) {

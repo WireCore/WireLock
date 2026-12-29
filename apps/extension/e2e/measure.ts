@@ -186,13 +186,13 @@ async function write(
 	}
 }
 
-export type Times = Awaited<ReturnType<Seen['end']>> & {
+type Times = Awaited<ReturnType<Seen['end']>> & {
 	drawing: number;
 	sorting: number;
 };
 
 // What the page does from `action` until it is quiet, the median of `RUNS`
-export async function measure(
+async function measure(
 	page: Page,
 	action: (run: number) => Promise<void>
 ): Promise<Times> {

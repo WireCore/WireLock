@@ -221,6 +221,34 @@ describe('useItems', () => {
 		expect(store.items.value).toEqual([]);
 	});
 
+	it('writes nothing if it locks while a write still opens entries', async () => {
+		const { app } = await openVault();
+		await put({
+			f: { type: 'folder', name: 'f' },
+			...Object.fromEntries(
+				Array.from({ length: 700 }, (_, i) => [
+					`e${i}`,
+					bookmark(`e${i}`, 'f'),
+				])
+			),
+		});
+		// Has not loaded anything yet
+		const { store } = await openPage();
+		const before = await local().get(null);
+		const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
+
+		const refused = expect(store.moveToTrash('f')).rejects.toMatchObject(
+			locked
+		);
+		await vi.waitFor(() =>
+			expect(decrypt.mock.calls.length).toBeGreaterThan(50)
+		);
+		await app.lock();
+		await refused;
+
+		expect(await local().get(null)).toEqual(before);
+	});
+
 	it('shows nothing of a save which ends after locking', async () => {
 		const page = await openVault();
 		const item = await page.add();

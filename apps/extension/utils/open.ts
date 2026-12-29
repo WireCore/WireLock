@@ -29,6 +29,8 @@ const nothing = (account: string | null) => ({
 	// What each vault key was opened from. One which is not in here, as in a recovery,
 	// comes from elsewhere: nothing counts for it, and nothing is kept of it.
 	sources: new WeakMap<CryptoKey, string>(),
+	// What `openVaults` has given out, also without any vault which opens
+	own: new WeakSet<OpenVaults>(),
 	items: new Map<
 		string,
 		{
@@ -51,7 +53,7 @@ export async function openVaults(
 	{ vaults }: Pick<Records, 'vaults'>,
 	opened: Opened
 ): Promise<OpenVaults> {
-	const { account, sources } = memory;
+	const { account, sources, own } = memory;
 	const open: OpenVaults = new Map();
 	const shared = new Map<string, AnyVault>();
 	const isOld = ({ sealed }: AnyVault) => sealed !== undefined;
@@ -76,9 +78,11 @@ export async function openVaults(
 	for (const [id, vault] of await openSharedKeys(shared, opened))
 		open.set(id, { ...vault, wrap: shared.get(id)!.key });
 	// It may have been locked before this began
-	if (account === opened.accountId)
+	if (account === opened.accountId) {
+		own.add(open);
 		for (const [id, { key, version }] of open)
 			sources.set(key, `${version}:${vaults.get(id)!.key}`);
+	}
 	return open;
 }
 
@@ -175,10 +179,11 @@ export async function openItems(
 	opened: Opened
 ): Promise<{ items: Item[]; trash: Trashed[]; tags: Tag[] }> {
 	const before = memory;
-	// What is gone, or in a vault which is closed by now
-	for (const id of before.items.keys())
-		if (!vaults.has(records.items.get(id)?.v ?? ''))
-			before.items.delete(id);
+	// What is gone, or in a vault which is closed by now. A recovery passes only some vaults.
+	if (before.own.has(vaults))
+		for (const id of before.items.keys())
+			if (!vaults.has(records.items.get(id)?.v ?? ''))
+				before.items.delete(id);
 	const isLeftOut = (record: Stored): boolean => {
 		const vault = records.vaults.get(record.v);
 		const account = vault?.account;
