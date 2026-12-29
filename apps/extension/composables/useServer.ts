@@ -35,6 +35,7 @@ const _login = shallowRef<Login | null>(null);
 const _status = shallowRef<SyncStatus>({});
 const _online = ref(true);
 const _loaded = ref(false);
+const _isCut = ref(false);
 // Between the two steps of a sign-in. A closed window starts again.
 let step: { origin: string; email: string; challenge: string } | undefined;
 let started: Promise<void> | undefined;
@@ -100,6 +101,23 @@ async function connect(address: string): Promise<Instance> {
 	// Not awaited: that server may be gone
 	if (old) void leave(old).catch(report);
 	return instance;
+}
+
+// Whether the browser still lets WireLock call the server: the user can take that back
+async function checkAccess(): Promise<void> {
+	const { value } = _login;
+	_isCut.value =
+		!!value &&
+		!(await browser.permissions.contains(permissionOf(value.origin)));
+}
+
+// Call first thing in a click, as `connect`
+async function allowServer(): Promise<void> {
+	await browser.permissions
+		.request(permissionOf(_login.value!.origin))
+		.catch(report);
+	await checkAccess();
+	if (!_isCut.value) void askForSync(true);
 }
 
 // Ends the session at a server which is not used any more, then takes the
@@ -319,6 +337,9 @@ export function useServer() {
 		state: _state,
 		login: _login as Readonly<typeof _login>,
 		status: _status as Readonly<typeof _status>,
+		isServerCut: _isCut as Readonly<typeof _isCut>,
+		checkAccess,
+		allowServer,
 		connect,
 		signIn,
 		signInWithCloud,

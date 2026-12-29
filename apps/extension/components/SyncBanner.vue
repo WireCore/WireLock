@@ -18,12 +18,13 @@
 	import type { Vault } from '@@/types/items';
 
 	// `popup`: little room, and being signed out has a view of its own there.
-	// `settings`, `choosing`, `checking`: this is the way there, not shown in them.
+	// `settings`, `choosing`, `checking`, `links`: this is the way there, not shown in them.
 	const props = defineProps<{
 		popup?: boolean;
 		settings?: boolean;
 		choosing?: boolean;
 		checking?: boolean;
+		links?: boolean;
 	}>();
 	const emit = defineEmits<{
 		signIn: [];
@@ -63,7 +64,7 @@
 		isWithoutLogin,
 		goOn,
 	} = useSyncNotice();
-	const { login } = useServer();
+	const { login, allowServer } = useServer();
 	const { items, trash, tags, vaults } = useItems();
 
 	// One which does not open has no name
@@ -161,6 +162,14 @@
 					title: t('sync.offlineTitle'),
 					text: t('sync.offlineText', { n }, n),
 				};
+			// The check of the links shows it itself
+			case 'noAccess':
+				return props.links
+					? undefined
+					: {
+							title: t('sync.noAccess'),
+							text: t('sync.noAccessText'),
+						};
 			case 'otherAccount':
 				return {
 					title: t('sync.stopped'),
@@ -372,6 +381,7 @@
 				notice === 'stopped' ||
 				notice === 'conflict' ||
 				notice === 'noVaults' ||
+				notice === 'noAccess' ||
 				isVault ||
 				isTold ||
 				isAboutKeys ||
@@ -391,7 +401,10 @@
 			<Button
 				v-else-if="
 					popup &&
-					(isVault || notice === 'noVaults' || notice === 'stopped')
+					(isVault ||
+						notice === 'noVaults' ||
+						notice === 'noAccess' ||
+						notice === 'stopped')
 				"
 				size="sm"
 				variant="soft"
@@ -420,6 +433,14 @@
 					{{ t('stopped.delete') }}
 				</Button>
 			</template>
+			<Button
+				v-else-if="notice === 'noAccess'"
+				size="sm"
+				variant="soft"
+				@click="allowServer().catch(report)"
+			>
+				{{ t('links.allowServer') }}
+			</Button>
 			<Button
 				v-else-if="notice === 'noVaults'"
 				size="sm"

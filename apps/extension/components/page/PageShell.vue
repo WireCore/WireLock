@@ -18,12 +18,14 @@
 	import type { SavingMethod, Vault } from '@@/types/items';
 
 	// Own layout: the breakpoints of AppShell are not those of the design
-	// `settings`, `choosing`, `checking`: these, the conflicts or the keys show
+	// `settings`, `choosing`, `checking`, `links`: these, the conflicts, the keys or the
+	// check of the links show
 	const props = defineProps<{
 		savingMethod: SavingMethod;
 		settings?: boolean;
 		choosing?: boolean;
 		checking?: boolean;
+		links?: boolean;
 	}>();
 	const drawer = defineModel<boolean>('drawer', { required: true });
 	const emit = defineEmits<{
@@ -165,6 +167,7 @@
 				:settings="settings"
 				:choosing="choosing"
 				:checking="checking"
+				:links="links"
 				@sign-in="emit('signIn')"
 				@settings="emit('settings')"
 				@conflicts="emit('conflicts')"

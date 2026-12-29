@@ -13,8 +13,6 @@ import {
 	type LinkResult,
 } from '../utils/linkCheck';
 import { report } from '../utils/report';
-import { permissionOf } from '../utils/server';
-import { askForSync } from '../utils/syncRunner';
 import { _items, load } from './itemStore';
 import { useAuth } from './useAuth';
 import { useServer } from './useServer';
@@ -23,14 +21,14 @@ const EVERYWHERE = { origins: ['http://*/*', 'https://*/*'] };
 const AT_ONCE = 6;
 
 // `elsewhere`: another page is at it
-type Outcome = 'done' | 'offline' | 'stopped' | 'elsewhere' | 'failed';
+type Outcome =
+	'done' | 'offline' | 'unanswered' | 'stopped' | 'elsewhere' | 'failed';
 
 const { accountId } = useAuth();
-const { login, start: startServer } = useServer();
+const { login, start: startServer, checkAccess, allowServer } = useServer();
 
 // Singletons per page: a run goes on in another view
 const isOn = ref(false);
-const isServerCut = ref(false);
 const progress = shallowRef<{ done: number; total: number } | null>(null);
 const outcome = ref<Outcome>();
 const stored = shallowRef<Record<string, LinkResult>>({});
@@ -64,10 +62,8 @@ watch(accountId, stop, { flush: 'sync' });
 watch(isOn, (on) => !on && stop(), { flush: 'sync' });
 
 async function refresh() {
-	const server = login.value && permissionOf(login.value.origin);
 	isOn.value = await browser.permissions.contains(EVERYWHERE);
-	isServerCut.value =
-		!!server && !(await browser.permissions.contains(server));
+	await checkAccess();
 }
 
 async function listen() {
@@ -86,7 +82,7 @@ async function start() {
 	await refresh();
 }
 
-// Call these three first thing in a click, before any `await`: else the browser does
+// Call these two first thing in a click, before any `await`: else the browser does
 // not ask
 const turnOn = () => browser.permissions.request(EVERYWHERE).then(refresh);
 
@@ -99,14 +95,6 @@ async function turnOff() {
 	const kept = login.value && allowServer();
 	await removed.finally(() => kept);
 	await refresh();
-}
-
-async function allowServer() {
-	await browser.permissions
-		.request(permissionOf(login.value!.origin))
-		.catch(report);
-	await refresh();
-	if (!isServerCut.value) void askForSync(true);
 }
 
 const isOffline = () => navigator.onLine === false;
@@ -134,28 +122,26 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 			}
 	}
 	await Promise.all(Array.from({ length: AT_ONCE }, work));
+	if (wentOffline || isOffline()) return 'offline';
 	const answers = [...found.values()];
-	if (
-		wentOffline ||
-		isOffline() ||
-		(answers.length > 0 && answers.every((i) => i.state === 'silent'))
-	)
-		return 'offline';
+	// The connection may be gone without the browser knowing
+	if (answers.length > 0 && answers.every((i) => i.state === 'silent'))
+		return 'unanswered';
 	await withLinksLock(async () => {
 		// What has changed since is not what was asked. What changes from here on drops
 		// its result after this one is written: `dropResults`.
 		await load();
-		signal.throwIfAborted();
+		const before = await linksItem.getValue();
 		const at = Date.now();
 		const checked = checkable.value.flatMap(({ id, url }) => {
 			const answer = found.get(addressOf(url));
 			return answer ? [[id, { ...answer, at }] as const] : [];
 		});
-		stored.value = {
-			...(await linksItem.getValue()),
-			...Object.fromEntries(checked),
-		};
-		await linksItem.setValue(stored.value);
+		const after = { ...before, ...Object.fromEntries(checked) };
+		// Nothing is awaited in between
+		signal.throwIfAborted();
+		await linksItem.setValue(after);
+		stored.value = after;
 	});
 	return 'done';
 }
@@ -185,7 +171,6 @@ async function run() {
 export const useLinkCheck = () => ({
 	start,
 	isOn,
-	isServerCut,
 	progress,
 	outcome,
 	results,
@@ -194,7 +179,6 @@ export const useLinkCheck = () => ({
 	unchecked,
 	turnOn,
 	turnOff,
-	allowServer,
 	run,
 	stop,
 });

@@ -34,7 +34,7 @@
 	const { vaultElsewhere, accountsBeside, openMove, isMoving, forgetServer } =
 		useStorageMove();
 	const { accountId } = useAuth();
-	const { login } = useServer();
+	const { login, isServerCut } = useServer();
 	const { notice, isAboutKeys, unsentCount, isInSync } = useSyncNotice();
 
 	const isCloud = computed(() => props.savingMethod === 'browsercloud');
@@ -134,7 +134,10 @@
 					{{ t('sync.offline') }}
 				</Badge>
 				<Badge
-					v-else-if="notice && notice !== 'conflict' && !isAboutKeys"
+					v-else-if="
+						isServerCut ||
+						(notice && notice !== 'conflict' && !isAboutKeys)
+					"
 					variant="warn"
 				>
 					{{ t('sync.problem') }}

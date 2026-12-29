@@ -55,7 +55,10 @@ async function open(urls: Record<string, string> = {}) {
 		await page.add({ ...bookmark(id), url } as never);
 	const check = (await import('./useLinkCheck')).useLinkCheck();
 	await check.start();
-	return { ...page, check };
+	const { isServerCut, allowServer } = (
+		await import('./useServer')
+	).useServer();
+	return { ...page, check, isServerCut, allowServer };
 }
 const stored = async () =>
 	(
@@ -116,7 +119,7 @@ describe('the switch', () => {
 		await browser.storage.local.set({
 			'srv:session': { origin: SERVER, token: null },
 		});
-		const { check } = await open();
+		const { check, isServerCut } = await open();
 		await check.turnOn();
 		request.mockClear();
 		void check.turnOff();
@@ -125,20 +128,20 @@ describe('the switch', () => {
 		});
 		await vi.waitFor(() => expect(check.isOn.value).toBe(false));
 		expect([...granted]).toEqual([`${SERVER}/*`]);
-		expect(check.isServerCut.value).toBe(false);
+		expect(isServerCut.value).toBe(false);
 	});
 
 	it('says so if the server is out of reach then', async () => {
 		await browser.storage.local.set({
 			'srv:session': { origin: SERVER, token: null },
 		});
-		const { check } = await open();
+		const { check, isServerCut, allowServer } = await open();
 		await check.turnOn();
 		request.mockResolvedValueOnce(false);
 		await check.turnOff();
-		expect(check.isServerCut.value).toBe(true);
-		await check.allowServer();
-		expect(check.isServerCut.value).toBe(false);
+		expect(isServerCut.value).toBe(true);
+		await allowServer();
+		expect(isServerCut.value).toBe(false);
 	});
 });
 
@@ -204,21 +207,27 @@ describe('a run', () => {
 		expect(check.results.value).toHaveLength(20);
 	});
 
-	it('is offline when nothing answers, and keeps the results from before', async () => {
+	it('stores nothing when nothing answers or the browser is offline', async () => {
 		const { check } = await open(TWO);
 		await check.turnOn();
 		await check.run();
 		const before = await stored();
 		ask.mockRejectedValue(new TypeError());
 		await check.run();
+		expect(check.outcome.value).toBe('unanswered');
+		expect(await stored()).toEqual(before);
+
+		// Lost after the first answer
+		const { locks } = navigator;
+		ask.mockImplementation(async () => {
+			vi.stubGlobal('navigator', { onLine: false, locks });
+			return new Response();
+		});
+		await check.run();
 		expect(check.outcome.value).toBe('offline');
 		expect(await stored()).toEqual(before);
 
 		ask.mockClear();
-		vi.stubGlobal('navigator', {
-			onLine: false,
-			locks: navigator.locks,
-		});
 		await check.run();
 		expect(check.outcome.value).toBe('offline');
 		expect(ask).not.toHaveBeenCalled();
@@ -244,6 +253,22 @@ describe('a run', () => {
 			expect(ask).toHaveBeenCalledTimes(2);
 		}
 		await state({ app } as never, 'locked');
+		expect(check.results.value).toEqual([]);
+		expect(await stored()).toEqual({});
+	});
+
+	it('stores nothing when it is stopped just before', async () => {
+		const { check } = await open(TWO);
+		await check.turnOn();
+		const { linksItem } = await import('../utils/linkCheck');
+		const read = linksItem.getValue.bind(linksItem);
+		vi.spyOn(linksItem, 'getValue').mockImplementation(async () => {
+			const value = await read();
+			check.stop();
+			return value;
+		});
+		await check.run();
+		expect(check.outcome.value).toBe('stopped');
 		expect(check.results.value).toEqual([]);
 		expect(await stored()).toEqual({});
 	});

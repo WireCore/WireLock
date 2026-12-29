@@ -50,7 +50,9 @@ export function isPublic(url: string): boolean {
 	if (/^[\d.]+$/.test(host)) return isPublicIPv4(host);
 	return (
 		host.includes('.') &&
-		!/\.(localhost|local|internal)$|(^|\.)home\.arpa$/.test(host)
+		!/\.(localhost|local|internal|lan)$|(^|\.)(home\.arpa|fritz\.box)$/.test(
+			host
+		)
 	);
 }
 
@@ -67,6 +69,9 @@ export async function checkUrl(
 		try {
 			const { status } = await fetch(addressOf(url), {
 				method,
+				// Where the extension has no access after all this sends nothing. `cors`
+				// would send its origin there, in Firefox a lasting id of this browser.
+				mode: 'same-origin',
 				credentials: 'omit',
 				referrerPolicy: 'no-referrer',
 				cache: 'no-store',
@@ -100,7 +105,7 @@ export async function dropResults(
 ): Promise<void> {
 	const contentOf = (record: unknown) =>
 		(record as { d?: string } | null | undefined)?.d;
-	const ids = Object.entries(changes)
+	const changed = Object.entries(changes)
 		.filter(
 			([key, { oldValue, newValue }]) =>
 				[ITEM, `srv:${ITEM}`].some((start) => key.startsWith(start)) &&
@@ -108,10 +113,11 @@ export async function dropResults(
 				contentOf(oldValue) !== contentOf(newValue)
 		)
 		.map(([key]) => key.slice(key.lastIndexOf(':') + 1));
-	if (ids.length === 0) return;
+	if (changed.length === 0) return;
+	const ids = new Set(changed);
 	await withLinksLock(async () => {
 		const results = Object.entries(await linksItem.getValue());
-		const left = results.filter(([id]) => !ids.includes(id));
+		const left = results.filter(([id]) => !ids.has(id));
 		if (left.length < results.length)
 			await linksItem.setValue(Object.fromEntries(left));
 	});

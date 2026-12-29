@@ -2,7 +2,7 @@
 // question of the browser is answered as in `server-setup.spec.ts`.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import {
 	createVault,
 	launchExtension,
 	openApp,
+	openPopup,
 	readRecoveryKey,
 	seed,
 } from './helpers';
@@ -28,6 +29,11 @@ let pages: Server;
 // What has arrived there, and each connection, also one which asks for nothing
 let asked: string[];
 let connections: number;
+let headersSeen: IncomingHttpHeaders[];
+// Attempts at https, which it does not speak
+let secure: number;
+// Then `sometimes` does not answer
+let isDown: boolean;
 
 const button = (name: string) =>
 	page.getByRole('button', { name, exact: true });
@@ -44,7 +50,8 @@ const stored = () =>
 	);
 
 // The permissions as the browsers have shown them to behave, see `turnOff`: only the
-// question is left out, and `answers` is what the user says
+// question is left out, and `answers` is what the user says. An `await` before `request`
+// goes unnoticed here, as `isActive` lasts for seconds: only the unit test guards that.
 type Kind = 'chromium' | 'firefox';
 const fakePermissions = (kind: Kind) =>
 	context.addInitScript((kind) => {
@@ -133,10 +140,20 @@ test.beforeEach(async () => {
 	userDataDir = await mkdtemp(join(tmpdir(), 'wirelock-'));
 	asked = [];
 	connections = 0;
+	headersSeen = [];
+	secure = 0;
+	isDown = false;
 	pages = createServer(({ method, headers, url }, answer) => {
 		const host = headers.host!.split('.')[0];
 		asked.push(`${method} ${host}${url}`);
-		if (host === 'gone') return answer.writeHead(404).end();
+		headersSeen.push(headers);
+		answer.setHeader('set-cookie', 'id=visitor; Max-Age=9999');
+		if (host === 'sometimes' && isDown) return answer.destroy();
+		if (host === 'moved')
+			return answer
+				.writeHead(302, { location: 'http://gone.example/there' })
+				.end();
+		if (host === 'gone') return answer.writeHead(404).end('gone');
 		if (host === 'refuses') return answer.writeHead(403).end();
 		if (host === 'silent') return answer.destroy();
 		if (host === 'loop')
@@ -156,6 +173,10 @@ test.beforeEach(async () => {
 		answer.end();
 	});
 	pages.on('connection', () => connections++);
+	pages.on('clientError', (error: NodeJS.ErrnoException, socket) => {
+		if (error.code?.startsWith('HPE_')) secure++;
+		socket.destroy();
+	});
 	await new Promise<void>((done) => pages.listen(0, '127.0.0.1', done));
 });
 test.afterEach(async () => {
@@ -304,12 +325,63 @@ test('says that it is offline instead of a list of dead links', async () => {
 	await toggle();
 	await context.setOffline(true);
 	await button('Jetzt prüfen').click();
-	await expect(text('Du bist offline.')).toBeVisible();
+	await expect(
+		text('Du bist offline. Es wurde nichts gespeichert.')
+	).toBeVisible();
 	expect(asked).toEqual([]);
 	expect(await stored()).toBeUndefined();
 	await context.setOffline(false);
 	await button('Jetzt prüfen').click();
 	await expect(count('1 von 2 antwortet nicht')).toBeVisible();
+});
+
+test('claims no more than it knows about a single bookmark', async () => {
+	await openLinks({ a: 'http://sometimes.example/' });
+	await toggle();
+	isDown = true;
+	await button('Jetzt prüfen').click();
+	await expect(text('Keine Adresse hat geantwortet.')).toBeVisible();
+	expect(await stored()).toBeUndefined();
+	isDown = false;
+	await button('Jetzt prüfen').click();
+	await expect(count('Das geprüfte Lesezeichen antwortet')).toBeVisible();
+});
+
+test('tells the pages neither who asks nor from where', async () => {
+	await openLinks({
+		gone: 'http://gone.example/',
+		moved: 'http://moved.example/',
+		// The extension of the test has no access there
+		closed: 'https://a.example/',
+	});
+	const visit = await context.newPage();
+	await visit.goto('http://gone.example/');
+	await visit.goto('http://gone.example/');
+	expect(headersSeen.at(-1)!.cookie).toBe('id=visitor');
+	await visit.close();
+	headersSeen = [];
+	asked = [];
+	secure = 0;
+
+	await toggle();
+	await button('Jetzt prüfen').click();
+	await expect(count('3 von 3 antworten nicht')).toBeVisible();
+	expect(asked.sort()).toEqual([
+		'GET gone/',
+		'GET gone/there',
+		'GET moved/',
+		'HEAD gone/',
+		'HEAD gone/there',
+		'HEAD moved/',
+	]);
+	for (const headers of headersSeen) {
+		expect(Object.keys(headers)).not.toContain('origin');
+		expect(Object.keys(headers)).not.toContain('referer');
+		expect(Object.keys(headers)).not.toContain('cookie');
+		expect(JSON.stringify(headers)).not.toContain(extensionId);
+	}
+	// With its origin, if it was asked at all
+	expect(secure).toBe(0);
 });
 
 test('is off once the access is taken back in the browser', async () => {
@@ -398,7 +470,44 @@ for (const kind of ['chromium', 'firefox'] as const)
 		await answers(true);
 		await button('Zugriff erlauben').click();
 		await expect(alertOf(page)).toHaveCount(0);
+		await expect(
+			page.getByRole('heading', { name: 'Links prüfen', level: 1 })
+		).toBeFocused();
 		expect(await granted()).toEqual([origin]);
+
+		// Taken back in the browser: the notice names the cause
+		await button('Einstellungen').click();
+		await page.evaluate(() => (localStorage.fake = '[]'));
+		line.cut();
+		await seedNothing();
+		const notice = page.locator('[data-notice]');
+		await expect(notice).toContainText(
+			'WireLock darf deinen Server nicht aufrufen',
+			{ timeout: 20_000 }
+		);
+		await expect(text('Abgleich gestört').first()).toBeVisible();
+		// The view of the check shows it itself
+		await button('Links prüfen').click();
+		await expect(button('Zugriff erlauben')).toHaveCount(1);
+		await expect(notice).toHaveCount(0);
+		await button('Einstellungen').click();
+		const popup = await openPopup(context, extensionId);
+		await expect(popup.locator('[data-notice]')).toContainText(
+			'WireLock darf deinen Server nicht aufrufen'
+		);
+		await expect(
+			popup
+				.locator('[data-notice]')
+				.getByRole('button', { name: 'Vollseite öffnen' })
+		).toBeVisible();
+		await popup.close();
+		line.mend();
+		await button('Zugriff erlauben').click();
+		await expect(page.locator('h1')).toBeFocused();
+		await expect(notice).toHaveCount(0);
+		expect(await granted()).toEqual([origin]);
+		await syncs();
+		await button('Links prüfen').click();
 
 		// Signed out while it is on: the check goes on
 		await toggle();

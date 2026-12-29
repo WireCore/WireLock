@@ -583,6 +583,7 @@
 			:settings="section === 'settings'"
 			:choosing="section === 'conflicts'"
 			:checking="section === 'keys'"
+			:links="section === 'links'"
 			@lock="emit('lock')"
 			@new="startNew"
 			@sign-in="askToSignIn"

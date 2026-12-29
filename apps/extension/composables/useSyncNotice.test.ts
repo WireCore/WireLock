@@ -82,6 +82,49 @@ describe('offline', () => {
 	});
 });
 
+describe('without the access to the server', () => {
+	let isAllowed: boolean;
+	const request = vi.fn(async () => (isAllowed = true));
+	beforeEach(() => {
+		isAllowed = false;
+		request.mockClear();
+		Object.assign(fakeBrowser.permissions, {
+			contains: async () => isAllowed,
+			request,
+		});
+	});
+	afterEach(() =>
+		Object.assign(fakeBrowser.permissions, { contains: async () => true })
+	);
+	const long = () => ({ offlineSince: Date.now() - 60_000 });
+
+	it('names the cause instead of "offline", and asks first thing in the click', async () => {
+		const { notice } = await open();
+		await setStatus(long());
+		expect(notice.value).toBe('noAccess');
+		const { useServer } = await import('./useServer');
+		asked = [];
+		void useServer().allowServer();
+		expect(request).toHaveBeenCalledExactlyOnceWith({
+			origins: [`${ORIGIN}/*`],
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(notice.value).toBe('offline');
+		expect(asked).toEqual([{ type: 'startSync', force: true }]);
+	});
+
+	it('hides no real warning about a key', async () => {
+		const { notice, seen } = await open();
+		const { orgReportItem } = await import('../utils/orgKeys');
+		const warnings = [{ org: 'o', reason: 'forged' as const }];
+		await orgReportItem.setValue({ stale: [], waiting: [], warnings });
+		await setStatus(long());
+		expect(notice.value).toBe('keys');
+		await seen();
+		expect(notice.value).toBe('noAccess');
+	});
+});
+
 it.each([
 	['otherAccount', { keys: 'other' }],
 	['stopped', { stopped: true, error: 'other', failures: 2 }],

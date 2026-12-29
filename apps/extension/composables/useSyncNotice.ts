@@ -14,6 +14,8 @@ export type Notice =
 	| 'stopped'
 	| 'signedOut'
 	| 'offline'
+	// The user has taken the access to it back in the browser
+	| 'noAccess'
 	| 'otherAccount'
 	// It has another key after a recovery, and only the new password opens that
 	| 'recovered'
@@ -54,7 +56,7 @@ const ASK_MS = 8_000;
 
 function create() {
 	const { savingMethod } = useApp();
-	const { state, status } = useServer();
+	const { state, status, login, isServerCut, checkAccess } = useServer();
 	const {
 		pendingCount,
 		conflicts: merges,
@@ -101,6 +103,11 @@ function create() {
 		},
 		{ immediate: true, flush: 'sync' }
 	);
+
+	// Each try changes the status
+	watch([status, login], () => void checkAccess().catch(report), {
+		immediate: true,
+	});
 
 	// Usually an unlocked page creates them again at once
 	const isEmpty = ref(false);
@@ -183,7 +190,13 @@ function create() {
 			return openMove.value && !isMoving.value ? 'move' : undefined;
 		if (status.value.stopped) return 'stopped';
 		if (state.value === 'signedOut') return 'signedOut';
-		if (isOffline.value) return 'offline';
+		const hasKeyWarning = toCheck.value.keys.some(
+			({ reason }) => reason !== 'released'
+		);
+		if (isOffline.value) {
+			if (!isServerCut.value) return 'offline';
+			return hasKeyWarning ? 'keys' : 'noAccess';
+		}
 		const { keys, error, failures = 0, refused = {} } = status.value;
 		const { lost = [], undone = [], unmoved = [] } = status.value;
 		const codes = Object.values(refused);
@@ -203,8 +216,7 @@ function create() {
 			isNew(['oldKey', ...lostClosed.value]);
 		if (toCheck.value.keys.length > 0) {
 			// Never hides a real warning
-			if (toCheck.value.keys.some(({ reason }) => reason !== 'released'))
-				return 'keys';
+			if (hasKeyWarning) return 'keys';
 			return hasLostClosed ? 'oldKey' : 'released';
 		}
 		if (conflicts.value.size > 0) return 'conflict';

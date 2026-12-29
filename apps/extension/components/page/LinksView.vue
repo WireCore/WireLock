@@ -22,6 +22,7 @@
 	import { useItems } from '@@/composables/useItems';
 	import { useLinkCheck } from '@@/composables/useLinkCheck';
 	import { useRowLimit } from '@@/composables/useRowLimit';
+	import { useServer } from '@@/composables/useServer';
 	import { shortUrl } from '@@/utils/items';
 	import { report } from '@@/utils/report';
 	import type { Bookmark } from '@@/types/items';
@@ -36,7 +37,6 @@
 	const {
 		start,
 		isOn,
-		isServerCut,
 		progress,
 		outcome,
 		results,
@@ -45,10 +45,10 @@
 		unchecked,
 		turnOn,
 		turnOff,
-		allowServer,
 		run,
 		stop,
 	} = useLinkCheck();
+	const { isServerCut, allowServer } = useServer();
 
 	const isReady = ref(false);
 	onMounted(async () => {
@@ -65,6 +65,13 @@
 			failure.value = on ? 'links.refused' : 'settings.failed';
 	}
 
+	async function allow() {
+		await allowServer().catch(report);
+		await nextTick();
+		// The button has gone with the message
+		if (!isServerCut.value) root.value?.querySelector('h1')?.focus();
+	}
+
 	const dead = computed(() => results.value.filter((i) => i.state !== 'ok'));
 	const { limit, more } = useRowLimit([]);
 	const root = useTemplateRef<HTMLElement>('root');
@@ -79,11 +86,17 @@
 
 	const canRun = computed(() => results.value.length + unchecked.value > 0);
 	const heading = computed(() =>
-		t(
-			'links.dead',
-			{ n: dead.value.length, m: results.value.length },
-			dead.value.length
-		)
+		dead.value.length > 0
+			? t(
+					'links.dead',
+					{ n: dead.value.length, m: results.value.length },
+					dead.value.length
+				)
+			: t(
+					'links.alive',
+					{ n: results.value.length },
+					results.value.length
+				)
 	);
 	const time = computed(() =>
 		new Intl.DateTimeFormat(locale.value, {
@@ -105,6 +118,7 @@
 	});
 	const MESSAGES = {
 		offline: 'links.offline',
+		unanswered: 'links.unanswered',
 		stopped: 'links.stopped',
 		elsewhere: 'links.elsewhere',
 		failed: 'links.failed',
@@ -166,7 +180,7 @@
 			<Alert v-if="isServerCut" status="warn">
 				{{ t('links.serverCut') }}
 				<template #actions>
-					<Button size="sm" variant="soft" @click="allowServer">
+					<Button size="sm" variant="soft" @click="allow">
 						{{ t('links.allowServer') }}
 					</Button>
 				</template>

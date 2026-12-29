@@ -30,6 +30,8 @@ it.each([
 	'https://100.128.0.1',
 	'https://172.32.0.1',
 	'https://[2606:4700::1111]/',
+	'https://notfritz.box',
+	'https://plan.example',
 ])('is public: %s', (url) => expect(isPublic(url)).toBe(true));
 
 it.each([
@@ -41,6 +43,9 @@ it.each([
 	'http://printer.local./',
 	'http://wiki.internal',
 	'http://nas.home.arpa',
+	'http://nas.lan',
+	'http://fritz.box',
+	'http://nas.fritz.box./',
 	'http://127.0.0.1',
 	'http://127.1',
 	'http://0x7f.1',
@@ -74,6 +79,7 @@ describe('checkUrl', () => {
 			URL,
 			expect.objectContaining({
 				method: 'HEAD',
+				mode: 'same-origin',
 				credentials: 'omit',
 				referrerPolicy: 'no-referrer',
 				cache: 'no-store',
