@@ -721,14 +721,14 @@ export async function codeOfAdmin(email: string): Promise<string> {
 	return /^(\d{6}) \(valid for 10 minutes\)$/m.exec(printed)![1];
 }
 
-// In the database of the tests, for what no test can wait for
-export async function sql(statement: string): Promise<void> {
+// In the database of the tests, for what no test can wait for. All in one session.
+export async function sql(...statements: string[]): Promise<void> {
 	const script = `Promise.all([import('./src/database.ts'), import('./test/helpers/testDb.ts')]).then(async ([db, { testDatabase }]) => {
 		testDatabase(process.env.DATABASE_URL);
-		await db.default.$executeRawUnsafe(process.env.STATEMENT);
+		await db.default.$transaction(JSON.parse(process.env.STATEMENTS).map((one) => db.default.$executeRawUnsafe(one)));
 		process.exit();
 	})`;
-	await runServer(['-e', script], { STATEMENT: statement });
+	await runServer(['-e', script], { STATEMENTS: JSON.stringify(statements) });
 }
 
 // The server then wants the login password before a change of the account
