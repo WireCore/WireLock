@@ -31,7 +31,6 @@ import {
 	createSharedVault,
 	createTeamKey,
 	hashVaultKey,
-	openMembershipKey,
 	openOrgKey,
 	openProof,
 	openRecovery,
@@ -59,6 +58,7 @@ import { createReplicaStore } from './serverArea';
 import {
 	isRefusal,
 	look,
+	openOwn,
 	openShared,
 	openWrap,
 	saveAnchors,
@@ -1024,7 +1024,8 @@ async function openKept(
 	const own =
 		member!.publicKey === now.publicKey
 			? me
-			: await openMembershipKey(userId, org, member!, userKey);
+			: await openOwn(org, member!, userId, userKey);
+	if (!own) throw new StorageError('locked');
 	const pair = async () => {
 		const { keyId, publicKey, wrap, from } = group!;
 		return via === 'org'

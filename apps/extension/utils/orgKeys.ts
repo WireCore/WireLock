@@ -567,6 +567,9 @@ async function runOrg(
 	}
 	const { key: me, pins } = known;
 	if (org.key.from !== undefined) {
+		// If another device renews it first, the pins here have to open: those from before
+		// the recovery do not
+		await saveKnown(opened, org, known);
 		// Before all else: until then the server takes nothing which is sealed with it
 		const { keyId } = org.key;
 		const body = await wrapMembershipKey(

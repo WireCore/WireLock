@@ -677,6 +677,117 @@ describe('a server which lies', () => {
 		expect(await warnings(ben)).toEqual([other.released]);
 	});
 
+	it('does not ask again if another device renews the key before this one has sealed it itself', async () => {
+		await released();
+		await opened(ben, async () => {});
+		const made = await forge(org.members.get('ben')!.key!.keyId);
+		await work(ben);
+		await take(made.released);
+		await work(ben);
+		const { intercept } = ben.server;
+		ben.server.intercept = (call) =>
+			call.path.endsWith('/membership-key/mine')
+				? new Response('{}', { status: 503 })
+				: intercept(call);
+		await take(made.own);
+		expect(await ownKey()).toBe(made.pair.publicKey);
+		ben.server.intercept = intercept;
+
+		const other = ben.otherDevice();
+		await opened(other, async () => {});
+		await work(other);
+		expect(await warnings(other)).toContainEqual(made.released);
+		await opened(other, async () => (await viewOf()).accept(made.released));
+		await work(other);
+		org.members.get('ben')!.key!.stale = true;
+		org.touch();
+		await work(other);
+		const { key } = org.members.get('ben')!;
+		expect(key).toMatchObject({ keyId: made.own.key.keyId + 1 });
+
+		await work(ben);
+		expect(
+			(await warnings(ben)).filter(({ reason }) =>
+				['released', 'own', 'pins'].includes(reason)
+			)
+		).toEqual([]);
+		expect(await ownKey()).toBe(key!.publicKey);
+	});
+
+	it('sends what was written before the key was sealed again and all keys renewed elsewhere', async () => {
+		await released();
+		const { intercept } = ben.server;
+		ben.server.intercept = (call) =>
+			call.path.endsWith('/membership-key/mine') ||
+			call.path.endsWith('/changes')
+				? new Response('{}', { status: 503 })
+				: intercept(call);
+		const late = idOf('late');
+		await opened(ben, async ({ store }) => {
+			await vi.waitFor(async () => {
+				await runSync();
+				await store.load();
+				expect(store.vaults.value.map((v) => v.name)).toContain('Team');
+			});
+			const team = store.vaults.value.find((v) => v.name === 'Team')!;
+			await store.save({ ...bookmark(late), vaultId: team.id });
+		});
+		ben.server.intercept = intercept;
+
+		const other = ben.otherDevice();
+		await opened(other, async () => {});
+		await work(other);
+		for (const warning of await warnings(other))
+			await opened(other, async () => (await viewOf()).accept(warning));
+		await work(other);
+		org.members.get('ben')!.key!.stale = true;
+		org.touch();
+		await work(other);
+		expect(org.members.get('ben')!.key!.keyId).toBe(2);
+		const [vault] = org.vaults.values();
+		vault.stale = true;
+		org.touch();
+		await work(ann);
+		expect(vault.stale).toBe(false);
+
+		await work(ben);
+		await work(ben);
+		expect(await warnings(ben)).toEqual([]);
+		expect(await ben.on(readPending)).toEqual({});
+		await work(ann);
+		expect((await shown(ann))[0]).toHaveLength(3);
+	});
+
+	it.each([
+		{ who: 'another device', isOther: true },
+		{ who: 'this device', isOther: false },
+	])(
+		'asks nothing about vaults when $who renews the key after a recovery',
+		async ({ isOther }) => {
+			await released();
+			await opened(ben, async () => {});
+			await work(ben);
+			const by = isOther ? ben.otherDevice() : ben;
+			if (isOther) {
+				await opened(by, async () => {});
+				await work(by);
+				for (const w of await warnings(by))
+					await opened(by, async () => (await viewOf()).accept(w));
+				await work(by);
+			}
+			org.members.get('ben')!.key!.stale = true;
+			org.touch();
+			await work(by);
+			const [vault] = org.vaults.values();
+			vault.stale = true;
+			org.touch();
+			await work(ann);
+			await work(ben);
+			expect(vault.version).toBe(2);
+			expect(await warnings(ben)).toEqual([]);
+			expect(await shown(ben)).toEqual(inTeam);
+		}
+	);
 	const swapped = async () => {
 		const { record } = await createAccount('evil password', 1);
 		return { keyId: 1, record };

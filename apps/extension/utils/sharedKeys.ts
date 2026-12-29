@@ -57,10 +57,11 @@ export const ORG_KEYS = 'srv:orgKeys';
 // By organisation, too: `AnchorStore`
 export const VAULT_KEYS = 'srv:vaultKeys';
 
-// The own membership key as the server has it: `wrap` opens with the user key
+// The own membership key as the server has it: `wrap` opens with the user key. `from`: the
+// key of the organisation which has sealed it after a recovery, and which counts here
 export type OwnRecord = Pick<
 	NonNullable<OrgDto['key']>,
-	'keyId' | 'publicKey' | 'wrap'
+	'keyId' | 'publicKey' | 'wrap' | 'from'
 >;
 
 // Stays when the organisation is missing in a list: only `removeCopy` ends it. Else
@@ -79,8 +80,6 @@ export interface OrgState {
 	isGone?: true;
 	// The key of the organisation from which the user takes `own` after a recovery
 	released?: string;
-	// The same one, once `own` is in use here
-	from?: string;
 	// Of the list on the server which is in `pins`
 	revision?: number;
 	unsent: Unsent;
@@ -201,13 +200,12 @@ export async function saveKnown(
 	{ key, pins, ...known }: Known
 ): Promise<string> {
 	const { userId, own, revision, unsent, sides, managers } = known;
-	const { former, taken, from } = known;
+	const { former, taken } = known;
 	const sealed = await sealPins(userId, id, pins, key);
 	await saveState(opened, id, {
 		...{ userId, own, pins: sealed, revision },
 		...{ unsent, sides, managers, former },
 		...(taken && { taken }),
-		...(from && { from }),
 	});
 	return sealed;
 }
@@ -292,7 +290,7 @@ export function look(
 // one is up to `openKnown`.
 export const openOwn = (
 	id: string,
-	{ keyId, publicKey, wrap, from }: OwnRecord & { from?: string },
+	{ keyId, publicKey, wrap, from }: OwnRecord,
 	userId: string,
 	userKey: UserKey
 ): Promise<KeyPair | null> =>
@@ -311,13 +309,18 @@ export const openOwn = (
 			)
 	).catch(() => null);
 
+const readStores = async () =>
+	(Reflect.get(await local().get(VAULT_KEYS), VAULT_KEYS) ?? {}) as Record<
+		string,
+		AnchorStore
+	>;
+
 async function readAnchors(
 	id: string,
 	{ userId, own, key }: Pick<Known, 'userId' | 'own' | 'key'>,
 	opened: Opened
 ): Promise<{ all: Record<string, AnchorStore>; now: KnownAnchors['now'] }> {
-	const all = (Reflect.get(await local().get(VAULT_KEYS), VAULT_KEYS) ??
-		{}) as Record<string, AnchorStore>;
+	const all = await readStores();
 	const store = new Map(Object.entries(all)).get(id);
 	if (!store) return { all, now: new Map() };
 	const by =
@@ -358,7 +361,13 @@ export const saveAnchors = async (
 	known: Known
 ): Promise<boolean> => {
 	const { anchors, own, key, userId } = known;
-	if (anchors.moved.size === 0) return true;
+	if (anchors.moved.size === 0) {
+		// The wrap from before a recovery opens no more: with the one of now, the anchors
+		// stay open once the key gets a successor
+		const by = new Map(Object.entries(await readStores())).get(id)?.own;
+		if (by?.publicKey !== own.publicKey || by.wrap === own.wrap)
+			return true;
+	}
 	return withAnchorsLock(async () => {
 		// `removeCopy` must not be undone
 		if ((await copyAccountId()) !== opened.accountId)
@@ -484,20 +493,19 @@ export async function openKnown(
 	const isFromOrg =
 		isSame &&
 		!!from &&
-		(before.from === from || cameFrom(mine ?? {}, ORG, from));
+		(own.from === from || cameFrom(mine ?? {}, ORG, from));
 	if (!isNamed && !isFromOrg) return 'released';
 	if (isLost) return 'own';
 	// The same after a click: only what the list leads to goes along
 	if (!isKnown && isAccepted) mine = laterPins(mine ?? {}, theirs);
 
-	const now = { keyId, publicKey, wrap };
+	const now = { keyId, publicKey, wrap, ...(from && { from }) };
 	const anchors = await readAnchors(id, { userId, own: now, key }, opened);
 	const known: Known = {
 		...{ userId, managers, key, own: now },
 		anchors: { now: anchors.now, moved: new Map(), refused: new Map() },
 		former: isKnown || !isAccepted ? [...before.former] : [],
 		taken: isKnown || !isAccepted ? before.taken : undefined,
-		from: isNamed ? from : isSame ? before.from : undefined,
 		strangers: { vaults: new Map(), teams: new Map() },
 		...{ wrong: new Set(), disputed: new Set() },
 		...mergePins(mine ?? {}, before.unsent, theirs, before.sides),
