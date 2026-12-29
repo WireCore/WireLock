@@ -578,7 +578,9 @@ part of a backup:
 - `name`, `createdAt` and `publicKey` are not authenticated. A record counts only while the account
   with this `accountId` and `publicKey` is there, and the opened private key has to belong to the
   public key in the record of that account. A damaged record is skipped.
-- After an admin has restored the access, which makes a new user key, the records of the old one open nothing any more.
+- After an admin has restored the access, which makes a new user key, the records of the old one open nothing
+  any more in a browser which has taken the new account record over. In any other browser, for example on a
+  lost device, the old record is still there, and the passkey opens what is stored in that browser.
   A new master password or recovery key changes nothing for them.
 - The credential belongs to the ID of the extension. Removing a record leaves the credential in the
   authenticator, where it opens nothing.

@@ -496,18 +496,14 @@
 					}}
 					{{ t('move.failed') }}
 				</Alert>
-				<!-- Always there: a new live region is not announced -->
-				<div role="status" :class="{ 'sr-only': lossCount === 0 }">
-					<Alert
-						v-if="lossCount > 0"
-						status="warn"
-						:title="
-							t('stopped.unsent', { n: lossCount }, lossCount)
-						"
-					>
-						{{ t('stopped.sharedText', lossCount) }}
-					</Alert>
-				</div>
+				<!-- As an alert it is announced by itself -->
+				<Alert
+					v-if="lossCount > 0"
+					status="warn"
+					:title="t('stopped.unsent', { n: lossCount }, lossCount)"
+				>
+					{{ t('stopped.sharedText', lossCount) }}
+				</Alert>
 				<Alert v-if="isServerAway" status="info">
 					{{ t('serverMove.goneForGood') }}
 				</Alert>

@@ -258,8 +258,9 @@ The check runs in the browser of the person, not on the server. It is off until 
 asks only after a click on **Check now** or **Check again**. Then it calls up each address of the bookmarks in all unlocked
 vaults, shared ones too, but not those in the trash.
 
-**Each site sees**, and so does every site to which it redirects, the full address with everything after the `?`, but without the part after `#` and
-without a login in it, and the usual data of a request: IP address, time, browser and language. No
+**Each site sees** the full address of the bookmark with everything after the `?`, but without the part after `#` and
+without a login in it. A site to which it redirects sees the address it is sent to, not that of the
+bookmark. Both see the usual data of a request: IP address, time, browser and language. No
 cookies go along, no referrer and nothing which names WireLock or this installation. But the site
 can see that a program asks and not a visitor, and perhaps that it is an extension. If an address was
 made for one person, for example a shared link, the site knows who still has it.
@@ -269,7 +270,8 @@ time: a list of the hosts among your bookmarks. That goes for the operator of th
 provider, the name server and a VPN or proxy.
 
 **It asks, so something can happen.** It sends `HEAD`, and `GET` if there is no answer or the status is
-404, 405, 410 or 501. An address which does something when it is opened, for example a link that works once
+404, 405, 410 or 501. At the end of a check one address which has answered may be asked once more, to
+see whether the connection is still there. An address which does something when it is opened, for example a link that works once
 or signs you off from a newsletter, can do it then too.
 
 **Your own network** is left out by the address: `localhost`, names without a dot or with `.local`,
@@ -279,7 +281,9 @@ reach a device at home**: by a redirect, because its name stands for a private I
 the public IP address of your own connection or device. WireLock reads only the
 status of the answer and sends no sign-in, but the device gets the request.
 
-**On the device** stay the ID of each entry asked, the status and the time, not encrypted. A result goes
+**On the device** stay the ID of each entry asked, the status and the time, not encrypted. They are stored
+about every ten seconds during a check, so they also stay when it is stopped or WireLock locks. After
+locking nothing more is asked or stored. A result goes
 when the entry is changed or deleted for good, not when it goes to the trash or the check is switched off.
 
 **The access to all websites** which the browser gives for this lasts as long as the check is switched on, not

@@ -107,10 +107,8 @@
 			/>
 		</Field>
 	</div>
-	<!-- Always there: a new live region is not announced -->
-	<div role="status" :class="{ 'sr-only': !question }">
-		<Alert v-if="question" status="warn" :title="question.title">
-			{{ question.text }}
-		</Alert>
-	</div>
+	<!-- As an alert it is announced by itself -->
+	<Alert v-if="question" status="warn" :title="question.title">
+		{{ question.text }}
+	</Alert>
 </template>

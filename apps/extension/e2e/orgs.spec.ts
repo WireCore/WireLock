@@ -2,7 +2,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchExtension, openApp, openPopup } from './helpers';
+import {
+	alertOf,
+	launchExtension,
+	nestedAlerts,
+	openApp,
+	openPopup,
+} from './helpers';
 import { ServerAccount, ServerOrg } from './server';
 
 // The page's extension API, only used inside `evaluate`.
@@ -375,6 +381,8 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 		'Alle mit Zugriff auf „Zum Schreiben“ können danach diesen Ordner mit seinen Tabs öffnen.'
 	);
 	await expect(reach).toBeVisible();
+	await expect(alertOf(popup)).toHaveCount(1);
+	await expect(nestedAlerts(popup)).toHaveCount(0);
 	await target.selectOption({ index: 0 });
 	await expect(reach).toHaveCount(0);
 	await button(popup, 'Abbrechen').click();
@@ -470,6 +478,7 @@ test('moves a folder into the team and back, after a question', async () => {
 	await expect(
 		dialog.getByText('Andere Personen bekommen Zugriff')
 	).toBeVisible();
+	await expect(nestedAlerts(one)).toHaveCount(0);
 	await expect(dialog).toContainText(
 		'Alle mit Zugriff auf „Gemeinsam“ können danach 2 Einträge lesen'
 	);
@@ -679,6 +688,7 @@ test('asks before unsent changes of a shared vault go with the account', async (
 	await expect(dialog).toContainText(
 		'1 Änderung gibt es nur auf diesem Gerät'
 	);
+	await expect(nestedAlerts(two)).toHaveCount(0);
 	await expect(dialog).toContainText('Sie liegt in einem geteilten Tresor');
 	expect(await pendingOf(two)).toBe(1);
 	await button(dialog, 'Trotzdem fortfahren').press('Enter');

@@ -213,7 +213,8 @@ interface is available in English and German.
   can also mean a wrong certificate, a redirect without an end, a port the browser
   blocks, a redirect to a site it closes to extensions, or a connection which was
   lost for a moment. Look before you delete. Many bookmarks at one host take long,
-  as they are asked one after the other.
+  as they are asked one after the other. A check ends when WireLock locks or the page is
+  closed. What was stored by then stays, and the next one goes on with the rest.
 - **Very many entries make it slow.** Measured with 5,000 entries, unlocking took
   1.5 seconds and saving a quarter of a second. With 50,000, both took about 10
   seconds, and the first sync 16.
@@ -232,8 +233,9 @@ interface is available in English and German.
   calls up nothing else.
 - **Check links:** while it runs, your browser calls up the address of each
   bookmark in the unlocked vaults that it can check. Each site learns that
-  somebody with your IP address, browser and language asks for this very address,
-  and so does a site to which it redirects. Your network sees at least which sites. No cookies, no sign-in and nothing which
+  somebody with your IP address, browser and language asks for this very address.
+  A site to which it redirects learns the same, but sees the address it is sent to, not
+  that of the bookmark. Your network sees at least which sites. No cookies, no sign-in and nothing which
   names WireLock go along. Your WireLock server is not involved. The results stay on this
   device, unencrypted, by the internal ID of the entry and without its address or
   title. Details are in

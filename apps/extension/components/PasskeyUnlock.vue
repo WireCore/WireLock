@@ -7,11 +7,14 @@
 	import { useAuth } from '@@/composables/useAuth';
 	import { PasskeyError } from '@@/utils/passkey';
 	import {
+		EXPIRES_MS,
 		endPasskeyWay,
+		isFresh,
 		takePasskeyWay,
 		withoutWaiting,
 		type PasskeyWay,
 	} from '@@/utils/quickSave';
+	import { SESSION_KEY } from '@@/utils/session';
 	import { notify } from '@@/utils/toast';
 
 	// `isTyping`: there is a master password in the form
@@ -31,18 +34,48 @@
 	const giveUp = new AbortController();
 	onUnmounted(async () => {
 		giveUp.abort();
-		// Unlocked elsewhere, before this tab has asked
-		if (props.isFromPopup && userKey.value && !busy.value && !way) {
-			way = await takePasskeyWay().catch(() => null);
+		// Unlocked elsewhere, before the prompt
+		if (userKey.value && !busy.value) {
+			await taking;
 			drop();
 		}
 		tellLater();
+		clearTimeout(timer);
+		// Not after a prompt which has opened WireLock: that hands it back
+		if (!busy.value) way = null;
+		browser.storage.onChanged.removeListener(onSession);
 	});
 
 	const busy = ref(false);
 	const error = ref('');
-	// Only if this tab was opened for it
+	// Only if this tab was opened for it. The background gives it away once, and may
+	// have forgotten it by the time the tab gets the focus: so it is asked at once.
 	let way: PasskeyWay | null = null;
+	let taking: Promise<void> | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let isLocked = false;
+	// Before the prompt nothing waits longer than it would there
+	const expire = () => {
+		if (way && !busy.value) way = withoutWaiting(way);
+	};
+	async function take() {
+		const taken = await takePasskeyWay().catch(() => null);
+		// Locked meanwhile
+		if (isLocked) return;
+		way = taken;
+		const left = EXPIRES_MS - (Date.now() - (taken?.at ?? 0));
+		timer = setTimeout(expire, Math.max(left, 0));
+	}
+	// Locking ends it, as in the background, also if another page was the open one
+	const onSession: Parameters<
+		typeof browser.storage.onChanged.addListener
+	>[0] = (changes, area) => {
+		// eslint-disable-next-line security/detect-object-injection -- a constant key
+		const session = area === 'session' && changes[SESSION_KEY];
+		if (!session || session.newValue != null) return;
+		isLocked = true;
+		way = null;
+	};
 	// Whether something has gone now
 	function drop(): boolean {
 		const what = way && withoutWaiting(way).dropped;
@@ -65,12 +98,17 @@
 		error.value = '';
 		let isHandedBack = false;
 		try {
-			if (props.isFromPopup)
-				way ??= await takePasskeyWay().catch(() => null);
+			await taking;
+			if (way && !isFresh(way)) way = withoutWaiting(way);
 			if (byItself && (!way || props.isTyping)) return;
 			if (await unlockWithPasskey(giveUp.signal)) {
 				// Else the recovery key has to be seen first, or what is gone
-				if (way && !way.dropped && pendingRecoveryKey.value === null) {
+				if (
+					way &&
+					!way.dropped &&
+					userKey.value &&
+					pendingRecoveryKey.value === null
+				) {
 					await endPasskeyWay(way);
 					isHandedBack = true;
 				}
@@ -86,6 +124,8 @@
 
 	onMounted(() => {
 		if (!props.isFromPopup) return;
+		browser.storage.onChanged.addListener(onSession);
+		taking = take();
 		// The browser refuses a page without the focus
 		if (document.hasFocus()) void unlock(true);
 		else

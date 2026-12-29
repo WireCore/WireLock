@@ -566,6 +566,85 @@ test.describe('by way of the popup', () => {
 		expect(tab.isClosed()).toBe(false);
 	});
 
+	test('the background may forget it once the tab is there', async () => {
+		await holdFocus();
+		const tab = await clickPasskey(await call('page'));
+		await expect(button(UNLOCK, tab)).toBeVisible();
+		// The browser stops it after 30 seconds without work, but not one with a test
+		// attached to it
+		const internals = await context.newPage();
+		await internals.goto('chrome://serviceworker-internals');
+		await internals.locator('[data-command="stop"]').click();
+		await expect(
+			internals.getByText('Running Status: STOPPED')
+		).toBeVisible();
+		await internals.close();
+		expect(await asked()).toBe(0);
+		const closed = tab.waitForEvent('close');
+		await focusTab(tab);
+		await closed;
+		await isOpen();
+		await expect.poll(async () => (await contents(app)).length).toBe(1);
+		expect(await contents(app)).toEqual([expect.objectContaining(PAGE)]);
+		expect(await asked()).toBe(1);
+	});
+
+	for (const [how, let60SecondsPass] of [
+		[
+			'by its timer',
+			() => {
+				const later = window.setTimeout.bind(window);
+				window.setTimeout = ((task: () => void, ms = 0) =>
+					later(task, ms > 50_000 ? 0 : ms)) as never;
+			},
+		],
+		[
+			'by the clock, after the computer has slept',
+			() => {
+				if (location.hash !== '#passkey') return;
+				const now = Date.now.bind(Date);
+				window.addEventListener(
+					'focus',
+					() => (Date.now = () => now() + 61_000),
+					{ capture: true }
+				);
+			},
+		],
+	] as const)
+		test(`the tab keeps it for 60 seconds before the prompt, ${how}`, async () => {
+			await holdFocus();
+			await context.addInitScript(let60SecondsPass);
+			const tab = await clickPasskey(await call('page'));
+			await expect(button(UNLOCK, tab)).toBeVisible();
+			await tab.waitForTimeout(300);
+			await focusTab(tab);
+			await isOpen(tab);
+			await expect(text(DROPPED, tab)).toBeVisible();
+			expect(await contents(app)).toEqual([]);
+		});
+
+	test('a lock ends what the tab keeps, and no prompt starts', async () => {
+		await holdFocus();
+		const tab = await clickPasskey(await call('page'));
+		await expect(button(UNLOCK, tab)).toBeVisible();
+		await tab.waitForTimeout(300);
+		// A session which this tab has never seen open
+		await app.evaluate(async () => {
+			const { session } = chrome.storage;
+			await session.set({ 'session:userKey': 'x' });
+			await session.remove('session:userKey');
+		});
+		await focusTab(tab);
+		await tab.waitForTimeout(500);
+		expect(await asked()).toBe(0);
+		// By the button it only opens
+		await button(UNLOCK, tab).click();
+		await isOpen(tab);
+		await tab.waitForTimeout(500);
+		expect(tab.isClosed()).toBe(false);
+		expect(await contents(app)).toEqual([]);
+	});
+
 	test('says what is gone if the tab got no focus for a minute', async () => {
 		await holdFocus();
 		const popup = await call('page');

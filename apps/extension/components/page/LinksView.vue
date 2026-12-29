@@ -41,6 +41,7 @@
 		outcome,
 		results,
 		checkedAt,
+		oldestAt,
 		skipped,
 		unchecked,
 		turnOn,
@@ -98,12 +99,18 @@
 					results.value.length
 				)
 	);
-	const time = computed(() =>
+	const dateOf = (at: number, timeStyle?: 'short') =>
 		new Intl.DateTimeFormat(locale.value, {
 			dateStyle: 'long',
-			timeStyle: 'short',
-		}).format(checkedAt.value)
-	);
+			timeStyle,
+		}).format(at);
+	const checked = computed(() => {
+		const time = dateOf(checkedAt.value, 'short');
+		const oldest = dateOf(oldestAt.value);
+		return oldest === dateOf(checkedAt.value)
+			? t('links.checkedAt', { time })
+			: t('links.checkedSince', { time, oldest });
+	});
 
 	// Not at each address: at the start, and after each quarter
 	const announced = computed(() => {
@@ -119,6 +126,7 @@
 	const MESSAGES = {
 		offline: 'links.offline',
 		unanswered: 'links.unanswered',
+		lost: 'links.lost',
 		stopped: 'links.stopped',
 		elsewhere: 'links.elsewhere',
 		failed: 'links.failed',
@@ -214,7 +222,7 @@
 						}}
 					</h2>
 					<p v-if="checkedAt" class="text-muted text-[13px]">
-						{{ t('links.checkedAt', { time }) }}
+						{{ checked }}
 					</p>
 				</div>
 				<div ref="action" class="shrink-0">

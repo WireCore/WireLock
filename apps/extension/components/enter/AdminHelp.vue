@@ -319,7 +319,10 @@
 		>
 			<p class="text-pretty">{{ t('access.text') }}</p>
 			<p class="text-pretty">{{ t('access.gives') }}</p>
-			<fieldset v-if="helpers.length > 1" class="flex flex-col gap-2">
+			<fieldset
+				v-if="helpers.length > 1"
+				class="flex min-w-0 flex-col gap-2"
+			>
 				<legend class="mb-1 font-semibold">
 					{{ t('access.who') }}
 				</legend>

@@ -19,12 +19,21 @@ import { useServer } from './useServer';
 
 const EVERYWHERE = { origins: ['http://*/*', 'https://*/*'] };
 const AT_ONCE = 6;
+// So often a run stores what it has, as WireLock may lock itself meanwhile. By time, as
+// each step reads all entries again: the work stays small with many, the loss as well.
+const STEP = 10_000;
 
-// `elsewhere`: another page is at it
+// `elsewhere`: another page is at it. `lost`: at first something has answered.
 type Outcome =
-	'done' | 'offline' | 'unanswered' | 'stopped' | 'elsewhere' | 'failed';
+	| 'done'
+	| 'offline'
+	| 'unanswered'
+	| 'lost'
+	| 'stopped'
+	| 'elsewhere'
+	| 'failed';
 
-const { accountId } = useAuth();
+const { accountId, refreshSession } = useAuth();
 const { login, start: startServer, checkAccess, allowServer } = useServer();
 
 // Singletons per page: a run goes on in another view
@@ -51,10 +60,14 @@ const results = computed(() => {
 		})
 		.sort((a, b) => byOrder(a.item, b.item));
 });
-// New or changed since the last run
+// New, changed, or not reached yet
 const unchecked = computed(() => checkable.value.length - results.value.length);
 const checkedAt = computed(() =>
 	results.value.reduce((last, { at }) => Math.max(last, at), 0)
+);
+// A run which has ended early leaves older results beside its own
+const oldestAt = computed(() =>
+	results.value.reduce((first, { at }) => Math.min(first, at), Infinity)
 );
 
 const stop = () => running?.abort();
@@ -99,34 +112,11 @@ async function turnOff() {
 
 const isOffline = () => navigator.onLine === false;
 
-async function check(signal: AbortSignal): Promise<Outcome> {
-	const byAddress = Map.groupBy(checkable.value, ({ url }) => addressOf(url));
-	const found = new Map<string, LinkAnswer>();
-	const show = () =>
-		(progress.value = { done: found.size, total: byAddress.size });
-	show();
-	// One worker at a time has a host, so it gets one request after the other
-	const hosts = [
-		...Map.groupBy(
-			byAddress.keys(),
-			(address) => new URL(address).hostname
-		).values(),
-	];
-	let wentOffline = isOffline();
-	async function work() {
-		for (let next = hosts.shift(); next; next = hosts.shift())
-			for (const address of next) {
-				if ((wentOffline ||= isOffline())) return;
-				found.set(address, await checkUrl(address, signal));
-				show();
-			}
-	}
-	await Promise.all(Array.from({ length: AT_ONCE }, work));
-	if (wentOffline || isOffline()) return 'offline';
-	const answers = [...found.values()];
-	// The connection may be gone without the browser knowing
-	if (answers.length > 0 && answers.every((i) => i.state === 'silent'))
-		return 'unanswered';
+// Call it for what is known to be true. Rejects without writing once `signal` ends the run.
+async function store(found: Map<string, LinkAnswer>, signal: AbortSignal) {
+	// Locks this page if the time is up, which ends the run, and never extends it
+	await refreshSession(false);
+	signal.throwIfAborted();
 	await withLinksLock(async () => {
 		// What has changed since is not what was asked. What changes from here on drops
 		// its result after this one is written: `dropResults`.
@@ -143,12 +133,84 @@ async function check(signal: AbortSignal): Promise<Outcome> {
 		await linksItem.setValue(after);
 		stored.value = after;
 	});
-	return 'done';
+}
+
+async function check(signal: AbortSignal): Promise<Outcome> {
+	const byId = new Map(Object.entries(stored.value));
+	// First what has no result, then the oldest: a run goes on where the last one ended
+	const queue = [...Map.groupBy(checkable.value, ({ url }) => addressOf(url))]
+		.map(([address, items]) => ({
+			address,
+			host: new URL(address).hostname,
+			at: Math.min(...items.map(({ id }) => byId.get(id)?.at ?? 0)),
+		}))
+		.sort((a, b) => a.at - b.at);
+	const total = queue.length;
+	let done = 0;
+	const show = () => (progress.value = { done, total });
+	show();
+
+	// Not stored yet. Silence counts only once something has answered after it: before
+	// that, the connection may be what is gone.
+	const found = new Map<string, LinkAnswer>();
+	const silent = new Map<string, LinkAnswer>();
+	let answered: string | undefined;
+	function keep(address: string, answer: LinkAnswer) {
+		if (answer.state === 'silent') {
+			silent.set(address, answer);
+			return;
+		}
+		for (const [before, silence] of silent) found.set(before, silence);
+		silent.clear();
+		found.set(address, answer);
+		answered = address;
+	}
+	let savedAt = Date.now();
+	let saving = Promise.resolve();
+	async function save() {
+		savedAt = Date.now();
+		const step = new Map(found);
+		found.clear();
+		if (step.size > 0) await store(step, signal);
+		// With very many entries a step takes seconds itself
+		savedAt = Date.now();
+	}
+
+	let wentOffline = isOffline();
+	const busy = new Set<string>();
+	async function work() {
+		for (;;) {
+			// Nothing new is asked while the entries are locked
+			await saving;
+			if ((wentOffline ||= isOffline())) return;
+			// Whoever has the host of the rest goes on with it
+			const next = queue.findIndex(({ host }) => !busy.has(host));
+			if (next < 0) return;
+			const [{ address, host }] = queue.splice(next, 1);
+			busy.add(host);
+			const answer = await checkUrl(address, signal);
+			busy.delete(host);
+			if ((wentOffline ||= isOffline())) return;
+			keep(address, answer);
+			done++;
+			show();
+			if (Date.now() - savedAt >= STEP) saving = save();
+		}
+	}
+	await Promise.all(Array.from({ length: AT_ONCE }, work));
+	// Those which wait for 15 seconds often come last: is the connection still there?
+	if (!wentOffline && silent.size > 0 && answered)
+		keep(answered, await checkUrl(answered, signal));
+	if (wentOffline || isOffline()) return 'offline';
+	await save();
+	if (silent.size === 0) return 'done';
+	return answered ? 'lost' : 'unanswered';
 }
 
 async function run() {
 	if (running) return;
-	const { signal } = (running = new AbortController());
+	const own = (running = new AbortController());
+	const { signal } = own;
 	outcome.value = undefined;
 	progress.value = { done: 0, total: 0 };
 	try {
@@ -163,6 +225,8 @@ async function run() {
 		outcome.value = signal.aborted ? 'stopped' : 'failed';
 		if (!signal.aborted) report(error);
 	} finally {
+		// After a failure the others would go on asking
+		own.abort();
 		running = undefined;
 		progress.value = null;
 	}
@@ -175,6 +239,7 @@ export const useLinkCheck = () => ({
 	outcome,
 	results,
 	checkedAt,
+	oldestAt,
 	skipped,
 	unchecked,
 	turnOn,

@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import { bookmark, closePages, openVault, state } from '../test/pages';
+import {
+	PASSWORD,
+	bookmark,
+	closePages,
+	openVault,
+	session,
+	state,
+} from '../test/pages';
 import { keepNull } from '../test/storage';
+import { dropResults } from '../utils/linkCheck';
+import { onSessionAlarm } from '../utils/session';
 
 const EVERYWHERE = ['http://*/*', 'https://*/*'];
 const SERVER = 'https://lock.example.com';
@@ -44,6 +53,7 @@ beforeEach(() => {
 	vi.stubGlobal('fetch', ask);
 });
 afterEach(() => {
+	vi.useRealTimers();
 	closePages();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -129,6 +139,27 @@ describe('the switch', () => {
 		await vi.waitFor(() => expect(check.isOn.value).toBe(false));
 		expect([...granted]).toEqual([`${SERVER}/*`]);
 		expect(isServerCut.value).toBe(false);
+	});
+
+	it('stays on when a new server does not answer, and all is as before', async () => {
+		const login = { origin: SERVER, token: null };
+		await browser.storage.local.set({ 'srv:session': login });
+		granted.add(`${SERVER}/*`);
+		const { check, isServerCut } = await open();
+		await check.turnOn();
+		const before = [...granted];
+		ask.mockRejectedValue(new TypeError());
+		const { useServer } = await import('./useServer');
+		await expect(
+			useServer().connect('https://new.example.com')
+		).rejects.toThrow();
+		await check.start();
+		expect(check.isOn.value).toBe(true);
+		expect(isServerCut.value).toBe(false);
+		expect([...granted]).toEqual(before);
+		expect(await browser.storage.local.get('srv:session')).toMatchObject({
+			'srv:session': login,
+		});
 	});
 
 	it('says so if the server is out of reach then', async () => {
@@ -316,5 +347,178 @@ describe('a run', () => {
 		await navigator.locks.request('wirelock-linkrun', () => check.run());
 		expect(check.outcome.value).toBe('elsewhere');
 		expect(ask).not.toHaveBeenCalled();
+	});
+});
+
+describe('a long run', () => {
+	const ids = Array.from({ length: 14 }, (_, i) => `i${i + 10}`);
+	const urlOf = (id: string) => `https://${id}.example/`;
+	const idsAsked = () =>
+		asked().map((url) => new URL(url).hostname.slice(0, 3));
+	const MANY = Object.fromEntries(ids.map((id) => [id, urlOf(id)]));
+	const hang = (signal?: AbortSignal | null) =>
+		new Promise<never>((_, fail) =>
+			signal!.addEventListener('abort', () => fail(new Error()))
+		);
+	// Six are asked at once, so the first answers already end a step
+	const slowly = () => vi.setSystemTime(Date.now() + 2_000);
+
+	beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+
+	it('keeps what it has when the time of the session is up, and goes on there', async () => {
+		const { check, auth, app, store } = await open(MANY);
+		await check.turnOn();
+		const { 'session:expiresAt': expiresAt } = await session();
+		ask.mockImplementation(async (_, { signal }) => {
+			if (ask.mock.calls.length > 8) return hang(signal);
+			slowly();
+			return new Response();
+		});
+		const run = check.run();
+		await vi.waitFor(async () =>
+			expect(Object.keys(await stored()).length).toBeGreaterThan(0)
+		);
+		// The run is no input of the user
+		expect((await session())['session:expiresAt']).toBe(expiresAt);
+		vi.setSystemTime((expiresAt as number) + 1);
+		await onSessionAlarm();
+		await state({ app } as never, 'locked');
+		await run;
+		expect(check.outcome.value).toBe('stopped');
+		const kept = Object.keys(await stored());
+		expect(kept.length).toBeLessThan(ids.length);
+		await new Promise((done) => setTimeout(done, 20));
+		expect(Object.keys(await stored())).toEqual(kept);
+
+		await auth.unlock(PASSWORD);
+		await state({ app } as never, 'open');
+		await store.load();
+		await vi.waitFor(() =>
+			expect(check.results.value).toHaveLength(kept.length)
+		);
+		expect(check.unchecked.value).toBe(ids.length - kept.length);
+		ask.mockReset().mockImplementation(async () => new Response());
+		await check.run();
+		expect(check.outcome.value).toBe('done');
+		const order = idsAsked();
+		expect(order).toHaveLength(ids.length);
+		expect(order.slice(-kept.length).sort()).toEqual(kept.sort());
+		expect(check.unchecked.value).toBe(0);
+	});
+
+	it('writes nothing once the time is up, also before anybody has noticed', async () => {
+		const { check } = await open(MANY);
+		await check.turnOn();
+		const { 'session:expiresAt': expiresAt } = await session();
+		ask.mockImplementation(async () => {
+			vi.setSystemTime((expiresAt as number) + 1);
+			return new Response();
+		});
+		await check.run();
+		expect(check.outcome.value).toBe('stopped');
+		expect(await stored()).toEqual({});
+	});
+
+	it('takes silence for an answer only while others do answer', async () => {
+		const { check } = await open(MANY);
+		await check.turnOn();
+		const isLost = () => ask.mock.calls.length > 8;
+		ask.mockImplementation(async (url) => {
+			slowly();
+			if (isLost() || url === urlOf(ids[1])) throw new TypeError();
+			return new Response();
+		});
+		await check.run();
+		expect(check.outcome.value).toBe('lost');
+		const results = Object.entries(await stored());
+		expect(results.length).toBeGreaterThan(3);
+		expect(results.length).toBeLessThan(9);
+		// The one which was silent before the others answered
+		expect(results).toContainEqual([
+			ids[1],
+			{ state: 'silent', at: expect.any(Number) as number },
+		]);
+		expect(
+			results.filter(
+				([, i]) => (i as { state: string }).state === 'silent'
+			)
+		).toHaveLength(1);
+	});
+
+	it('asks once more at the end whether the last silence was that of the page', async () => {
+		const { check } = await open(TWO);
+		await check.turnOn();
+		const tries = { a: 0, b: 0 };
+		const later = Promise.withResolvers<void>();
+		ask.mockImplementation(async (url) => {
+			if (url === TWO.b) {
+				if (++tries.b === 1) setTimeout(later.resolve);
+				return new Response();
+			}
+			tries.a++;
+			await later.promise;
+			throw new TypeError();
+		});
+		await check.run();
+		expect(tries).toEqual({ a: 2, b: 2 });
+		expect(check.outcome.value).toBe('done');
+		expect(await stored()).toMatchObject({
+			a: { state: 'silent' },
+			b: { state: 'ok' },
+		});
+	});
+
+	it('does not bring a result back which a change has dropped between two steps', async () => {
+		const { check, add } = await open(MANY);
+		browser.storage.onChanged.addListener(
+			(changes) => void dropResults(changes)
+		);
+		await check.turnOn();
+		const held = Promise.withResolvers<void>();
+		ask.mockImplementation(async () => {
+			if (ask.mock.calls.length > 8) await held.promise;
+			slowly();
+			return new Response();
+		});
+		const run = check.run();
+		await vi.waitFor(async () =>
+			expect(Object.keys(await stored()).length).toBeGreaterThan(0)
+		);
+		const [first] = Object.keys(await stored());
+		await add({ ...bookmark(first), url: 'https://new.example/' } as never);
+		await vi.waitFor(async () =>
+			expect(await stored()).not.toHaveProperty(first)
+		);
+		held.resolve();
+		await run;
+		expect(check.outcome.value).toBe('done');
+		expect(Object.keys(await stored()).sort()).toEqual(
+			ids.filter((id) => id !== first)
+		);
+		expect(check.unchecked.value).toBe(1);
+	});
+
+	it('asks what is unchecked first, then the oldest, whatever its host', async () => {
+		const { check } = await open({
+			new1: 'https://same.example/1',
+			old2: 'https://same.example/2',
+			old1: 'https://other.example/1',
+			new2: 'https://other.example/2',
+		});
+		await browser.storage.local.set({
+			links: {
+				old1: { state: 'ok', status: 200, at: 1 },
+				old2: { state: 'ok', status: 200, at: 2 },
+			},
+		});
+		await vi.waitFor(() => expect(check.results.value).toHaveLength(2));
+		expect(check.oldestAt.value).toBe(1);
+		expect(check.checkedAt.value).toBe(2);
+		await check.turnOn();
+		await check.run();
+		expect(asked().slice(0, 2).sort()).toEqual([
+			'https://other.example/2',
+			'https://same.example/1',
+		]);
 	});
 });

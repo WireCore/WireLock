@@ -138,8 +138,9 @@ These are known; a report that goes beyond them is welcome.
       developer tools of the browser get at the user key itself, which is a lasting way in too.
     - **A new master password or recovery key does not end a passkey.** If somebody could use one,
       remove it as well. An old copy of its record still opens with it, as the user key stays.
-      Only when an admin has given you a new access, which comes with a new user key, do the
-      passkeys from before open nothing here any more.
+      A new access from an admin comes with a new user key, but it ends the passkeys from before
+      only in a browser which has taken it over, that is, where you have entered the new password.
+      **On a lost device they still open what is stored there.**
     - Removing one in WireLock deletes only the record. The passkey itself stays in the browser or on
       the security key until you delete it there; it opens nothing here any more. A reset deletes the
       records of the accounts it deletes, and signing out those of your account if your vaults are on

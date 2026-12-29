@@ -159,6 +159,7 @@ test.beforeEach(async () => {
 		if (host === 'loop')
 			return answer.writeHead(302, { location: `${url}x` }).end();
 		if (host === 'waits') return;
+		if (host === 'slow') return void setTimeout(() => answer.end(), 10_500);
 		if (host === 'endless' && method === 'HEAD')
 			return answer.writeHead(405).end();
 		if (host === 'endless') {
@@ -248,7 +249,10 @@ test('lists what does not answer, by keyboard', async () => {
 	await expect(
 		text('Die übrigen 4 Lesezeichen sind erreichbar.')
 	).toBeVisible();
-	expect(asked.filter((i) => i.includes(' a/'))).toEqual(['HEAD a/']);
+	// Once for both. The second one, if any, is the question at the end whether the
+	// connection is still there.
+	expect(asked.filter((i) => i === 'HEAD a/').length).toBeLessThanOrEqual(2);
+	expect(asked).not.toContain('GET a/');
 	// Its body was not waited for
 	await expect.poll(() => asked).toContain('endless closed');
 	const results = JSON.stringify(await stored());
@@ -267,7 +271,7 @@ test('lists what does not answer, by keyboard', async () => {
 	await expect(button('Bearbeiten')).toBeVisible();
 	await button('Links prüfen').click();
 	await expect(count('1 von 5 antwortet nicht')).toBeVisible();
-	await expect(text('1 Lesezeichen ist neu oder geändert')).toBeVisible();
+	await expect(text('1 Lesezeichen ist noch nicht geprüft')).toBeVisible();
 	await button('Erneut prüfen').click();
 	await expect(count('1 von 6 antwortet nicht')).toBeVisible();
 	expect(asked).toContain('HEAD b/');
@@ -320,13 +324,45 @@ test('stops when asked, when switched off and when locked', async () => {
 	await isGivenUp();
 });
 
+test('keeps what it has when WireLock locks during a run, and goes on there', async () => {
+	await openLinks({
+		a: 'http://a.example/',
+		b: 'http://b.example/',
+		// Its answer ends a step
+		slow: 'http://slow.example/',
+		waits: 'http://waits.example/',
+	});
+	await toggle();
+	await button('Jetzt prüfen').click();
+	const kept = async () => Object.keys((await stored()) ?? {}).sort();
+	await expect.poll(kept, { timeout: 14_000 }).toEqual(['a', 'b', 'slow']);
+	await expect(button('Stopp')).toBeVisible();
+	// As the background does when the time is up
+	await page.evaluate(() => chrome.storage.session.remove('session:userKey'));
+	await expect(field('Master-Passwort')).toBeVisible();
+
+	await field('Master-Passwort').fill(PASSWORD);
+	await button('Entsperren').click();
+	await button('Links prüfen').click();
+	await expect(
+		text('Die Prüfung wurde gestoppt. Gespeicherte Ergebnisse bleiben')
+	).toBeVisible();
+	await expect(count('Alle 3 antworten')).toBeVisible();
+	await expect(text('1 Lesezeichen ist noch nicht geprüft')).toBeVisible();
+	expect(await kept()).toEqual(['a', 'b', 'slow']);
+	asked = [];
+	await button('Erneut prüfen').click();
+	await expect.poll(() => asked[0]).toBe('HEAD waits/');
+	await button('Stopp').click();
+});
+
 test('says that it is offline instead of a list of dead links', async () => {
 	await openLinks({ a: 'http://silent.example/', b: 'http://b.example/' });
 	await toggle();
 	await context.setOffline(true);
 	await button('Jetzt prüfen').click();
 	await expect(
-		text('Du bist offline. Es wurde nichts gespeichert.')
+		text('Du bist offline. Gespeicherte Ergebnisse bleiben')
 	).toBeVisible();
 	expect(asked).toEqual([]);
 	expect(await stored()).toBeUndefined();

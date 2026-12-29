@@ -23,9 +23,15 @@ export interface PasskeyWay {
 	// Whose tabs the popup is about
 	windowId: number;
 	waiting?: Waiting;
+	// When the user asked for it: `waiting` goes 60 seconds later
+	at?: number;
 	// What has waited too long: only what it was, so that the tab can say so
 	dropped?: 'page' | 'tabs';
 }
+export const EXPIRES_MS = 60_000;
+// Of what waits. The clock also counts while the computer sleeps, which a timer does not.
+export const isFresh = ({ at = 0 }: { at?: number }) =>
+	Date.now() - at <= EXPIRES_MS;
 export const withoutWaiting = ({
 	windowId,
 	waiting,
@@ -77,7 +83,7 @@ export function sourceWindow(): number | undefined {
 
 export async function openPasskeyTab(waiting?: Waiting): Promise<void> {
 	const windowId = sourceWindow() ?? (await browser.windows.getCurrent()).id!;
-	const way: PasskeyWay = { windowId, waiting };
+	const way: PasskeyWay = { windowId, waiting, at: Date.now() };
 	const isOpen: unknown = await browser.runtime.sendMessage({
 		type: OPEN_PASSKEY_TAB,
 		way,

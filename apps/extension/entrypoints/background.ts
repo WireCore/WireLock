@@ -5,11 +5,13 @@ import { dropResults } from '@@/utils/linkCheck';
 import { language, resolveLanguage } from '@@/utils/preferences';
 import {
 	END_PASSKEY_WAY,
+	EXPIRES_MS,
 	OPEN_PASSKEY_TAB,
 	TAKE_PASSKEY_WAY,
 	TAKE_QUICK_SAVE,
 	canSave,
 	contextMenuItem,
+	isFresh,
 	withoutWaiting,
 	type PasskeyWay,
 	type Waiting,
@@ -58,9 +60,6 @@ let building = Promise.resolve();
 const rebuildMenu = () =>
 	void (building = building.then(buildMenu).catch(report));
 
-const EXPIRES_MS = 60_000;
-// The timer clears the memory; the clock also counts while the computer sleeps
-const isFresh = ({ at }: { at: number }) => Date.now() - at <= EXPIRES_MS;
 // Until the popup asks for it; in memory only. `isUnlocked`: a passkey has just opened
 // WireLock for it, so it goes when the user locks.
 let pending: { waiting: Waiting; at: number; isUnlocked: boolean } | undefined;
@@ -71,8 +70,9 @@ function takePending(): Waiting | null {
 	return taken && isFresh(taken) ? taken.waiting : null;
 }
 
-// Until the tab opened for the passkey asks for it; in memory only. The tab keeps what
-// waits during its prompt, and the 60 seconds start anew when it hands that back.
+// Until the tab opened for the passkey asks for it, which it does at once: the browser may
+// stop the background, and this memory with it. The tab keeps what waits until its prompt
+// has ended, and the 60 seconds start anew when it hands that back.
 let passkeyTab:
 	| { id: Promise<number | undefined>; way: PasskeyWay; at: number }
 	| undefined;

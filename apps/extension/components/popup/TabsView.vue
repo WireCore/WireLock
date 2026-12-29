@@ -121,16 +121,14 @@
 					"
 				/>
 			</Field>
-			<!-- Always there: a new live region is not announced -->
-			<div role="status" :class="{ 'sr-only': !target?.shared }">
-				<Alert
-					v-if="target?.shared"
-					status="warn"
-					:title="t('place.reachTitle')"
-				>
-					{{ t('tabs.reach', { name: target.name }) }}
-				</Alert>
-			</div>
+			<!-- As an alert it is announced by itself -->
+			<Alert
+				v-if="target?.shared"
+				status="warn"
+				:title="t('place.reachTitle')"
+			>
+				{{ t('tabs.reach', { name: target.name }) }}
+			</Alert>
 			<!-- Else as wide as its longest title -->
 			<fieldset class="min-w-0">
 				<legend class="pb-1 text-[13px] font-medium">

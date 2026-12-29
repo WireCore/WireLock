@@ -215,6 +215,10 @@ export async function contents(
 export const alertOf = (page: Page) =>
 	page.locator('[role="alert"]:not([data-live-announcer])');
 
+// One which a live region has around it would be read out twice
+export const nestedAlerts = (page: Page) =>
+	page.locator('[role="status"] :is([role="alert"], [role="status"])');
+
 // Writes entries as another page would, with the key of the session
 export async function seed(
 	page: Page,
