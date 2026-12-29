@@ -2,6 +2,8 @@
 	"extends": "./.wxt/tsconfig.json",
 	"compilerOptions": {
 		// packages/core is used as source
-		"allowImportingTsExtensions": true
+		"allowImportingTsExtensions": true,
+		// WXT turns it on; the code is not written for it
+		"noUncheckedIndexedAccess": false
 	}
 }

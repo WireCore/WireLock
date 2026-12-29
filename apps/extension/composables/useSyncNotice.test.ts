@@ -15,6 +15,7 @@ beforeEach(async () => {
 	await signIn(server);
 	asked = [];
 	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation(
+		// eslint-disable-next-line @typescript-eslint/no-misused-promises -- the last overload is the one with a callback
 		async (message: unknown) => void asked.push(message)
 	);
 });

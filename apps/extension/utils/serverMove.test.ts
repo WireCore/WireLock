@@ -2132,6 +2132,7 @@ describe('away from the server', () => {
 				void fakeBrowser.alarms.onAlarm.trigger({
 					name: 'sync',
 					scheduledTime: 0,
+					persistAcrossSessions: true,
 				});
 		};
 		server.intercept = ({ method }) => {

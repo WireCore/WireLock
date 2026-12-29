@@ -226,6 +226,7 @@ describe('the background', () => {
 		await fakeBrowser.alarms.onAlarm.trigger({
 			name: TRASH_ALARM,
 			scheduledTime: now,
+			persistAcrossSessions: true,
 		});
 		await vi.waitFor(async () =>
 			expect(await local().get(Object.keys(EXPIRED))).toEqual({})

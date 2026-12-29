@@ -40,6 +40,7 @@ async function start() {
 		menu.push(item);
 	}) as never);
 	vi.spyOn(fakeBrowser.contextMenus, 'removeAll').mockImplementation(
+		// eslint-disable-next-line @typescript-eslint/no-misused-promises -- the last overload is the one with a callback
 		async () => void (menu = [])
 	);
 	vi.spyOn(

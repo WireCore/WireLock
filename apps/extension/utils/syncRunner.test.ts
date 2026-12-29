@@ -389,6 +389,7 @@ describe('the background', () => {
 		await fakeBrowser.alarms.onAlarm.trigger({
 			name: 'sync',
 			scheduledTime: 0,
+			persistAcrossSessions: true,
 		});
 		await vi.waitFor(() => expect(syncs()).toBe(1));
 		await savingMethodItem.setValue('local');
@@ -398,6 +399,7 @@ describe('the background', () => {
 		await fakeBrowser.alarms.onAlarm.trigger({
 			name: 'sync',
 			scheduledTime: 0,
+			persistAcrossSessions: true,
 		});
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(syncs()).toBe(1);
@@ -419,6 +421,7 @@ describe('the background', () => {
 			fakeBrowser.alarms.onAlarm.trigger({
 				name: 'sync',
 				scheduledTime: 0,
+				persistAcrossSessions: true,
 			});
 		await alarm();
 		await vi.waitFor(() => expect(running).toBe(1), { interval: 5 });

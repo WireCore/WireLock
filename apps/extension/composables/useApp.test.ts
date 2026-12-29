@@ -766,6 +766,7 @@ describe('useApp', () => {
 			await fakeBrowser.alarms.onAlarm.trigger({
 				name,
 				scheduledTime: Date.now(),
+				persistAcrossSessions: true,
 			});
 			await navigator.locks.request('wirelock-session', () => {});
 		};

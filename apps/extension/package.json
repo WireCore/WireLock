@@ -34,8 +34,9 @@
 		"@vitejs/plugin-vue": "^6.1.2",
 		"@wxt-dev/module-vue": "^1.0.3",
 		"linkedom": "^0.18.15",
+		"vite": "^8.4.6",
 		"vitest": "^5.0.3",
 		"vue-tsc": "^3.2.5",
-		"wxt": "^0.20.26"
+		"wxt": "^0.21.5"
 	}
 }
