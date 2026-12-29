@@ -2,13 +2,15 @@
 # Builds the production images and checks them with docker-compose.prod.yml, first with
 # accounts of its own and a provisioner, then with those of WireCloud, which it does not
 # reach. Under the project name wirelock-smoke, on a free port and with random secrets.
-# Removes that project with its volumes and images at the end, also on failure.
+# Removes that project with its volumes and images at the end, also on failure. The images
+# get the tag `smoke`, which no release has, and are never pulled.
 #   sh scripts/prod-smoke.sh
 set -eu
 cd "$(dirname "$0")/.."
 
 envfile=$(mktemp)
 cat >"$envfile" <<EOF
+WIRELOCK_VERSION=smoke
 PUBLIC_URL=https://lock.example.com
 BETTER_AUTH_SECRET=$(openssl rand -hex 32)
 DB_PASSWORD=$(openssl rand -hex 32)
@@ -19,13 +21,19 @@ EOF
 override=$(mktemp)
 cat >"$override" <<EOF
 services:
+    wirelock:
+        pull_policy: never
     provisioner:
+        pull_policy: never
         network_mode: service:wirelock
 EOF
 
 limit=
 dc() { ${limit:+timeout -k 10 "$limit"} docker compose -p wirelock-smoke -f docker-compose.prod.yml -f "$override" --env-file "$envfile" "$@"; }
-remove() { dc --profile provisioner down -v --rmi local --remove-orphans >/dev/null 2>&1 || true; }
+remove() {
+	dc --profile provisioner down -v --remove-orphans >/dev/null 2>&1 || true
+	docker image rm wirecore/wirelock:smoke wirecore/wirelock-cli:smoke >/dev/null 2>&1 || true
+}
 cleanup() {
 	status=$?
 	if [ "$status" -ne 0 ]; then dc --profile provisioner logs --tail 60 >&2 || true; fi
@@ -51,9 +59,10 @@ check() {
 get() { curl -sS "http://$(dc port wirelock 8100)$1"; }
 
 remove # what an interrupted run has left
-dc --profile provisioner build
-for image in wirelock provisioner; do
-	echo "image size: $(docker image inspect -f '{{.Size}}' "wirelock-smoke-$image" | awk '{printf "%.0f MB", $1 / 1e6}') ($image)"
+docker build -t wirecore/wirelock:smoke -f .docker/prod/Dockerfile .
+docker build -t wirecore/wirelock-cli:smoke -f apps/cli/Dockerfile .
+for image in wirelock wirelock-cli; do
+	echo "image size: $(docker image inspect -f '{{.Size}}' "wirecore/$image:smoke" | awk '{printf "%.0f MB", $1 / 1e6}') ($image)"
 done
 
 start=$(date +%s)

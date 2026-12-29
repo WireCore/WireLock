@@ -56,33 +56,40 @@ seen.
 
 ### With Docker
 
-There is no ready-made image yet; its name will be `wirecore/wirelock-cli`. Build it from the
-source of this repository. On the machine of the server, set up as in
+The image is `wirecore/wirelock-cli` on Docker Hub, and the same one is
+`ghcr.io/wirecore/wirelock-cli`. On the machine of the server, set up as in
 [self-hosting.md](self-hosting.md), the Compose file has the service already, switched off by a
-profile:
+profile. It runs in the version of the server:
 
 ```bash
-docker compose --profile provisioner build provisioner
 docker compose run --rm provisioner \
   provision init --server https://lock.example.com --key-file /data/provisioner.json
 docker compose --profile provisioner up -d provisioner
 docker compose logs provisioner
 ```
 
-On another machine:
+On another machine, with the version of the server in place of `X.Y.Z`:
 
 ```bash
-docker build -t wirelock-cli -f apps/cli/Dockerfile .
+version=X.Y.Z
 docker volume create wirelock-provisioner
-docker run --rm -it -v wirelock-provisioner:/data wirelock-cli \
+docker run --rm -it -v wirelock-provisioner:/data "wirecore/wirelock-cli:$version" \
   provision init --server https://lock.example.com --key-file /data/provisioner.json
 docker run -d --name wirelock-provisioner --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v wirelock-provisioner:/data wirelock-cli
+  -v wirelock-provisioner:/data "wirecore/wirelock-cli:$version"
 ```
 
 The container runs as the user `node`, writes only to `/data` and opens no port. It has to reach
 the server under its public `https` address. `http` works for `localhost` only.
+
+To build the image yourself, get the source as in
+[self-hosting.md](self-hosting.md#building-it-yourself) and run this in its top folder. The version is
+`source` then, in `.env` as well as in the commands above:
+
+```bash
+docker build --pull -t wirecore/wirelock-cli:source -f apps/cli/Dockerfile .
+```
 
 ### Without Docker
 
@@ -113,8 +120,16 @@ read before stays known: change what matters.
 
 ## Update
 
-Get the new source, build the image again and start the service again. The key file stays. Update
-the server first.
+[Update the server](self-hosting.md#updates) first. The key file stays. On the machine of the server:
+
+```bash
+docker compose --profile provisioner pull provisioner
+docker compose --profile provisioner up -d provisioner
+```
+
+On another machine, remove the container with `docker rm -f wirelock-provisioner` and run the last
+command of the [setup](#with-docker) again, with the new version. If you build the image yourself, build it
+again instead of the `pull`.
 
 ## Remove
 

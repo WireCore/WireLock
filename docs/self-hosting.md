@@ -13,14 +13,15 @@ that: [provisioner.md](provisioner.md).
 
 `docker-compose.prod.yml` starts two containers: `wirelock`, the server, and
 `mariadb`, its database. The server listens on `127.0.0.1:8100` only. A reverse
-proxy on the same machine adds TLS.
+proxy on the same machine adds TLS. The image of the server is `wirecore/wirelock` on
+Docker Hub. The same one is `ghcr.io/wirecore/wirelock`: change the name in the file if
+you prefer that.
 
 ## What you need
 
 - Linux with Docker Engine 28 or newer and its Compose plugin. Older versions let
   machines in the same network segment reach a port published on `127.0.0.1`.
-- About 3 GB of disk space and internet access. There is no ready-made image: Docker
-  builds it from the source.
+- About 2 GB of disk space, internet access and a 64-bit processor (Intel, AMD or ARM).
 - Memory: about 1 GB for the database and 500 MB for the server. In our tests with 6 CPUs the
   database grew to 700 MB after many large changes, was still growing slowly when we stopped,
   and kept that until its next start; the
@@ -36,17 +37,30 @@ proxy on the same machine adds TLS.
 
 ## First start
 
-Put the source of this repository on the machine (a clone, or an unpacked
-archive) and run every command on this page in its top folder.
+You need two files of this repository, not its source. Take the newest version from the
+[list of releases](https://github.com/WireCore/WireLock/releases) and put it in place of
+`X.Y.Z`:
 
 ```bash
-cp .env.example .env && chmod 600 .env
+mkdir wirelock && cd wirelock
+version=X.Y.Z
+curl -fsSLO "https://raw.githubusercontent.com/WireCore/WireLock/$version/docker-compose.prod.yml"
+curl -fsSL -o .env "https://raw.githubusercontent.com/WireCore/WireLock/$version/.env.example"
+chmod 600 .env
+```
+
+Run every other command on this page in this folder. If you would rather build the server from its
+source, begin with [Building it yourself](#building-it-yourself) and come back here.
+
+```bash
 openssl rand -hex 32
 openssl rand -hex 32
 ```
 
 Open `.env` and fill in:
 
+- `WIRELOCK_VERSION`: the version from above. Not `latest`: an update changes the database and
+  should come when you want it, after a [backup](#updates).
 - `PUBLIC_URL`: the address of your server, for example
   `https://lock.example.com`, without a path.
 - `BETTER_AUTH_SECRET`: the first of the two values.
@@ -56,11 +70,11 @@ Open `.env` and fill in:
 There are no defaults for these: as long as one is missing, nothing starts. Then:
 
 ```bash
-docker compose up -d --build --wait
+docker compose up -d --wait
 curl http://127.0.0.1:8100/api/v1/instance
 ```
 
-The first command builds the image, starts the database, brings its tables up to
+The first command fetches the images, starts the database, brings its tables up to
 date and starts the server. It returns once both are healthy. The second one
 answers with `"registration":"setup"`: there is no account yet.
 
@@ -71,6 +85,7 @@ docker compose ps
 docker compose logs --tail 50 wirelock
 ```
 
+- `manifest unknown` or `not found`: there is no such version, look at `WIRELOCK_VERSION`.
 - `missing or invalid: PUBLIC_URL` names the setting in `.env` to correct.
 - `migration failed, the server does not start`: the lines above it say why.
   Docker keeps trying, `docker compose ps` shows `Restarting`.
@@ -150,6 +165,7 @@ All settings are in `.env`. After a change, run `docker compose up -d --wait`.
 
 | Setting              | Meaning                                                                        |
 | -------------------- | ------------------------------------------------------------------------------ |
+| `WIRELOCK_VERSION`   | Required. The version which runs, see [Updates](#updates).                     |
 | `PUBLIC_URL`         | Required. The address of the server.                                           |
 | `BETTER_AUTH_SECRET` | Required, at least 32 characters. Signs sessions, encrypts two-factor secrets. |
 | `DB_PASSWORD`        | Required, only hex. The password of the database.                              |
@@ -260,9 +276,9 @@ and everything in [security-notes.md](security-notes.md), `.env` the secrets.
 
 ## Restore
 
-On a new machine, put the source there as for the first start and copy the saved
-`.env` into its top folder. To go back to an older version of the server, first
-follow [Going back](#going-back).
+On a new machine, make a folder with `docker-compose.prod.yml` as for the first start, in the
+version which the saved `.env` names, and copy that `.env` into it. To go back to an older
+version of the server, first follow [Going back](#going-back).
 
 **If there are organisations on the server, have an owner of each one ready before you run this.** The
 last command starts the server, and from then on everybody who was removed since the backup has their
@@ -381,37 +397,61 @@ sent.
 
 ## Updates
 
-Make a [backup](#backup) first. Then get the new source, in a clone with
-`git pull`, and build again:
+Make a [backup](#backup) first and read what has changed in the
+[list of releases](https://github.com/WireCore/WireLock/releases). Then, with the new version in
+place of `X.Y.Z`:
 
 ```bash
-git pull
-docker compose pull mariadb
-docker compose build --pull
+version=X.Y.Z
+curl -fsSLO "https://raw.githubusercontent.com/WireCore/WireLock/$version/docker-compose.prod.yml"
+sed -i "s/^WIRELOCK_VERSION=.*/WIRELOCK_VERSION=$version/" .env
+docker compose pull
 docker compose up -d --wait
 ```
 
-The second and third command also fetch the current MariaDB, Node and Debian. Run
-all but the first from time to time even if there is no new source: security fixes
-of these come only this way.
+If you have changed `docker-compose.prod.yml`, the second command overwrites that: change the new
+file in the same way. Run the last two commands from time to time even if there is no new
+version: they also fetch security fixes of MariaDB. Those of Node and Debian come with a new
+version of WireLock.
 
 The server brings the database up to date when it starts, and does not start if
-that fails.
+that fails. A [provisioner](provisioner.md#update) is updated after the server.
 
 ### Going back
 
 An older version is not made for a database which a newer one has changed. The only way
-back is the backup made before the update. Get the old source, in a clone with
-its commit or tag, and **build it before you restore**:
+back is the backup made before the update. Run the commands above with the older version, but
+**without the last one**, which would start the server. Go on only if they have ended without an
+error, and `.env` names the older version. Then [restore](#restore) the backup. Otherwise Docker
+would start the newer server again, which changes the restored database at once.
+
+## Building it yourself
+
+Instead of using the images of WireCore, you can build the server from the source. This needs `git`
+and about 1 GB more disk space:
 
 ```bash
-git checkout <commit> && docker compose build
+git clone https://github.com/WireCore/WireLock.git && cd WireLock
+git checkout X.Y.Z
+docker build --pull -t wirecore/wirelock:source -f .docker/prod/Dockerfile .
+cp .env.example .env && chmod 600 .env
 ```
 
-Go on only if this has ended without an error. Then [restore](#restore) the
-backup. Without the build, Docker would start the
-newer server again, which changes the restored database at once. `git checkout`
-with the name of the branch leads back to the newest source.
+Set `WIRELOCK_VERSION=source` in `.env`. No release has this tag, so Docker never takes your image for
+one of ours, or ours for yours. Everything else is as described under [First start](#first-start), and
+the top folder of the clone is the one for all commands on this page.
+
+To update, make a [backup](#backup), then:
+
+```bash
+git fetch && git checkout X.Y.Z
+docker build --pull -t wirecore/wirelock:source -f .docker/prod/Dockerfile .
+docker compose pull mariadb
+docker compose up -d --wait
+```
+
+To go back, run the first two of these commands with the older version, and go on only if the build has
+ended without an error. Then [restore](#restore) the backup.
 
 ## Scripts
 

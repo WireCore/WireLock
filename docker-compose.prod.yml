@@ -12,9 +12,7 @@ x-logging: &logging
 
 services:
     wirelock:
-        build:
-            context: .
-            dockerfile: .docker/prod/Dockerfile
+        image: wirecore/wirelock:${WIRELOCK_VERSION:?set WIRELOCK_VERSION in .env}
         restart: unless-stopped
         logging: *logging
         depends_on:
@@ -70,9 +68,7 @@ services:
     # reaches the server like any other client, under its public address.
     provisioner:
         profiles: [provisioner]
-        build:
-            context: .
-            dockerfile: apps/cli/Dockerfile
+        image: wirecore/wirelock-cli:${WIRELOCK_VERSION:?set WIRELOCK_VERSION in .env}
         restart: unless-stopped
         logging: *logging
         read_only: true
