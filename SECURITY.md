@@ -65,8 +65,8 @@ implemented in `packages/core`.
 - In Chrome and Edge, a passkey can open the user key too, in one browser. The authenticator
   gives a secret of 32 bytes after it has checked the person (the PRF extension of WebAuthn).
   A key derived from it encrypts the private user key once more, in a record which stays in
-  this browser. A changed record, or one of another account or passkey, opens nothing.
-  Setting one up takes the master password.
+  this browser. A record whose key, account or passkey was swapped opens nothing; its name and
+  date are not protected. Setting one up takes the master password.
 - After unlocking, the private user key is kept in the browser's session
   storage (memory only) until the lock time expires, you lock, or the browser
   closes.
@@ -83,7 +83,9 @@ closer look:
   The menu gives WireLock the address of the page or link only when you click,
   and WireLock keeps it only in memory until you save it.
 - `tabs` lets the popup read the address and title of the current page when it
-  opens, without a click in the menu.
+  opens, and of all tabs of the window when you choose _Save tabs_ or _Save all tabs_.
+  WireLock stores only those you save. It also looks through the addresses of the open tabs to
+  find its own page, and keeps nothing of that.
 - `bookmarks` is optional. The browser asks you when you import from it.
   WireLock only reads the bookmarks and gives the permission back right after.
 - `identity` opens the window in which you sign in through WireCloud, only at a server
@@ -96,13 +98,16 @@ closer look:
       WireLock accepts only `https`, or `http` on `localhost` and `127.0.0.1`, and gives the
       permission back when you sign out.
     - **The check of links** needs access to **all** websites, `http` and `https`. The browser
-      asks when you switch it on, Chrome and Edge only the first time, and switching it off gives
-      the access back. While it is on, the browser would let WireLock call up any site with your
-      cookies and read the answers, also in your own network. WireLock does neither: it asks only
-      after a click, only for the addresses of your bookmarks, without cookies, and looks at
-      nothing but the status. But a flaw in WireLock, or a manipulated version, would have this
-      access too. So switch it off when you do not need it. You can also take it back in the
-      browser at any time.
+      asks when you switch it on. While it is on, the browser would let WireLock call up nearly
+      any site with your cookies and read the answers, also in your own network. WireLock does
+      not use that: it asks only after a click, only for the addresses of your bookmarks and
+      where these redirect, without cookies, and looks at nothing but the status. But a flaw in
+      WireLock, or a manipulated version, would have this access too.
+    - **Switching the check off ends this access**, and so does taking it back in the settings of
+      the browser. In Firefox, getting it back takes a new question. **Chrome and Edge do not ask
+      again** for what you have allowed once, `bookmarks` and your server included: there a
+      manipulated version could take the access back at your next click in WireLock, without a
+      question.
 
 ## Known limitations
 
@@ -115,24 +120,30 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
-- **A passkey is a second way in**, beside the master password and as strong as what guards
-  it:
-    - Whoever has your device and gets past the question for the passkey opens all your vaults
-      in this browser without the master password. Often the PIN of the device or of the
+- **A passkey is a second way in** (Chrome and Edge only), beside the master password and as strong
+  as what guards it:
+    - Whoever has your device and gets past the question for the passkey opens the vaults of that
+      account in this browser without the master password. Often the PIN of the device or of the
       security key is enough for that. Then this PIN guards your vaults, not the length of
       your master password. If your browser or password manager syncs the
       passkey, its account counts too, but the record in this browser is needed as well.
-    - A stolen device which is switched off or locked, or a copy of its data, holds the record,
-      but not the secret. It cannot be guessed like a password; how well it is kept is up to
-      the authenticator. The master password can still be guessed as described above.
-    - At an unlocked WireLock nobody can set up a passkey without the master password. But
-      whoever is there can read everything, remove passkeys, and with the developer tools
-      of the browser get at the user key itself.
+    - On a stolen device which is switched off, or in a copy of its data, WireLock's storage has
+      the record, but not the secret. The secret is with the authenticator, and how well it is kept
+      there is up to that, also if it is a program on the same device. The master password can
+      still be guessed as described above.
+    - **A locked screen does not lock WireLock**, with or without a passkey: until its own time is up,
+      the user key stays in memory.
+    - WireLock sets up no passkey without the master password, also while it is unlocked. But
+      whoever is at an unlocked WireLock can read everything, remove passkeys, and with the
+      developer tools of the browser get at the user key itself, which is a lasting way in too.
     - **A new master password or recovery key does not end a passkey.** If somebody could use one,
       remove it as well. An old copy of its record still opens with it, as the user key stays.
+      Only when an admin has given you a new access, which comes with a new user key, do the
+      passkeys from before open nothing here any more.
     - Removing one in WireLock deletes only the record. The passkey itself stays in the browser or on
-      the security key until you delete it there; it opens nothing here any more. A reset
-      and signing out from the server delete the records of that account in this browser.
+      the security key until you delete it there; it opens nothing here any more. A reset deletes the
+      records of the accounts it deletes, and signing out those of your account if your vaults are on
+      the server, both in this browser only.
     - It belongs to the ID of the extension. One which you have built yourself has another ID than one
       from a store, or from another folder, and cannot use its passkeys.
     - So never rely on a passkey alone: keep the master password and the recovery key.

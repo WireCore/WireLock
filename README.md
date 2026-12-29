@@ -103,7 +103,7 @@ interface is available in English and German.
 - **Check links** – finds bookmarks whose page is gone or does not answer. It is
   off until you switch it on, asks the pages only when you click, and deletes
   nothing. Pages which want a sign-in or refuse programs count as reachable. It
-  leaves out addresses of your own network and the few sites the browser closes
+  leaves out addresses which are recognisably in your own network, and the few sites the browser closes
   to extensions. The pages and your network see the requests, see
   [Privacy](#privacy).
 - **Encrypted backup** – all unlocked vaults of your own with folders, tags and the trash in
@@ -184,7 +184,7 @@ interface is available in English and German.
   one in the settings. Without password and recovery key the data is lost.
 - **Passkey** – in Chrome and Edge, unlock with fingerprint, face, device PIN or a
   security key instead of typing the master password, which goes on working. A
-  passkey counts in one browser only and is neither synced nor in a backup. Setting
+  passkey counts in one browser only. WireLock neither syncs it nor puts it into a backup. Setting
   one up takes the master password; up to ten are possible. From the popup it leads
   into a tab, because the question of the browser would close the popup. The
   authenticator has to support the PRF extension of WebAuthn; WireLock says so if
@@ -227,19 +227,20 @@ interface is available in English and German.
   places you use is kept on this device only.
 - **Your own server** sees more than that, for example your e-mail address,
   when you write and with whom you share which vault, see [docs/security-notes.md](docs/security-notes.md). WireLock
-  sends requests to the address you entered, and only after the browser has
-  asked you. Apart from the check of links and the sign-in through WireCloud it
+  sends requests to the address you entered, and only after you have
+  allowed it. Apart from the check of links and the sign-in through WireCloud it
   calls up nothing else.
 - **Check links:** while it runs, your browser calls up the address of each
   bookmark in the unlocked vaults that it can check. Each site learns that
   somebody with your IP address, browser and language asks for this very address,
-  your network sees at least which sites. No cookies, no sign-in and nothing which
+  and so does a site to which it redirects. Your network sees at least which sites. No cookies, no sign-in and nothing which
   names WireLock go along. Your WireLock server is not involved. The results stay on this
   device, unencrypted, by the internal ID of the entry and without its address or
   title. Details are in
   [docs/security-notes.md](docs/security-notes.md#what-the-check-of-links-gives-away).
-- **Passkeys:** your browser or device keeps the passkey; WireLock keeps its name
-  and your key encrypted for it, on this device only. No server hears of it.
+- **Passkeys:** your browser, device or security key keeps the passkey, and some browsers sync
+  it with their own account. WireLock keeps its name
+  and your key encrypted for it, on this device only. Your WireLock server never hears of it.
 - **A server with WireCloud** opens the sign-in page of WireCloud in a window of
   the browser. Then WireCloud learns who signs in to which server and when, but
   nothing about your vaults, and the server also knows your name, your companies
@@ -252,7 +253,7 @@ interface is available in English and German.
 - **Traces in the browser:** opened bookmarks land in the browser history, and
   what you copy lands in the clipboard.
 - **Permissions:** `storage` for the vault, `tabs` to read the address and
-  title of the page you save and to find an open WireLock tab, `alarms` to
+  title of the page or the tabs you save and to find an open WireLock tab, `alarms` to
   lock on time and to clear the trash after 30 days, `contextMenus` for _Save
   to WireLock_ on right-click, `unlimitedStorage` because Chrome otherwise
   stops at 10 MB on this device, `identity` for the window in which you sign in

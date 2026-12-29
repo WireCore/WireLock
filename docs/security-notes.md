@@ -255,10 +255,10 @@ better shared with single people whose keys were compared.
 ## What the check of links gives away
 
 The check runs in the browser of the person, not on the server. It is off until they switch it on, and
-asks only after a click on **Check now**. Then it calls up each address of the bookmarks in all unlocked
+asks only after a click on **Check now** or **Check again**. Then it calls up each address of the bookmarks in all unlocked
 vaults, shared ones too, but not those in the trash.
 
-**Each site sees** the full address with everything after the `?`, but without the part after `#` and
+**Each site sees**, and so does every site to which it redirects, the full address with everything after the `?`, but without the part after `#` and
 without a login in it, and the usual data of a request: IP address, time, browser and language. No
 cookies go along, no referrer and nothing which names WireLock or this installation. But the site
 can see that a program asks and not a visitor, and perhaps that it is an extension. If an address was
@@ -273,13 +273,14 @@ provider, the name server and a VPN or proxy.
 or signs you off from a newsletter, can do it then too.
 
 **Your own network** is left out by the address: `localhost`, names without a dot or with `.local`,
-`.internal`, `.lan`, `.home.arpa`, `.localhost` or `fritz.box`, and private, link-local and other
+`.internal`, `.lan`, `.home.arpa`, `.localhost` or `fritz.box`, and private, link-local and most other
 IP addresses which are not public. WireLock cannot see where a name leads. So **a public address can still
-reach a device at home**, by a redirect or because its name stands for a private IP address. WireLock reads only the
+reach a device at home**: by a redirect, because its name stands for a private IP address, or because it is
+the public IP address of your own connection or device. WireLock reads only the
 status of the answer and sends no sign-in, but the device gets the request.
 
 **On the device** stay the ID of each entry asked, the status and the time, not encrypted. A result goes
-when the entry is changed or deleted, not when the check is switched off.
+when the entry is changed or deleted for good, not when it goes to the trash or the check is switched off.
 
 **The access to all websites** which the browser gives for this lasts as long as the check is switched on, not
 only while it runs. What it would allow is in [SECURITY.md](../SECURITY.md#permissions).
