@@ -38,6 +38,9 @@ tests for what you change.
   on.
 - A lint warning which cannot be fixed is disabled where it occurs, with the
   reason.
+- `npm audit` names 5 packages with high severity. They have one cause, `domutils` under `linkedom`, for which
+  there is no fix yet. Only the build and the tests use it, to read our own pages. For what we ship,
+  `npm audit --omit=dev` finds nothing, and the CI checks that.
 - The build of the extension collects the licences of what it bundles in
   `licences.txt`. Add by hand what it cannot see: packages which only the
   stylesheet imports to `STYLES` in `apps/extension/wxt.config.ts`, work which
