@@ -308,15 +308,23 @@ const find = (
 	id: string
 ) => tx.member.findUnique({ where: { id, organizationId, service: false } });
 
-/// After these were removed or became a member: a manager has seen every open code
-/// and could come back with one or let others in, so all are withdrawn.
-async function managersGone(
+/// After these were removed, rest or became a member: a manager has seen every open code
+/// and could come back with one or let others in, so all are withdrawn. The same goes for
+/// an access for a provisioner that is not used yet.
+export async function managersGone(
 	tx: Tx,
 	gone: Member[],
 	actorId: string | null
 ): Promise<void> {
-	if (gone.some(({ role }) => MANAGERS.includes(role)))
-		await withdrawOpen(tx, gone[0]!.organizationId, actorId);
+	if (!gone.some(({ role }) => MANAGERS.includes(role))) return;
+	const { organizationId } = gone[0]!;
+	await withdrawOpen(tx, organizationId, actorId);
+	const where = { organizationId, expiresAt: { not: null } };
+	const unused = await tx.provisioner.findFirst({ where });
+	if (!unused) return;
+	await tx.provisioner.delete({ where: { organizationId } });
+	const data = { memberId: unused.memberId };
+	await record(tx, organizationId, actorId, 'provisioner.remove', data);
 }
 
 async function withdrawOpen(

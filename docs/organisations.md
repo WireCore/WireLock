@@ -92,7 +92,7 @@ server with WireCloud, do it [there](wirecloud.md#what-a-change-in-wirecloud-doe
    at its next sync. A device that does not sync any more keeps its copy. With WireCloud that is the
    usual case, as the sign-in ends too.
 2. **All open invitations are withdrawn** if it was an owner or admin, who may have seen the codes. Invite
-   those people again.
+   those people again. An access for the [provisioner](provisioner.md) that nobody has used yet ends too.
 3. **The keys are renewed** by themselves, as soon as somebody who may do that has WireLock open: owners
    and admins for the organisation and the teams, whoever manages a vault for the vault. Until then, a
    person who has kept an old key could read new entries too, if they also get at the stored data.

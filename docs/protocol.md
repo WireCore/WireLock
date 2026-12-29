@@ -873,7 +873,8 @@ interface Provisioner {
 ```
 
 - **The access** works once and for 24 hours. A new one replaces one that is not used yet. It names
-  the current org key, so a renewal of that takes an unused one too. The server stores only the
+  the current org key, so a renewal of that takes an unused one too. So does an owner or admin who
+  goes, rests or becomes a `member`: they may have kept the token. The server stores only the
   SHA-256 of a token, and answers the same for one that is unknown, used or too old.
 - **The setup** makes an account without an address or a password, and a membership with `role`
   `member` and `service`. Its one key pair is user key and membership key, both with `keyId` 1;

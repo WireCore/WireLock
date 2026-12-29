@@ -682,6 +682,33 @@ describe('the end', () => {
 		expect(await result(call('DELETE', path(), ann.headers))).toBe(204);
 		expect(await result(useAccess(token))).toBe('403 PV-IV');
 	});
+
+	it.each([
+		['is removed', (eve: Member) => removeMember(ann, eve)],
+		['leaves', (eve: Member) => removeMember(eve, eve)],
+		['is no admin any more', (eve: Member) => setRole(ann, eve, 'member')],
+	])('takes an unused access when an admin %s', async (_, go) => {
+		const eve = await newMember('eve', org, 'admin');
+		const memberId = base64(16);
+		const { token } = (await ask(eve, memberId)).json<{ token: string }>();
+		expect(await go(eve)).toBe(204);
+		expect(await see()).toBeNull();
+		expect(await result(useAccess(token))).toBe('403 PV-IV');
+		expect(await logOf(org, 'provisioner.remove')).toMatchObject([
+			{ data: { memberId } },
+		]);
+	});
+
+	it('does not come when a member goes, nor to a provisioner by an admin', async () => {
+		await access();
+		expect(await removeMember(ann, ben)).toBe(204);
+		expect(await see()).not.toBeNull();
+		const prov = await setUp();
+		const eve = await newMember('eve', org, 'admin');
+		expect(await removeMember(ann, eve)).toBe(204);
+		expect(await result(enter(prov.token))).toBe(201);
+		expect(await logOf(org, 'provisioner.remove')).toEqual([]);
+	});
 });
 
 it('is 24 hours long', async () => {

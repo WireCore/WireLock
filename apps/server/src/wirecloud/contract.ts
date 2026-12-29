@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Prisma, type Member } from '../generated/prisma/client.js';
 import { record } from '../services/AuditService.js';
 import { transaction } from '../services/KeyService.js';
-import { cancelEnds, setRole } from '../services/OrgService.js';
+import { cancelEnds, managersGone, setRole } from '../services/OrgService.js';
 import { enterTeam, leaveTeam } from '../services/TeamService.js';
 import { lockOrg } from './access.js';
 import { externalId, settings } from './oidc.js';
@@ -224,14 +224,13 @@ export async function applyContract(
 			askedAt,
 			issuedAt,
 		});
-	await tx.member.updateMany({
-		where: {
-			userId,
-			organizationId: { notIn: organizationIds },
-			restingAt: null,
-		},
-		data: { restingAt: new Date() },
-	});
+	const where = {
+		...{ userId, restingAt: null },
+		organizationId: { notIn: organizationIds },
+	};
+	for (const member of await tx.member.findMany({ where }))
+		await managersGone(tx, [member], null);
+	await tx.member.updateMany({ where, data: { restingAt: new Date() } });
 
 	await setPlan(tx, `u:${userId}`, contract.privatePlan);
 	const { privateAccess } = contract;

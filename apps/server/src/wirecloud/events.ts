@@ -7,7 +7,12 @@ import type { Member, Prisma } from '../generated/prisma/client.js';
 import { record } from '../services/AuditService.js';
 import { suspendedOf } from '../services/access.js';
 import { inTurn, transaction } from '../services/KeyService.js';
-import { cancelEnds, endMembers, setRole } from '../services/OrgService.js';
+import {
+	cancelEnds,
+	endMembers,
+	managersGone,
+	setRole,
+} from '../services/OrgService.js';
 import { end, lockProvisioner } from '../services/ServiceAccountService.js';
 import { dropTeam, leaveTeam } from '../services/TeamService.js';
 import { accessTaken, endSessions, lockOrg, lockUser } from './access.js';
@@ -340,8 +345,10 @@ async function endLater(
 ): Promise<void> {
 	const now = Date.now();
 	const where = { organizationId, userId: { in: userIds } };
+	const active = { ...where, restingAt: null };
+	await managersGone(tx, await tx.member.findMany({ where: active }), null);
 	await tx.member.updateMany({
-		where: { ...where, restingAt: null },
+		where: active,
 		data: { restingAt: new Date(now) },
 	});
 	await tx.member.updateMany({

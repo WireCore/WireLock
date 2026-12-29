@@ -553,6 +553,47 @@ describe('a provisioner', () => {
 		expect(token).toEqual(expect.any(String));
 	});
 
+	const about = { company: 'c1', account: 'a' };
+	const events = (...all: object[]) => deliver(all);
+	it.each([
+		['an event', () => events(event('membership.revoked', about))],
+		[
+			'another role',
+			() =>
+				events(
+					event('membership.role_changed', {
+						...about,
+						role: 'member',
+					})
+				),
+		],
+		[
+			'the list',
+			() => events(snapshot([], { companies: [{ company: 'c1' }] })),
+		],
+		[
+			'the end of the account',
+			() => events(event('account.suspended', { account: 'a' })),
+		],
+		['a sign-in without the company', () => signIn(who('a', [c2]))],
+	])('loses its unused access when %s takes the admin', async (_, go) => {
+		const { userId } = await newPerson('a', [
+			company('c1', { tool_role: 'admin' }),
+		]);
+		const organizationId = await localId('company', 'c1');
+		const orgKey = { keyId: 1, publicKey: 'org' };
+		await prisma.orgKey.create({ data: { organizationId, ...orgKey } });
+		const memberId = id('provisioner');
+		await provisioners.create(userId, organizationId, memberId);
+		await go();
+		expect(await prisma.provisioner.count()).toBe(0);
+		expect(
+			await prisma.auditEvent.findMany({
+				where: { action: 'provisioner.remove' },
+			})
+		).toMatchObject([{ actorId: null, data: { memberId } }]);
+	});
+
 	it('goes with the company after what it does at that moment', async () => {
 		const id = await addProvisioner();
 		const gone = event('org.deleted', { company: 'c1' });
