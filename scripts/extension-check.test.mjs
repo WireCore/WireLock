@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EXPECTED, findProblems } from './extension-check.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const chrome = {
+	manifest_version: 3,
+	name: 'WireLock',
+	...EXPECTED.chrome,
+};
+const firefox = {
+	manifest_version: 3,
+	name: 'WireLock',
+	...EXPECTED.firefox,
+	browser_specific_settings: { gecko: { id: 'x@example.com' } },
+};
+
+// The files of a good build, changed by `files`.
+const build = (manifest, files = {}) => ({
+	'manifest.json': JSON.stringify(manifest),
+	'licences.txt': 'WireLock contains the following work of others.',
+	'app.html': '<script type="module" crossorigin src="/chunks/app.js">',
+	'chunks/app.js': 'import{a}from"./b.js";open("https://example.com")',
+	...files,
+});
+
+test('a good build of each browser has no problems', () => {
+	assert.deepEqual(findProblems(build(chrome)), []);
+	assert.deepEqual(findProblems(build(firefox)), []);
+});
+
+// name, manifest, further files, the only problem
+const bad = [
+	[
+		'host_permissions, even an empty list',
+		{ ...chrome, host_permissions: [] },
+		{},
+		/^manifest\.json: host_permissions is not allowed$/,
+	],
+	[
+		'a key',
+		{ ...chrome, key: 'MIIB' },
+		{},
+		/^manifest\.json: key is not allowed$/,
+	],
+	[
+		'a permission too many',
+		{ ...chrome, permissions: [...chrome.permissions, 'cookies'] },
+		{},
+		/^manifest\.json: permissions is .*cookies.*, expected /,
+	],
+	[
+		'a missing permission',
+		{ ...chrome, permissions: chrome.permissions.slice(1) },
+		{},
+		/^manifest\.json: permissions is /,
+	],
+	[
+		'the permission of Chrome in Firefox',
+		{ ...firefox, permissions: chrome.permissions },
+		{},
+		/^manifest\.json: permissions is .*favicon/,
+	],
+	[
+		'another optional permission',
+		{ ...chrome, optional_permissions: ['bookmarks', 'history'] },
+		{},
+		/^manifest\.json: optional_permissions is .*history/,
+	],
+	[
+		'other optional hosts',
+		{ ...chrome, optional_host_permissions: ['<all_urls>'] },
+		{},
+		/^manifest\.json: optional_host_permissions is .*<all_urls>/,
+	],
+	[
+		'a weaker policy for scripts',
+		{
+			...chrome,
+			content_security_policy: {
+				extension_pages: "script-src 'self' 'unsafe-eval'",
+			},
+		},
+		{},
+		/^manifest\.json: content_security_policy is .*unsafe-eval/,
+	],
+	[
+		'localhost in the manifest',
+		{ ...chrome, homepage_url: 'http://localhost:8103' },
+		{},
+		/^manifest\.json: names localhost$/,
+	],
+	[
+		'a source map',
+		chrome,
+		{ 'chunks/app.js.map': '{}' },
+		/^chunks\/app\.js\.map: is a source map$/,
+	],
+	[
+		'a source map inside of a script',
+		chrome,
+		{ 'chunks/app.js': 'x\n//# sourceMappingURL=data:application/json,x' },
+		/^chunks\/app\.js: has a source map$/,
+	],
+	[
+		'a page with a script from another origin',
+		chrome,
+		{ 'app.html': '<script\n async src="https://example.com/x.js">' },
+		/^app\.html: loads a script from another origin$/,
+	],
+	[
+		'a page with a script from another origin, without a scheme',
+		chrome,
+		{ 'app.html': "<script src='//example.com/x.js'>" },
+		/^app\.html: loads a script from another origin$/,
+	],
+	[
+		'an import from another origin',
+		chrome,
+		{ 'chunks/app.js': 'import{a}from"https://example.com/x.js"' },
+		/^chunks\/app\.js: loads a script from another origin$/,
+	],
+	[
+		'a dynamic import from another origin',
+		chrome,
+		{ 'chunks/app.js': 'await import(`https://example.com/x.js`)' },
+		/^chunks\/app\.js: loads a script from another origin$/,
+	],
+	[
+		'importScripts from another origin',
+		chrome,
+		{ 'background.js': 'importScripts("https://example.com/x.js")' },
+		/^background\.js: loads a script from another origin$/,
+	],
+	[
+		'an empty licence file',
+		chrome,
+		{ 'licences.txt': '' },
+		/^licences\.txt: is missing or empty$/,
+	],
+];
+for (const [name, manifest, files, problem] of bad)
+	test(`refuses ${name}`, () => {
+		const problems = findProblems(build(manifest, files));
+		assert.equal(problems.length, 1, problems.join('\n'));
+		assert.match(problems[0], problem);
+	});
+
+test('refuses a missing licence file', () => {
+	const files = build(chrome);
+	delete files['licences.txt'];
+	assert.deepEqual(findProblems(files), [
+		'licences.txt: is missing or empty',
+	]);
+});
+
+test('the list is that of CLAUDE.md', () => {
+	const rule = /^- Manifest permissions are exactly[\s\S]*?(?=\n- )/m.exec(
+		readFileSync(join(root, 'CLAUDE.md'), 'utf8')
+	)[0];
+	const [always, chromeOnly] = rule.split('plus `favicon` in Chrome only');
+	assert.notEqual(chromeOnly, undefined);
+	const names = (text) =>
+		[...text.matchAll(/`([^`]+)`/g)].map(([, name]) => name);
+	assert.deepEqual(names(always), EXPECTED.firefox.permissions);
+	assert.deepEqual(
+		[...EXPECTED.firefox.permissions, 'favicon'],
+		EXPECTED.chrome.permissions
+	);
+	for (const list of Object.values(EXPECTED))
+		assert.deepEqual(names(chromeOnly), [
+			...list.optional_permissions,
+			'host_permissions',
+			'optional_host_permissions',
+			...list.optional_host_permissions,
+			'key',
+		]);
+});
+
+test('the command prints the problems of a folder and fails', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'extension-'));
+	const run = () =>
+		spawnSync('node', [join(root, 'scripts/extension-check.mjs'), dir], {
+			encoding: 'utf8',
+		});
+	writeFileSync(join(dir, 'manifest.json'), JSON.stringify(chrome));
+	writeFileSync(join(dir, 'licences.txt'), 'x');
+	assert.equal(run().status, 0);
+	writeFileSync(join(dir, 'app.js.map'), '{}');
+	const failed = run();
+	assert.equal(failed.status, 1);
+	assert.equal(failed.stderr, 'app.js.map: is a source map\n');
+});

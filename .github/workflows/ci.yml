@@ -6,6 +6,8 @@ on:
     push:
         branches: [main]
     pull_request:
+    # Before a release, see release.yml.
+    workflow_call:
 
 permissions:
     contents: read
@@ -43,10 +45,8 @@ jobs:
               env:
                   DATABASE_URL_TEST: mysql://wirelock:wirelock@127.0.0.1:3306/wirelock_test
             - run: npm audit --omit=dev --audit-level=high
-            - run: npm run build -w @wirelock/extension
-            - run: npm run build:firefox -w @wirelock/extension
+            # Builds for Chrome and Firefox, and checks both.
             - run: npm run zip -w @wirelock/extension
-            - run: npm run zip:firefox -w @wirelock/extension
 
     # Builds the production images and tries them out; nothing is pushed.
     image:

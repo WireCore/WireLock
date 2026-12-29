@@ -119,6 +119,7 @@ export default defineConfig({
 	},
 	webExt: { disabled: true },
 	hooks: { 'build:done': writeLicences },
+	zip: { name: 'wirelock-extension', zipSources: false },
 	manifest: ({ browser }) => ({
 		name: 'WireLock',
 		description: '__MSG_description__',
