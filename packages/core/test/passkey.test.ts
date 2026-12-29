@@ -21,13 +21,22 @@ describe('the passkey of a device', () => {
 		);
 		expect(opened.publicKey).toBe(publicKey);
 
+		// Each one starts when it is awaited: else its rejection is unhandled meanwhile
 		for (const call of [
-			openWithPasskey('other', 1, 'cred', data, publicKey, prf),
-			openWithPasskey('account', 2, 'cred', data, publicKey, prf),
-			openWithPasskey('account', 1, 'other', data, publicKey, prf),
-			openWithPasskey('account', 1, 'cred', data, publicKey, random(32)),
+			() => openWithPasskey('other', 1, 'cred', data, publicKey, prf),
+			() => openWithPasskey('account', 2, 'cred', data, publicKey, prf),
+			() => openWithPasskey('account', 1, 'other', data, publicKey, prf),
+			() =>
+				openWithPasskey(
+					'account',
+					1,
+					'cred',
+					data,
+					publicKey,
+					random(32)
+				),
 		])
-			await expect(call).rejects.toMatchObject({ code: 'decrypt' });
+			await expect(call()).rejects.toMatchObject({ code: 'decrypt' });
 		await expect(
 			openWithPasskey('account', 1, 'cred', data, other.publicKey, prf)
 		).rejects.toMatchObject({ code: 'key' });

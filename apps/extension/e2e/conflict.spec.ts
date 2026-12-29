@@ -804,7 +804,8 @@ test('is the same choice between this browser and its cloud', async () => {
 	expect(await copy()).toEqual(here);
 	await button(dialog, 'Auswahl übernehmen').click();
 	await expect(dialog).toHaveCount(0);
-	expect(await copy()).toEqual({});
+	// The settings change over, and the dialog goes, before the old records do
+	await expect.poll(copy).toEqual({});
 	expect(await page.evaluate(() => chrome.storage.sync.get(null))).toEqual(
 		before
 	);
