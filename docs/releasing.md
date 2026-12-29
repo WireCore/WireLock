@@ -38,6 +38,9 @@ The repository has to be `WireCore/WireLock`: the workflow refuses any other nam
     - For the tags `[0-9]*`: restrict creations, updates and deletions.
     - Put _Repository admin_ on the bypass list of both. Admins can then push to `main`, make tags, and take one
       back after a failed run. Nobody else can.
+    - **Give nobody write access who may not release.** These rules do not cover the files of a release: whoever
+      may write in the repository can change them, before and after it is published, and can push images to
+      `ghcr.io` with a workflow of their own.
 9. **Packages:** the organisation has to allow public packages (_Settings → Packages_ of the organisation).
 
 After the first candidate, the packages `wirelock` and `wirelock-cli` on `ghcr.io` are private. Open each one
@@ -88,7 +91,7 @@ the changelog change.
     | `images`   | Tries the server out, then pushes both images to both registries, without a tag, and starts them. |
     | `packages` | Packs the extension for Chrome and Firefox, checks it, and keeps the zips with the run.           |
     | `draft`    | Puts the zips into a draft of the release.                                                        |
-    | `publish`  | Gives the images their tags, then publishes the release.                                          |
+    | `publish`  | Compares the draft with what `packages` has made, tags the images, then publishes the release.    |
 
 7. **Look at the result:** the release has two zips, `SHA256SUMS` and the right text. A candidate is marked as
    a pre-release. Both images can be pulled from both registries. A final version is also `X.Y` and `latest`,
@@ -127,7 +130,8 @@ Only final versions go there. In the manifest, a candidate has the same number a
 store takes each number only once. The texts and answers are in [store.md](store.md).
 
 1. Download `wirelock-extension-X.Y.Z-chrome.zip` and `SHA256SUMS` from the release and check them:
-   `sha256sum --check --ignore-missing SHA256SUMS`. It is the package that was tested, so do not build
+   `sha256sum --check --ignore-missing SHA256SUMS`. The same checksum has to be in the log of the job `packages`
+   of this release, in the step _Add the checksums_. It is the package that was tested, so do not build
    another one.
 2. In the [dashboard](https://chrome.google.com/webstore/devconsole), open WireLock, then _Package → Upload new
    package_.

@@ -171,6 +171,8 @@ jobs:
         runs-on: ubuntu-latest
         permissions:
             contents: read
+        outputs:
+            sums: ${{ steps.sums.outputs.sums }}
         env:
             VERSION: ${{ needs.verify.outputs.version }}
         steps:
@@ -181,6 +183,7 @@ jobs:
             - run: npm ci
             - run: npm run zip -w @wirelock/extension
             - name: Add the checksums
+              id: sums
               working-directory: apps/extension/.output
               # Not from here: the upload skips folders whose name begins with a dot.
               run: |
@@ -188,6 +191,7 @@ jobs:
                   sha256sum "${zips[@]}" | tee SHA256SUMS
                   mkdir "$RUNNER_TEMP/extension"
                   cp "${zips[@]}" SHA256SUMS "$RUNNER_TEMP/extension"
+                  { echo 'sums<<END'; cat SHA256SUMS; echo END; } >> "$GITHUB_OUTPUT"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: extension
@@ -263,10 +267,15 @@ jobs:
                   # For a tag with a message, the second line is the commit.
                   commit=$(git ls-remote origin "refs/tags/$VERSION" "refs/tags/$VERSION^{}" | tail -n 1 | cut -f 1)
                   if [ "$commit" != "$(git rev-parse HEAD)" ]; then echo "::error::the tag $VERSION has been moved, make a new version"; exit 1; fi
-            - name: The draft is complete
+            # Whoever may write in the repository can change the files of a draft, and `SHA256SUMS`
+            # with them.
+            - name: The draft has what `packages` has made
+              env:
+                  SUMS: ${{ needs.packages.outputs.sums }}
               run: |
                   gh release download "$VERSION" --dir "$RUNNER_TEMP/draft"
                   cd "$RUNNER_TEMP/draft"
+                  if [ "$(cat SHA256SUMS)" != "$SUMS" ]; then echo "::error::SHA256SUMS in the draft is not the one of the job packages"; exit 1; fi
                   sha256sum --check --strict SHA256SUMS
             # `X.Y` and `latest` stay where they are if a higher version is published.
             - name: Choose the tags
