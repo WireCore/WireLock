@@ -5,12 +5,12 @@
 <h1 align="center">WireLock</h1>
 
 <p align="center">
-    Encrypted bookmarks and notes in the browser, behind one master password.<br />
-    WXT · Vue 3 · Web Crypto
+    Encrypted bookmarks and notes in the browser, behind one master password.
 </p>
 
 <p align="center">
-    <a href="#development"><b>Development</b></a> ·
+    <a href="#install"><b>Install</b></a> ·
+    <a href="#self-hosting">Server</a> ·
     <a href="#documentation">Documentation</a> ·
     <a href="CONTRIBUTING.md">Contributing</a> ·
     <a href="SECURITY.md">Security</a>
@@ -19,16 +19,17 @@
 ## About
 
 WireLock is a browser extension that keeps bookmarks and short notes encrypted.
-You choose a master password; titles, addresses, notes and the names of folders
-and vaults are encrypted in the browser before they are stored. You decide
-whether they stay on this device, go into the browser's own sync storage or to a
-server which you [run yourself](docs/self-hosting.md). The server is in this
-repository too. It syncs several devices and stores entries only encrypted.
+You choose a master password. Titles, addresses, notes and the names of folders
+and vaults are encrypted in the browser before they are stored. It is for people who do not
+want to leave their bookmarks readable, on their own or in a team.
 
-The extension is not publicly listed in a browser store; to use it, build it
-yourself (see [Development](#development)). In Chrome, keep the build folder
-where it is: loaded from another folder, the extension starts empty. Its user
-interface is available in English and German.
+You decide where they are stored: only on this device, in the browser's own sync storage, or on a
+server which you [run yourself](docs/self-hosting.md). The server is in this repository too. It syncs
+several devices, lets people share vaults, and stores entries only encrypted.
+
+![The full page: folders and tags on the left, the list, and the selected bookmark with its note](docs/images/en-page.png)
+
+![The popup: folders and entries, and the details of a bookmark](docs/images/en-popup.png)
 
 **Please note:** the encryption has not been independently audited. Read
 [Privacy](#privacy) and [SECURITY.md](SECURITY.md) before you rely on it.
@@ -39,7 +40,7 @@ interface is available in English and German.
   not reveal titles, addresses or note texts without your password or recovery
   key. Traces the browser keeps itself are not covered, see
   [Privacy](#privacy).
-- **No account needed.** Once it is loaded, you only set a password. Only a
+- **No account needed.** Once it is installed, you only set a password. Only a
   server of your own asks for a sign-in.
 - **Small and open.** The extension asks for few permissions (`storage`,
   `tabs`, `alarms`, `contextMenus`, `unlimitedStorage`, `identity`, plus
@@ -50,6 +51,7 @@ interface is available in English and German.
 
 ## Contents
 
+- [Install](#install)
 - [Features](#features)
 - [Known limits](#known-limits)
 - [Privacy](#privacy)
@@ -59,6 +61,41 @@ interface is available in English and German.
 - [Documentation](#documentation)
 - [Contributing](#contributing)
 - [License](#license)
+
+## Install
+
+### Chrome, Edge and other browsers based on Chromium
+
+Version 133 or newer is needed. Open
+[WireLock in the Chrome Web Store](https://chromewebstore.google.com/detail/kbfhfaiogldnljcdnbfbahdmadnckfob)
+and add it. Edge asks first whether it may install extensions from other stores.
+
+If the store does not find it, the entry is not open to everybody yet. Then load WireLock by hand:
+
+1. Download `wirelock-extension-X.Y.Z-chrome.zip` from the
+   [list of releases](https://github.com/WireCore/WireLock/releases) and unpack it into a folder which you keep.
+2. Open `chrome://extensions` and turn on _Developer mode_.
+3. Choose _Load unpacked_ and pick that folder.
+
+Loaded this way, WireLock does not update itself: replace the content of the folder and click the reload
+button on `chrome://extensions`. Keep the folder where it is, because from another folder the extension starts
+empty. The one from the store is another extension for the browser and starts empty too. To take your
+vaults along, make an encrypted backup under _Import and export_ and restore it there.
+
+### Firefox
+
+WireLock is not in the Firefox store, and Firefox installs only signed extensions for good. To try it
+in Firefox 153 or newer, download `wirelock-extension-X.Y.Z-firefox.zip`, open
+`about:debugging#/runtime/this-firefox`, choose _Load Temporary Add-on_ and pick the file. **Firefox removes it
+when it closes.** Load it again after each start, and do not rely on the vault there surviving that.
+
+### Check a download
+
+Each release has a file `SHA256SUMS`. Put it beside the zip:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
 
 ## Features
 
@@ -158,8 +195,8 @@ interface is available in English and German.
   out the keys of teams while nobody is online. See
   [docs/organisations.md](docs/organisations.md).
 - **Browser cloud** – the browser's sync storage (`storage.sync`), where the
-  browser vendor holds the encrypted data. Syncing between devices is untested
-  for self-built installs: do not rely on it or treat it as a backup. To use
+  browser vendor holds the encrypted data. We have not tested the sync between two
+  devices yet: do not rely on it or treat it as a backup. To use
   your vaults on a second device, choose the browser cloud there too.
   Devices which were set up separately do not merge: their vaults lie side by
   side and share the space, and the password decides which ones open. _Create a
@@ -230,6 +267,10 @@ interface is available in English and German.
 
 ## Privacy
 
+In short: nobody but you and those you share with can read your entries, apart from the
+[known limitations](SECURITY.md#known-limitations). The privacy policy is
+[docs/privacy.md](docs/privacy.md). In more detail:
+
 - **Vault data** is stored encrypted: on this device, in the browser's sync
   storage or on your server, with a copy on each device. How many vaults and
   entries there are and how large they are is not hidden, see
@@ -288,14 +329,16 @@ interface is available in English and German.
 
 ## Development
 
-Everything runs in Docker; nothing needs Node on the host. The containers run
-as user id 1000.
+Everything runs in Docker; nothing needs Node on the host. You need `git`, Docker with
+its Compose plugin, about 8 GB of disk space and 6 GB of free memory. The containers run as user id 1000:
+if `id -u` prints another number, they cannot write into your clone.
 
 Do not copy `.env.example` to `.env` in a folder you develop in: it switches every
 `docker compose` command there to the production server
 (`docker-compose.prod.yml`).
 
 ```bash
+git clone https://github.com/WireCore/WireLock.git && cd WireLock
 docker compose up -d --build
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm ci'
 docker compose exec wirelock_dev sh -c 'cd /workspace && npm run build -w @wirelock/extension'
@@ -305,12 +348,8 @@ To try the extension in Chrome or Chromium (133 or newer), open
 `chrome://extensions`, turn on developer mode and load
 `apps/extension/.output/chrome-mv3` as an unpacked extension.
 
-For Firefox (153 or newer), run
-`npm run build:firefox -w @wirelock/extension` in the container, open
-`about:debugging#/runtime/this-firefox`, choose _Load Temporary Add-on_ and pick
-`apps/extension/.output/firefox-mv3/manifest.json`. Firefox removes a temporary
-add-on when it closes: load it again after each start, and do not rely on the
-vault there surviving that.
+For Firefox, run `npm run build:firefox -w @wirelock/extension` in the container and load
+`apps/extension/.output/firefox-mv3/manifest.json` as described under [Firefox](#firefox).
 
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
@@ -333,14 +372,14 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run dev -w @wireloc
 
 In the extension, connect to it with `http://localhost:8100`.
 
-| Folder            | Content                                        |
-| ----------------- | ---------------------------------------------- |
-| `apps/extension`  | The browser extension (WXT, Vue 3, Tailwind)   |
-| `apps/server`     | The sync server (Fastify, Prisma, MariaDB)     |
-| `apps/cli`        | The provisioner of an organisation             |
-| `packages/client` | Sync with the server and merging of changes    |
-| `packages/core`   | The cryptography and the storage format        |
-| `scripts`         | Version number, smoke test of the server image |
+| Folder            | Content                                      |
+| ----------------- | -------------------------------------------- |
+| `apps/extension`  | The browser extension (WXT, Vue 3, Tailwind) |
+| `apps/server`     | The sync server (Fastify, Prisma, MariaDB)   |
+| `apps/cli`        | The provisioner of an organisation           |
+| `packages/client` | Sync with the server and merging of changes  |
+| `packages/core`   | The cryptography and the storage format      |
+| `scripts`         | Version, packing and checking a release      |
 
 ## Tests
 
@@ -361,6 +400,10 @@ and tries it out, with accounts of its own and with WireCloud. It removes only w
 
 ## Self-hosting
 
+A server is only needed to sync several devices without the browser cloud, or to share vaults. It takes a
+Linux machine with Docker, a domain and a reverse proxy with TLS. The images are `wirecore/wirelock` on Docker
+Hub and `ghcr.io/wirecore/wirelock`, for Intel, AMD and ARM with 64 bits.
+
 The server keeps the encrypted vaults of several devices and accounts, and gets neither
 a master password nor readable entries. [docs/self-hosting.md](docs/self-hosting.md)
 leads from the first start to backups and updates. The server has accounts of its own,
@@ -378,7 +421,10 @@ or signs people in through WireCloud: [docs/wirecloud.md](docs/wirecloud.md).
 | [docs/wirecloud.md](docs/wirecloud.md)           | A server with accounts of WireCloud       |
 | [docs/security-notes.md](docs/security-notes.md) | What the server sees and what it does not |
 | [docs/protocol.md](docs/protocol.md)             | How a client talks to the server          |
+| [docs/privacy.md](docs/privacy.md)               | Privacy policy                            |
 | [CONTRIBUTING.md](CONTRIBUTING.md)               | How to contribute                         |
+| [docs/releasing.md](docs/releasing.md)           | Making a release, for maintainers         |
+| [docs/store.md](docs/store.md)                   | The entry in the Chrome Web Store         |
 | [CHANGELOG.md](CHANGELOG.md)                     | What changed in each release              |
 
 ## Contributing
