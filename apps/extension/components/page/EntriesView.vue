@@ -31,6 +31,7 @@
 	import ExposedView from '@@/components/page/ExposedView.vue';
 	import InvitesView from '@@/components/page/InvitesView.vue';
 	import KeysView from '@@/components/page/KeysView.vue';
+	import LinksView from '@@/components/page/LinksView.vue';
 	import OrgView from '@@/components/page/OrgView.vue';
 	import JoinDialog from '@@/components/page/org/JoinDialog.vue';
 	import SignInDialog from '@@/components/page/server/SignInDialog.vue';
@@ -348,7 +349,7 @@
 		);
 	}
 	// In its vault, from another view
-	function showEntry({ id, vaultId: place }: Entry) {
+	function showEntry({ id, vaultId: place }: Entry, edit = false) {
 		show(() => {
 			clear();
 			kind.value = 'all';
@@ -356,7 +357,8 @@
 			trail.value = [];
 			selectedId.value = id;
 			if (narrowNow.value) detailOpen.value = true;
-			void focusRow(id);
+			if (edit) isEditing.value = true;
+			else void focusRow(id);
 		});
 	}
 	function closeDetail() {
@@ -628,6 +630,7 @@
 					@trash="show(() => {}, 'trash')"
 					@tags="show(() => {}, 'tags')"
 					@transfer="showTransfer()"
+					@links="show(() => {}, 'links')"
 					@org="show(() => {}, 'org')"
 					@keys="show(() => {}, 'keys')"
 				/>
@@ -677,6 +680,11 @@
 			<DuplicatesView
 				v-else-if="section === 'duplicates' && loaded"
 				v-model:busy="busy"
+			/>
+			<LinksView
+				v-else-if="section === 'links' && loaded"
+				@edit="showEntry($event, true)"
+				@delete="askDelete"
 			/>
 			<EntryList
 				v-else

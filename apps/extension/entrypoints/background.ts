@@ -1,6 +1,7 @@
 import { contextMenu as de } from '@@/locales/de.json';
 import { contextMenu as en } from '@@/locales/en.json';
 import { dropBookmarks } from '@@/utils/browserBookmarks';
+import { dropResults } from '@@/utils/linkCheck';
 import { language, resolveLanguage } from '@@/utils/preferences';
 import {
 	END_PASSKEY_WAY,
@@ -197,6 +198,7 @@ export default defineBackground(() => {
 			);
 	});
 	browser.storage.onChanged.addListener((changes, area) => {
+		void dropResults(changes).catch(report);
 		if (area !== 'session') return;
 		// eslint-disable-next-line security/detect-object-injection -- a constant key
 		const session = changes[SESSION_KEY];

@@ -32,12 +32,9 @@ export default defineConfig({
 		],
 		// Asked for only when importing from the browser
 		optional_permissions: ['bookmarks'],
-		// Asked for when connecting: only the address of the user's own server
-		optional_host_permissions: [
-			'https://*/*',
-			'http://localhost/*',
-			'http://127.0.0.1/*',
-		],
+		// Asked for when connecting: only the address of the user's own server. All of
+		// them only when the check of the links is switched on.
+		optional_host_permissions: ['http://*/*', 'https://*/*'],
 		action: {
 			default_title: 'WireLock',
 		},

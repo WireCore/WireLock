@@ -9,6 +9,7 @@
 		FolderPlus,
 		Import,
 		Layers,
+		Link2,
 		LockKeyhole,
 		Plus,
 		SlidersHorizontal,
@@ -32,7 +33,7 @@
 		// How much lies in the trash, a folder with its content as one
 		trashed: number;
 		tags: { key: string; name: string; color: string }[];
-		// The kind, `trash`, `tags`, `transfer`, `org`, the vault id or the folder id shown;
+		// The kind, `trash`, `tags`, `transfer`, `links`, `org`, the vault id or the folder id shown;
 		// null in the settings
 		current: string | null;
 		drag: ReturnType<typeof useDragMove>;
@@ -55,6 +56,7 @@
 		trash: [];
 		tags: [];
 		transfer: [];
+		links: [];
 		org: [];
 		keys: [];
 	}>();
@@ -292,6 +294,15 @@
 		>
 			<Import class="size-4" aria-hidden="true" />
 			{{ t('transfer.title') }}
+		</button>
+		<button
+			type="button"
+			:class="[entry, chosen('links')]"
+			:aria-current="current === 'links' || undefined"
+			@click="emit('links')"
+		>
+			<Link2 class="size-4" aria-hidden="true" />
+			{{ t('links.title') }}
 		</button>
 		<button
 			v-if="hasOrg"

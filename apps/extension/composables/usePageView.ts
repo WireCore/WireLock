@@ -31,6 +31,7 @@ const SECTIONS = [
 	'tags',
 	'transfer',
 	'duplicates',
+	'links',
 	'invites',
 	'conflicts',
 	'org',
@@ -124,6 +125,7 @@ export function usePageView(
 			(section.value === 'duplicates'
 				? t('duplicates.heading')
 				: undefined) ??
+			(section.value === 'links' ? t('links.title') : undefined) ??
 			(section.value === 'invites' ? t('invites.title') : undefined) ??
 			(section.value === 'conflicts'
 				? t('conflict.heading')

@@ -24,11 +24,7 @@ it.each([
 	]);
 	expect(manifest).toMatchObject({
 		optional_permissions: ['bookmarks'],
-		optional_host_permissions: [
-			'https://*/*',
-			'http://localhost/*',
-			'http://127.0.0.1/*',
-		],
+		optional_host_permissions: ['http://*/*', 'https://*/*'],
 	});
 	expect(manifest).not.toHaveProperty('host_permissions');
 	expect(manifest).not.toHaveProperty('key');

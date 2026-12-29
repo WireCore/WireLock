@@ -35,8 +35,11 @@ export const OTHER_VAULT = {
 };
 
 // The built extension as after the browser has asked for the permission for the
-// server: no test can answer that question
-export async function withPermission(path: string): Promise<string> {
+// server, or for `all` sites: no test can answer that question
+export async function withPermission(
+	path: string,
+	all = false
+): Promise<string> {
 	await cp(extensionPath, path, { recursive: true });
 	const file = join(path, 'manifest.json');
 	/* eslint-disable security/detect-non-literal-fs-filename -- in the directory of the test */
@@ -45,7 +48,7 @@ export async function withPermission(path: string): Promise<string> {
 		file,
 		JSON.stringify({
 			...manifest,
-			host_permissions: ['http://localhost/*'],
+			host_permissions: [all ? 'http://*/*' : 'http://localhost/*'],
 		})
 	);
 	/* eslint-enable security/detect-non-literal-fs-filename */
@@ -54,17 +57,22 @@ export async function withPermission(path: string): Promise<string> {
 
 // Starts the built extension in the browser profile `userDataDir`, which keeps
 // the vault across a restart. `server`: it may reach the one of the tests, with
-// `cloud` as the extension whose address the server with WireCloud knows.
+// `cloud` as the extension whose address the server with WireCloud knows. `pages`: the
+// port to which every `*.example` leads, and which it may ask.
 export async function launchExtension(
 	userDataDir: string,
 	locale: 'de-DE' | 'en-US' = 'de-DE',
-	server: boolean | 'cloud' = false
+	server: boolean | 'cloud' = false,
+	pages?: number
 ): Promise<{ context: BrowserContext; extensionId: string; worker: Worker }> {
 	const path =
 		server === 'cloud'
 			? CLOUD_EXTENSION
 			: server
-				? await withPermission(join(userDataDir, 'extension'))
+				? await withPermission(
+						join(userDataDir, 'extension'),
+						pages !== undefined
+					)
 				: extensionPath;
 	const context = await chromium.launchPersistentContext(userDataDir, {
 		// The new headless mode; the old one cannot load extensions.
@@ -75,7 +83,7 @@ export async function launchExtension(
 			`--load-extension=${path}`,
 			`--lang=${locale}`,
 			// No network: bookmarks would otherwise fetch their favicons.
-			`--host-resolver-rules=MAP * ~NOTFOUND${server ? ', EXCLUDE localhost' : ''}${server === 'cloud' ? ', EXCLUDE 127.0.0.1' : ''}`,
+			`--host-resolver-rules=${pages === undefined ? '' : `MAP *.example 127.0.0.1:${pages}, `}MAP * ~NOTFOUND${server ? ', EXCLUDE localhost' : ''}${server === 'cloud' ? ', EXCLUDE 127.0.0.1' : ''}`,
 		],
 	});
 	context.on('page', failOnPageError);
