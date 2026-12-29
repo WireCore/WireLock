@@ -372,6 +372,10 @@ docker compose exec wirelock_dev sh -c 'cd /workspace && npm run dev -w @wireloc
 
 In the extension, connect to it with `http://localhost:8100`.
 
+Ports and container names are fixed in `docker-compose.yml`. If one is taken already, or for a second clone,
+change them there: the left number is the port on your computer. With another port for the server, change
+`PUBLIC_URL` too.
+
 | Folder            | Content                                      |
 | ----------------- | -------------------------------------------- |
 | `apps/extension`  | The browser extension (WXT, Vue 3, Tailwind) |
