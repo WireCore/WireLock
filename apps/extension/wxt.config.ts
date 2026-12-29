@@ -19,6 +19,14 @@ const WITHOUT_TEXT = new Map(
 	])
 );
 
+// Whose small helpers can be in the build, by the start of their module names
+const TOOLS = [
+	['\0vite/', 'vite'],
+	['\0rolldown/', 'rolldown'],
+	// For the first scoped style
+	['\0plugin-vue:', '@vitejs/plugin-vue'],
+];
+
 // Not `build.license` of Vite: pages and background are two builds, of which the
 // second would overwrite the file of the first, and it knows no fonts or styles.
 async function writeLicences(wxt: Wxt, output: BuildOutput) {
@@ -36,10 +44,9 @@ async function writeLicences(wxt: Wxt, output: BuildOutput) {
 				const dir =
 					// eslint-disable-next-line security/detect-unsafe-regex -- only paths of the build
 					/^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/.exec(id)?.[0] ??
-					// Small helpers, such as `\0vite/modulepreload-polyfill.js`
-					/^\0(?:vite|rolldown)(?=\/)/
-						.exec(id)?.[0]
-						.replace('\0', `${installed}/`);
+					TOOLS.filter(([start]) => id.startsWith(start)).map(
+						([, name]) => join(installed, name)
+					)[0];
 				if (dir && !names.has(dir)) names.set(dir, '');
 				if (
 					!dir &&

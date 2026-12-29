@@ -44,7 +44,7 @@ tests for what you change.
   is inside of other packages to `apps/extension/notices.txt`. The build stops at
   a package without a licence file: find its text, add it to `notices.txt` and the
   package to `WITHOUT_TEXT`. It also stops at a module of a build tool it does not
-  know: add the tool to the pattern there. A browser test fails for a new kind of
+  know: add it to `TOOLS`. A browser test fails for a new kind of
   licence: check first that it fits the AGPL.
 - The extension's permissions are `storage`, `tabs`, `alarms`,
   `contextMenus`, `unlimitedStorage` and `identity`, plus `favicon` in Chrome, the optional

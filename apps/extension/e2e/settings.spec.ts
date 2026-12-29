@@ -221,6 +221,7 @@ test('opens the licences of everything in the package', async () => {
 		'dequal',
 		'Go cryptography',
 		'tailwind-merge',
+		'clsx',
 		'focus-trap (',
 		'React Spectrum',
 	]) {
