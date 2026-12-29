@@ -49,7 +49,7 @@ const KEYS = {
 
 // Finds what is written out, not an address put together at run time, in a variable, after
 // a `)` within the same call, or in `setAttribute("src", "https://…")`. The policy checked
-// above blocks those in the browser.
+// above blocks such scripts in the browser, but not frames: it has no `frame-src`.
 const FOREIGN_SCRIPT = [
 	// eslint-disable-next-line security/detect-unsafe-regex -- only our own build
 	/<(?:script|i?frame|embed)\b(?:"[^"]*"|'[^']*'|[^"'>])*?[\s"'/]src\s*=\s*["']?\s*(?:[a-z-]+:|\/\/)/i,
@@ -58,11 +58,11 @@ const FOREIGN_SCRIPT = [
 	/\bimport\s*["'](?:http:|https:)?\/\//,
 	/\b(?:import|export)[\w\s{},*$]*\bfrom\s*["'](?:http:|https:)?\/\//,
 ];
-// Could be that of a picture, so it counts only if some file makes a script element.
+// Could be that of a picture, so it counts only if some file makes one of these elements.
 const FOREIGN_SRC = /\.src\s*=\s*["'`](?:http:|https:)?\/\//;
-const SCRIPT_ELEMENT =
+const LOADING_ELEMENT =
 	// eslint-disable-next-line security/detect-unsafe-regex -- only our own build
-	/\bcreateElement(?:NS)?\s*\([^)]*["'`](?:\w+:)?script["'`]/i;
+	/\bcreateElement(?:NS)?\s*\([^)]*["'`](?:\w+:)?(?:script|i?frame|embed)["'`]/i;
 
 // `files`: the text of each file by its path in the build.
 export function findProblems(files, browser) {
@@ -88,7 +88,7 @@ export function findProblems(files, browser) {
 	if (!files['licences.txt'])
 		problems.push('licences.txt: is missing or empty');
 
-	const foreign = Object.values(files).some((c) => SCRIPT_ELEMENT.test(c))
+	const foreign = Object.values(files).some((c) => LOADING_ELEMENT.test(c))
 		? [...FOREIGN_SCRIPT, FOREIGN_SRC]
 		: FOREIGN_SCRIPT;
 	for (const [name, content] of Object.entries(files)) {

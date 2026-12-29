@@ -212,6 +212,11 @@ const bad = [
 			'a.js',
 			's=document.createElement("script");s.src = "https://e.com/x.js"',
 		],
+		[
+			'a frame element',
+			'a.js',
+			'f=document.createElement("iframe");f.src="https://e.com/"',
+		],
 		['a module file', 'a.mjs', 'import{a}from"https://e.com/x.js"'],
 	].map(([name, file, content]) => [
 		`${name}, with a script from another origin`,
