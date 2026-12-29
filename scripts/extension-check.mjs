@@ -47,16 +47,22 @@ const KEYS = {
 	firefox: [...OTHER_KEYS, 'browser_specific_settings'],
 };
 
-// Finds what is written out, not an address put together at run time, in a variable, or
-// after a `)` within the same call. The policy checked above blocks those in the browser.
+// Finds what is written out, not an address put together at run time, in a variable, after
+// a `)` within the same call, or in `setAttribute("src", "https://…")`. The policy checked
+// above blocks those in the browser.
 const FOREIGN_SCRIPT = [
-	/<[^<]*[\s"'/]src\s*=\s*["']?\s*(?:[a-z-]+:|\/\/)/i,
+	// eslint-disable-next-line security/detect-unsafe-regex -- only our own build
+	/<(?:script|i?frame|embed)\b(?:"[^"]*"|'[^']*'|[^"'>])*?[\s"'/]src\s*=\s*["']?\s*(?:[a-z-]+:|\/\/)/i,
 	/\b(?:import|importScripts|Worker)\s*\([^)]*["'`](?:http:|https:)?\/\//,
 	/\bSharedWorker\s*\([^)]*["'`](?:http:|https:)?\/\//,
 	/\bimport\s*["'](?:http:|https:)?\/\//,
 	/\b(?:import|export)[\w\s{},*$]*\bfrom\s*["'](?:http:|https:)?\/\//,
-	/\.src\s*=\s*["'`](?:http:|https:)?\/\//,
 ];
+// Could be that of a picture, so it counts only if some file makes a script element.
+const FOREIGN_SRC = /\.src\s*=\s*["'`](?:http:|https:)?\/\//;
+const SCRIPT_ELEMENT =
+	// eslint-disable-next-line security/detect-unsafe-regex -- only our own build
+	/\bcreateElement(?:NS)?\s*\([^)]*["'`](?:\w+:)?script["'`]/i;
 
 // `files`: the text of each file by its path in the build.
 export function findProblems(files, browser) {
@@ -82,13 +88,16 @@ export function findProblems(files, browser) {
 	if (!files['licences.txt'])
 		problems.push('licences.txt: is missing or empty');
 
+	const foreign = Object.values(files).some((c) => SCRIPT_ELEMENT.test(c))
+		? [...FOREIGN_SCRIPT, FOREIGN_SRC]
+		: FOREIGN_SCRIPT;
 	for (const [name, content] of Object.entries(files)) {
 		if (name.endsWith('.map')) problems.push(`${name}: is a source map`);
 		if (/\.(m?js|css)$/.test(name) && content.includes('sourceMappingURL='))
 			problems.push(`${name}: has a source map`);
 		if (
 			/\.(html|m?js)$/.test(name) &&
-			FOREIGN_SCRIPT.some((script) => script.test(content))
+			foreign.some((script) => script.test(content))
 		)
 			problems.push(`${name}: loads a script from another origin`);
 	}

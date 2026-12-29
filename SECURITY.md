@@ -173,9 +173,10 @@ These are known; a report that goes beyond them is welcome.
   the login password, the master password or a readable entry. The token of an
   admin also lets someone list the invitation codes with the e-mail addresses
   they are for, create codes and withdraw them. Signing out
-  removes it and the copy from the device and ends the session. If the server
-  cannot be reached then, the session ends after 30 days, with WireCloud after 12
-  hours. Signing out does not sign the browser out of WireCloud.
+  first removes it and the copy from the device and only then ends the session on
+  the server. If the server cannot be reached at that moment, or the page is closed
+  before, the session stays valid there for up to 30 days, with WireCloud for up to
+  12 hours. Signing out does not sign the browser out of WireCloud.
 - Someone who can write to the storage (in the browser cloud, for example) can
   delete, hide or bring back old versions of single records unnoticed, or move
   a vault out of your account. The deletion time of an entry is neither

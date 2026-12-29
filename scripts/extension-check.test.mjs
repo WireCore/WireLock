@@ -48,6 +48,22 @@ test('text which only looks like loading a script is fine', () => {
 	);
 });
 
+test('pictures from elsewhere are fine, also beside a script', () => {
+	const page = [
+		'<script type="module" src="/app.js"></script>',
+		'<img src="data:image/png;base64,x"><img alt=">" src="blob:x">',
+		'<img src="https://example.com/x.png">',
+	].join('');
+	const text = 'const img=new Image();img.src="https://example.com/x.png"';
+	assert.deepEqual(
+		findProblems(
+			build(chrome, { 'app.html': page, 'chunks/app.js': text }),
+			'chrome'
+		),
+		[]
+	);
+});
+
 test('refuses a build of the other browser', () => {
 	assert.notDeepEqual(findProblems(build(chrome), 'firefox'), []);
 	assert.notDeepEqual(findProblems(build(firefox), 'chrome'), []);
@@ -175,6 +191,12 @@ const bad = [
 			'app.html',
 			'<script data-a=">" src="https://e.com/x.js">',
 		],
+		[
+			'a page with a < in an earlier attribute',
+			'app.html',
+			`<script data-a="<" data-b='>' src="https://e.com/x.js">`,
+		],
+		['a page with a frame', 'app.html', '<iframe src="https://e.com/">'],
 		['an import without names', 'a.js', 'import"https://e.com/x.js"'],
 		[
 			'an import with a comment',
@@ -185,7 +207,11 @@ const bad = [
 		['a worker', 'a.js', 'new Worker("https://e.com/x.js")'],
 		['a shared worker', 'a.js', "new SharedWorker('//e.com/x.js')"],
 		['a second script', 'a.js', 'importScripts("/a.js","https://e.com/x")'],
-		['a script element', 'a.js', 's.src = "https://e.com/x.js"'],
+		[
+			'a script element',
+			'a.js',
+			's=document.createElement("script");s.src = "https://e.com/x.js"',
+		],
 		['a module file', 'a.mjs', 'import{a}from"https://e.com/x.js"'],
 	].map(([name, file, content]) => [
 		`${name}, with a script from another origin`,
@@ -209,6 +235,16 @@ for (const [name, manifest, files, problem] of bad)
 		assert.equal(problems.length, 1, problems.join('\n'));
 		assert.match(problems[0], problem);
 	});
+
+test('refuses the address of a script element made in another file', () => {
+	const files = build(chrome, {
+		'a.js': 'export const make=()=>document.createElement(`script`)',
+		'b.js': 's.src="https://example.com/x.js"',
+	});
+	assert.deepEqual(findProblems(files, 'chrome'), [
+		'b.js: loads a script from another origin',
+	]);
+});
 
 test('refuses a missing licence file', () => {
 	const files = build(chrome);
