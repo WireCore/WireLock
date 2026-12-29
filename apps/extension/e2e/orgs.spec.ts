@@ -8,6 +8,7 @@ import {
 	nestedAlerts,
 	openApp,
 	openPopup,
+	passEnded,
 } from './helpers';
 import { ServerAccount, ServerOrg } from './server';
 
@@ -244,6 +245,7 @@ test('says which vault waits for a new key, and why', async () => {
 	const hasFocus = () =>
 		one.evaluate(() => document.activeElement !== document.body);
 	await expect.poll(hasFocus).toBe(true);
+	await passEnded(one);
 	await again.focus();
 	await one.evaluate(async () => {
 		const name = 'srv:orgReport';

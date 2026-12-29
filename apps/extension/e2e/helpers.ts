@@ -192,6 +192,28 @@ async function openStored(page: Page, id?: string) {
 	return { stored, vaultId, key };
 }
 
+// Waits until the pass over the keys of organisations for the last sync has ended. Until
+// then its report can still replace one which a test writes.
+export const passEnded = (page: Page) =>
+	expect
+		.poll(() =>
+			page.evaluate(async () => {
+				const { held, pending } = await navigator.locks.query();
+				const names = [...held!, ...pending!].map(({ name }) => name);
+				const { 'srv:orgReport': report, 'srv:status': status } =
+					await chrome.storage.local.get<
+						Record<string, { at?: number; syncedAt?: number }>
+					>(['srv:orgReport', 'srv:status']);
+				return (
+					!names.includes('wirelock-orgs') &&
+					!names.includes('wirelock-sync') &&
+					!!report?.at &&
+					report.at === status.syncedAt
+				);
+			})
+		)
+		.toBe(true);
+
 // What the entries say, as stored
 export async function contents(
 	page: Page,

@@ -11,6 +11,7 @@ import {
 	launchExtension,
 	openApp,
 	openPopup,
+	passEnded,
 	readRecoveryKey,
 } from './helpers';
 import { Line, ageSessions, endToken, signIn, sql } from './server';
@@ -878,6 +879,7 @@ test.describe('with a vault from the server', () => {
 				timeout: 1_000,
 			});
 		}).toPass({ timeout: 20_000 });
+		await passEnded(page);
 		// As if this had begun two days ago
 		await page.evaluate(async ({ org, team: id }) => {
 			const since = Date.now() - 2 * 24 * 60 * 60_000;
