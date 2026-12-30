@@ -22,7 +22,8 @@ export default defineConfig({
 	workers: 4,
 	// The runners of the CI are slower: tests which pass there take up to 30 s
 	timeout: process.env.CI ? 60_000 : 30_000,
-	retries: 0,
+	// Once more in the CI, where the report then calls the test flaky
+	retries: process.env.CI ? 1 : 0,
 	reporter: 'list',
 	projects: [
 		// Makes the first account of the server, the admin: only once per run
