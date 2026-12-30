@@ -2003,3 +2003,15 @@ test.describe('while the list is read again', () => {
 		await expect(button('Einstellungen', nav())).toBeFocused();
 	});
 });
+
+// The browser would send the entries to its translation service
+test('is not offered for translation, and has the text size of the design', async () => {
+	const popup = await openPopup(context, extensionId);
+	for (const place of [page, popup]) {
+		await expect(place.locator('html')).toHaveAttribute('translate', 'no');
+		await expect(
+			place.locator('meta[name="google"][content="notranslate"]')
+		).toHaveCount(1);
+		await expect(place.locator('body')).toHaveCSS('font-size', '14px');
+	}
+});

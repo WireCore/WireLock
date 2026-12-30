@@ -23,6 +23,8 @@
 
 body {
 	font-family: var(--font-sans);
+	/* The browsers differ: 75% in Chromium for extension pages, 100% in Firefox */
+	font-size: 0.875rem;
 }
 
 /* Printing a page with a recovery key shows the key and nothing else */
