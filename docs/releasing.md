@@ -31,9 +31,9 @@ The repository has to be `WireCore/WireLock`: the workflow refuses any other nam
     - _Selected branches and tags_, with one rule of the type _Tag_: `[0-9]*`.
     - Environment secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. The registry of GitHub needs none.
 7. **Push the last commit** with `git push origin main`, and wait for the CI: the jobs `node`, `image` and
-   `e2e` have to be green.
+   `e2e (1)` to `e2e (4)` have to be green.
 8. **Rules:** _Settings → Rules → Rulesets_.
-    - For the branch `main`: a pull request with the checks `node`, `image` and `e2e`, no deletion, no force
+    - For the branch `main`: a pull request with the checks `node`, `image` and `e2e (1)` to `e2e (4)`, no deletion, no force
       push.
     - For the tags `[0-9]*`: restrict creations, updates and deletions.
     - Put _Repository admin_ on the bypass list of both. Admins can then push to `main`, make tags, and take one

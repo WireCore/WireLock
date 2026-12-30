@@ -56,9 +56,15 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - run: sh scripts/prod-smoke.sh
 
+    # In four parts, each with its own runner and database. The checks are
+    # called `e2e (1)` to `e2e (4)`.
     e2e:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2, 3, 4]
         services:
             mariadb:
                 image: mariadb:11.8
@@ -82,6 +88,6 @@ jobs:
             - run: npm ci
             - run: npx playwright install --with-deps chromium
               working-directory: apps/extension
-            - run: npm run e2e -w @wirelock/extension
+            - run: npm run e2e -w @wirelock/extension -- --shard=${{ matrix.shard }}/4
               env:
                   DATABASE_URL: mysql://wirelock:wirelock@127.0.0.1:3306/wirelock_e2e_test
