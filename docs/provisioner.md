@@ -92,6 +92,45 @@ commands above:
 docker build --pull -t wirecore/wirelock-cli:source -f apps/cli/Dockerfile .
 ```
 
+### With a certificate of your own CA
+
+If the certificate of the server comes from a CA of your own, as with `tls internal` in
+[self-hosting.md](self-hosting.md#reverse-proxy-with-tls), give the provisioner the certificate of that CA. Put a
+copy of it as `root.crt` into the folder you run the commands in, and let every user read it: the
+container does not run as root.
+
+```bash
+chmod 644 root.crt
+```
+
+With the Compose file, write this into `provisioner-ca.yml` beside it:
+
+```yaml
+services:
+    provisioner:
+        environment:
+            NODE_EXTRA_CA_CERTS: /ca.crt
+        volumes:
+            - ./root.crt:/ca.crt:ro
+```
+
+and name both files in `.env`, before you run the commands above. Without the certificate, `init` only
+says that it is not known whether the setup has worked:
+
+```bash
+COMPOSE_FILE=docker-compose.prod.yml:provisioner-ca.yml
+```
+
+With `docker run`, add this to both commands, before the name of the image:
+
+```bash
+-v "$PWD/root.crt:/ca.crt:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt
+```
+
+Without Docker, set `NODE_EXTRA_CA_CERTS` to the path of the file. The container has to find the name
+of the server too, and may not see the hosts file of its machine. Then add `extra_hosts` to the
+service, or `--add-host` to `docker run`.
+
 ### Without Docker
 
 With Node 26 and the source of this repository:
