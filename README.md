@@ -273,7 +273,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 ## Locked out
 
-Do not delete anything, lock WireLock or sign out before you have gone through this in order:
+Do not delete anything before you have gone through this in order. Unless you have your latest recovery
+key, do not lock WireLock or sign out before that either:
 
 1. **You have your latest recovery key:** choose _Use recovery key_ on the lock screen,
    enter it and choose a new master password. Each new key and each use of one replaces

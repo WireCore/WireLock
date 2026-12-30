@@ -193,7 +193,7 @@ export class OrgServer {
 		});
 	}
 
-	// As `wirelock provision init` does it with an access. `publicKey`: which the server
+	// As `provision init` does it with an access. `publicKey`: which the server
 	// names instead of the real one
 	async setUp(access: string, publicKey?: string): Promise<KeyPair> {
 		const { orgId, memberId, token, secret } = await readAccess(access);

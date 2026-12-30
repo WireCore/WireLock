@@ -27,7 +27,8 @@ import { onRepeat } from './services/KeyService.js';
 
 /// `log`: where the request log goes; without it there is none (tests).
 /// `renewalBodyMs`: see `registerVaultRoutes`, for tests.
-/// `requestMs`: how long a request may take to arrive. A client gives up after two minutes.
+/// `requestMs`: how long a request may take to arrive. No client sends for longer: most give
+/// up earlier, and what the renewal of a vault waits longer for is the answer.
 export async function buildApp(
 	options: {
 		log?: { write(line: string): void };
