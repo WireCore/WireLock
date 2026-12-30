@@ -22,7 +22,7 @@ import {
 } from '../test/pages';
 import { LOGIN, ORIGIN, TestServer, signIn } from '../test/server';
 import { keepNull } from '../test/storage';
-import { MAX_PASSKEYS, passkeysItem, type Passkey } from '../utils/passkey';
+import { passkeysItem, type Passkey } from '../utils/passkey';
 import { offeredItem } from '../utils/serverArea';
 import { runSync } from '../utils/syncRunner';
 import { withItemsLock, withVaultLock } from '../utils/vault';
@@ -232,7 +232,7 @@ describe('setting up', () => {
 		await expect(auth.addPasskey(PASSWORD, 'Key')).rejects.toMatchObject({
 			reason: 'known',
 		});
-		const many = Array.from({ length: MAX_PASSKEYS }, () => ({
+		const many = Array.from({ length: 10 }, () => ({
 			...first,
 			credentialId: randomId(),
 		}));
