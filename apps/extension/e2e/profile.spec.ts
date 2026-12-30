@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { createVault, launchExtension, openApp } from './helpers';
 import { Line } from './server';
 
+const CONTROL = 'MARKcontrol';
+
 let userDataDir: string;
 let context: BrowserContext;
 let extensionId: string;
@@ -41,7 +43,11 @@ async function onDisk(texts: string[]): Promise<string[]> {
 		// eslint-disable-next-line security/detect-non-literal-fs-filename -- in the directory of the test
 		const data = await readFile(join(entry.parentPath, entry.name));
 		for (const text of texts)
-			if (data.includes(text) || data.includes(text, 0, 'utf16le'))
+			// As bytes: with an encoding Node looks for UTF-16 only at even places
+			if (
+				data.includes(text) ||
+				data.includes(Buffer.from(text, 'utf16le'))
+			)
 				found.add(text);
 	}
 	return [...found].sort();
@@ -52,19 +58,26 @@ const field = (root: Page | Locator, label: string) =>
 const button = (page: Page, name: string) =>
 	page.getByRole('button', { name, exact: true });
 
-// Closes the browser once it knows the fields of the page, about a second after the
-// last change, and looks which of the texts it has kept. A field of the test, which it
-// does keep, shows that it has stored them.
+// Closes the browser once it has stored the fields of the page, and looks which of the
+// texts it has kept. It stores them together, some time after the last change: a field of
+// the test, filled last, which it does keep, shows that it has.
 async function keptOf(page: Page, texts: string[]): Promise<string[]> {
-	await page.evaluate(() =>
-		document.body.append(document.createElement('textarea'))
-	);
-	await page.locator('body > textarea').fill('CONTROL');
-	await page.waitForTimeout(3000);
+	// Not from elsewhere: the profile holds the code of the extension too
+	expect(await onDisk([CONTROL])).toEqual([]);
+	// Not typed: an open dialog would take the focus, and the text with it
+	await page.evaluate((text) => {
+		const control = document.createElement('textarea');
+		document.body.append(control);
+		control.value = text;
+	}, CONTROL);
+	// Again also if a file goes away while it is read
+	await expect(async () =>
+		expect(await onDisk([CONTROL])).toContain(CONTROL)
+	).toPass({ timeout: 15_000 });
 	await context.close();
-	const kept = await onDisk(['CONTROL', ...texts]);
-	expect(kept).toContain('CONTROL');
-	return kept.filter((text) => text !== 'CONTROL');
+	const kept = await onDisk([CONTROL, ...texts]);
+	expect(kept).toContain(CONTROL);
+	return kept.filter((text) => text !== CONTROL);
 }
 
 test('the browser keeps nothing of a typed bookmark', async () => {
