@@ -492,6 +492,28 @@ test('saves the tabs of the window, and opens them again', async () => {
 	await expect.poll(opened).toEqual(TABS);
 });
 
+test('saves the tabs into the vault that is chosen', async () => {
+	// The last of the list, which begins with "Privat"
+	const [first] = await vaultIds(app);
+	await button('Neuer Tresor', app).click();
+	await field('Name', app).fill('Zuhause');
+	await button('Tresor anlegen', app).click();
+	await expect(app.getByRole('dialog')).toHaveCount(0);
+	const second = (await vaultIds(app)).find((id) => id !== first)!;
+	await openTabs();
+	await openPopup();
+	await button('Tabs speichern').click();
+	await field('Tresor').selectOption('Zuhause');
+	await button('3 Tabs speichern').click();
+	await expect(text('3 Tabs gespeichert')).toBeVisible();
+
+	expect(await contents(app, first)).toEqual([]);
+	const saved = await contents(app, second);
+	expect(saved.map((i) => ('url' in i ? i.url : i.type)).sort()).toEqual(
+		['folder', ...TABS].sort()
+	);
+});
+
 test('locked: saves all tabs after unlocking, from the context menu', async () => {
 	await openTabs();
 	await button('Sperren', app).click();
