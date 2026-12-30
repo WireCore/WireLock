@@ -46,7 +46,7 @@ have it either, so do it in this order, **one device after the other**:
    under **Import and export**, right before the next step, even if there is an older one.
    All vaults have to be unlocked: a backup leaves out vaults that are locked and entries
    that cannot be read, and says how many of these entries there are.
-3. Sign out of the server under **Settings**. This removes the copy on this device.
+3. Sign out of the server under **Settings**. This removes the copy and the passkeys on this device.
    WireLock warns that it cannot check whether the server has everything, and names changes
    that were never sent. That is expected here: the new server has nothing yet, and the
    backup has these changes. Choose **Sign out anyway**, but only with the backup at hand.

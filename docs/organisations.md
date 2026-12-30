@@ -144,6 +144,9 @@ Under **Organisation → Settings**, owners and admins can allow that **admins c
 off at first. Each member has to compare the key of the organisation once for it, and it only helps those
 who did so before they lost their access.
 
+If WireLock is still unlocked somewhere or a passkey opens it, nobody has to help: see
+[Locked out](../README.md#locked-out) first.
+
 1. On the lock screen, the person chooses **Use recovery key**, then **I no longer have the recovery key
    either**, a new master password, and whom to ask.
 2. An owner or admin finds the request under **Members**, calls the person on a known number, compares the

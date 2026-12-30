@@ -154,8 +154,8 @@ including the Limited Use requirements.
 - Deleted entries stay in the trash for 30 days, or until you empty it.
 - **Reset vaults** in the settings deletes your vaults, entries and keys from the place you use. With a server,
   they are deleted there for all your devices. Vaults of an organisation stay, with what you have saved in them,
-  and so does your membership.
-- **Signing out** of a server removes the copy and the token from the device. If the server cannot be reached
+  and so does your membership, but you lose the access to them until others give it to you again.
+- **Signing out** of a server removes the copy, the token and your passkeys from the device. If the server cannot be reached
   at that moment, the session ends there after 30 days at the latest.
 - On a server, a small record without content stays for each deleted entry and vault, and so does your account
   with your e-mail address. WireLock cannot delete that account itself: ask whoever runs the server.

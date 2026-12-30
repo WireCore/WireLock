@@ -174,8 +174,8 @@ sha256sum --check --ignore-missing SHA256SUMS
   changed different fields of an entry, WireLock merges them; if they changed the
   same one, it asks which version stays, or keeps both. The settings lead to the
   login password, two-factor sign-in, invitation codes for the admin, and
-  signing out, which removes the copy from the device and says beforehand what
-  would be lost. A server can also sign people in through WireCloud, the account
+  signing out, which removes the copy and your passkeys from the device and says
+  beforehand what would be lost. A server can also sign people in through WireCloud, the account
   service of WireCore, see [docs/wirecloud.md](docs/wirecloud.md). If another device deletes the vaults on the server, the copies
   go too; a device with changes which were never sent keeps its copy and asks.
   An account holds 50,000 entries and 200 vaults, and a single entry about
@@ -268,27 +268,31 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 ## Locked out
 
-Delete nothing and lock nothing before you have gone through this in order:
+Do not delete anything, lock WireLock or sign out before you have gone through this in order:
 
 1. **You have your latest recovery key:** choose _Use recovery key_ on the lock screen,
    enter it and choose a new master password. Each new key and each use of one replaces
    the key before it. With a server this needs the connection, and WireLock may ask for
-   your login password.
+   your login password, or open the sign-in window of WireCloud if your server uses that.
 2. **You do not, but WireLock is still unlocked somewhere, or a passkey opens it:** do not
-   lock it and do not reset anything. Choose _Settings → Recovery key → Create new_ there,
+   lock it, do not sign out and do not reset anything: signing out of a server and a reset
+   remove the passkeys too. Choose _Settings → Recovery key → Create new_ there,
    store the new key, and only then go on with step 1. That does not take the old master
-   password. With a server it needs the connection too, and perhaps your login password.
-   Create an encrypted backup as well, as a second net: it opens with its own password,
-   but you can only restore it into a vault you can unlock, if need be a new one.
+   password. With a server it needs the connection too, and perhaps a sign-in as in
+   step 1. Create an encrypted backup as well, as a second net.
 3. **You are in an organisation on a server:** ask an admin before you delete anything. They
    can give you back what is shared with you there, not your private vaults, and only if the
    organisation [has allowed it](docs/organisations.md#when-somebody-has-lost-master-password-and-recovery-key)
    and you had compared its key before.
-4. **None of this helps:** then nobody can open your vaults, not even the admin of a server.
-   In this browser and in the browser cloud, _Create a new vault_ on the lock screen starts
-   again and deletes nothing. The reset deletes: with a server all your vaults there, else
-   **all** vaults stored in that place, also those with another password, and in the browser
-   cloud on all devices.
+4. **None of this helps:** then nobody can open these vaults, not even the admin of a server,
+   and you start again. If you have an encrypted backup, you can restore it into the new
+   vault with the password of the backup.
+    - In this browser and in the browser cloud, _Create a new vault_ on the lock screen
+      deletes nothing. The reset deletes **all** vaults stored in that place, also those with
+      another password, and in the browser cloud on all devices.
+    - With a server, only the reset leads to a new vault there. It deletes all your vaults there, for
+      all devices, and your keys. With them you lose the access to vaults shared with you,
+      until others give it to you again.
 
 **Login password of a server forgotten, or the authenticator app lost:** this is not
 your master password, and your vaults stay as they are. See
