@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomId, type ItemContent } from '@wirelock/core';
@@ -594,6 +594,57 @@ test.describe('away from the server', () => {
 			'Gibt es ihn nicht mehr, erstelle ein Backup, melde dich vom Server ab, richte einen neuen Tresor ein und spiel das Backup ein.'
 		);
 		expect(await place()).toBe('server');
+	});
+
+	test('is done with a backup if the server is gone for good', async () => {
+		const [folder, tag, entry] = [1, 2, 3].map(() => randomId());
+		const more = [
+			{ type: 'folder', name: 'Betrieb', parentId: null, createdAt: 1 },
+			{ type: 'tag', name: 'Doku', color: 'red', parentId: null },
+			{
+				...{ type: 'bookmark', title: 'Wiki', createdAt: 1 },
+				...{ url: 'https://wiki.example/', note: 'Raum 4' },
+				...{ parentId: folder, tags: [tag] },
+			},
+		].map((content) => ({ createdAt: 1, ...content })) as ItemContent[];
+		await account.add(more, [folder, tag, entry]);
+		await page.evaluate(() =>
+			chrome.runtime
+				.sendMessage({ type: 'startSync', force: true })
+				.catch(() => {})
+		);
+		await expect.poll(() => entriesIn('local', 'srv:wl1:')).toBe(6);
+		account.line.cut();
+		const asked = account.line.paths.length;
+
+		await button('Import und Export').click();
+		await button('Backup erstellen').click();
+		await field('Passwort für das Backup').fill('staple battery');
+		await field('Wiederholen').fill('staple battery');
+		const [download] = await Promise.all([
+			page.waitForEvent('download'),
+			inDialog('Backup speichern').click(),
+		]);
+		// eslint-disable-next-line security/detect-non-literal-fs-filename -- the path of the download
+		const buffer = await readFile(await download.path());
+		await openSettings();
+		await button('Abmelden').click();
+		await inDialog('Abmelden').click();
+		await inDialog('Trotzdem abmelden').click();
+		await createVault(page);
+		await button('Import und Export').click();
+		await page.locator('input[type=file]').setInputFiles({
+			...{ name: 'backup.json', mimeType: 'application/json', buffer },
+		});
+		await field('Passwort des Backups').fill('staple battery');
+		await field('Passwort des Backups').press('Enter');
+		await expect(page.getByText('Backup eingespielt')).toBeVisible();
+
+		const restored = await contents(page);
+		expect(restored).toHaveLength(6);
+		expect(restored).toEqual(expect.arrayContaining(more));
+		expect(await place()).toBe('local');
+		expect(account.line.paths).toHaveLength(asked);
 	});
 
 	test('changes nothing if the browser cloud is too small', async () => {

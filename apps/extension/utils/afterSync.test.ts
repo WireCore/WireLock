@@ -9,6 +9,7 @@ import {
 	closePages,
 	folder,
 	onOtherDevice,
+	openConflicts,
 	openPage,
 	openVault,
 	type Page,
@@ -847,6 +848,60 @@ describe('an id which belongs to somebody else', () => {
 			'Private',
 			'Work',
 		]);
+	});
+});
+
+it('loses nothing if two devices restore the same backup of a deleted vault', async () => {
+	const page = await openVault('server');
+	const { id } = await page.store.createVault('Work');
+	const [a, b] = [randomId(), randomId()];
+	for (const item of [a, b])
+		await page.store.save({ ...bookmark(item), vaultId: id });
+	await runSync();
+	const { content } = await page.store.backupContent();
+	await page.store.deleteVault(id);
+	await runSync();
+	await page.store.restoreBackup(content, 'keep');
+	const settled = () =>
+		vi.waitFor(async () => {
+			await runSync();
+			expect(await readPending()).toEqual({});
+		});
+	// Before the other one learns of it
+	await elsewhere(async (other) => {
+		expect(other.store.vaults.value).toHaveLength(1);
+		await other.store.restoreBackup(content, 'keep');
+		await settled();
+	});
+
+	const here = await openPage();
+	const view = await openConflicts();
+	await vi.waitFor(async () => {
+		await runSync();
+		await view.refresh();
+		expect(view.merges.value).toHaveLength(2);
+	});
+	const names = (of: Page) => of.store.vaults.value.map(({ name }) => name);
+	await here.store.load();
+	expect(names(here).sort()).toEqual(['Private', 'Work', 'Work']);
+	for (const vault of ['mine', 'theirs'] as const)
+		// A sync may come in between: then it is asked again, as in the window
+		await vi.waitFor(async () => {
+			await view.refresh();
+			const [merge] = view.merges.value!;
+			expect(await view.settle(merge, { vault })).toBe(true);
+		});
+	await settled();
+	const items = async (of: Page) => {
+		await of.store.load();
+		return of.store.items.value.map((i) => [i.id, i.vaultId]).sort();
+	};
+	const kept = await items(here);
+	expect(kept.map(([item]) => item)).toEqual([a, b].sort());
+	expect(new Set(kept.map(([, vault]) => vault)).size).toBe(2);
+	await elsewhere(async (other) => {
+		expect(await items(other)).toEqual(kept);
+		expect(names(other)).toHaveLength(3);
 	});
 });
 
