@@ -272,14 +272,17 @@ describe('what a page has opened', () => {
 		const record = records.items.get('a')!;
 		// Each is asked for, and none but the first opens
 		for (let i = 0; i < 2000; i++) records.items.set(`x${i}`, record);
-		const loading = open();
-		const failed = expect(loading).rejects.toMatchObject({
-			code: 'locked',
+		// Locks from inside the load: a timer would come late on a fast machine
+		const { openItem: real } =
+			await vi.importActual<typeof import('@wirelock/core')>(
+				'@wirelock/core'
+			);
+		vi.mocked(openItem).mockImplementation((...args) => {
+			if (vi.mocked(openItem).mock.calls.length === 51) forget();
+			return real(...args);
 		});
-		await vi.waitFor(() => expect(openItem).toHaveBeenCalled());
-		forget();
 
-		await failed;
+		await expect(open()).rejects.toMatchObject({ code: 'locked' });
 		expect(vi.mocked(openItem).mock.calls.length).toBeLessThan(1000);
 	});
 });

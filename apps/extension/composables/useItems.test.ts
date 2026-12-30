@@ -282,16 +282,18 @@ describe('useItems', () => {
 		// Has not loaded anything yet
 		const { store } = await openPage();
 		const before = await local().get(null);
-		const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
+		const real = crypto.subtle.decrypt.bind(crypto.subtle);
+		let ended: Promise<void> | undefined;
+		const decrypt = vi
+			.spyOn(crypto.subtle, 'decrypt')
+			.mockImplementation((...args) => {
+				if (decrypt.mock.calls.length === 51) ended = app.lock();
+				return real(...args);
+			});
 
-		const refused = expect(store.moveToTrash('f')).rejects.toMatchObject(
-			locked
-		);
-		await vi.waitFor(() =>
-			expect(decrypt.mock.calls.length).toBeGreaterThan(50)
-		);
-		await app.lock();
-		await refused;
+		await expect(store.moveToTrash('f')).rejects.toMatchObject(locked);
+		expect(ended).toBeDefined();
+		await ended;
 
 		expect(await local().get(null)).toEqual(before);
 	});

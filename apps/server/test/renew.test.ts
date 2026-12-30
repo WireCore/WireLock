@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import type { IncomingMessage } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import {
 	createMembershipKey,
@@ -1468,8 +1469,8 @@ describe('renewing a vault', () => {
 		});
 		afterEach(() => app.close());
 
-		/// Sends this much of a body. `answer`: all that came until the connection was
-		/// closed.
+		/// Sends this much of a body. `read`: the server has taken it on and reads its
+		/// body. `answer`: all that came until the connection was closed.
 		function open(
 			who: Member,
 			vault: string,
@@ -1477,9 +1478,22 @@ describe('renewing a vault', () => {
 			length: number
 		) {
 			const { port } = app.server.address() as AddressInfo;
+			const path = `/api/v1/vaults/${id(vault)}/renew`;
+			// Seen at the server: asking for the place would take it for a moment, and
+			// a body which arrives just then is turned down.
+			const read = new Promise<void>((resolve) => {
+				const see = (request: IncomingMessage) => {
+					if (request.url !== path) return;
+					app.server.off('request', see);
+					request.on('newListener', (event) => {
+						if (event === 'data') resolve();
+					});
+				};
+				app.server.on('request', see);
+			});
 			const socket = connect(port, '127.0.0.1');
 			const head = [
-				`POST /api/v1/vaults/${id(vault)}/renew HTTP/1.1`,
+				`POST ${path} HTTP/1.1`,
 				'host: localhost',
 				`authorization: ${who.headers.authorization}`,
 				'content-type: application/json',
@@ -1492,7 +1506,7 @@ describe('renewing a vault', () => {
 			const answer = new Promise<string>((resolve) =>
 				socket.once('close', () => resolve(text))
 			);
-			return { socket, answer };
+			return { socket, read, answer };
 		}
 		/// Until this account gets that answer to a body that is never accepted
 		const until = (who: Member, vault: string, code: string) =>
@@ -1505,7 +1519,7 @@ describe('renewing a vault', () => {
 				open(olga, 'v', '{', 1_000),
 				open(mia, 'w', '{', 1_000),
 			];
-			await until(adam, 'x', '429 RL');
+			await Promise.all(stalled.map((s) => s.read));
 			const body = await vaultBody(adam, 'x', [adam]);
 			expect(await postRenewal(adam, 'x', body)).toBe('429 RL');
 			expect(await Promise.all(stalled.map((s) => s.answer))).toEqual([
@@ -1540,7 +1554,8 @@ describe('renewing a vault', () => {
 
 		it('frees the place whatever becomes of the body', async () => {
 			const broken = open(olga, 'v', '{', 1_000);
-			await until(olga, 'v', '429 RL');
+			await broken.read;
+			expect(await postRenewal(olga, 'v', {})).toBe('429 RL');
 			broken.socket.destroy();
 			await until(olga, 'v', '400 V-IP');
 			for (const [text, length, status] of [
