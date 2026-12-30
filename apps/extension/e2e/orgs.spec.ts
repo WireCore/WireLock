@@ -338,6 +338,14 @@ test('two people write in a shared vault', async () => {
 
 test('offers nothing but reading in a vault which is only for that', async () => {
 	const { id, one, two, org, bob } = await pair('read');
+	// Where a new entry goes instead, though there is no choice
+	await vault(two, 'Gemeinsam').click();
+	await two.locator('[data-new]').click();
+	const target = field(dialogOf(two), 'Tresor');
+	await expect(target).toBeInViewport();
+	await expect(target.locator('option')).toHaveText(['Privat']);
+	await two.keyboard.press('Escape');
+
 	const other = await org.share('Zum Schreiben', 'Dort', bob, 'write');
 	expect(other).not.toBe(id);
 	await askForSync(two);
@@ -376,16 +384,16 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 	const popup = await popupOf(two);
 	// Where tabs go: into the standard vault, saying who gets to read them
 	await button(popup, 'Tabs speichern').click();
-	const target = field(popup, 'Tresor');
-	await expect(target.locator('option')).toHaveCount(2);
-	await expect(target.locator('option:checked')).toHaveText('Zum Schreiben');
+	const goal = field(popup, 'Tresor');
+	await expect(goal.locator('option')).toHaveCount(2);
+	await expect(goal.locator('option:checked')).toHaveText('Zum Schreiben');
 	const reach = popup.getByText(
 		'Alle mit Zugriff auf „Zum Schreiben“ können danach diesen Ordner mit seinen Tabs öffnen.'
 	);
 	await expect(reach).toBeVisible();
 	await expect(alertOf(popup)).toHaveCount(1);
 	await expect(nestedAlerts(popup)).toHaveCount(0);
-	await target.selectOption({ index: 0 });
+	await goal.selectOption({ index: 0 });
 	await expect(reach).toHaveCount(0);
 	await button(popup, 'Abbrechen').click();
 	await popup.getByText('Gemeinsam').first().click();
@@ -420,7 +428,9 @@ test('offers nothing but reading in a vault which is only for that', async () =>
 		)
 	).toBeVisible();
 	await expect(field(saving, 'Titel')).toHaveValue('Seite');
-	await expect(field(saving, 'Tresor')).toHaveCount(0);
+	await expect(field(saving, 'Tresor').locator('option')).toHaveText([
+		'Privat',
+	]);
 	await button(saving, 'Speichern').click();
 	await expect(row(two, 'Seite')).toBeHidden();
 	await two.getByRole('navigation').locator('[data-vault]').first().click();
@@ -814,15 +824,17 @@ test('shows shared vaults without a click, also of a team', async () => {
 	await expect(row(three, 'Fürs Team')).toBeVisible();
 	await expect(row(three, 'Für Bob')).toBeHidden();
 
-	// Nowhere to choose where something is written, and no copy for a merge. The one
-	// own vault stays.
+	// No copy for a merge, and the one own vault stays
 	const nav = three.getByRole('navigation');
 	await three
 		.getByRole('button', { name: 'Neu', exact: true })
 		.first()
 		.click();
 	await expect(three.getByLabel('Ordner', { exact: true })).toBeVisible();
-	await expect(three.getByLabel('Tresor', { exact: true })).toHaveCount(0);
+	// Nowhere to choose, only where it goes
+	await expect(
+		three.getByLabel('Tresor', { exact: true }).locator('option')
+	).toHaveText(['Privat']);
 	await three.keyboard.press('Escape');
 	await three.locator('[data-vault]').first().click();
 	await three.getByRole('button', { name: 'Tresor-Aktionen' }).click();

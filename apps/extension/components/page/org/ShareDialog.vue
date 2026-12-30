@@ -24,6 +24,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import FingerprintLine from './FingerprintLine.vue';
 	import OrgFailure from './OrgFailure.vue';
+	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import { useItems } from '@@/composables/useItems';
 	import { useOrg, type SharedWith } from '@@/composables/useOrg';
 	import { useSync } from '@@/composables/useSync';
@@ -355,9 +356,17 @@
 		taking.value = undefined;
 		await focusOn('[data-who] input');
 	}
+	// Chosen, but neither saved nor shared
+	const isUnsaved = computed(
+		() =>
+			!!choice.value ||
+			rows.value.some((row) => rightOf(row) !== row.right)
+	);
+	const asking = ref(false);
 	function close() {
 		if (busy.value) return;
 		if (taking.value) void leaveTaking();
+		else if (isUnsaved.value) asking.value = true;
 		else open.value = false;
 	}
 </script>
@@ -659,4 +668,5 @@
 			</div>
 		</DialogContent>
 	</Dialog>
+	<DiscardDialog v-model:open="asking" @discard="open = false" />
 </template>

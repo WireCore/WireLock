@@ -26,8 +26,10 @@
 			{{ t('setup.deletedText') }}
 		</Alert>
 		<div class="flex flex-col gap-2">
-			<Button block @click="openPage()">{{ t('welcome.setUp') }}</Button>
-			<Button block variant="text" @click="openPage()">
+			<Button block @click="openPage('setup')">{{
+				t('welcome.setUp')
+			}}</Button>
+			<Button block variant="text" @click="openPage('signin')">
 				{{ t('server.haveAccount') }}
 			</Button>
 		</div>

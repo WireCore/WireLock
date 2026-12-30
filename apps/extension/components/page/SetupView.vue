@@ -69,6 +69,14 @@
 	const serverFailure = shallowRef<Failure>();
 	const notice = ref<string>();
 	const isSignedIn = computed(() => !!login.value?.token);
+	// The popup can lead here past the choice of the place
+	watch(
+		step,
+		(now) => {
+			if (now === 'server') method.value = 'server';
+		},
+		{ immediate: true }
+	);
 	// Signed in: does the account have a vault?
 	const opening = ref(false);
 

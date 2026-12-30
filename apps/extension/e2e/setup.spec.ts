@@ -457,6 +457,31 @@ test('locking the full page locks an open popup', async () => {
 	).toBeHidden();
 });
 
+test('leads from the popup to the step which its button names', async () => {
+	await page.close();
+	const press = async (name: string) => {
+		const popup = await openPopup(context, extensionId);
+		const opened = page.isClosed() && context.waitForEvent('page');
+		await popup.getByRole('button', { name }).click();
+		if (opened) page = await opened;
+		await expect.poll(() => popup.isClosed()).toBe(true);
+	};
+	const address = () => page.getByLabel('Server-Adresse', { exact: true });
+
+	await press('Ich habe schon ein Konto');
+	await expect(address()).toBeVisible();
+
+	// In the same tab
+	await press('Einrichten');
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await press('Ich habe schon ein Konto');
+	await expect(address()).toBeVisible();
+	expect(page.url()).not.toContain('#');
+	expect(
+		context.pages().filter((p) => p.url().includes('/app.html'))
+	).toEqual([page]);
+});
+
 test('leads from the popup to one full page tab', async () => {
 	await page.close();
 	const appTabs = () =>

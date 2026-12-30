@@ -86,6 +86,20 @@
 
 	watch([state, step], () => (failed.value = undefined));
 
+	// From the popup, while there is no vault: app.html#signin starts with the server, and
+	// app.html#setup with the choice of the place
+	watch(
+		[state, hash],
+		([value, view]) => {
+			if (value !== 'setup' || !['#signin', '#setup'].includes(view))
+				return;
+			showLocked('');
+			// With a login, SetupView goes on after it
+			if (!login.value?.token)
+				step.value = view === '#signin' ? 'server' : 'place';
+		},
+		{ immediate: true }
+	);
 	watch(state, (value, before) => {
 		// SetupView forgets its input when it leaves, so its step does too
 		if (value !== 'setup') step.value = 'place';

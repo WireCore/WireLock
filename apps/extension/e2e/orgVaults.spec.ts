@@ -206,7 +206,9 @@ test('shares a new vault, lets somebody write, and takes it away again', async (
 	await expect(one.getByText('Zugriff geändert')).toBeVisible();
 	await synced(two, () =>
 		expect(
-			two.getByText(`Verwalten: ${ann.email} und Inhaber und Admins.`)
+			two.getByText(
+				`Willst du selbst etwas ändern, frag ${ann.email} und Inhaber und Admins.`
+			)
 		).toBeVisible({ timeout: 1_000 })
 	);
 	await button(two, 'Tresor-Aktionen').click();
@@ -233,6 +235,59 @@ test('shares a new vault, lets somebody write, and takes it away again', async (
 		expect(await versionOf(ann, id)).toEqual([before + 1, false])
 	);
 	await expect(row(one, 'Von Bob')).toBeVisible();
+});
+
+test('asks before a chosen right is dropped with the sharing dialog', async () => {
+	const { org, others, pages } = await begin(2);
+	const [bob] = others;
+	const [one] = pages;
+	await org.share('Gemeinsam', 'Erste', bob, 'read');
+	await org.share('Ohne andere', 'Zweite');
+	await synced(one, () =>
+		expect(inMenu(one, /^Ohne andere/)).toBeVisible({ timeout: 1_000 })
+	);
+	await openTab(one, 'Tresore');
+	await act(one, 'Gemeinsam', 'Freigaben');
+	const dialog = one.getByRole('dialog');
+	const question = one.getByRole('alertdialog');
+	const right = field(dialog, `Zugriff von ${bob.email}`);
+
+	// Nothing is chosen, also after the old right was taken again
+	await right.selectOption('write');
+	await right.selectOption('read');
+	await one.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+
+	await act(one, 'Gemeinsam', 'Freigaben');
+	await right.selectOption('write');
+	const ways = [
+		() => one.keyboard.press('Escape'),
+		() => button(dialog, 'Schließen').first().click(),
+		() => button(dialog, 'Schließen').last().click(),
+	];
+	for (const leave of ways) {
+		await leave();
+		await expect(question).toContainText('noch nicht gespeichert');
+		await button(question, 'Weiter bearbeiten').click();
+		await expect(question).toBeHidden();
+		await expect(right).toHaveValue('write');
+	}
+	// Beside the dialog nothing closes it
+	await one.mouse.click(5, 5);
+	await expect(right).toHaveValue('write');
+	await one.keyboard.press('Escape');
+	await button(question, 'Verwerfen').click();
+	await expect(dialog).toBeHidden();
+
+	// Somebody chosen, but not shared with
+	await act(one, 'Ohne andere', 'Freigaben');
+	await choose(one, bob.email);
+	await one.keyboard.press('Escape');
+	await expect(question).toBeVisible();
+	await button(question, 'Verwerfen').click();
+	await expect(dialog).toBeHidden();
+	await act(one, 'Gemeinsam', 'Freigaben');
+	await expect(right).toHaveValue('read');
 });
 
 test('renames and deletes a vault, and the log tells of it', async () => {

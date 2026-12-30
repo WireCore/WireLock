@@ -1127,10 +1127,10 @@
 		"stuck": "Other vaults are not offered here: the entry would be deleted for good in “{name}”, and only those who manage the vault may do that."
 	},
 	"rights": {
-		"readOnly": "You can only read here",
-		"readOnlyText": "Others from the organisation may edit.",
-		"write": "Edit: {names}.",
-		"manage": "Manage: {names}.",
+		"readOnly": "You can only read here.",
+		"readOnlyText": "Others in your organisation can make changes here.",
+		"write": "To have something changed, ask {names}.",
+		"manage": "To make changes yourself, ask {names}.",
 		"team": "team “{name}”",
 		"more": "{n} more"
 	},

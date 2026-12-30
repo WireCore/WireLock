@@ -40,6 +40,11 @@
 					: writable.value.includes(v))
 		)
 	);
+	// A new entry also tells where it goes if there are vaults which it cannot go into
+	const showsVault = computed(
+		() =>
+			choices.value.length > 1 || (!props.item && vaults.value.length > 1)
+	);
 	// The question before entries reach other people, or are lost for them
 	const question = computed(() => {
 		const to = vaults.value.find((v) => v.id === vault.value);
@@ -90,8 +95,8 @@
 </script>
 
 <template>
-	<div class="grid gap-3" :class="{ 'grid-cols-2': choices.length > 1 }">
-		<Field v-if="choices.length > 1" :label="t('vault.vault')">
+	<div class="grid gap-3" :class="{ 'grid-cols-2': showsVault }">
+		<Field v-if="showsVault" :label="t('vault.vault')">
 			<NativeSelect
 				ref="vaultField"
 				v-model="vault"

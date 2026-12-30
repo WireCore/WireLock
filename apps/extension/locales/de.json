@@ -1127,10 +1127,10 @@
 		"stuck": "Andere Tresore stehen hier nicht zur Wahl: Der Eintrag würde in „{name}“ endgültig gelöscht, und das darf nur, wer den Tresor verwaltet."
 	},
 	"rights": {
-		"readOnly": "Du kannst hier nur lesen",
-		"readOnlyText": "Bearbeiten dürfen andere aus der Organisation.",
-		"write": "Bearbeiten: {names}.",
-		"manage": "Verwalten: {names}.",
+		"readOnly": "Du kannst hier nur lesen.",
+		"readOnlyText": "Ändern können hier andere aus deiner Organisation.",
+		"write": "Soll sich etwas ändern, frag {names}.",
+		"manage": "Willst du selbst etwas ändern, frag {names}.",
 		"team": "Team „{name}“",
 		"more": "{n} weitere"
 	},
