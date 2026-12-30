@@ -35,8 +35,9 @@ all vaults of the organisation" has to be on.
 1. In WireLock, open **Organisation → Settings → Hand out keys without an admin** and choose **Set
    up**. Copy the access. It is shown once, works once and is valid for 24 hours. Whoever gets hold
    of it before you use it can take the place of the provisioner: do not send it over chat or
-   e-mail. Unused, it also ends when an owner or admin leaves, rests or becomes a member, and when the
-   key of the organisation is renewed. Then make a new one.
+   e-mail. Unused, it also ends when an owner or admin removes it, switches off "Admins see all vaults
+   of the organisation", leaves, rests or becomes a member, and when the key of the organisation is
+   renewed. Then make a new one.
 2. On the machine for the provisioner, use the access. The command asks for it and does not show
    what you paste.
 3. Note the fingerprint it prints. Other owners and admins are asked to compare it.
@@ -51,7 +52,8 @@ the access:
 
 - "Used the access and was set up": somebody has used it. Find out who had the access.
 - "Removed the provisioner or its access", other than by you just now, or "Key of the organisation
-  renewed": it ended unused, as described in step 1.
+  renewed": it ended unused, as described in step 1: it was removed by hand or with the rule "Admins
+  see all vaults of the organisation", an owner or admin has gone, or the key was renewed.
 - Another "Created an access for a provisioner": it was replaced by a newer one.
 - None of these: it is older than 24 hours, or `--server` names another server.
 
@@ -193,6 +195,19 @@ would keep starting it again, and delete its files:
 ```bash
 docker compose --profile provisioner rm -sf provisioner
 docker volume rm wirelock-server_provisioner-data
+```
+
+On another machine, set up with `docker run`:
+
+```bash
+docker rm -f wirelock-provisioner
+docker volume rm wirelock-provisioner
+```
+
+Without Docker, delete the key file and the list beside it:
+
+```bash
+rm provisioner.json provisioner.json.pins
 ```
 
 ## What it says
