@@ -54,6 +54,7 @@ several devices, lets people share vaults, and stores entries only encrypted.
 - [Install](#install)
 - [Features](#features)
 - [Known limits](#known-limits)
+- [Locked out](#locked-out)
 - [Privacy](#privacy)
 - [Development](#development)
 - [Tests](#tests)
@@ -264,6 +265,22 @@ sha256sum --check --ignore-missing SHA256SUMS
   seconds with 5,000 entries and 0.7 with 50,000. Measured on 2026-12-29 in
   Chromium on a computer with an Intel Core i5-8600T, with the server on the same
   machine.
+
+## Locked out
+
+- **Master password forgotten:** choose _Use recovery key_ on the lock screen, enter the
+  key you stored during setup, and choose a new master password. This is the same in this
+  browser, in the browser cloud and with a server. A passkey you have set up also still
+  unlocks its browser.
+- **Recovery key lost as well:** then nobody can open your vaults, not even the
+  admin of a server. What is left is to delete them and start again; the lock screen
+  leads there. An encrypted backup still opens with its own password. If an organisation
+  allows it, its admins can give you back what is shared with you there, but not your
+  private vaults.
+- **Login password of a server forgotten, or the authenticator app lost:** this is not
+  your master password, and your vaults stay as they are. See
+  [Locked out](docs/self-hosting.md#locked-out) in the guide for the server. A login
+  at WireCloud is reset at WireCloud.
 
 ## Privacy
 
