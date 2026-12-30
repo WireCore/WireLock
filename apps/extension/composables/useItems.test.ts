@@ -210,13 +210,18 @@ describe('useItems', () => {
 			)
 		);
 		const { store } = await openPage();
-		const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
-		const loading = store.load();
-		await vi.waitFor(() =>
-			expect(decrypt.mock.calls.length).toBeGreaterThan(50)
-		);
-		await page.app.lock();
-		await loading;
+		// Locks from inside the load: a timer would come late on a fast machine
+		const real = crypto.subtle.decrypt.bind(crypto.subtle);
+		let locked: Promise<void> | undefined;
+		const decrypt = vi
+			.spyOn(crypto.subtle, 'decrypt')
+			.mockImplementation((...args) => {
+				if (decrypt.mock.calls.length === 51) locked = page.app.lock();
+				return real(...args);
+			});
+		await store.load();
+		expect(locked).toBeDefined();
+		await locked;
 		expect(decrypt.mock.calls.length).toBeLessThan(1000);
 		expect(store.items.value).toEqual([]);
 	});
