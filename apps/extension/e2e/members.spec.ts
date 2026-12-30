@@ -539,9 +539,9 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	await expect(dialog).toContainText('Schlüsseldatei');
 	await button(dialog, 'Entfernen').click();
 	await expect(settings).toContainText('nicht eingerichtet');
-	expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe(
-		'BODY'
-	);
+	await expect
+		.poll(() => page.evaluate(() => document.activeElement?.tagName))
+		.not.toBe('BODY');
 	expect(await service.code).toBe(3);
 	await page.getByRole('tab', { name: 'Protokoll' }).click();
 	await expect(
