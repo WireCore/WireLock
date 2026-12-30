@@ -73,6 +73,7 @@
 			autocapitalize="off"
 			autocorrect="off"
 			spellcheck="false"
+			writingsuggestions="false"
 			class="peer pe-10 [&[data-invalid]>svg]:hidden"
 			:classes="{
 				control: isShown

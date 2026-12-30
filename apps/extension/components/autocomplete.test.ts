@@ -99,6 +99,7 @@ it.each([
 	expect(input).toContain('type="text"');
 	expect(input).toContain(`autocomplete="${value}"`);
 	expect(input).toContain('spellcheck="false"');
+	expect(input).toContain('writingsuggestions="false"');
 	expect(input).toContain('[-webkit-text-security:disc]');
 });
 
@@ -119,4 +120,19 @@ it('has no spell check in any field', () => {
 			.map((node) => `${path}: ${node.tag}`)
 	);
 	expect(checked).toEqual([]);
+});
+
+// The text prediction of Edge would send it too. This one is inherited, as
+// e2e/orgs.spec.ts shows
+it('has no writing suggestions in any page', () => {
+	const pages = import.meta.glob<string>('../entrypoints/*/index.html', {
+		query: '?raw',
+		import: 'default',
+		eager: true,
+	});
+	expect(Object.keys(pages)).toHaveLength(2);
+	for (const page of Object.values(pages))
+		expect(page).toMatch(/<html[^>]* writingsuggestions="false"/);
+	for (const [path, source] of Object.entries(sources))
+		expect(source, path).not.toMatch(/writingsuggestions(?!="false")/i);
 });

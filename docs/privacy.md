@@ -130,7 +130,9 @@ WireLock looks only at the status of the answer.
 - **Website icons:** in Chrome and Edge, WireLock shows the icons which the browser has already. It does not
   ask a website or a service for them. In Firefox you see the first letter of the title.
 - **Spell check:** WireLock asks the browser not to check what you type in its fields. The enhanced spell check of
-  Chrome, if you have switched it on, would send that text to Google.
+  Chrome, if you have switched it on, would send that text to Google, and Microsoft Editor in Edge to Microsoft.
+- **Text prediction:** WireLock also asks the browser not to suggest how your text goes on. The text prediction of
+  Edge, if it is on, would send what you type to Microsoft.
 - **Passkeys:** your browser, device or security key keeps the passkey, and may sync it with an account of its
   own. WireLock stores its name and your key encrypted for it, in this browser only. No server hears of it.
 - **Updates:** WireLock does not look for updates itself. If you installed it from a store, your browser asks

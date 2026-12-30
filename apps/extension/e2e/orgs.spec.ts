@@ -617,10 +617,11 @@ test('keeps what was typed when the right or the access is gone', async () => {
 		.evaluateAll((all) =>
 			(all as HTMLInputElement[])
 				.filter((input) => !input.hidden)
-				.map((input) => input.spellcheck)
+				.map(
+					(input) => `${input.spellcheck} ${input.writingSuggestions}`
+				)
 		);
-	expect(checked).toHaveLength(4);
-	expect(checked).not.toContain(true);
+	expect(checked).toEqual(Array(4).fill('false false'));
 	await detail.getByRole('combobox', { name: 'Tags' }).fill('Eilig');
 	await two.keyboard.press('Enter');
 	await org.setRight(id, bob, 'read');
