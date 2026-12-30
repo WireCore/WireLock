@@ -32,6 +32,9 @@ import { loginItem } from './server';
 import { createReplicaStore, readPending } from './serverArea';
 import { moveItem, ownerName, type MoveProgress } from './serverMove';
 import { runSync, startSyncing, statusItem } from './syncRunner';
+import { purgeExpired } from './trash';
+
+const DAY = 86_400_000;
 
 let server: TestServer;
 let set: ReturnType<typeof keepNull>['set'];
@@ -42,6 +45,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	closePages();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -2022,6 +2026,24 @@ describe('away from the server', () => {
 			);
 		}
 	);
+
+	it('counts the days of the trash here from then on', async () => {
+		const page = await onServer();
+		const trashed = async () => {
+			await page.store.load();
+			return page.store.trash.value.length;
+		};
+		vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31 * DAY });
+		await page.app.lock();
+		await page.auth.unlock(PASSWORD);
+		await purgeExpired();
+		expect(await trashed()).toBe(1);
+
+		await expect(page.move.fromServer('local')).resolves.toBe('done');
+		await purgeExpired();
+		expect(await trashed()).toBe(0);
+		expect(await titles(page)).toContain('One');
+	});
 
 	it('deletes it there also right after a change', async () => {
 		const page = await onServer();

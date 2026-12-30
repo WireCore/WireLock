@@ -458,6 +458,21 @@ describe('useItems', () => {
 		);
 	});
 
+	it('lists no vault which cannot be opened, and keeps it', async () => {
+		const page = await openVault();
+		const { id } = await page.store.createVault('Work');
+		await page.store.save({ ...bookmark('x'), vaultId: id });
+		const key = `wl1:vault:${id}`;
+		const record = (await vaultData('local'))[key] as object;
+		const damaged = { ...record, key: 'damaged' };
+		await local().set({ [key]: damaged });
+		await page.store.load();
+
+		expect(page.store.vaults.value).toMatchObject([{ name: 'Private' }]);
+		expect(await page.list()).toEqual([unreadable('x')]);
+		expect((await vaultData('local'))[key]).toEqual(damaged);
+	});
+
 	it('shows neither vaults nor entries of another account', async () => {
 		const page = await openVault('browsercloud');
 		await page.add(bookmark('a'));
