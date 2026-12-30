@@ -519,6 +519,26 @@ test('hides the master password without a password field', async () => {
 	expect(await selection()).toEqual([end, end]);
 	await page.keyboard.press('Shift+ArrowLeft');
 	expect(await selection()).toEqual([0, end]);
+	// On macOS, Ctrl+A goes to the start of the line
+	const isTaken = (modifier: 'ctrlKey' | 'metaKey') =>
+		secret.evaluate(
+			(field, modifier) =>
+				!field.dispatchEvent(
+					new KeyboardEvent('keydown', {
+						key: 'a',
+						[modifier]: true,
+						bubbles: true,
+						cancelable: true,
+					})
+				),
+			modifier
+		);
+	expect(await isTaken('ctrlKey')).toBe(true);
+	await page.evaluate(() =>
+		Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+	);
+	expect(await isTaken('ctrlKey')).toBe(false);
+	expect(await isTaken('metaKey')).toBe(true);
 
 	await show.first().click();
 	await isHidden(false);
@@ -548,6 +568,56 @@ test('hides the master password without a password field', async () => {
 		);
 	});
 	expect(colors).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+});
+
+test('hides a shown master password again once it is sent', async () => {
+	await createVault(page);
+	await lock();
+	const secret = field('Master-Passwort');
+	await secret.fill('wrong password');
+	await button('Passwort anzeigen').click();
+	await expect(secret).toHaveCSS('-webkit-text-security', 'none');
+	await page.keyboard.press('Enter');
+	await expect(text('Das Master-Passwort stimmt nicht.')).toBeVisible();
+	await expect(secret).toHaveCSS('-webkit-text-security', 'disc');
+	await expect(button('Passwort anzeigen')).toBeVisible();
+});
+
+test('replaces the hidden password when the menu of the browser pastes', async () => {
+	await createVault(page);
+	await lock();
+	const secret = field('Master-Passwort');
+	// The menu cannot be opened here: what it sends, and what a browser then does by itself
+	const paste = (text: string) =>
+		secret.evaluate((input, text) => {
+			const event = new Event('paste', {
+				bubbles: true,
+				cancelable: true,
+			});
+			if (input.dispatchEvent(event))
+				document.execCommand('insertText', false, text);
+		}, text);
+
+	await secret.fill('wrong password');
+	await secret.dblclick();
+	await secret.click({ button: 'right' });
+	await paste('second');
+	await expect(secret).toHaveValue('second');
+	// Only for this one paste
+	await paste(' third');
+	await expect(secret).toHaveValue('second third');
+	// Nor after a key or a click, which leave the cursor at the end
+	for (const leave of [
+		() => page.keyboard.press('End'),
+		() => secret.click(),
+	]) {
+		await secret.fill('one');
+		await secret.dblclick();
+		await secret.click({ button: 'right' });
+		await leave();
+		await paste(' two');
+		await expect(secret).toHaveValue('one two');
+	}
 });
 
 test('leads from the popup to the step which its button names', async () => {

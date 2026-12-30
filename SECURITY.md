@@ -130,10 +130,13 @@ These are known; a report that goes beyond them is welcome.
   that the browser is signed in. After a change, sync every other device and unlock it once with the
   master password, not with a passkey.
 - **For the browser, the master password is typed into a text field,** whose characters WireLock
-  hides. Otherwise Firefox would offer to save it. The same goes for the passwords of files. So a
-  screen reader may read out what you type, as in any text field: use headphones if others can hear
-  it. If you agreed to save it in Firefox with an earlier version, delete it there: anyone who can
-  open the passwords saved in Firefox can open your vaults.
+  hides. Otherwise Firefox would offer to save it. The same goes for the passwords of files.
+    - A screen reader may read out what you type, as in any text field: use headphones if others can
+      hear it. In Chrome and Edge it can also read the whole password while it is hidden, and so can
+      other programs which your system lets use its accessibility features.
+    - An input method or an on-screen keyboard takes it for normal text, and may learn from it.
+    - If you agreed to save it in Firefox with an earlier version, delete it there: anyone who can
+      open the passwords saved in Firefox can open your vaults.
 - **A passkey is a second way in** (Chrome and Edge only), beside the master password and as strong
   as what guards it:
     - Whoever has your device and gets past the question for the passkey opens the vaults of that

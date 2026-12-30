@@ -234,9 +234,9 @@ sha256sum --check --ignore-missing SHA256SUMS
   entry in WireVault or another password manager and copy it from there. An extension
   cannot fill in the page of another one, so you paste it yourself. Other programs can
   read the clipboard, and your system may keep it or sync it to other devices. In Chrome
-  and Edge a passkey is more convenient. Browsers do not offer to save the master
-  password. They may offer it for the login password of a server, which does not open your
-  vaults.
+  and Edge a passkey is more convenient. WireLock's field for the master password
+  is made so that Firefox does not offer to save it. Browsers may offer that for the login
+  password of a server, which does not open your vaults.
 - **Locking** – WireLock stays unlocked until you have not used it for 15
   minutes (also 5 minutes, 1 hour, or until the browser closes). The popup and
   the full page share this session, and _Lock_ ends it at once.

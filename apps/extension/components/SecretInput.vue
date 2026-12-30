@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-	import { ref, useTemplateRef } from 'vue';
+	import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue';
 	import { Eye, EyeOff } from '@lucide/vue';
 	import {
 		Input,
@@ -28,6 +28,14 @@
 		if (field && !field.disabled && !field.readOnly)
 			isShown.value = !isShown.value;
 	}
+	// Hidden again once it is sent, as `PasswordInput` does
+	const hide = () => (isShown.value = false);
+	let form: HTMLFormElement | null | undefined;
+	onMounted(() => {
+		form = input.value?.element?.form;
+		form?.addEventListener('submit', hide);
+	});
+	onUnmounted(() => form?.removeEventListener('submit', hide));
 	// What a password field does by itself
 	function keep(event: Event) {
 		if (!isShown.value) event.preventDefault();
@@ -40,23 +48,39 @@
 		input.value?.select();
 	}
 	function onKeydown(event: KeyboardEvent) {
+		unselected = undefined;
+		// On macOS, Ctrl+A goes to the start of the line
+		const isMac = navigator.platform.startsWith('Mac');
 		const isAll =
-			(event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a';
+			(event.metaKey || (event.ctrlKey && !isMac)) &&
+			event.key.toLowerCase() === 'a';
 		const isMore =
 			event.shiftKey && /^(Arrow|Home$|End$|Page)/.test(event.key);
 		if (!isShown.value && (isAll || isMore)) selectAll(event);
 	}
 	function onMousedown(event: MouseEvent) {
+		unselected = undefined;
 		if (isShown.value || event.button !== 0) return;
 		selectAll(event);
 		// One click only sets the cursor, to the end
 		if (event.detail < 2 && !event.shiftKey) unselect();
 	}
-	// The menu of the browser would show the selected text, to search for it
 	function unselect() {
 		const field = input.value?.element;
-		if (field && !isShown.value)
-			field.setSelectionRange(field.selectionEnd, field.selectionEnd);
+		field?.setSelectionRange(field.selectionEnd, field.selectionEnd);
+	}
+	// The menu of the browser would show the selected text, to search for it. What is pasted
+	// from there still replaces it.
+	let unselected: [number | null, number | null] | undefined;
+	function onContextmenu() {
+		const field = input.value?.element;
+		if (!field || isShown.value) return;
+		unselected = [field.selectionStart, field.selectionEnd];
+		unselect();
+	}
+	function onPaste() {
+		if (unselected) input.value?.element?.setSelectionRange(...unselected);
+		unselected = undefined;
 	}
 </script>
 
@@ -85,7 +109,9 @@
 			@copy="keep"
 			@cut="keep"
 			@dragstart="keep"
-			@contextmenu="unselect"
+			@contextmenu="onContextmenu"
+			@input="unselected = undefined"
+			@paste="onPaste"
 			@keydown="onKeydown"
 			@mousedown="onMousedown"
 		/>

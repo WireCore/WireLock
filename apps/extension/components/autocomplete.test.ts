@@ -31,7 +31,11 @@ const ELEMENT = 1;
 interface Node {
 	type: number;
 	tag?: string;
-	props?: { name: string; value?: { content: string } }[];
+	props?: {
+		name: string;
+		value?: { content: string };
+		arg?: { content: string };
+	}[];
 	children?: Node[];
 }
 function fields(node: Node, without = SAFE): Node[] {
@@ -78,8 +82,15 @@ it('has a password field for login passwords only', () => {
 	for (const { path, node } of all)
 		if (node.tag === 'PasswordInput') count[path] = (count[path] ?? 0) + 1;
 	expect(count).toEqual(LOGIN);
+	// Neither written nor bound
 	expect(
-		all.filter(({ node }) => valueOf(node, 'type') === 'password')
+		all
+			.filter(
+				({ node }) =>
+					valueOf(node, 'type') === 'password' ||
+					node.props!.some(({ arg }) => arg?.content === 'type')
+			)
+			.map(({ path }) => path)
 	).toEqual([]);
 	expect(
 		all.filter(({ node }) => node.tag === 'SecretInput').length
