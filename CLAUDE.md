@@ -22,7 +22,13 @@ All text files use LF, see `.gitattributes`.
   dropping the results of changed links, and the sync with the server; it sees
   ciphertext only).
 - `components/popup`, `components/page` (`server/` for sign-in and account,
-  `settings/`), shared ones in `components/`.
+  `settings/`), shared ones in `components/`. The master password and the passwords
+  of files go into `SecretInput`, never into a password field, which Firefox offers to
+  save; login passwords go into `PasswordInput` or `LoginPassword.vue`.
+- Every field for private text needs `autocomplete="off"` and `spellcheck="false"`, or the browser
+  writes private text into its files or sends it away. `writingsuggestions="false"`
+  stands once on `<html>` of both pages, as does `translate="no"`.
+  `components/autocomplete.test.ts` guards it.
 - `composables/`: `useApp` state, `useAuth` accounts, session and passkeys, `useItems`
   vaults and entries (one store per page, its state in `itemStore.ts`),
   `useStorageMove`, `useSearch`, `useTrashList`, `useImport`, `useTransfer`,
@@ -58,6 +64,8 @@ All text files use LF, see `.gitattributes`.
 - `e2e/` Playwright (`cloud.ts` for the fake WireCloud), `test/` setup and helpers of the unit tests, which replace
   Argon2id by a fast function. Unit tests can render views with
   `vue/server-renderer`; `e2e/passkey.spec.ts` uses a virtual authenticator.
+  `e2e/profile.spec.ts` searches the files of the browser for private text,
+  `e2e/combined.spec.ts` covers what several parts do together.
   `e2e/measure.ts` measures large vaults, only with `MEASURE=1`, about 35 minutes. A
   browser test which writes `srv:orgReport` calls `passEnded` first or holds
   `wirelock-orgs`.
@@ -88,6 +96,8 @@ packages/core/test/vectors/generate.mjs`.
 - Errors are `ApiError` (`lib/errors.ts`) with a code of `docs/protocol.md`.
   `lib/fresh.ts` checks for a recent sign-in. `lib/format.ts` repeats forms and
   limits of the core; a test ties them together.
+- A body may have 64 KiB; a route which needs more says so with `large` from
+  `lib/body.ts` (guarded by `bodies.test.ts`). A request has 2 minutes to arrive.
 - `routes/auth.route.ts` has the closed list of better-auth routes with their
   exact fields. A new one is added there on purpose, never by a wildcard.
 - Private vaults and entries change only inside `withKeys` (`KeyService`) or
@@ -125,6 +135,8 @@ in `docs/organisations.md`. What is easy to break:
   before `dropTeamKeys`.
 - A renewal is one request, stored as a whole or not at all, with exactly the
   recipients the server has (`requireSet`, under the lock).
+- Whoever stops managing takes the unused access of a provisioner along
+  (`managersGone`), also when the membership only rests.
 - Changes of organisation keys need a proof of the user key (`withProof`).
 - `wrap: ''` is a closed vault, `wrap: null` in a renewal a wrap which did not
   open. Public keys are checked in one place, `publicKey` in `lib/format.ts`.
