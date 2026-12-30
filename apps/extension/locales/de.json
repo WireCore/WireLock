@@ -124,7 +124,8 @@
 		"everything": "Alle Tresore, die hier gespeichert sind, werden sofort gelöscht, mit ihren Einträgen und Schlüsseln. Niemand kann das rückgängig machen.",
 		"everyDevice": "Das gilt auch für die Tresore anderer Geräte, auf allen Geräten.",
 		"unsent": "Andere Geräte behalten nur, was sie noch nicht gesendet haben.",
-		"login": "Dein Konto auf dem Server bleibt bestehen."
+		"login": "Dein Konto auf dem Server bleibt bestehen.",
+		"stillOpen": "Sind diese Tresore irgendwo noch entsperrt, oder öffnet sie ein Passkey? Dann lösche nichts. Erzeuge dort in den Einstellungen einen neuen Recovery-Key und setze damit ein neues Master-Passwort."
 	},
 	"common": {
 		"lock": "Sperren",
@@ -1994,7 +1995,7 @@
 		"askNo": "Nein",
 		"askRefused": "Seit deinem Nein wurde nichts übernommen. Frag nach, wer Zugriff auf den Server hat, bevor du es noch einmal versuchst. Hast du eben dein Login-Passwort eingegeben, nimm dein altes Master-Passwort.",
 		"oldNothing": "Das öffnet keinen deiner privaten Tresore, deshalb wurde nichts übernommen. Prüfe, ob es dein Login-Passwort war. Wartet ein Schlüssel einer Organisation, beantworte zuerst die Frage dazu, oder gib ihn auf.",
-		"nobodyLeft": "Ohne Master-Passwort und Recovery-Key kann niemand deine Tresore öffnen. Es bleibt nur, sie zu löschen und neu anzufangen.",
+		"nobodyLeft": "Sonst kann niemand deine Tresore öffnen. Dann bleibt nur, sie zu löschen und neu anzufangen.",
 		"accountPrintOther": "Beim Vergleichen zählt nur das Gerät, auf dem du den neuen Zugang angefordert hast. Dieses ist es nicht, und verglichen hast du hier auch noch nicht."
 	},
 	"recovery": {

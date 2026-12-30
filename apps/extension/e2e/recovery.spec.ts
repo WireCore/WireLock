@@ -673,6 +673,9 @@ test('says before the form that the own key was never stored for a recovery', as
 	const unable = bobPage.locator('[data-unable]');
 	await expect(unable).toContainText('Firma');
 	await expect(unable).toContainText('nie hinterlegt');
+	await expect(
+		bobPage.getByText('öffnet sie ein Passkey? Dann lösche nichts.')
+	).toBeVisible();
 	await expect(field(bobPage, 'Neues Master-Passwort')).toHaveCount(0);
 	await expect(
 		button(bobPage, 'Alles löschen und neu anfangen')

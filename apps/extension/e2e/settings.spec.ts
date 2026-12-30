@@ -999,6 +999,7 @@ test('applies language and colours to all windows and keeps them', async () => {
 
 const ALL_HERE = 'Alle Tresore, die hier gespeichert sind';
 const ALL_DEVICES = 'auch für die Tresore anderer Geräte';
+const STILL_OPEN = 'öffnet sie ein Passkey? Dann lösche nichts.';
 
 test('says what a reset from the lock screen deletes', async () => {
 	await vault('browsercloud');
@@ -1009,6 +1010,7 @@ test('says what a reset from the lock screen deletes', async () => {
 
 	await expect(dialog()).toContainText(ALL_HERE);
 	await expect(dialog()).toContainText(ALL_DEVICES);
+	await expect(dialog()).toContainText(STILL_OPEN);
 });
 
 test('deletes only the open account on a reset in the settings', async () => {
@@ -1022,6 +1024,7 @@ test('deletes only the open account on a reset in the settings', async () => {
 	await expect(dialog()).toContainText('können zurückbleiben.');
 	await expect(dialog()).not.toContainText(ALL_HERE);
 	await expect(dialog()).not.toContainText(ALL_DEVICES);
+	await expect(dialog()).not.toContainText(STILL_OPEN);
 
 	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
 	await button('Endgültig zurücksetzen').click();

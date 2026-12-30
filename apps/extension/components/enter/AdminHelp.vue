@@ -308,6 +308,9 @@
 				<p class="text-pretty">{{ t('access.noWrap') }}</p>
 			</div>
 		</template>
+		<p v-if="step === 'nobody' || step === 'form'" class="text-pretty">
+			{{ t('reset.stillOpen') }}
+		</p>
 		<p v-if="step === 'nobody'" class="text-pretty">
 			{{ t('access.nobodyLeft') }}
 		</p>

@@ -124,7 +124,8 @@
 		"everything": "All vaults stored here are deleted immediately, with their entries and keys. Nobody can undo this.",
 		"everyDevice": "This includes the vaults of other devices, on all devices.",
 		"unsent": "Other devices keep only what they have not sent yet.",
-		"login": "Your account on the server stays."
+		"login": "Your account on the server stays.",
+		"stillOpen": "Are these vaults still unlocked somewhere, or does a passkey open them? Then delete nothing. Create a new recovery key there in the settings, and use it to set a new master password."
 	},
 	"common": {
 		"lock": "Lock",
@@ -1994,7 +1995,7 @@
 		"askNo": "No",
 		"askRefused": "Nothing was taken over since your no. Ask who has access to the server before you try again. If you have just entered your login password, use your old master password.",
 		"oldNothing": "This opens none of your private vaults, so nothing was taken over. Check whether it was your login password. If a key of an organisation is waiting, answer the question about it first, or give the key up.",
-		"nobodyLeft": "Without the master password and the recovery key nobody can open your vaults. All that is left is to delete them and start again.",
+		"nobodyLeft": "Otherwise nobody can open your vaults. Then all that is left is to delete them and start again.",
 		"accountPrintOther": "To compare, only the device counts where you asked for the new access. This is not that one, and you have not compared here yet either."
 	},
 	"recovery": {

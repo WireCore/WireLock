@@ -101,6 +101,10 @@
 			:closable="!busy"
 		>
 			<form class="flex flex-col gap-5" @submit.prevent="reset">
+				<!-- Who can still get in needs no reset -->
+				<p v-if="!accountId" class="text-pretty">
+					{{ t('reset.stillOpen') }}
+				</p>
 				<!-- Also what an unfinished move has on the server -->
 				<p v-if="elsewhere || openMove" class="text-pretty">
 					{{ t('reset.elsewhere') }}
