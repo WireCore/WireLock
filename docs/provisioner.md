@@ -35,7 +35,8 @@ all vaults of the organisation" has to be on.
 1. In WireLock, open **Organisation → Settings → Hand out keys without an admin** and choose **Set
    up**. Copy the access. It is shown once, works once and is valid for 24 hours. Whoever gets hold
    of it before you use it can take the place of the provisioner: do not send it over chat or
-   e-mail.
+   e-mail. Unused, it also ends when an owner or admin leaves, rests or becomes a member, and when the
+   key of the organisation is renewed. Then make a new one.
 2. On the machine for the provisioner, use the access. The command asks for it and does not show
    what you paste.
 3. Note the fingerprint it prints. Other owners and admins are asked to compare it.
@@ -44,8 +45,17 @@ all vaults of the organisation" has to be on.
    it the key of the organisation.
 
 **If `init` says that the access does not work** and you have not used it yourself, somebody else may
-have. Remove the provisioner in WireLock at once, before it gets the key of the organisation, and
-find out who had the access.
+have used it. Remove the provisioner in WireLock at once, if there is one, before it gets the key of the
+organisation. Then **Organisation → Log**, with the event **Keys**, tells what has happened since you made
+the access:
+
+- "Used the access and was set up": somebody has used it. Find out who had the access.
+- "Removed the provisioner or its access", other than by you just now, or "Key of the organisation
+  renewed": it ended unused, as described in step 1.
+- Another "Created an access for a provisioner": it was replaced by a newer one.
+- None of these: it is older than 24 hours, or `--server` names another server.
+
+The log comes from the server and proves nothing against whoever controls that.
 
 **If `init` says that it is not known whether the setup has worked,** it keeps the key file. Start the
 service with it. If that ends with code 3, the setup has not worked: remove the provisioner in
@@ -57,7 +67,10 @@ seen.
 ### With Docker
 
 The image is `wirecore/wirelock-cli` on Docker Hub, and the same one is
-`ghcr.io/wirecore/wirelock-cli`. On the machine of the server, set up as in
+`ghcr.io/wirecore/wirelock-cli`.
+
+Better not on the machine of the WireLock server: whoever controls both can read everything in the
+organisation. The commands for another machine come after these. On the machine of the server, set up as in
 [self-hosting.md](self-hosting.md), the Compose file has the service already, switched off by a
 profile. It runs in the version of the server:
 

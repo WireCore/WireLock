@@ -438,6 +438,9 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	const dialog = dialogOf(page);
 	await expect(dialog).toContainText('alle Tresore der Organisation öffnen');
 	await expect(dialog).toContainText('Erfindet er ein Mitglied');
+	await expect(dialog).toContainText(
+		'Besser nicht auf dem Rechner des WireLock-Servers'
+	);
 	await button(dialog, 'Zugang erstellen').click();
 	const shown = dialog.locator('[data-access]');
 	await expect(shown).toBeVisible();
