@@ -136,7 +136,10 @@
 				<Badge
 					v-else-if="
 						isServerCut ||
-						(notice && notice !== 'conflict' && !isAboutKeys)
+						(notice &&
+							notice !== 'conflict' &&
+							notice !== 'lostAccess' &&
+							!isAboutKeys)
 					"
 					variant="warn"
 				>

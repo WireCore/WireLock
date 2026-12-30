@@ -51,9 +51,10 @@
 		if (isAboutKeys.value || (asksAccess.value && !notice.value))
 			return { color: 'bg-warn', text: t('keys.title') };
 		switch (notice.value) {
-			// The second one works too, and only wants to be known
+			// The others work too, and only want to be known
 			case undefined:
 			case 'returned':
+			case 'lostAccess':
 				return isInSync.value
 					? { color: 'bg-success', text: t('sync.upToDate') }
 					: { color: 'bg-info', text: t('sync.pending', { n }, n) };
@@ -190,7 +191,8 @@
 				:losses="losses"
 			/>
 			<div class="flex min-h-0 flex-1">
-				<main class="min-w-0 flex-1 overflow-y-auto">
+				<!-- `relative`: hidden text for screen readers would else make the page scroll -->
+				<main class="relative min-w-0 flex-1 overflow-y-auto">
 					<slot />
 				</main>
 				<slot name="aside" />

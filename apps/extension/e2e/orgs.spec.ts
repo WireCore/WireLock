@@ -718,6 +718,8 @@ test('says how many changes wait in a vault without access, and gives them up', 
 	);
 	await expect(notice).toContainText('1 Änderung von dir');
 	await expect(row(two, 'Erste')).toBeHidden();
+	// The sync itself works
+	await expect(two.getByText('Abgleich gestört')).toHaveCount(0);
 	await two.reload();
 	await expect(notice).toContainText('1 Änderung von dir');
 	const popup = await popupOf(two);
@@ -737,6 +739,26 @@ test('says how many changes wait in a vault without access, and gives them up', 
 	await expect
 		.poll(() => two.evaluate(() => document.activeElement?.tagName))
 		.toBe('H1');
+});
+
+test('scrolls the settings of an organisation, not the page around them', async () => {
+	const { one } = await pair('read');
+	await one.setViewportSize({ width: 1280, height: 600 });
+	await one
+		.getByRole('navigation')
+		.getByRole('button', { name: 'Organisation' })
+		.click();
+	await one.getByRole('tab', { name: 'Einstellungen' }).click();
+	const main = one.getByRole('main');
+	await expect
+		.poll(() => main.evaluate((e) => e.scrollHeight - e.clientHeight))
+		.toBeGreaterThan(0);
+	expect(
+		await one.evaluate(() => {
+			const { scrollHeight, clientHeight } = document.documentElement;
+			return scrollHeight - clientHeight;
+		})
+	).toBe(0);
 });
 
 test('shows shared vaults without a click, also of a team', async () => {
