@@ -516,6 +516,21 @@ test('saves the recovery key as a file and prints nothing but the key', async ()
 	).toBeVisible();
 });
 
+test('copies the recovery key, and prints it at the press of a button', async () => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const key = await setUpVault(page);
+	await button('Kopieren').click();
+	await expect(button('Kopiert')).toBeVisible();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(key);
+
+	// The window of the browser would stay open
+	await page.evaluate(() => {
+		window.print = () => (document.title += ' printed');
+	});
+	await button('Drucken').click();
+	await expect(page).toHaveTitle(/[^d] printed$/);
+});
+
 test('shows a failed acknowledgement of the recovery key', async () => {
 	await setUpVault(page);
 	await page.evaluate(() => {

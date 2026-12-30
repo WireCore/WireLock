@@ -199,16 +199,16 @@ describe('useAuth', () => {
 		}
 	});
 
-	it('stays unlocked for the configured session timeout', async () => {
+	it.each([5, 15, 60])('stays unlocked for %i minutes', async (minutes) => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		try {
 			const page = await openPopup();
 			let { auth } = page;
 			await auth.setup(PASSWORD, 'local', 'Private');
 			await page.add();
-			await auth.setSessionTimeout(15);
+			await auth.setSessionTimeout(minutes);
 
-			vi.advanceTimersByTime(14 * 60_000);
+			vi.advanceTimersByTime((minutes - 1) * 60_000);
 			const reopened = await openPopup();
 			({ auth } = reopened);
 			expect(await auth.restoreSession()).toBe(true);
@@ -216,11 +216,11 @@ describe('useAuth', () => {
 			// Popup open: the session is extended
 			await auth.refreshSession();
 
-			vi.advanceTimersByTime(14 * 60_000);
+			vi.advanceTimersByTime((minutes - 1) * 60_000);
 			({ auth } = await openPopup());
 			expect(await auth.restoreSession()).toBe(true);
 
-			vi.advanceTimersByTime(16 * 60_000);
+			vi.advanceTimersByTime((minutes + 1) * 60_000);
 			({ auth } = await openPopup());
 			expect(await auth.restoreSession()).toBe(false);
 			expect(auth.userKey.value).toBeNull();

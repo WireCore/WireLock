@@ -473,6 +473,8 @@ test('saves the tabs of the window, and opens them again', async () => {
 
 	await expect(text('3 Tabs gespeichert')).toBeVisible();
 	await expect(button('Tabs speichern')).toBeFocused();
+	const open = context.pages().map((page) => page.url());
+	expect(open).toEqual(expect.arrayContaining(TABS));
 	for (const page of context.pages())
 		if (TABS.includes(page.url())) await page.close();
 	await row('Recherche').click();

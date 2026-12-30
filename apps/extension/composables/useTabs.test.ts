@@ -120,6 +120,16 @@ describe('saveTabs', () => {
 		).toEqual(['Tab 1', 'Tab 2', 'Tab 3']);
 	});
 
+	it('writes them into the vault it is given', async () => {
+		const { store, saveTabs } = await open();
+		const { id: vaultId } = await store.createVault('Work');
+		await saveTabs(THREE, 'Research', vaultId);
+		await store.load();
+		expect(store.items.value.map((item) => item.vaultId)).toEqual(
+			Array.from({ length: 4 }, () => vaultId)
+		);
+	});
+
 	it('leaves nothing behind when the browser cloud is full', async () => {
 		const { store, saveTabs } = await open('browsercloud');
 		const { sync } = fakeBrowser.storage;

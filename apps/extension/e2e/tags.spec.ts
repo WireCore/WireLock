@@ -207,6 +207,33 @@ test.describe('a form saves what was changed in it', () => {
 		]);
 	});
 
+	test('also of a note, which the filter then finds', async () => {
+		await seed(page, [bookmark('Second')]);
+		await button('Neu').click();
+		const form = dialog().locator('form');
+		await dialog()
+			.getByLabel('Art des Eintrags')
+			.getByText('Notiz', { exact: true })
+			.click();
+		await field('Notiz', form).fill('Idee');
+		await tagInput(form).fill('Doku');
+		await tagInput(form).press('ArrowDown');
+		await tagInput(form).press('Enter');
+		await expect(chip('Doku', form)).toBeVisible();
+		await button('Speichern', dialog()).click();
+		await expect(dialog()).toHaveCount(0);
+		await row('Idee').click();
+		await expect(tagsIn(detail())).toHaveText(['Doku']);
+
+		await expect(row('Second')).toBeVisible();
+		await page
+			.getByRole('group', { name: 'Nach Tags filtern, mehrere möglich' })
+			.getByRole('button', { name: 'Doku' })
+			.click();
+		await expect(row('Second')).toHaveCount(0);
+		await expect(row('Idee')).toBeVisible();
+	});
+
 	test('keeps a tag which another window has added', async () => {
 		await openForm(page, 'First');
 		const popup = await showPopup();

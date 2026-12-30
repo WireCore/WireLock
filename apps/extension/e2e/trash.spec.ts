@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
 	PASSWORD,
+	contents,
 	createVault,
 	failOnPageError,
 	launchExtension,
@@ -289,6 +290,24 @@ test('the popup has the trash at the end of its list', async () => {
 	await button('Zurück', popup).click();
 	await expect(trash).toBeFocused();
 	await expect(row('Second', popup)).toBeVisible();
+});
+
+test('the popup empties the trash', async () => {
+	await setUp();
+	for (const title of ['First', 'Second']) {
+		await addBookmark(title);
+		await deleteEntry(title);
+	}
+	const popup = await openPopup(context, extensionId);
+	await popup.locator('[data-row="trash"]').click();
+	await button('Leeren', popup).click();
+	await expect(dialog(popup)).toContainText(
+		'2 Einträge werden endgültig gelöscht.'
+	);
+	expect(await contents(page)).toHaveLength(2);
+	await button('Endgültig löschen', dialog(popup)).click();
+	await expect(text(EMPTY, popup)).toBeVisible();
+	expect(await contents(page)).toEqual([]);
 });
 
 test('shows a long trash in steps', async () => {
