@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `wirelock provision init` and `wirelock provision`: docs/provisioner.md
+// `provision init` and `provision`: docs/provisioner.md
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { text } from 'node:stream/consumers';
@@ -34,8 +34,9 @@ import {
 } from './provision.ts';
 
 const USAGE = `Usage:
-  wirelock provision init --server <url> --key-file <path>
-  wirelock provision --key-file <path> [--interval <seconds>]`;
+  provision init --server <url> --key-file <path>
+  provision --key-file <path> [--interval <seconds>]
+How to call it, with Docker or without: docs/provisioner.md`;
 
 // What the operator can do something about
 class Failure extends Error {}
@@ -120,13 +121,13 @@ async function init(server: string, path: string) {
 		// It may have arrived
 		await startSession(file).catch(() => {
 			throw new Failure(
-				'It is not known whether the setup has worked: the server may have used the access. The key file stays. Start `wirelock provision` with it. If that ends with code 3, remove the provisioner in the extension, delete the key file and its list of pins, and make a new access.'
+				'It is not known whether the setup has worked: the server may have used the access. The key file stays. Start the command `provision` with it. If that ends with code 3, remove the provisioner in the extension, delete the key file and its list of pins, and make a new access.'
 			);
 		});
 	}
 	tell('The provisioner is set up. Its key has the fingerprint');
 	tell(`  ${await fingerprint(publicKey)}`);
-	tell('Start it with `wirelock provision`.');
+	tell('Start it with the command `provision`.');
 }
 
 async function provision(path: string, interval: number) {
