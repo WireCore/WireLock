@@ -378,6 +378,19 @@ test('leads two devices which set up at once to one vault', async () => {
 	}
 });
 
+test('asks to sign in again if the session has ended before the window opens', async () => {
+	const email = newEmail();
+	await signIn(line.origin, 'sign-up', email);
+	await connect();
+	await logIn(email);
+	await expect(heading('Master-Passwort festlegen')).toBeVisible();
+	const session = (await stored())['srv:session'] as { token: string };
+	await endToken(line.origin, session.token);
+	await reopen();
+	await expect(text('Deine Anmeldung ist abgelaufen.')).toBeVisible();
+	await expect(field('E-Mail')).toHaveValue(email);
+});
+
 test('goes on where a closed window has stopped', async () => {
 	const email = newEmail();
 	await signIn(line.origin, 'sign-up', email);

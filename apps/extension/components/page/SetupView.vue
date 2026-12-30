@@ -17,7 +17,7 @@
 	import { useServer } from '@@/composables/useServer';
 	import { vFocus } from '@@/utils/focus';
 	import { report } from '@@/utils/report';
-	import { hostOf } from '@@/utils/server';
+	import { hostOf, loginItem } from '@@/utils/server';
 	import { copyAccountId } from '@@/utils/serverArea';
 	import {
 		failureOf,
@@ -82,8 +82,10 @@
 				opening.value = false;
 			}
 		} catch (error) {
-			if (isSignedOut(error)) signInAgain();
-			else serverFailure.value = failureOf(error);
+			if (!isSignedOut(error)) serverFailure.value = failureOf(error);
+			else if (await loginItem.getValue()) signInAgain();
+			// Not expired: signing out has just taken the login away
+			else toPlace();
 		}
 	}
 

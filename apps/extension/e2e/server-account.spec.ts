@@ -831,6 +831,10 @@ test.describe('signing out', () => {
 		await expect(warning).toBeVisible();
 		await inDialog('Abmelden').click();
 		await expect.poll(() => stored('passkeys')).toEqual([]);
+		// Not that the login has expired
+		await expect(
+			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+		).toBeVisible();
 	});
 
 	test('warns more while signed out', async () => {
