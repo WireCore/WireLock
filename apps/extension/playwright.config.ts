@@ -20,6 +20,8 @@ export default defineConfig({
 	// Every test starts its own browser, so tests of one file can overlap.
 	fullyParallel: true,
 	workers: 4,
+	// The runners of the CI are slower: tests which pass there take up to 30 s
+	timeout: process.env.CI ? 60_000 : 30_000,
 	retries: 0,
 	reporter: 'list',
 	projects: [
