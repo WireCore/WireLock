@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
 	copyId,
 	createAccount,
+	createSharedVault,
 	createVault,
 	exportUserKey,
 	importUserKey,
@@ -22,6 +23,7 @@ import {
 	withNewRecoveryKey,
 	withPassword,
 	withVaultName,
+	wrapVaultKey,
 	type AccountRecord,
 	type BackupContent,
 	type BackupFile,
@@ -324,15 +326,21 @@ describe('sender', () => {
 		['a new', () => randomId()],
 		['an existing', () => vault.id],
 	])('rejects a foreign vault key under %s vault id', async (_, id) => {
-		const vaultId = id();
-		const key = await sealTo(
+		// Whole in itself: only its sender is wrong
+		const evil = await createSharedVault('Evil', id());
+		const key = await wrapVaultKey(
+			evil.id,
+			1,
+			evil.raw,
 			await stranger(),
-			account.userKey.publicKey,
-			new Uint8Array(32),
-			aad('wirelock/vault-key/v1', vaultId, 1)
+			account.userKey.publicKey
 		);
 		await expect(
-			openVault(vaultId, { ...vault.record, key }, account.userKey)
+			openVault(
+				evil.id,
+				{ account: account.id, key, name: evil.name },
+				account.userKey
+			)
 		).rejects.toMatchObject(decrypt);
 	});
 
