@@ -9,7 +9,8 @@
 </script>
 
 <template>
-	<!-- While it shows it is a text field, which the browser would keep on the disk -->
+	<!-- While it shows it is a text field, which the browser could keep on the disk: `off` is a
+		precaution -->
 	<PasswordInput
 		v-model="password"
 		v-model:visible="isShown"

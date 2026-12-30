@@ -1,5 +1,6 @@
-// A browser keeps the fields of a tab readable on the disk, to restore them. Only
-// `autocomplete="off"` keeps a field out of it; e2e/profile.spec.ts looks at the disk
+// A browser keeps the fields of a tab readable on the disk, to restore them.
+// `autocomplete="off"` keeps the fields of notes out of it, as e2e/profile.spec.ts shows on
+// the disk. That the others need it is not shown: there it is a precaution
 import { expect, it } from 'vitest';
 import { parse } from 'vue/compiler-sfc';
 

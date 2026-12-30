@@ -249,8 +249,8 @@
 </script>
 
 <template>
-	<!-- `autocomplete`: the browser would keep what is typed on the disk, also in the
-		fields for a tag -->
+	<!-- `autocomplete`: without it the browser keeps a typed note on the disk. For the
+		other fields it is a precaution -->
 	<form
 		class="flex min-h-0 flex-1 flex-col"
 		autocomplete="off"

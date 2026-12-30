@@ -62,15 +62,17 @@ const button = (page: Page, name: string) =>
 // texts it has kept. It stores them together, some time after the last change: a field of
 // the test, filled last, which it does keep, shows that it has.
 async function keptOf(page: Page, texts: string[]): Promise<string[]> {
-	// Not from elsewhere: the profile holds the code of the extension too
-	expect(await onDisk([CONTROL])).toEqual([]);
+	// Not from elsewhere: the profile holds the code of the extension too. Again if a
+	// file goes away while it is read, here and below
+	await expect(async () =>
+		expect(await onDisk([CONTROL])).toEqual([])
+	).toPass({ timeout: 15_000 });
 	// Not typed: an open dialog would take the focus, and the text with it
 	await page.evaluate((text) => {
 		const control = document.createElement('textarea');
 		document.body.append(control);
 		control.value = text;
 	}, CONTROL);
-	// Again also if a file goes away while it is read
 	await expect(async () =>
 		expect(await onDisk([CONTROL])).toContain(CONTROL)
 	).toPass({ timeout: 15_000 });
