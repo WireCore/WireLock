@@ -186,7 +186,8 @@ final version, with the zip of its candidate:
 - **Chrome, Edge and Firefox:** with a server connected, switch the check of links on and off. The connection to
   the server has to stay. Its permission is asked for again in the same click, which tests cannot show.
 - **Chrome, Edge and Firefox:** import bookmarks from the browser. It asks for the permission.
-- **Firefox:** set up a vault, save an entry, lock, unlock. Open _Open source licences_ in the settings.
+- **Firefox:** set up a vault, save an entry, lock, unlock. It must not offer to save the
+  master password. Open _Open source licences_ in the settings.
 - **A server with a real certificate** behind a proxy: connect two devices, save on one, see it on the other.
 - **WireCloud**, if there is a server with it: sign in and out.
 - **An update** of an installed version with real entries: they are all still there.

@@ -149,3 +149,23 @@ test('the browser keeps no login password, also while it is shown', async () => 
 	expect(await keptOf(page, ['MARKlogin'])).toEqual([]);
 	line.close();
 });
+
+for (const isShown of [false, true])
+	test(`the browser keeps no master password, ${isShown ? 'shown' : 'hidden'}`, async () => {
+		const page = await openApp(context, extensionId);
+		await page
+			.getByRole('radio', { name: 'Nur in diesem Browser' })
+			.check({ force: true });
+		await button(page, 'Weiter').click();
+		const secret = field(page, 'Master-Passwort');
+		await secret.fill('MARKmaster');
+		await field(page, 'Wiederholen').fill('MARKrepeat');
+		if (isShown)
+			for (let n = 0; n < 2; n++)
+				await button(page, 'Passwort anzeigen').first().click();
+		await expect(secret).toHaveCSS(
+			'-webkit-text-security',
+			isShown ? 'none' : 'disc'
+		);
+		expect(await keptOf(page, ['MARKmaster', 'MARKrepeat'])).toEqual([]);
+	});

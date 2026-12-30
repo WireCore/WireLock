@@ -457,6 +457,99 @@ test('locking the full page locks an open popup', async () => {
 	).toBeHidden();
 });
 
+test('hides the master password without a password field', async () => {
+	// Also not for a moment: Firefox remembers it
+	await page.addInitScript(() => {
+		const seen: string[] = [];
+		Object.assign(window, { seen });
+		new MutationObserver(() => {
+			if (document.querySelector('input[type="password"]'))
+				seen.push('password');
+		}).observe(document, {
+			subtree: true,
+			childList: true,
+			attributeFilter: ['type'],
+		});
+	});
+	await page.reload();
+	await page
+		.getByRole('radio', { name: 'Nur in diesem Browser' })
+		.check({ force: true });
+	await page.getByRole('button', { name: 'Weiter' }).click();
+	const secret = page.getByLabel('Master-Passwort', { exact: true });
+	const show = page.getByRole('button', { name: 'Passwort anzeigen' });
+	await expect(secret).toBeFocused();
+	await page.keyboard.type(PASSWORD);
+
+	const isHidden = (hidden: boolean) =>
+		expect(secret).toHaveCSS(
+			'-webkit-text-security',
+			hidden ? 'disc' : 'none'
+		);
+	await isHidden(true);
+	// What the clipboard, or another window, would get
+	const taken = () =>
+		secret.evaluate((field: HTMLInputElement) => {
+			field.select();
+			return ['copy', 'cut', 'dragstart'].filter((type) =>
+				field.dispatchEvent(
+					new Event(type, { bubbles: true, cancelable: true })
+				)
+			);
+		});
+	expect(await taken()).toEqual([]);
+	await page.keyboard.press('Control+x');
+	await expect(secret).toHaveValue(PASSWORD);
+	// The menu of the browser names what is selected
+	const selected = () =>
+		secret.evaluate((field: HTMLInputElement) => {
+			field.select();
+			field.dispatchEvent(new Event('contextmenu', { bubbles: true }));
+			return field.selectionEnd! - field.selectionStart!;
+		});
+	expect(await selected()).toBe(0);
+	// Mouse and keys select nothing by themselves, as Linux would copy that at once
+	const selection = () =>
+		secret.evaluate((field: HTMLInputElement) => [
+			field.selectionStart,
+			field.selectionEnd,
+		]);
+	const end = PASSWORD.length;
+	await secret.click({ position: { x: 20, y: 10 } });
+	expect(await selection()).toEqual([end, end]);
+	await page.keyboard.press('Shift+ArrowLeft');
+	expect(await selection()).toEqual([0, end]);
+
+	await show.first().click();
+	await isHidden(false);
+	await expect(secret).toBeFocused();
+	expect(await taken()).toEqual(['copy', 'cut', 'dragstart']);
+	expect(await selected()).toBe(PASSWORD.length);
+	await page.getByRole('button', { name: 'Passwort verbergen' }).click();
+	await isHidden(true);
+	expect(
+		await page.evaluate(() => (window as unknown as { seen: [] }).seen)
+	).toEqual([]);
+
+	// A browser which cannot hide the characters
+	const colors = await secret.evaluate((field) => {
+		const style = document.createElement('style');
+		style.textContent = [...document.styleSheets]
+			.flatMap(({ cssRules }) => [...cssRules])
+			.map(({ cssText }) => cssText)
+			.join('')
+			.replaceAll(
+				/not \(-webkit-text-security: ?disc\)/g,
+				'(color: red)'
+			);
+		document.head.append(style);
+		return [null, '::selection'].map(
+			(part) => getComputedStyle(field, part).color
+		);
+	});
+	expect(colors).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+});
+
 test('leads from the popup to the step which its button names', async () => {
 	await page.close();
 	const press = async (name: string) => {

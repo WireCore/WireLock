@@ -7,8 +7,8 @@
 		Dialog,
 		DialogContent,
 		Field,
-		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import FreshFields from '@@/components/FreshFields.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth } from '@@/composables/useAuth';
@@ -109,9 +109,8 @@
 					:label="t('changePassword.old')"
 					:error="wrong ? t('changePassword.wrong') : undefined"
 				>
-					<PasswordInput
+					<SecretInput
 						v-model="old"
-						autocomplete="off"
 						:invalid="wrong"
 						data-autofocus
 					/>
@@ -127,13 +126,13 @@
 						isLoginPassword ? t('setup.sameAsLogin') : undefined
 					"
 				>
-					<PasswordInput v-model="password" autocomplete="off" />
+					<SecretInput v-model="password" />
 				</Field>
 				<Field
 					:label="t('password.repeat')"
 					:error="mismatch ? t('password.mismatch') : undefined"
 				>
-					<PasswordInput v-model="repeat" autocomplete="off" />
+					<SecretInput v-model="repeat" />
 				</Field>
 				<p class="text-muted text-pretty">{{ text }}</p>
 				<FreshFields

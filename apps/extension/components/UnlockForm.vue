@@ -8,12 +8,8 @@
 		useTemplateRef,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Alert,
-		Button,
-		Field,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Field } from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import AccessCompare from './AccessCompare.vue';
 	import { useApp } from '@@/composables/useApp';
 	import { useAuth, type Compared } from '@@/composables/useAuth';
@@ -168,10 +164,9 @@
 				"
 				:error="error ? t(error) : undefined"
 			>
-				<PasswordInput
+				<SecretInput
 					ref="input"
 					v-model="password"
-					autocomplete="off"
 					:invalid="!!error"
 				/>
 			</Field>

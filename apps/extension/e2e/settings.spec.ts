@@ -827,7 +827,9 @@ test('changes the master password', async () => {
 	await toSettings();
 	await openChange();
 	for (const input of await dialog().locator('input').all()) {
-		await expect(input).toHaveAttribute('type', 'password');
+		// Firefox would offer to save a password field
+		await expect(input).toHaveAttribute('type', 'text');
+		await expect(input).toHaveCSS('-webkit-text-security', 'disc');
 		await expect(input).toHaveAttribute('autocomplete', 'off');
 	}
 	// Only the browser cloud has other devices

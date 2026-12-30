@@ -7,8 +7,8 @@
 		Dialog,
 		DialogContent,
 		Field,
-		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import { CoreError, sealBackup } from '@wirelock/core';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useItems } from '@@/composables/useItems';
@@ -109,9 +109,8 @@
 						:label="t('backup.password')"
 						:helper-text="t('password.minLength')"
 					>
-						<PasswordInput
+						<SecretInput
 							v-model="password"
-							autocomplete="off"
 							:read-only="busy"
 							data-autofocus
 						/>
@@ -120,11 +119,7 @@
 						:label="t('password.repeat')"
 						:error="mismatch ? t('password.mismatch') : undefined"
 					>
-						<PasswordInput
-							v-model="repeat"
-							autocomplete="off"
-							:read-only="busy"
-						/>
+						<SecretInput v-model="repeat" :read-only="busy" />
 					</Field>
 				</div>
 				<Alert status="warn">{{ t('backup.warning') }}</Alert>

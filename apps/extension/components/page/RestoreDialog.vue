@@ -9,8 +9,8 @@
 		DialogContent,
 		Field,
 		NativeSelect,
-		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import { CoreError, openBackup, type BackupFile } from '@wirelock/core';
 	import StorageAlert from '@@/components/StorageAlert.vue';
 	import { useItems } from '@@/composables/useItems';
@@ -118,9 +118,8 @@
 					:label="t('backup.itsPassword')"
 					:error="code === 'decrypt' ? t('backup.wrong') : undefined"
 				>
-					<PasswordInput
+					<SecretInput
 						v-model="password"
-						autocomplete="off"
 						:invalid="code === 'decrypt'"
 						:read-only="restoring"
 						data-autofocus

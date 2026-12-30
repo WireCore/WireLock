@@ -9,8 +9,8 @@
 		DialogContent,
 		Field,
 		Input,
-		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import { CoreError } from '@wirelock/core';
 	import { useAuth } from '@@/composables/useAuth';
 	import { longDate } from '@@/utils/items';
@@ -122,10 +122,9 @@
 						:label="t('password.label')"
 						:error="wrong ? t('unlock.wrong') : undefined"
 					>
-						<PasswordInput
+						<SecretInput
 							ref="passwordInput"
 							v-model="password"
-							autocomplete="off"
 							:invalid="wrong"
 						/>
 					</Field>

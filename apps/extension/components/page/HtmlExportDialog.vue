@@ -7,8 +7,8 @@
 		Dialog,
 		DialogContent,
 		Field,
-		PasswordInput,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import { useAuth } from '@@/composables/useAuth';
 	import { useItems } from '@@/composables/useItems';
 	import { useOrg } from '@@/composables/useOrg';
@@ -124,9 +124,8 @@
 					:label="t('transfer.confirm')"
 					:error="wrong ? t('unlock.wrong') : undefined"
 				>
-					<PasswordInput
+					<SecretInput
 						v-model="password"
-						autocomplete="off"
 						:invalid="wrong"
 						data-autofocus
 					/>

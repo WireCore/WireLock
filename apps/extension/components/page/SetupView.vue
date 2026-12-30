@@ -6,10 +6,10 @@
 		Alert,
 		Button,
 		Field,
-		PasswordInput,
 		RadioCard,
 		RadioGroup,
 	} from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import ServerFailure from './server/ServerFailure.vue';
 	import ServerLogin from './server/ServerLogin.vue';
 	import SignOutDialog from './server/SignOutDialog.vue';
@@ -298,10 +298,9 @@
 				"
 				:error="passwordError"
 			>
-				<PasswordInput
+				<SecretInput
 					v-model="password"
 					v-focus
-					autocomplete="off"
 					:invalid="!!passwordError"
 				/>
 			</Field>
@@ -310,7 +309,7 @@
 				:error="repeat && !match ? t('password.mismatch') : undefined"
 				:success="repeat && match ? t('setup.match') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="off" />
+				<SecretInput v-model="repeat" />
 			</Field>
 		</div>
 		<Alert status="warn">{{ t('setup.warning') }}</Alert>

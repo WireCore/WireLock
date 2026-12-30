@@ -9,12 +9,8 @@
 		useTemplateRef,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Alert,
-		Button,
-		Field,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Field } from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import OrgFailure from './org/OrgFailure.vue';
 	import AccessCompare from '@@/components/AccessCompare.vue';
 	import { useAuth } from '@@/composables/useAuth';
@@ -252,12 +248,7 @@
 				:helper-text="login?.cloud ? undefined : t('password.notLogin')"
 				:error="wrong ? t(wrong) : undefined"
 			>
-				<PasswordInput
-					ref="input"
-					v-model="secret"
-					autocomplete="off"
-					:invalid="!!wrong"
-				/>
+				<SecretInput ref="input" v-model="secret" :invalid="!!wrong" />
 			</Field>
 			<OrgFailure v-if="failure" :failure="failure" />
 			<Button

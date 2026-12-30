@@ -1160,7 +1160,7 @@ test.describe('with a vault from the server', () => {
 
 		await page.goto(page.url().replace(/#.*|$/, '#transfer'));
 		await button('Backup erstellen').click();
-		const passwords = dialog().locator('input[type="password"]');
+		const passwords = dialog().locator('input');
 		await expect(passwords).toHaveCount(2);
 		for (const input of await passwords.all())
 			await input.fill('a password for the backup');

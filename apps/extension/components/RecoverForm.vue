@@ -1,13 +1,8 @@
 <script lang="ts" setup>
 	import { computed, onMounted, ref, shallowRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Alert,
-		Button,
-		Field,
-		PasswordInput,
-		Textarea,
-	} from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Field, Textarea } from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import AccessCompare from './AccessCompare.vue';
 	import FreshFields from './FreshFields.vue';
 	import ResetDialog from './ResetDialog.vue';
@@ -130,13 +125,13 @@
 				"
 				:error="isLoginPassword ? t('setup.sameAsLogin') : undefined"
 			>
-				<PasswordInput v-model="password" autocomplete="off" />
+				<SecretInput v-model="password" />
 			</Field>
 			<Field
 				:label="t('password.repeat')"
 				:error="mismatch ? t('password.mismatch') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="off" />
+				<SecretInput v-model="repeat" />
 			</Field>
 			<FreshFields :fresh="fresh" :invalid="!valid" />
 			<Alert v-if="isCutOff" status="warn">

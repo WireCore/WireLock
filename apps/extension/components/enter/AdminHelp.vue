@@ -12,13 +12,8 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Alert,
-		Button,
-		Checkbox,
-		Field,
-		PasswordInput,
-	} from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Checkbox, Field } from '@wirecore/wirelayer-vue';
+	import SecretInput from '@@/components/SecretInput.vue';
 	import FreshFields from '@@/components/FreshFields.vue';
 	import RecoveryKeyPanel from '@@/components/RecoveryKeyPanel.vue';
 	import ResetDialog from '@@/components/ResetDialog.vue';
@@ -348,13 +343,13 @@
 				"
 				:error="isLoginPassword ? t('setup.sameAsLogin') : undefined"
 			>
-				<PasswordInput v-model="password" autocomplete="off" />
+				<SecretInput v-model="password" />
 			</Field>
 			<Field
 				:label="t('password.repeat')"
 				:error="mismatch ? t('password.mismatch') : undefined"
 			>
-				<PasswordInput v-model="repeat" autocomplete="off" />
+				<SecretInput v-model="repeat" />
 			</Field>
 			<FreshFields :fresh="fresh" :invalid="!valid" />
 			<ServerFailure v-if="failure" :failure="failure" />

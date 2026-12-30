@@ -129,10 +129,11 @@ These are known; a report that goes beyond them is welcome.
   needs your login password or a sign-in which is at most 10 minutes old, with WireCloud only
   that the browser is signed in. After a change, sync every other device and unlock it once with the
   master password, not with a passkey.
-- **Firefox offers to save the master password** when you type it into WireLock. WireLock asks it
-  not to, but Firefox ignores that. If you agree, anyone who can open the passwords saved in
-  Firefox can open your vaults. If Firefox syncs passwords, it also takes the saved one to the other
-  devices of your Mozilla account.
+- **For the browser, the master password is typed into a text field,** whose characters WireLock
+  hides. Otherwise Firefox would offer to save it. The same goes for the passwords of files. So a
+  screen reader may read out what you type, as in any text field: use headphones if others can hear
+  it. If you agreed to save it in Firefox with an earlier version, delete it there: anyone who can
+  open the passwords saved in Firefox can open your vaults.
 - **A passkey is a second way in** (Chrome and Edge only), beside the master password and as strong
   as what guards it:
     - Whoever has your device and gets past the question for the passkey opens the vaults of that
