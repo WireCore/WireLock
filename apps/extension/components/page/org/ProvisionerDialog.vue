@@ -17,11 +17,10 @@
 
 	const { t } = useI18n();
 	const { login } = useServer();
-	const FILE = '--key-file provisioner.json';
 	const commands = computed(() =>
 		[
-			`wirelock provision init --server ${login.value?.origin ?? ''} ${FILE}`,
-			`wirelock provision ${FILE}`,
+			`docker compose run --rm provisioner provision init --server ${login.value?.origin ?? ''} --key-file /data/provisioner.json`,
+			'docker compose --profile provisioner up -d provisioner',
 		].join('\n')
 	);
 	const copy = (text: string, done: string) =>

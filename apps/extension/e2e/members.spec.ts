@@ -444,7 +444,7 @@ test('sets up a provisioner, gives it the key by itself, and removes it', async 
 	const access = await shown.innerText();
 	const { origin } = ann.who.line;
 	await expect(dialog.locator('[data-commands]')).toContainText(
-		`wirelock provision init --server ${origin} --key-file`
+		`docker compose run --rm provisioner provision init --server ${origin} --key-file /data/provisioner.json`
 	);
 	await page
 		.context()

@@ -99,7 +99,7 @@
 		"text": "It gets you back to your entries if you forget the master password. It is shown only now.",
 		"onlyThis": "Only this key works. An earlier, different key no longer does.",
 		"newTitle": "Your new recovery key",
-		"newText": "The old key no longer works. This one is shown only once.",
+		"newText": "This key replaces the old one. It is shown only once.",
 		"pending": "Keep your new recovery key",
 		"copy": "Copy",
 		"copied": "Copied",
@@ -246,7 +246,7 @@
 		"itemLimit": "A single entry can be 8 KB at most. Long notes only fit locally.",
 		"passwordText": "It unlocks WireLock.",
 		"change": "Change",
-		"recoveryText": "A new key makes the old one invalid.",
+		"recoveryText": "A new key replaces the old one.",
 		"newKey": "Create new",
 		"autoLock": "Lock automatically",
 		"after5": "After 5 minutes",
@@ -1672,7 +1672,7 @@
 		"copyAccess": "Copy access",
 		"accessCopied": "Access copied",
 		"runTitle": "2. Start it on the server",
-		"runText": "The first command asks for the access, the second one starts the service. How to call them, with Docker or without, is in docs/provisioner.md of WireLock on GitHub.",
+		"runText": "These are for the machine of the server, in the folder of its docker-compose.prod.yml. The first command asks for the access, the second one starts the service. How it works on another machine or without Docker is in docs/provisioner.md of WireLock on GitHub.",
 		"copyCommands": "Copy commands",
 		"commandsCopied": "Commands copied",
 		"then": "Open WireLock on this device afterwards: it gives the provisioner the key of the organisation.",
@@ -1998,7 +1998,7 @@
 		"askRefused": "Nothing was taken over since your no. Ask who has access to the server before you try again. If you have just entered your login password, use your old master password.",
 		"oldNothing": "This opens none of your private vaults, so nothing was taken over. Check whether it was your login password. If a key of an organisation is waiting, answer the question about it first, or give the key up.",
 		"nobodyLeft": "Otherwise nobody can open your vaults. Then all that is left is to delete them and start again.",
-		"accountPrintOther": "Matters when an admin is to restore your access. To compare, only the device counts then where you asked for the new access. This is not that one, and you have not compared here yet either."
+		"accountPrintOther": "Matters when an admin is to restore your access. Then only the device on which you asked for the new access counts. This is not that one, and you have not compared here yet either."
 	},
 	"recovery": {
 		"wants": "{name} asks for new access",
