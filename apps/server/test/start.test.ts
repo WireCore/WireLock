@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import prisma from '../src/database.js';
 import { resetDb } from './helpers/db.js';
 
@@ -37,6 +37,8 @@ async function run<T>(env: Record<string, string>, look: () => Promise<T>) {
 		output += chunk.toString();
 		if (seen || !output.includes('Server listening')) return;
 		seen = look().finally(() => child.kill());
+		// Thrown at the end, once the server has stopped
+		seen.catch(() => {});
 	};
 	child.stdout.on('data', read);
 	child.stderr.on('data', read);
@@ -113,4 +115,52 @@ it('starts in local without a database, as before', async () => {
 	const { output, seen } = await run(NO_DATABASE, sessions);
 	expect(seen).toBeDefined();
 	expect(output).toContain('old sessions not ended');
+}, 30_000);
+
+it('clears the trash after 30 days and the log of organisations after 90', async () => {
+	const ago = (days: number) => new Date(Date.now() - days * 24 * HOUR);
+	await prisma.userKeys.create({
+		data: {
+			...{ userId: 'own', accountId: 'account', keyId: 1 },
+			...{ publicKey: 'key', password: {}, recovery: {} },
+		},
+	});
+	await prisma.vault.create({
+		data: {
+			...{ id: 'vault', userId: 'own', epoch: 'epoch' },
+			items: {
+				create: [31, 29].map((days) => ({
+					...{ id: `item-${days}`, k: 'k', d: 'd', seq: 1 },
+					deletedAt: ago(days),
+				})),
+			},
+		},
+	});
+	const organizationId = 'org';
+	await prisma.organization.create({ data: { id: 'org', name: 'Org' } });
+	await prisma.auditEvent.createMany({
+		data: [91, 89].map((days) => ({
+			...{ organizationId, action: `${days}`, data: {} },
+			at: ago(days),
+		})),
+	});
+	const { seen } = await run({}, () =>
+		vi.waitFor(
+			async () => {
+				const items = await prisma.item.findMany({
+					select: { id: true, k: true, d: true },
+					orderBy: { id: 'asc' },
+				});
+				const events = await prisma.auditEvent.findMany();
+				expect(items).toEqual([
+					{ id: 'item-29', k: 'k', d: 'd' },
+					{ id: 'item-31', k: null, d: null },
+				]);
+				expect(events.map(({ action }) => action)).toEqual(['89']);
+				return true;
+			},
+			{ timeout: 10_000, interval: 100 }
+		)
+	);
+	expect(seen).toBe(true);
 }, 30_000);
