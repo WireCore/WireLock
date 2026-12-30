@@ -83,6 +83,7 @@
 						v-model="name"
 						data-autofocus
 						autocomplete="off"
+						spellcheck="false"
 						:maxlength="MAX_VAULT_NAME"
 					/>
 				</Field>

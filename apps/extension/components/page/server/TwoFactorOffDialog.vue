@@ -75,6 +75,7 @@
 					<PasswordInput
 						v-model="password"
 						autocomplete="off"
+						spellcheck="false"
 						:invalid="failure?.field === 'password'"
 						data-autofocus
 					/>

@@ -267,6 +267,7 @@
 						v-focus="!noFocus"
 						data-autofocus
 						autocomplete="off"
+						spellcheck="false"
 					/>
 				</Field>
 				<OtherValue
@@ -278,7 +279,11 @@
 					:label="t('entry.address')"
 					:error="invalid ? t(invalid) : undefined"
 				>
-					<Input v-model="url" autocomplete="off" />
+					<Input
+						v-model="url"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<OtherValue
 					v-if="others.url !== undefined"
@@ -288,7 +293,11 @@
 			</template>
 			<template v-else>
 				<Field :label="t('entry.title')">
-					<Input v-model="title" autocomplete="off" />
+					<Input
+						v-model="title"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<OtherValue
 					v-if="others.title !== undefined"
@@ -304,6 +313,7 @@
 						v-focus="!noFocus"
 						data-autofocus
 						autocomplete="off"
+						spellcheck="false"
 						:rows="bare ? 8 : 12"
 					/>
 				</Field>
@@ -324,7 +334,12 @@
 			/>
 			<TagField v-model="tagNames" :vault-id="target.vaultId" />
 			<Field v-if="type === 'bookmark'" :label="t('entry.note')">
-				<Textarea v-model="note" autocomplete="off" :rows="3" />
+				<Textarea
+					v-model="note"
+					autocomplete="off"
+					spellcheck="false"
+					:rows="3"
+				/>
 			</Field>
 			<OtherValue
 				v-if="others.note !== undefined"

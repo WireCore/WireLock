@@ -61,6 +61,7 @@
 				v-focus="!isInvited"
 				type="email"
 				autocomplete="username"
+				spellcheck="false"
 			/>
 		</Field>
 		<Field

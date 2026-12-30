@@ -363,6 +363,7 @@
 						v-focus="!deleteOnly"
 						data-autofocus
 						autocomplete="off"
+						spellcheck="false"
 					/>
 				</Field>
 				<Alert v-if="failed" status="danger">

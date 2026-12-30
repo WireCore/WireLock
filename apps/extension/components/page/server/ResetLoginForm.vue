@@ -58,6 +58,7 @@
 				v-focus
 				type="email"
 				autocomplete="username"
+				spellcheck="false"
 			/>
 		</Field>
 		<template v-if="takesCode">
@@ -71,6 +72,7 @@
 					class="font-mono"
 					inputmode="numeric"
 					autocomplete="one-time-code"
+					spellcheck="false"
 				/>
 			</Field>
 			<Field

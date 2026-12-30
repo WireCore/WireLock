@@ -21,6 +21,7 @@
 	} from '@@/utils/orgFailures';
 	import { memberName, type OrgInvite } from '@@/utils/orgs';
 	import { report } from '@@/utils/report';
+	import { vNoSpellcheck } from '@@/utils/spellcheck';
 	import { notify } from '@@/utils/toast';
 
 	const props = defineProps<{
@@ -170,6 +171,7 @@
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 				<SearchField
 					v-model="query"
+					v-no-spellcheck
 					autocomplete="off"
 					class="min-w-0 flex-[0_1_320px]"
 					:label="t('member.search')"

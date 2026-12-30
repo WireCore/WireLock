@@ -112,7 +112,11 @@
 				<LonelyHint v-if="isServer" forever />
 				<OnlyMineHint v-if="isServer" />
 				<Field :label="t('reset.confirm', { word: t('reset.word') })">
-					<Input v-model="typed" autocomplete="off" />
+					<Input
+						v-model="typed"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<FreshFields v-if="isServer" :fresh="fresh" :invalid="!valid" />
 				<Alert v-if="failed" status="danger">

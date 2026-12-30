@@ -155,6 +155,7 @@
 					v-focus="layout === 'popup'"
 					data-autofocus
 					autocomplete="off"
+					spellcheck="false"
 					:maxlength="MAX_TAG_NAME"
 				/>
 			</Field>

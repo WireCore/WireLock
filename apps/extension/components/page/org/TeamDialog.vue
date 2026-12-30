@@ -378,6 +378,7 @@
 							v-model="name"
 							:data-autofocus="team ? undefined : ''"
 							autocomplete="off"
+							spellcheck="false"
 							:maxlength="255"
 							:disabled="busy"
 						/>

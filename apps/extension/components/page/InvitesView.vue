@@ -183,6 +183,7 @@
 					v-model="email"
 					type="email"
 					autocomplete="off"
+					spellcheck="false"
 					:invalid="failure?.field === 'email'"
 				/>
 			</Field>

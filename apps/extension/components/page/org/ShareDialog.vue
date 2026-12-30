@@ -453,6 +453,7 @@
 							>
 								<Combobox
 									v-model="choice"
+									spellcheck="false"
 									:items="choices"
 									:empty-text="t('share.nobody')"
 									:disabled="!!busy"

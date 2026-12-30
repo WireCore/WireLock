@@ -61,6 +61,7 @@
 	import { useAnnounced, useSearch } from '@@/composables/useSearch';
 	import { copyText } from '@@/utils/clipboard';
 	import { vFocus } from '@@/utils/focus';
+	import { vNoSpellcheck } from '@@/utils/spellcheck';
 	import { openPage } from '@@/utils/pages';
 	import {
 		canSave,
@@ -805,6 +806,7 @@
 				<SearchField
 					v-if="!folder && stored.length > 0"
 					v-model="query"
+					v-no-spellcheck
 					autocomplete="off"
 					:label="t('search.label')"
 					:placeholder="t('search.placeholder')"

@@ -31,6 +31,7 @@
 				v-focus="!email"
 				type="email"
 				autocomplete="username"
+				spellcheck="false"
 			/>
 		</Field>
 		<Field

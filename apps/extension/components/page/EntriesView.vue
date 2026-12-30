@@ -54,6 +54,7 @@
 	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { report } from '@@/utils/report';
+	import { vNoSpellcheck } from '@@/utils/spellcheck';
 	import {
 		notify,
 		notifyMoved,
@@ -596,6 +597,7 @@
 			<template #search>
 				<SearchField
 					v-model="query"
+					v-no-spellcheck
 					autocomplete="off"
 					:disabled="busy"
 					:label="t('search.label')"

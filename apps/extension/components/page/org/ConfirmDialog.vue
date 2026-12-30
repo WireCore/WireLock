@@ -86,7 +86,12 @@
 				</p>
 				<slot :failure="failure" />
 				<Field v-if="word" :label="t('reset.confirm', { word })">
-					<Input v-model="typed" data-autofocus autocomplete="off" />
+					<Input
+						v-model="typed"
+						data-autofocus
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<FreshFields :fresh="fresh" :invalid="!valid" />
 				<OrgFailure v-if="failure" :failure="failure" />

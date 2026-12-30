@@ -144,6 +144,7 @@
 					<PasswordInput
 						v-model="old"
 						autocomplete="off"
+						spellcheck="false"
 						:invalid="failure?.field === 'password'"
 						data-autofocus
 						@update:model-value="warns = false"
@@ -158,6 +159,7 @@
 					<PasswordInput
 						v-model="password"
 						autocomplete="off"
+						spellcheck="false"
 						:invalid="!!passwordError"
 						@update:model-value="isMaster = false"
 					/>
@@ -166,7 +168,11 @@
 					:label="t('password.repeat')"
 					:error="mismatch ? t('password.mismatch') : undefined"
 				>
-					<PasswordInput v-model="repeat" autocomplete="off" />
+					<PasswordInput
+						v-model="repeat"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<p class="text-muted text-pretty">
 					{{ t('loginPassword.devices') }}

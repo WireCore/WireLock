@@ -15,5 +15,6 @@
 		v-model="password"
 		v-model:visible="isShown"
 		:autocomplete="isShown ? 'off' : autocomplete"
+		spellcheck="false"
 	/>
 </template>

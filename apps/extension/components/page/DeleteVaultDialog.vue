@@ -217,7 +217,12 @@
 		>
 			<form class="flex flex-col gap-4" @submit.prevent="submit">
 				<Field :label="t('reset.confirm', { word: vault.name })">
-					<Input v-model="typed" data-autofocus autocomplete="off" />
+					<Input
+						v-model="typed"
+						data-autofocus
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<Alert
 					v-if="unsent.length > 0"

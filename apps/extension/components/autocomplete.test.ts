@@ -34,14 +34,14 @@ interface Node {
 	props?: { name: string; value?: { content: string } }[];
 	children?: Node[];
 }
-function fields(node: Node): Node[] {
+function fields(node: Node, without = SAFE): Node[] {
 	const isField =
 		node.type === ELEMENT &&
 		/input$|textarea$|^SearchField$|^Combobox$/i.test(node.tag!) &&
-		!SAFE.includes(node.tag!);
+		!without.includes(node.tag!);
 	return [
 		...(isField ? [node] : []),
-		...(node.children ?? []).flatMap(fields),
+		...(node.children ?? []).flatMap((child) => fields(child, without)),
 	];
 }
 const valueOf = (node: Node, name: string) =>
@@ -100,4 +100,23 @@ it.each([
 	expect(input).toContain(`autocomplete="${value}"`);
 	expect(input).toContain('spellcheck="false"');
 	expect(input).toContain('[-webkit-text-security:disc]');
+});
+
+// The enhanced spell check of Chrome would send what is typed. A field does not inherit the
+// attribute there, so each has its own
+it('has no spell check in any field', () => {
+	const checked = Object.entries(sources).flatMap(([path, source]) =>
+		fields(
+			parse(source).descriptor.template!.ast as unknown as Node,
+			// Digits
+			['PinInput', 'SecretInput']
+		)
+			.filter((node) =>
+				node.tag === 'SearchField'
+					? !node.props!.some(({ name }) => name === 'no-spellcheck')
+					: valueOf(node, 'spellcheck') !== 'false'
+			)
+			.map((node) => `${path}: ${node.tag}`)
+	);
+	expect(checked).toEqual([]);
 });

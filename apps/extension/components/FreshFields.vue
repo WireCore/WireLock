@@ -134,6 +134,7 @@
 				v-model="password"
 				v-focus="asks === 'password'"
 				autocomplete="off"
+				spellcheck="false"
 				:invalid="!!passwordError"
 			/>
 		</Field>

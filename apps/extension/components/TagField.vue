@@ -80,6 +80,7 @@
 		<Field :label="t('tags.title')" class="w-full">
 			<TagsInput
 				:key="inputKey"
+				spellcheck="false"
 				:model-value="chips"
 				:suggestions="suggestions"
 				:trigger="suggestions.length > 0"

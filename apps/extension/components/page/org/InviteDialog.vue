@@ -143,6 +143,7 @@
 						type="email"
 						data-autofocus
 						autocomplete="off"
+						spellcheck="false"
 						:invalid="failure?.field === 'email'"
 					/>
 				</Field>

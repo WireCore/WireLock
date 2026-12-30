@@ -111,7 +111,12 @@
 				{{ t('tabs.missing', { name: target.name }) }}
 			</Alert>
 			<Field :label="t('folder.new')">
-				<Input v-model="name" v-focus autocomplete="off" />
+				<Input
+					v-model="name"
+					v-focus
+					autocomplete="off"
+					spellcheck="false"
+				/>
 			</Field>
 			<Field v-if="choices.length > 1" :label="t('vault.vault')">
 				<NativeSelect

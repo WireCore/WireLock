@@ -115,6 +115,7 @@
 						<Input
 							v-model="name"
 							autocomplete="off"
+							spellcheck="false"
 							data-autofocus
 						/>
 					</Field>

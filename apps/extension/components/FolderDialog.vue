@@ -148,7 +148,12 @@
 		>
 			<form class="flex flex-col gap-4" @submit.prevent="submit">
 				<Field :label="t('folder.name')">
-					<Input v-model="name" data-autofocus autocomplete="off" />
+					<Input
+						v-model="name"
+						data-autofocus
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<OtherValue
 					v-if="other !== undefined"

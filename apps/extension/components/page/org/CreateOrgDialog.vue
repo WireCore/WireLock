@@ -64,6 +64,7 @@
 						data-autofocus
 						maxlength="255"
 						autocomplete="off"
+						spellcheck="false"
 					/>
 				</Field>
 				<OrgFailure v-if="failure" :failure="failure" />

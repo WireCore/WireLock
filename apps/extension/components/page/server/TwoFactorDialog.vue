@@ -225,6 +225,7 @@
 						<PasswordInput
 							v-model="password"
 							autocomplete="off"
+							spellcheck="false"
 							:invalid="fresh.failure.value?.field === 'password'"
 							data-autofocus
 						/>

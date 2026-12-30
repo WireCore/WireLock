@@ -179,7 +179,11 @@
 					class="min-w-0 flex-[0_1_320px]"
 					:label="t('orgSettings.name')"
 				>
-					<Input v-model="name" autocomplete="off" />
+					<Input
+						v-model="name"
+						autocomplete="off"
+						spellcheck="false"
+					/>
 				</Field>
 				<Button type="submit" :loading="busy" :disabled="!isRenamed">
 					{{ t('common.save') }}
