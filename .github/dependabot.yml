@@ -19,3 +19,13 @@ updates:
       directory: /
       schedule:
           interval: weekly
+    # The images which are published. The one in .docker/e2e goes with the version of
+    # Playwright and is bumped by hand, see above.
+    - package-ecosystem: docker
+      directories: [/.docker/prod, /apps/cli]
+      schedule:
+          interval: weekly
+      ignore:
+          # Node is 26 in the workflows and in .docker/dev and .docker/e2e as well.
+          - dependency-name: node
+            update-types: [version-update:semver-major]
