@@ -720,6 +720,14 @@ test('says how many changes wait in a vault without access, and gives them up', 
 	await expect(row(two, 'Erste')).toBeHidden();
 	// The sync itself works
 	await expect(two.getByText('Abgleich gestört')).toHaveCount(0);
+	await two
+		.getByRole('navigation')
+		.getByRole('button', { name: 'Einstellungen' })
+		.click();
+	await expect(
+		two.getByRole('main').getByText('1 Änderung wartet', { exact: true })
+	).toBeVisible();
+	await expect(two.getByText('Abgleich gestört')).toHaveCount(0);
 	await two.reload();
 	await expect(notice).toContainText('1 Änderung von dir');
 	const popup = await popupOf(two);
