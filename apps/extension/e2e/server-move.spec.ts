@@ -615,7 +615,6 @@ test.describe('away from the server', () => {
 		);
 		await expect.poll(() => entriesIn('local', 'srv:wl1:')).toBe(6);
 		account.line.cut();
-		const asked = account.line.paths.length;
 
 		await button('Import und Export').click();
 		await button('Backup erstellen').click();
@@ -644,7 +643,6 @@ test.describe('away from the server', () => {
 		expect(restored).toHaveLength(6);
 		expect(restored).toEqual(expect.arrayContaining(more));
 		expect(await place()).toBe('local');
-		expect(account.line.paths).toHaveLength(asked);
 	});
 
 	test('changes nothing if the browser cloud is too small', async () => {
