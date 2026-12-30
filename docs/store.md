@@ -52,7 +52,7 @@ Link check: if you switch it on, WireLock finds bookmarks whose page is gone. Yo
 Privacy: no analytics and no advertising. WireLock contacts only the server you connect to and, during a link check, the addresses of your bookmarks. If your server signs people in through WireCloud, the account service of WireCore, its sign-in page opens in a window.
 
 Please note:
-• If you lose both your master password and your recovery key, nobody can open your private vaults.
+• If you lose both your master password and your recovery key, and no passkey or unlocked browser is left, nobody can open your private vaults.
 • The encryption has not been independently audited.
 • Vaults of versions up to 0.2.0 are not read. Copy what you need before you update.
 
@@ -84,7 +84,7 @@ Links prüfen: Wenn du es einschaltest, findet WireLock Lesezeichen, deren Seite
 Datenschutz: keine Analyse und keine Werbung. WireLock spricht nur mit dem Server, den du verbindest, und beim Prüfen der Links mit den Adressen deiner Lesezeichen. Meldet dein Server über WireCloud an, den Kontodienst von WireCore, öffnet sich dessen Anmeldeseite in einem Fenster.
 
 Gut zu wissen:
-• Verlierst du Master-Passwort und Recovery-Key, kann niemand mehr deine privaten Tresore öffnen.
+• Verlierst du Master-Passwort und Recovery-Key und sind sie auch nirgends mehr entsperrt oder per Passkey offen, kann niemand mehr deine privaten Tresore öffnen.
 • Die Verschlüsselung wurde nicht unabhängig geprüft.
 • Tresore aus Versionen bis 0.2.0 werden nicht gelesen. Kopiere vor dem Update heraus, was du brauchst.
 

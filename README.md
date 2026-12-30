@@ -219,7 +219,7 @@ sha256sum --check --ignore-missing SHA256SUMS
   not listed.
 - **Recovery key** – shown when you set WireLock up, to set a new master
   password if you forget yours; you can copy, save or print it and create a new
-  one in the settings. Without password and recovery key the data is lost.
+  one in the settings. If you have lost both, see [Locked out](#locked-out) first.
 - **Passkey** – in Chrome and Edge, unlock with fingerprint, face, device PIN or a
   security key instead of typing the master password, which goes on working. A
   passkey counts in one browser only. WireLock neither syncs it nor puts it into a backup. Setting
@@ -268,19 +268,32 @@ sha256sum --check --ignore-missing SHA256SUMS
 
 ## Locked out
 
-- **Master password forgotten:** choose _Use recovery key_ on the lock screen, enter the
-  key you stored during setup, and choose a new master password. This is the same in this
-  browser, in the browser cloud and with a server. A passkey you have set up also still
-  unlocks its browser.
-- **Recovery key lost as well:** then nobody can open your vaults, not even the
-  admin of a server. What is left is to delete them and start again; the lock screen
-  leads there. An encrypted backup still opens with its own password. If an organisation
-  allows it, its admins can give you back what is shared with you there, but not your
-  private vaults.
-- **Login password of a server forgotten, or the authenticator app lost:** this is not
-  your master password, and your vaults stay as they are. See
-  [Locked out](docs/self-hosting.md#locked-out) in the guide for the server. A login
-  at WireCloud is reset at WireCloud.
+Delete nothing and lock nothing before you have gone through this in order:
+
+1. **You have your latest recovery key:** choose _Use recovery key_ on the lock screen,
+   enter it and choose a new master password. Each new key and each use of one replaces
+   the key before it. With a server this needs the connection, and WireLock may ask for
+   your login password.
+2. **You do not, but WireLock is still unlocked somewhere, or a passkey opens it:** do not
+   lock it and do not reset anything. Choose _Settings → Recovery key → Create new_ there,
+   store the new key, and only then go on with step 1. That does not take the old master
+   password. With a server it needs the connection too, and perhaps your login password.
+   Create an encrypted backup as well, as a second net: it opens with its own password,
+   but you can only restore it into a vault you can unlock, if need be a new one.
+3. **You are in an organisation on a server:** ask an admin before you delete anything. They
+   can give you back what is shared with you there, not your private vaults, and only if the
+   organisation [has allowed it](docs/organisations.md#when-somebody-has-lost-master-password-and-recovery-key)
+   and you had compared its key before.
+4. **None of this helps:** then nobody can open your vaults, not even the admin of a server.
+   In this browser and in the browser cloud, _Create a new vault_ on the lock screen starts
+   again and deletes nothing. The reset deletes: with a server all your vaults there, else
+   **all** vaults stored in that place, also those with another password, and in the browser
+   cloud on all devices.
+
+**Login password of a server forgotten, or the authenticator app lost:** this is not
+your master password, and your vaults stay as they are. See
+[Locked out](docs/self-hosting.md#locked-out) in the guide for the server. A login
+at WireCloud is reset at WireCloud.
 
 ## Privacy
 
