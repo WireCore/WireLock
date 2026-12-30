@@ -510,6 +510,38 @@ describe('the recovery key', () => {
 		await expect(page.auth.recover(next, PASSWORD)).resolves.toBe(true);
 	});
 
+	// SECURITY.md names it: a device keeps the record before a change from outside
+	it.each([false, true])(
+		'opens another device after it was replaced, until the password has: %s',
+		async (isUnlocked) => {
+			const old = await newRecoveryKey(await openVault('server'));
+			await onOtherDevice(async () => {
+				const other = await openServer();
+				await other.auth.unlock(PASSWORD);
+				await newRecoveryKey(other);
+			});
+			await signIn(server);
+			const page = await openPage();
+			await runSync();
+			await page.auth.lock();
+			if (isUnlocked) {
+				await page.auth.unlock(PASSWORD);
+				await page.auth.lock();
+			}
+			// Not without the server
+			server.isDown = true;
+			if (!isUnlocked)
+				await expect(
+					page.auth.recover(old, NEW_PASSWORD)
+				).rejects.toThrow('unreachable');
+			expect(page.app.state.value).toBe('locked');
+			server.isDown = false;
+			await expect(page.auth.recover(old, NEW_PASSWORD)).resolves.toBe(
+				!isUnlocked
+			);
+		}
+	);
+
 	it('changes nothing offline, and does not unlock', async () => {
 		const page = await openVault('server');
 		await page.auth.createRecoveryKey();

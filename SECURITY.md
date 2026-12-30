@@ -122,12 +122,17 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
-- **After a new master password, the old one still opens WireLock on your other devices**, until
-  the new one has opened it there once. A device keeps what it has until then, so that a false
-  answer of the server cannot lock you out.
+- **With a server, an old master password still opens WireLock on your other devices**, until the
+  one which counts now has opened it there once. A device keeps what it has until then, so that a
+  false answer of the server cannot lock you out. **An old recovery key** also still works there
+  until then, but only together with the server: it sets a new master password for all devices, and that
+  needs your login password or a sign-in which is at most 10 minutes old, with WireCloud only
+  that the browser is signed in. After a change, sync every other device and unlock it once with the
+  master password, not with a passkey.
 - **Firefox offers to save the master password** when you type it into WireLock. WireLock asks it
   not to, but Firefox ignores that. If you agree, anyone who can open the passwords saved in
-  Firefox can open your vaults.
+  Firefox can open your vaults. If Firefox syncs passwords, it also takes the saved one to the other
+  devices of your Mozilla account.
 - **A passkey is a second way in** (Chrome and Edge only), beside the master password and as strong
   as what guards it:
     - Whoever has your device and gets past the question for the passkey opens the vaults of that
@@ -146,7 +151,8 @@ These are known; a report that goes beyond them is welcome.
       developer tools of the browser get at the user key itself, which is a lasting way in too.
     - **Whoever is at an unlocked WireLock can also create a new recovery key** without the master
       password. With it they can set a new master password, so they keep a way in and lock you out:
-      your old recovery key and then your old master password no longer work. With a server they also
+      your old recovery key and then your old master password no longer work, except for a while on
+      your other devices, as described above. With a server they also
       need your login password, or a sign-in which is at most 10 minutes old. **With WireCloud there is
       no login password:** while the browser is still signed in there, they need nothing more.
     - **A new master password or recovery key does not end a passkey.** If somebody could use one,
