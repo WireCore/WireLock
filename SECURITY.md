@@ -122,6 +122,12 @@ These are known; a report that goes beyond them is welcome.
   stored data and the old password or recovery key can obtain the user key, and
   with it read what is stored later, if they get hold of that too, or, with
   write access, add vaults and entries which look like yours.
+- **After a new master password, the old one still opens WireLock on your other devices**, until
+  the new one has opened it there once. A device keeps what it has until then, so that a false
+  answer of the server cannot lock you out.
+- **Firefox offers to save the master password** when you type it into WireLock. WireLock asks it
+  not to, but Firefox ignores that. If you agree, anyone who can open the passwords saved in
+  Firefox can open your vaults.
 - **A passkey is a second way in** (Chrome and Edge only), beside the master password and as strong
   as what guards it:
     - Whoever has your device and gets past the question for the passkey opens the vaults of that

@@ -133,6 +133,12 @@ Check it from another machine:
 curl https://lock.example.com/api/v1/instance
 ```
 
+**Without a public domain,** for example only in your own network, put `tls internal` into the block.
+Caddy then makes the certificate with a CA of its own. Its certificate is
+`pki/authorities/local/root.crt` in the data folder of Caddy, and every device has to trust it in the
+settings of its browser or system: the extension accepts no certificate the browser refuses. `curl`
+needs it with `--cacert`, and a [provisioner](provisioner.md) in the variable `NODE_EXTRA_CA_CERTS`.
+
 With another proxy, make sure that it sets `X-Forwarded-For` and lets requests of
 16 MiB through, with [WireCloud](wirecloud.md) of 64 MiB to `/wc/v1/events`.
 

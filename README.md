@@ -170,7 +170,9 @@ sha256sum --check --ignore-missing SHA256SUMS
 - **Your own server** – sign in on every device with an e-mail address and a
   login password, if you like with an authenticator app and backup codes. The
   master password never goes to the server. Every device has an encrypted copy:
-  offline everything goes on, and the changes are sent later. If two devices
+  offline everything goes on, and the changes are sent later. A device sends a change after
+  seconds and asks for those of others when you open WireLock, and every five minutes while the
+  browser runs. If two devices
   changed different fields of an entry, WireLock merges them; if they changed the
   same one, it asks which version stays, or keeps both. The settings lead to the
   login password, two-factor sign-in, invitation codes for the admin, and
@@ -232,7 +234,9 @@ sha256sum --check --ignore-missing SHA256SUMS
   entry in WireVault or another password manager and copy it from there. An extension
   cannot fill in the page of another one, so you paste it yourself. Other programs can
   read the clipboard, and your system may keep it or sync it to other devices. In Chrome
-  and Edge a passkey is more convenient.
+  and Edge a passkey is more convenient. **Firefox offers to save the master password itself**
+  when you type it into WireLock, though WireLock asks it not to. Say no: anyone who can open the
+  passwords saved in Firefox could then open your vaults.
 - **Locking** – WireLock stays unlocked until you have not used it for 15
   minutes (also 5 minutes, 1 hour, or until the browser closes). The popup and
   the full page share this session, and _Lock_ ends it at once.
@@ -371,7 +375,8 @@ if `id -u` prints another number, they cannot write into your clone.
 
 Do not copy `.env.example` to `.env` in a folder you develop in: it switches every
 `docker compose` command there to the production server
-(`docker-compose.prod.yml`).
+(`docker-compose.prod.yml`). To build a [server](docs/self-hosting.md#building-it-yourself) too, use a
+second clone.
 
 ```bash
 git clone https://github.com/WireCore/WireLock.git && cd WireLock
@@ -386,6 +391,9 @@ To try the extension in Chrome or Chromium (133 or newer), open
 
 For Firefox, run `npm run build:firefox -w @wirelock/extension` in the container and load
 `apps/extension/.output/firefox-mv3/manifest.json` as described under [Firefox](#firefox).
+
+`npm run zip -w @wirelock/extension` in the container builds both and packs them, like those of a release,
+into `apps/extension/.output`.
 
 For development with reloading, run
 `npm run dev -w @wirelock/extension` in the container and load
@@ -410,7 +418,8 @@ In the extension, connect to it with `http://localhost:8100`.
 
 Ports and container names are fixed in `docker-compose.yml`. If one is taken already, or for a second clone,
 change them there: the left number is the port on your computer. With another port for the server, change
-`PUBLIC_URL` too.
+`PUBLIC_URL` too. Docker takes clones whose folders have the same name for one project: give the folder of
+the second one a name of its own.
 
 | Folder            | Content                                      |
 | ----------------- | -------------------------------------------- |
