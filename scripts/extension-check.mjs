@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 // Written down a second time on purpose, apart from wxt.config.ts: a new permission
 // has to be changed here as well. The test compares the list with CLAUDE.md.
-const firefox = {
+const both = {
 	permissions: [
 		'storage',
 		'tabs',
@@ -23,10 +23,20 @@ const firefox = {
 };
 export const EXPECTED = {
 	chrome: {
-		...firefox,
-		permissions: [...firefox.permissions, 'favicon'],
+		...both,
+		permissions: [...both.permissions, 'favicon'],
 	},
-	firefox,
+	firefox: {
+		...both,
+		// With another id the browser would take it for another extension: the vaults
+		// of everybody who has it would stay with the old one.
+		browser_specific_settings: {
+			gecko: {
+				id: 'wirelock@wirecore.net',
+				strict_min_version: '153.0',
+			},
+		},
+	},
 };
 
 // What else a manifest may have. Any other key is refused: `content_scripts`, for
@@ -44,7 +54,7 @@ const OTHER_KEYS = [
 ];
 const KEYS = {
 	chrome: [...OTHER_KEYS, 'version_name', 'minimum_chrome_version'],
-	firefox: [...OTHER_KEYS, 'browser_specific_settings'],
+	firefox: OTHER_KEYS,
 };
 
 // Finds what is written out, not an address put together at run time, in a variable, after

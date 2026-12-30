@@ -18,7 +18,6 @@ const firefox = {
 	manifest_version: 3,
 	name: 'WireLock',
 	...EXPECTED.firefox,
-	browser_specific_settings: { gecko: { id: 'x@example.com' } },
 };
 
 // The files of a good build, changed by `files`.
@@ -77,6 +76,23 @@ const bad = [
 		{},
 		/^manifest\.json: host_permissions is not allowed$/,
 	],
+	...[
+		['id', 'other@wirecore.net'],
+		['strict_min_version', '128.0'],
+	].map(([name, value]) => [
+		`another ${name} in Firefox`,
+		{
+			...firefox,
+			browser_specific_settings: {
+				gecko: {
+					...firefox.browser_specific_settings.gecko,
+					[name]: value,
+				},
+			},
+		},
+		{},
+		/^manifest\.json: browser_specific_settings is /,
+	]),
 	[
 		'a key',
 		{ ...chrome, key: 'MIIB' },
