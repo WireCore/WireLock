@@ -794,6 +794,45 @@ test.describe('signing out', () => {
 		await expect.poll(isEmpty).toBe(true);
 	});
 
+	test('says that the passkeys go, if there are any', async () => {
+		const warning = dialog().getByText(
+			'Deine Passkeys in diesem Browser werden entfernt'
+		);
+		await openSettings();
+		await leave().click();
+		await expect(inDialog('Abbrechen')).toBeFocused();
+		await expect(warning).toHaveCount(0);
+		await inDialog('Abbrechen').click();
+
+		const cdp = await context.newCDPSession(page);
+		await cdp.send('WebAuthn.enable');
+		await cdp.send('WebAuthn.addVirtualAuthenticator', {
+			options: {
+				protocol: 'ctap2',
+				ctap2Version: 'ctap2_1',
+				transport: 'internal',
+				hasResidentKey: true,
+				hasUserVerification: true,
+				isUserVerified: true,
+				hasPrf: true,
+			},
+		});
+		await button('Passkey einrichten').click();
+		await field('Name').fill('Laptop');
+		await field('Master-Passwort').fill(PASSWORD);
+		await inDialog('Passkey anlegen').click();
+		await expect(dialog()).toBeHidden();
+		expect(await stored('passkeys')).toHaveLength(1);
+
+		// On the lock screen it can be the last way in
+		await button('Sperren').click();
+		await button('Recovery-Key verwenden').click();
+		await button('Vom Server abmelden').click();
+		await expect(warning).toBeVisible();
+		await inDialog('Abmelden').click();
+		await expect.poll(() => stored('passkeys')).toEqual([]);
+	});
+
 	test('warns more while signed out', async () => {
 		await expire();
 		await openSettings();

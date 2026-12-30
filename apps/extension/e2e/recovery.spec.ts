@@ -674,7 +674,9 @@ test('says before the form that the own key was never stored for a recovery', as
 	await expect(unable).toContainText('Firma');
 	await expect(unable).toContainText('nie hinterlegt');
 	await expect(
-		bobPage.getByText('öffnet sie ein Passkey? Dann lösche nichts.')
+		bobPage.getByText(
+			'Dann sperre und lösche nichts, und melde dich nicht ab.'
+		)
 	).toBeVisible();
 	await expect(field(bobPage, 'Neues Master-Passwort')).toHaveCount(0);
 	await expect(

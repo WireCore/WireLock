@@ -124,8 +124,8 @@
 		"everything": "All vaults stored here are deleted immediately, with their entries and keys. Nobody can undo this.",
 		"everyDevice": "This includes the vaults of other devices, on all devices.",
 		"unsent": "Other devices keep only what they have not sent yet.",
-		"login": "Your account on the server stays.",
-		"stillOpen": "Are these vaults still unlocked somewhere, or does a passkey open them? Then delete nothing. Create a new recovery key there in the settings, and use it to set a new master password."
+		"login": "Your account on the server stays, but you lose the access to vaults shared with you.",
+		"stillOpen": "Are these vaults still unlocked somewhere, or does a passkey open them? Then lock and delete nothing, and do not sign out. Create a new recovery key there in the settings, and use it to set a new master password."
 	},
 	"common": {
 		"lock": "Lock",
@@ -841,7 +841,9 @@
 		"otherText": "The vault on the server belongs to another account. The entries on this device are deleted. If they exist nowhere else, they are lost for good.",
 		"unchecked": "WireLock cannot check whether the server has everything",
 		"uncheckedText": "Syncing with the server is not possible right now. It is best to wait until the connection is back: anything that is only on this device is lost for good otherwise.",
-		"afterCloud": "After that you sign in through WireCloud again. You still need your master password to unlock."
+		"afterCloud": "After that you sign in through WireCloud again. You still need your master password to unlock.",
+		"passkeys": "Your passkeys in this browser are removed",
+		"passkeysText": "After that only your master password or your recovery key opens your vaults here. If you have neither, do not sign out: unlock with the passkey and create a new recovery key in the settings."
 	},
 	"sync": {
 		"upToDate": "In sync",
@@ -1630,7 +1632,7 @@
 		"recoveryTake": "An admin together with somebody who knows the login of a member can take over their whole account and delete their private vaults. Nobody can read private vaults.",
 		"recoveryAsks": "Each member has to compare the key of the organisation once. Before that their access cannot be restored.",
 		"recoveryOffTitle": "Should admins no longer restore access?",
-		"recoveryOffText": "The stored keys are deleted on the server, and all open requests end. Whoever loses master password and recovery key after that loses their access.",
+		"recoveryOffText": "The stored keys are deleted on the server, and all open requests end. After that no admin can help somebody who has lost master password and recovery key.",
 		"offProvisioner": "This also removes the provisioner and signs it out, if there is one."
 	},
 	"provisioner": {
@@ -1871,7 +1873,7 @@
 		"moveSealed": "Your private vaults are still locked with your old access. Enter your old master password or your old recovery key first. Elsewhere they can never be opened again.",
 		"title": "An admin can help you",
 		"text": "You choose a new master password now and get a new recovery key. Both count only once an admin agrees. Until then nothing about your access changes.",
-		"gives": "This gives you back what is shared with you in the organisation. Nobody can open your private vaults, no admin either: they stay locked until you find your old master password or your old recovery key.",
+		"gives": "This gives you back what is shared with you in the organisation. No admin can open your private vaults: with the new access they stay locked until you enter your old master password or your old recovery key. A passkey from before does not open this browser any more then.",
 		"signInTitle": "Sign in first",
 		"signInText": "You are signed out on this device. Only after signing in can WireLock see how things stand with your access.",
 		"who": "Whom do you want to ask?",
@@ -1978,7 +1980,7 @@
 		"accountPrintText": "If another device asks for it, it has to show the same characters.",
 		"behindTitle": "The server does not know this state of your account",
 		"behindText": "It was probably restored from a backup, or the account was set up again. That is why it takes no new access from this device.",
-		"behindTodo": "If your master password still opens this device, unlock it first and save a backup. Then sign out here and sign in again. Signing out loses what this device has not sent yet.",
+		"behindTodo": "If your master password or a passkey still opens this device, unlock it first and save a backup. Then sign out here and sign in again. Signing out loses what this device has not sent yet.",
 		"madeText": "Your new access is ready on this device. No admin is being asked right now.",
 		"readOnly": "Open for reading only: the server does not have this vault with your new access yet. You can change something in it only after that. WireLock tries again after each sync.",
 		"hereTitle": "Your private vaults are open for reading only",

@@ -999,7 +999,7 @@ test('applies language and colours to all windows and keeps them', async () => {
 
 const ALL_HERE = 'Alle Tresore, die hier gespeichert sind';
 const ALL_DEVICES = 'auch für die Tresore anderer Geräte';
-const STILL_OPEN = 'öffnet sie ein Passkey? Dann lösche nichts.';
+const STILL_OPEN = 'Dann sperre und lösche nichts, und melde dich nicht ab.';
 
 test('says what a reset from the lock screen deletes', async () => {
 	await vault('browsercloud');

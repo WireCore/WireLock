@@ -124,8 +124,8 @@
 		"everything": "Alle Tresore, die hier gespeichert sind, werden sofort gelöscht, mit ihren Einträgen und Schlüsseln. Niemand kann das rückgängig machen.",
 		"everyDevice": "Das gilt auch für die Tresore anderer Geräte, auf allen Geräten.",
 		"unsent": "Andere Geräte behalten nur, was sie noch nicht gesendet haben.",
-		"login": "Dein Konto auf dem Server bleibt bestehen.",
-		"stillOpen": "Sind diese Tresore irgendwo noch entsperrt, oder öffnet sie ein Passkey? Dann lösche nichts. Erzeuge dort in den Einstellungen einen neuen Recovery-Key und setze damit ein neues Master-Passwort."
+		"login": "Dein Konto auf dem Server bleibt bestehen, aber du verlierst den Zugriff auf Tresore, die mit dir geteilt sind.",
+		"stillOpen": "Sind diese Tresore irgendwo noch entsperrt, oder öffnet sie ein Passkey? Dann sperre und lösche nichts, und melde dich nicht ab. Erzeuge dort in den Einstellungen einen neuen Recovery-Key und setze damit ein neues Master-Passwort."
 	},
 	"common": {
 		"lock": "Sperren",
@@ -841,7 +841,9 @@
 		"otherText": "Auf dem Server liegt der Tresor eines anderen Kontos. Die Einträge auf diesem Gerät werden gelöscht. Gibt es sie nirgends sonst, sind sie endgültig verloren.",
 		"unchecked": "WireLock kann nicht prüfen, ob der Server alles hat",
 		"uncheckedText": "Der Abgleich mit dem Server ist gerade nicht möglich. Warte am besten, bis die Verbindung wieder steht: Was nur auf diesem Gerät ist, geht sonst endgültig verloren.",
-		"afterCloud": "Danach meldest du dich wieder über WireCloud an. Zum Entsperren brauchst du weiter dein Master-Passwort."
+		"afterCloud": "Danach meldest du dich wieder über WireCloud an. Zum Entsperren brauchst du weiter dein Master-Passwort.",
+		"passkeys": "Deine Passkeys in diesem Browser werden entfernt",
+		"passkeysText": "Danach öffnet hier nur noch dein Master-Passwort oder dein Recovery-Key die Tresore. Hast du beides nicht, melde dich nicht ab: Entsperre mit dem Passkey und erzeuge in den Einstellungen einen neuen Recovery-Key."
 	},
 	"sync": {
 		"upToDate": "Synchron",
@@ -1630,7 +1632,7 @@
 		"recoveryTake": "Ein Admin kann zusammen mit jemandem, der das Login eines Mitglieds kennt, dessen ganzes Konto übernehmen und seine privaten Tresore löschen. Lesen kann private Tresore niemand.",
 		"recoveryAsks": "Jedes Mitglied muss einmal den Schlüssel der Organisation vergleichen. Vorher ist sein Zugang nicht wiederherstellbar.",
 		"recoveryOffTitle": "Sollen Admins keine Zugänge mehr wiederherstellen?",
-		"recoveryOffText": "Die hinterlegten Schlüssel werden auf dem Server gelöscht, und alle offenen Anfragen enden. Wer danach Master-Passwort und Recovery-Key verliert, verliert seinen Zugang.",
+		"recoveryOffText": "Die hinterlegten Schlüssel werden auf dem Server gelöscht, und alle offenen Anfragen enden. Wer Master-Passwort und Recovery-Key verloren hat, dem kann danach kein Admin mehr helfen.",
 		"offProvisioner": "Damit wird auch der Provisioner entfernt und abgemeldet, falls es einen gibt."
 	},
 	"provisioner": {
@@ -1871,7 +1873,7 @@
 		"moveSealed": "Deine privaten Tresore sind noch mit deinem alten Zugang verschlossen. Gib erst dein altes Master-Passwort oder deinen alten Recovery-Key ein. Anderswo gehen sie nicht mehr auf.",
 		"title": "Ein Admin kann dir helfen",
 		"text": "Du legst jetzt ein neues Master-Passwort fest und bekommst einen neuen Recovery-Key. Beides gilt erst, wenn ein Admin zustimmt. Bis dahin ändert sich an deinem Zugang nichts.",
-		"gives": "Du bekommst damit zurück, was in der Organisation mit dir geteilt ist. Deine privaten Tresore kann niemand öffnen, auch kein Admin: Sie bleiben gesperrt, bis dir dein altes Master-Passwort oder dein alter Recovery-Key wieder einfällt.",
+		"gives": "Du bekommst damit zurück, was in der Organisation mit dir geteilt ist. Deine privaten Tresore kann kein Admin öffnen: Mit dem neuen Zugang bleiben sie gesperrt, bis du dein altes Master-Passwort oder deinen alten Recovery-Key eingibst. Ein Passkey von vorher öffnet diesen Browser dann nicht mehr.",
 		"signInTitle": "Melde dich zuerst an",
 		"signInText": "Du bist auf diesem Gerät abgemeldet. Erst nach der Anmeldung sieht WireLock, wie es um deinen Zugang steht.",
 		"who": "Wen willst du fragen?",
@@ -1978,7 +1980,7 @@
 		"accountPrintText": "Fragt ein anderes Gerät danach, müssen dort dieselben Zeichen stehen.",
 		"behindTitle": "Der Server kennt diesen Stand deines Kontos nicht",
 		"behindText": "Vermutlich wurde er aus einer Sicherung wiederhergestellt, oder das Konto wurde neu eingerichtet. Von diesem Gerät aus nimmt er deshalb keinen neuen Zugang an.",
-		"behindTodo": "Öffnet dein Master-Passwort dieses Gerät noch, entsperre es zuerst und speichere ein Backup. Melde dich danach hier ab und wieder an. Beim Abmelden geht verloren, was dieses Gerät noch nicht gesendet hat.",
+		"behindTodo": "Öffnet dein Master-Passwort oder ein Passkey dieses Gerät noch, entsperre es zuerst und speichere ein Backup. Melde dich danach hier ab und wieder an. Beim Abmelden geht verloren, was dieses Gerät noch nicht gesendet hat.",
 		"madeText": "Dein neuer Zugang ist auf diesem Gerät vorbereitet. Im Moment ist kein Admin gefragt.",
 		"readOnly": "Nur zum Lesen offen: Der Server hat diesen Tresor noch nicht mit deinem neuen Zugang. Ändern kannst du darin erst danach. WireLock versucht es nach jedem Abgleich noch einmal.",
 		"hereTitle": "Deine privaten Tresore sind nur zum Lesen offen",

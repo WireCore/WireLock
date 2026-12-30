@@ -16,6 +16,8 @@
 		DialogContent,
 	} from '@wirecore/wirelayer-vue';
 	import LonelyHint from '@@/components/page/org/LonelyHint.vue';
+	import { useApp } from '@@/composables/useApp';
+	import { useAuth } from '@@/composables/useAuth';
 	import {
 		LossError,
 		knownLosses,
@@ -36,6 +38,8 @@
 	const { signOut, state, status, login } = useServer();
 	const { pendingCount } = useSync();
 	const { conflicts } = useSyncNotice();
+	const { savingMethod } = useApp();
+	const { passkeys } = useAuth();
 	// Not while setting up, where there is no such view
 	const toPage = inject<((view: 'conflicts') => void) | null>('toPage', null);
 
@@ -105,6 +109,13 @@
 				};
 		}
 	}
+	// With the vaults elsewhere they stay
+	const losesPasskeys = computed(
+		() =>
+			!isStopped.value &&
+			savingMethod.value === 'server' &&
+			passkeys.value.length > 0
+	);
 	const warnings = computed(() =>
 		[...(losses.value ?? known.value)].map(([loss, keys]) => ({
 			loss,
@@ -186,6 +197,13 @@
 					status="warn"
 				>
 					{{ t('signOut.cannotTell') }}
+				</Alert>
+				<Alert
+					v-if="losesPasskeys"
+					status="warn"
+					:title="t('signOut.passkeys')"
+				>
+					{{ t('signOut.passkeysText') }}
 				</Alert>
 				<LonelyHint v-if="!losses && !isStopped" />
 				<p v-if="isStopped" class="text-pretty">
