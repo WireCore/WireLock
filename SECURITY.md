@@ -141,7 +141,8 @@ These are known; a report that goes beyond them is welcome.
     - **Whoever is at an unlocked WireLock can also create a new recovery key** without the master
       password. With it they can set a new master password, so they keep a way in and lock you out:
       your old recovery key and then your old master password no longer work. With a server they also
-      need your login password, or a sign-in which is at most 10 minutes old.
+      need your login password, or a sign-in which is at most 10 minutes old. **With WireCloud there is
+      no login password:** while the browser is still signed in there, they need nothing more.
     - **A new master password or recovery key does not end a passkey.** If somebody could use one,
       remove it as well. An old copy of its record still opens with it, as the user key stays.
       A new access from an admin comes with a new user key, but it ends the passkeys from before

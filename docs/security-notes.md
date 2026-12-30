@@ -131,7 +131,7 @@ vaults, entries and keys of this person on the server, for all devices, without 
 master password. Copies on other devices go too, except for one with changes that were
 never sent. A [backup](self-hosting.md#backup) of the server or an encrypted backup of
 the person brings them back. A new master password or recovery key still needs the proof
-that the device holds the user key.
+that the device holds the user key, which an unlocked WireLock gives by itself.
 
 The sign-in runs in a window of the browser. What comes back to the extension is a code
 of the server, valid for 60 seconds and once, and only for the extension that started the
