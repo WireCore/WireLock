@@ -16,8 +16,7 @@ import {
 declare const chrome: typeof import('wxt/browser').browser;
 
 const NEW_PASSWORD = 'staple battery horse';
-const ONLY_THIS_KEY =
-	'Nur dieser Key gilt. Ein früherer, anderer Key funktioniert nicht mehr.';
+const ONLY_THIS_KEY = 'Dieser Key ersetzt jeden früheren.';
 
 let userDataDir: string;
 let context: BrowserContext;

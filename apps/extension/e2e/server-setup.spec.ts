@@ -201,7 +201,7 @@ test('creates an account and a vault, and stores no password', async () => {
 	await setMaster();
 	await readRecoveryKey(page);
 	// It was made here, so nobody asks about an earlier one
-	await expect(text('Nur dieser Key gilt.')).toBeHidden();
+	await expect(text('Dieser Key ersetzt jeden früheren.')).toBeHidden();
 	const data = JSON.stringify(await stored());
 	expect(data).toContain('srv:wl1:vault:');
 	expect(data).not.toContain(LOGIN_PASSWORD);
