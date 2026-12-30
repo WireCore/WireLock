@@ -1447,7 +1447,7 @@
 		"private": "You can use your private vaults already.",
 		"forTeam": "The key for “{team}” is passed on as soon as somebody of the team or an admin opens WireLock. You do not have to wait.",
 		"forAdmin": "An owner or another admin gives you the key of the organisation. For that they have to open WireLock and compare your key. Read your fingerprint out to them by phone or in person.",
-		"forMember": "You are in. As soon as somebody shares a vault with you, it appears in the list on the left.",
+		"forMember": "As soon as somebody shares a vault with you, it appears in the list on the left.",
 		"ready": "You are in",
 		"check": "WireLock has a question about a key first.",
 		"done": "Open WireLock",
@@ -1561,7 +1561,7 @@
 		"rightOf": "Access of {name}",
 		"saveOf": "Save the access of {name}",
 		"changed": "Access changed",
-		"changeText": "Counts at once. What somebody has read already stays known to them.",
+		"changeText": "Counts as soon as you save. What somebody has read already stays known to them.",
 		"take": "Take away",
 		"takeOf": "Take the access away from {name}",
 		"takeTitle": "Take access away: {name}",
@@ -1672,7 +1672,7 @@
 		"copyAccess": "Copy access",
 		"accessCopied": "Access copied",
 		"runTitle": "2. Start it on the server",
-		"runText": "As the image wirecore/wirelock-cli or directly. The first command asks for the access, the second one starts the service.",
+		"runText": "The first command asks for the access, the second one starts the service. How to call them, with Docker or without, is in docs/provisioner.md of WireLock on GitHub.",
 		"copyCommands": "Copy commands",
 		"commandsCopied": "Commands copied",
 		"then": "Open WireLock on this device afterwards: it gives the provisioner the key of the organisation.",
@@ -1998,7 +1998,7 @@
 		"askRefused": "Nothing was taken over since your no. Ask who has access to the server before you try again. If you have just entered your login password, use your old master password.",
 		"oldNothing": "This opens none of your private vaults, so nothing was taken over. Check whether it was your login password. If a key of an organisation is waiting, answer the question about it first, or give the key up.",
 		"nobodyLeft": "Otherwise nobody can open your vaults. Then all that is left is to delete them and start again.",
-		"accountPrintOther": "To compare, only the device counts where you asked for the new access. This is not that one, and you have not compared here yet either."
+		"accountPrintOther": "Matters when an admin is to restore your access. To compare, only the device counts then where you asked for the new access. This is not that one, and you have not compared here yet either."
 	},
 	"recovery": {
 		"wants": "{name} asks for new access",

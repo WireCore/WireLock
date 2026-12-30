@@ -201,7 +201,7 @@ test('shares a new vault, lets somebody write, and takes it away again', async (
 	await button(one, 'Tresor-Aktionen').click();
 	await button(dialog, 'Freigaben').click();
 	await field(dialog, `Zugriff von ${bob.email}`).selectOption('read');
-	await expect(dialog).toContainText('Gilt sofort.');
+	await expect(dialog).toContainText('Gilt, sobald du speicherst.');
 	await button(dialog, `Zugriff von ${bob.email} speichern`).click();
 	await expect(one.getByText('Zugriff geändert')).toBeVisible();
 	await synced(two, () =>

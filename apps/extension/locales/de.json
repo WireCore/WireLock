@@ -1447,7 +1447,7 @@
 		"private": "Deine privaten Tresore kannst du schon benutzen.",
 		"forTeam": "Der Schlüssel für „{team}“ wird verteilt, sobald jemand aus dem Team oder ein Admin WireLock öffnet. Du musst nicht warten.",
 		"forAdmin": "Den Schlüssel der Organisation gibt dir ein Inhaber oder anderer Admin. Dazu muss die Person WireLock öffnen und deinen Schlüssel vergleichen. Lies ihr deinen Fingerabdruck am Telefon oder persönlich vor.",
-		"forMember": "Du bist dabei. Sobald jemand einen Tresor mit dir teilt, steht er links in der Liste.",
+		"forMember": "Sobald jemand einen Tresor mit dir teilt, steht er links in der Liste.",
 		"ready": "Du bist dabei",
 		"check": "WireLock hat vorher eine Frage zu einem Schlüssel.",
 		"done": "WireLock öffnen",
@@ -1561,7 +1561,7 @@
 		"rightOf": "Zugriff von {name}",
 		"saveOf": "Zugriff von {name} speichern",
 		"changed": "Zugriff geändert",
-		"changeText": "Gilt sofort. Was jemand schon gelesen hat, bleibt dieser Person bekannt.",
+		"changeText": "Gilt, sobald du speicherst. Was jemand schon gelesen hat, bleibt dieser Person bekannt.",
 		"take": "Entziehen",
 		"takeOf": "{name} den Zugriff entziehen",
 		"takeTitle": "Zugriff entziehen: {name}",
@@ -1672,7 +1672,7 @@
 		"copyAccess": "Zugang kopieren",
 		"accessCopied": "Zugang kopiert",
 		"runTitle": "2. Auf dem Server starten",
-		"runText": "Als Image wirecore/wirelock-cli oder direkt. Der erste Befehl fragt nach dem Zugang, der zweite startet den Dienst.",
+		"runText": "Der erste Befehl fragt nach dem Zugang, der zweite startet den Dienst. Wie du sie aufrufst, mit Docker oder ohne, steht in docs/provisioner.md bei WireLock auf GitHub.",
 		"copyCommands": "Befehle kopieren",
 		"commandsCopied": "Befehle kopiert",
 		"then": "Öffne danach WireLock auf diesem Gerät: Es gibt dem Provisioner den Schlüssel der Organisation.",
@@ -1998,7 +1998,7 @@
 		"askRefused": "Seit deinem Nein wurde nichts übernommen. Frag nach, wer Zugriff auf den Server hat, bevor du es noch einmal versuchst. Hast du eben dein Login-Passwort eingegeben, nimm dein altes Master-Passwort.",
 		"oldNothing": "Das öffnet keinen deiner privaten Tresore, deshalb wurde nichts übernommen. Prüfe, ob es dein Login-Passwort war. Wartet ein Schlüssel einer Organisation, beantworte zuerst die Frage dazu, oder gib ihn auf.",
 		"nobodyLeft": "Sonst kann niemand deine Tresore öffnen. Dann bleibt nur, sie zu löschen und neu anzufangen.",
-		"accountPrintOther": "Beim Vergleichen zählt nur das Gerät, auf dem du den neuen Zugang angefordert hast. Dieses ist es nicht, und verglichen hast du hier auch noch nicht."
+		"accountPrintOther": "Wichtig, wenn ein Admin deinen Zugang wiederherstellen soll. Beim Vergleichen zählt dann nur das Gerät, auf dem du den neuen Zugang angefordert hast. Dieses ist es nicht, und verglichen hast du hier auch noch nicht."
 	},
 	"recovery": {
 		"wants": "{name} bittet um neuen Zugang",
