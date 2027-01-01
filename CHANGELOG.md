@@ -6,7 +6,7 @@ All notable changes to WireLock. The format follows
 
 ## [Unreleased]
 
-## [0.3.0] - not released yet
+## [0.3.0] - 2027-01-01
 
 The first public version. The extension is new from the ground up, and there is a server for it.
 
@@ -21,8 +21,8 @@ scratch. Without that reset the old data stays where it is, and in the browser c
 
 - Bookmarks with a note, notes with a title, nested folders, and several vaults which one master password
   opens. Entries and folders can be moved between them.
-- Tags in ten colours, and a search in titles, addresses, notes and tag names, in the popup and on the full
-  page.
+- Tags in ten colours, and a search in titles, addresses, notes and tag names, in the popup and, as a
+  dialog (Ctrl+K), on the full page.
 - A trash: deleted entries can be restored for 30 days, with an undo right after deleting.
 - Quick save from the context menu of a page or link and with Alt+Shift+L, with a default folder and a question
   when the address is saved already.
@@ -46,7 +46,8 @@ scratch. Without that reset the old data stays where it is, and in the browser c
 
 **Server**
 
-- A third place for your vaults: a server which you [run yourself](docs/self-hosting.md). It syncs several
+- A third place for your vaults: a server, either the one which WireCore runs in WireCloud or one which you
+  [run yourself](docs/self-hosting.md). It syncs several
   devices, gets only encrypted entries, and every device goes on working offline.
 - If two devices changed the same entry, WireLock merges what it can and asks for the rest.
 - Sign-in with e-mail and login password, two-factor sign-in with an authenticator app and backup codes, and

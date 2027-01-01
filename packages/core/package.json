@@ -2,7 +2,7 @@
 	"name": "@wirelock/core",
 	"description": "The wl1 encryption format of WireLock.",
 	"private": true,
-	"version": "0.3.0-rc.1",
+	"version": "0.3.0",
 	"license": "AGPL-3.0-only",
 	"author": "WireCore GmbH",
 	"type": "module",
