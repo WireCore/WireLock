@@ -611,7 +611,7 @@ test('keeps what was typed when the right or the access is gone', async () => {
 	const detail = detailOf(two);
 	await button(detail, 'Bearbeiten').click();
 	await field(detail, 'Notiz').fill('Lange getippt');
-	// Search, title, note and tags
+	// Title, note and tags
 	const checked = await two
 		.locator('input:not([type="checkbox"], [type="radio"]), textarea')
 		.evaluateAll((all) =>
@@ -621,7 +621,7 @@ test('keeps what was typed when the right or the access is gone', async () => {
 					(input) => `${input.spellcheck} ${input.writingSuggestions}`
 				)
 		);
-	expect(checked).toEqual(Array(4).fill('false false'));
+	expect(checked).toEqual(Array(3).fill('false false'));
 	await detail.getByRole('combobox', { name: 'Tags' }).fill('Eilig');
 	await two.keyboard.press('Enter');
 	await org.setRight(id, bob, 'read');

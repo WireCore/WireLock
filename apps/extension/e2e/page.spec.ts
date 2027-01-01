@@ -1905,7 +1905,8 @@ test.describe('while the list is read again after adding an entry', () => {
 });
 
 test.describe('while the list is read again', () => {
-	const search = () => page.getByRole('searchbox');
+	const search = () => page.getByRole('dialog').getByRole('combobox');
+	const openSearch = () => page.locator('[data-search]').click();
 	// Can only miss that something still moves, never fail wrongly
 	const settle = () => page.waitForTimeout(500);
 	// Whether an entry in the storage is in the trash
@@ -1959,6 +1960,7 @@ test.describe('while the list is read again', () => {
 	test('after adding, keeps what is searched for', async () => {
 		const release = await holdReading(page);
 		await addBookmark('Third', 'example.net');
+		await openSearch();
 		await search().fill('Second');
 		await release();
 		await settle();
@@ -1982,9 +1984,10 @@ test.describe('while the list is read again', () => {
 		const release = await holdReading(page);
 		await button('Löschen', detail()).click();
 		await expect.poll(hasTrash).toBe(true);
+		await openSearch();
 		await search().fill('Second');
 		await release();
-		await expect(button('Rückgängig')).toBeVisible();
+		await expect(row('First')).toHaveCount(0);
 		await settle();
 		await expect(search()).toBeFocused();
 	});

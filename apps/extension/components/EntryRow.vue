@@ -43,6 +43,7 @@
 			'opacity-40': drag.dragging.value === item.id,
 			'bg-line':
 				selected || (item.type === 'folder' && drag.isOver(item.id)),
+			'hover:bg-line/50': !selected,
 		}"
 		v-bind="{
 			...(item.type === 'unreadable' ? {} : drag.source(item)),

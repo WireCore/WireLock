@@ -38,6 +38,7 @@
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
 	import {
+		CLOUD_SERVER,
 		hostOf,
 		loginItem,
 		normalizeAddress,
@@ -73,6 +74,8 @@
 		notice?: string;
 		again?: boolean;
 		notMaster?: boolean;
+		// At `CLOUD_SERVER`: no address to type
+		hosted?: boolean;
 	}>();
 	const emit = defineEmits<{
 		// With the login password, for the comparison with the master password. Empty
@@ -361,6 +364,8 @@
 	async function follow() {
 		const now = (await loginItem.getValue())?.origin;
 		if (busy.value || now === origin.value) return;
+		// A login elsewhere is none for the hosted server
+		if (props.hosted && now !== CLOUD_SERVER && !origin.value) return;
 		notice.value = now ? 'server.changed' : 'server.signedOut';
 		await resume(now);
 	}
@@ -368,7 +373,9 @@
 		() => login.value?.origin,
 		() => void follow().catch(report)
 	);
-	void resume(login.value?.origin);
+	if (props.hosted && login.value?.origin !== CLOUD_SERVER)
+		view.value = 'cloud';
+	else void resume(login.value?.origin);
 
 	// The fields stay open while the server is asked. So every task reads them
 	// once, before its first `await`, and puts back what it has sent.
@@ -386,6 +393,16 @@
 			}
 		});
 	};
+
+	// The hosted server is connected in the click on "sign in"
+	async function signInHere(other = false) {
+		if (!origin.value) {
+			address.value = CLOUD_SERVER;
+			await submitAddress();
+			if (!origin.value || view.value !== 'cloud') return;
+		}
+		await enterCloud(other);
+	}
 
 	interface Sent {
 		origin: string;
@@ -596,7 +613,10 @@
 			</p>
 			<p
 				v-if="
-					view === 'signIn' || view === 'signUp' || view === 'cloud'
+					(view === 'signIn' ||
+						view === 'signUp' ||
+						view === 'cloud') &&
+					!hosted
 				"
 				class="flex flex-wrap items-center gap-x-3 text-[15px] wrap-anywhere"
 			>
@@ -643,8 +663,10 @@
 		<CloudSignIn
 			v-else-if="view === 'cloud'"
 			:focus="!notice"
-			@submit="enterCloud()"
-			@other="enterCloud(true)"
+			:again="again"
+			@submit="signInHere()"
+			@other="signInHere(true)"
+			@leave="emit('leave')"
 		/>
 		<CloudWaiting
 			v-else-if="view === 'waiting'"

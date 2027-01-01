@@ -8,7 +8,7 @@ import {
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createVault, launchExtension, openApp } from './helpers';
+import { createVault, launchExtension, openApp, startSetup } from './helpers';
 import { Line } from './server';
 
 const CONTROL = 'MARKcontrol';
@@ -121,15 +121,17 @@ test('the browser keeps nothing of a typed note', async () => {
 test('the browser keeps nothing of a search', async () => {
 	const page = await openApp(context, extensionId);
 	await createVault(page);
-	await page.getByRole('searchbox').fill('MARKsearch');
+	await page.locator('[data-search]').click();
+	await page.getByRole('dialog').getByRole('combobox').fill('MARKsearch');
 	expect(await keptOf(page, ['MARKsearch'])).toEqual([]);
 });
 
 test('the browser keeps no login password, also while it is shown', async () => {
 	const line = await Line.open();
 	const page = await openApp(context, extensionId);
+	await startSetup(page);
 	await page
-		.getByRole('radio', { name: 'WireLock-Server' })
+		.getByRole('radio', { name: 'Eigener Server' })
 		.check({ force: true });
 	await button(page, 'Weiter').click();
 	await field(page, 'Server-Adresse').fill(line.origin);
@@ -153,6 +155,7 @@ test('the browser keeps no login password, also while it is shown', async () => 
 for (const isShown of [false, true])
 	test(`the browser keeps no master password, ${isShown ? 'shown' : 'hidden'}`, async () => {
 		const page = await openApp(context, extensionId);
+		await startSetup(page);
 		await page
 			.getByRole('radio', { name: 'Nur in diesem Browser' })
 			.check({ force: true });

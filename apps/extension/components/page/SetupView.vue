@@ -1,7 +1,14 @@
 <script lang="ts" setup>
 	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Cloud, Monitor, Server } from '@lucide/vue';
+	import {
+		Building2,
+		Cloud,
+		KeyRound,
+		Monitor,
+		Server,
+		Sparkles,
+	} from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -42,6 +49,15 @@
 	const method = ref(props.beside ?? null);
 	const password = ref('');
 	const repeat = ref('');
+	// The server of WireCloud is a server whose address is known
+	const hosted = ref(false);
+	const choice = computed({
+		get: () => (hosted.value ? 'hosted' : method.value),
+		set: (value) => {
+			hosted.value = value === 'hosted';
+			method.value = value === 'hosted' ? 'server' : value;
+		},
+	});
 
 	const match = computed(() => password.value === repeat.value);
 	// The server knows the login password. Only if it was typed in this window.
@@ -93,7 +109,7 @@
 			if (!isSignedOut(error)) serverFailure.value = failureOf(error);
 			else if (await loginItem.getValue()) signInAgain();
 			// Not expired: signing out has just taken the login away
-			else toPlace();
+			else toStart();
 		}
 	}
 
@@ -115,7 +131,22 @@
 		void open();
 	}
 
+	// Whether the focus moves to the step which appears
 	const returned = ref(false);
+	const path = ref<'new' | 'existing' | null>(null);
+	function toStart() {
+		returned.value = true;
+		opening.value = false;
+		step.value = 'start';
+	}
+	function begin() {
+		if (!path.value) return;
+		returned.value = true;
+		// What is already used is on a server
+		if (path.value === 'existing' && method.value !== 'server')
+			method.value = null;
+		step.value = 'place';
+	}
 	function toPlace() {
 		returned.value = true;
 		opening.value = false;
@@ -188,35 +219,81 @@
 	/>
 
 	<form
-		v-if="ready && step === 'place'"
+		v-if="ready && step === 'start'"
+		v-focus="returned"
+		class="flex flex-col gap-6"
+		@submit.prevent="begin"
+	>
+		<h1 class="text-[26px] font-semibold tracking-tight text-balance">
+			{{ t('setup.startTitle') }}
+		</h1>
+		<RadioGroup
+			v-model="path"
+			:aria-label="t('setup.startTitle')"
+			:columns="1"
+		>
+			<RadioCard
+				value="new"
+				:icon="Sparkles"
+				:title="t('setup.startNew')"
+				:description="t('setup.startNewText')"
+			/>
+			<RadioCard
+				value="existing"
+				:icon="KeyRound"
+				:title="t('setup.startExisting')"
+				:description="t('setup.startExistingText')"
+			/>
+		</RadioGroup>
+		<Button type="submit" class="self-start" :disabled="!path">
+			{{ t('setup.next') }}
+		</Button>
+	</form>
+
+	<form
+		v-else-if="ready && step === 'place'"
 		v-focus="returned"
 		class="flex flex-col gap-6"
 		@submit.prevent="choose"
 	>
 		<div class="flex flex-col gap-1.5">
 			<h1 class="text-[26px] font-semibold tracking-tight text-balance">
-				{{ t('setup.locationTitle') }}
+				{{
+					t(
+						path === 'existing'
+							? 'setup.locationExisting'
+							: 'setup.locationTitle'
+					)
+				}}
 			</h1>
 			<p class="text-muted text-[15px] text-pretty">
 				{{ t('setup.locationText') }}
 			</p>
 		</div>
 		<RadioGroup
-			v-model="method"
+			v-model="choice"
 			:aria-label="t('setup.location')"
 			:columns="1"
 		>
 			<RadioCard
+				v-if="path !== 'existing'"
 				value="local"
 				:icon="Monitor"
 				:title="t('setup.local')"
 				:description="t('setup.localText')"
 			/>
 			<RadioCard
+				v-if="path !== 'existing'"
 				value="browsercloud"
 				:icon="Cloud"
 				:title="t('setup.browsercloud')"
 				:description="t('setup.browsercloudText')"
+			/>
+			<RadioCard
+				value="hosted"
+				:icon="Building2"
+				:title="t('setup.cloud')"
+				:description="t('setup.cloudText')"
 			/>
 			<RadioCard
 				value="server"
@@ -225,15 +302,21 @@
 				:description="t('setup.serverText')"
 			/>
 		</RadioGroup>
-		<Button type="submit" class="self-start" :disabled="!method">
-			{{ t('setup.next') }}
-		</Button>
+		<div class="flex gap-2">
+			<Button type="submit" :disabled="!method">
+				{{ t('setup.next') }}
+			</Button>
+			<Button variant="text" @click="toStart">
+				{{ t('setup.back') }}
+			</Button>
+		</div>
 	</form>
 
 	<template v-else-if="ready && step === 'server'">
 		<ServerLogin
 			v-if="!opening"
 			:notice="notice"
+			:hosted="hosted"
 			@signed-in="onSignedIn"
 			@leave="toPlace"
 		/>

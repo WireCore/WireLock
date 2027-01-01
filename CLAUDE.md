@@ -57,7 +57,7 @@ All text files use LF, see `.gitattributes`.
   (requests), `orgVaults.ts`, `orgTeams.ts`, `orgSettings.ts`, `orgLog.ts`,
   `recovery.ts`, `provisioner.ts`.
 - The popup never opens the sign-in window, which would close it: it leads to the
-  full page. "Use another account" sends `prompt=select_account`, never
+  full page. "Sign in with another WireCloud account" sends `prompt=select_account`, never
   `prompt=login`, which strands people in WireCloud.
 - Nothing in a row (`EntryRow.vue`, the sidebar) may go through all entries: the
   list works it out once.

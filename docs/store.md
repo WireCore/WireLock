@@ -35,7 +35,7 @@ WireLock keeps your bookmarks and notes encrypted. You choose a master password.
 You decide where they are stored:
 • only in this browser, without an account
 • in your browser's own sync storage, with room for about 200 bookmarks
-• on a WireLock server which you run yourself, for several devices and for sharing
+• on the server in WireCloud or a WireLock server which you run yourself, for several devices and for sharing
 
 What you can do:
 • save the current page, any address or all tabs of a window
@@ -67,7 +67,7 @@ WireLock bewahrt deine Lesezeichen und Notizen verschlüsselt auf. Du wählst ei
 Du entscheidest, wo sie liegen:
 • nur in diesem Browser, ohne Konto
 • im Sync-Speicher deines Browsers, mit Platz für etwa 200 Lesezeichen
-• auf einem WireLock-Server, den du selbst betreibst, für mehrere Geräte und zum Teilen
+• auf dem Server in WireCloud oder einem eigenen WireLock-Server, für mehrere Geräte und zum Teilen
 
 Das kannst du damit tun:
 • die aktuelle Seite, eine beliebige Adresse oder alle Tabs eines Fensters speichern

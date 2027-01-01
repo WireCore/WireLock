@@ -38,6 +38,15 @@
 		"movedText": "Der alte Eintrag verschwindet, sobald der Server den neuen hat."
 	},
 	"setup": {
+		"locationExisting": "Wo liegen deine Einträge?",
+		"cloudText": "Von WireCore gehostet. Für mehrere Geräte und Teams. Du meldest dich mit deinem WireCloud-Konto an.",
+		"cloud": "WireCloud",
+		"startStep": "Start",
+		"startTitle": "Was möchtest du tun?",
+		"startNew": "Neu anfangen",
+		"startNewText": "Du legst deinen ersten Tresor an.",
+		"startExisting": "Ich nutze WireLock schon",
+		"startExistingText": "Melde dich an und öffne deine Tresore auf dem Server.",
 		"vaultName": "Privat",
 		"steps": "Einrichtung",
 		"location": "Speicherort",
@@ -56,8 +65,8 @@
 		"back": "Zurück",
 		"besideText": "Der vorhandene Tresor bleibt unverändert und behält sein eigenes Passwort. Nimm für den neuen ein anderes, am besten einen langen Satz, den du sonst nirgends benutzt.",
 		"passwordUsed": "Dieses Passwort öffnet schon einen Tresor. Nimm ein anderes oder entsperre damit.",
-		"server": "WireLock-Server",
-		"serverText": "Für mehrere Geräte, mit deinem eigenen Server.",
+		"server": "Eigener Server",
+		"serverText": "Für mehrere Geräte und Teams, auf einem Server, den du oder deine Firma betreibt.",
 		"sameAsLogin": "Das ist dein Login-Passwort. Nimm hier ein anderes: Das Master-Passwort darf der Server nie kennen.",
 		"notLogin": "Nimm ein anderes als dein Login-Passwort: Der Server darf das Master-Passwort nie kennen.",
 		"deleted": "Dein Tresor wurde gelöscht",
@@ -741,7 +750,7 @@
 		"view": "In WireCloud ansehen",
 		"setUp": "In WireCloud einrichten",
 		"ownServer": "Eigenen Server verwenden",
-		"other": "Anderes Konto verwenden",
+		"other": "Mit anderem WireCloud-Konto anmelden",
 		"expired": "Deine Anmeldung über WireCloud gilt höchstens 12 Stunden. Deine Einträge bleiben auf diesem Gerät nutzbar, werden aber nicht mehr abgeglichen."
 	},
 	"account": {

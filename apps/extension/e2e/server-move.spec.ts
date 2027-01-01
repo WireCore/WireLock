@@ -142,7 +142,7 @@ async function moveToServer(
 ) {
 	await openSettings();
 	await button('Umziehen').click();
-	await field('Ziel').selectOption('WireLock-Server');
+	await field('Ziel').selectOption('Eigener Server');
 	await inDialog('Umziehen').click();
 	await field('Server-Adresse').fill(line.origin);
 	await inDialog('Weiter').click();
@@ -374,7 +374,7 @@ test.describe('to the server', () => {
 		await unlock();
 		await openSettings();
 		await button('Umziehen').click();
-		await field('Ziel').selectOption('WireLock-Server');
+		await field('Ziel').selectOption('Eigener Server');
 		await inDialog('Umziehen').click();
 		// The address is known
 		await inDialog('Konto anlegen').click();
@@ -402,7 +402,7 @@ test.describe('to the server', () => {
 		await createVault(page);
 		await openSettings();
 		await button('Umziehen').click();
-		await field('Ziel').selectOption('WireLock-Server');
+		await field('Ziel').selectOption('Eigener Server');
 		await inDialog('Umziehen').click();
 		await field('Server-Adresse').fill(line.origin);
 		await inDialog('Weiter').click();
@@ -708,7 +708,7 @@ test.describe('away from the server', () => {
 		).toBeVisible();
 		await openSettings();
 		await button('Umziehen').click();
-		await field('Ziel').selectOption('WireLock-Server');
+		await field('Ziel').selectOption('Eigener Server');
 		await expect(dialog().getByText(/Angemeldet als/)).toBeVisible();
 		await inDialog('Umziehen').click();
 		await expect(

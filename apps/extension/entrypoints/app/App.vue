@@ -43,7 +43,7 @@
 
 	// The setup runs in this page: its steps stay above the key
 	const settingUp = ref<'first' | 'beside'>();
-	const step = ref<SetupStep>('place');
+	const step = ref<SetupStep>('start');
 	const busy = ref(false);
 	const failed = ref<'full' | 'passwordUsed' | 'other' | Failure>();
 	const exists = ref(false);
@@ -87,7 +87,7 @@
 	watch([state, step], () => (failed.value = undefined));
 
 	// From the popup, while there is no vault: app.html#signin starts with the server, and
-	// app.html#setup with the choice of the place
+	// app.html#setup with the first question
 	watch(
 		[state, hash],
 		([value, view]) => {
@@ -96,13 +96,13 @@
 			showLocked('');
 			// With a login, SetupView goes on after it
 			if (!login.value?.token)
-				step.value = view === '#signin' ? 'server' : 'place';
+				step.value = view === '#signin' ? 'server' : 'start';
 		},
 		{ immediate: true }
 	);
 	watch(state, (value, before) => {
 		// SetupView forgets its input when it leaves, so its step does too
-		if (value !== 'setup') step.value = 'place';
+		if (value !== 'setup') step.value = 'start';
 		welcome.value =
 			value === 'locked' &&
 			before === 'setup' &&
@@ -139,7 +139,12 @@
 	);
 
 	const stepIndex = computed(() => {
-		if (state.value === 'setup') return step.value === 'password' ? 1 : 0;
+		if (state.value === 'setup')
+			return step.value === 'start'
+				? 0
+				: step.value === 'password'
+					? 2
+					: 1;
 		if (state.value === 'locked') return adding.value ? 0 : null;
 		return state.value === 'recoveryKey' && settingUp.value
 			? steps.value.length - 1
@@ -150,7 +155,7 @@
 			// The place is that of the vaults which are there
 			...(state.value === 'locked' || settingUp.value === 'beside'
 				? []
-				: ['setup.location']),
+				: ['setup.startStep', 'setup.location']),
 			'password.label',
 			'recover.key',
 		].map((key) => ({ label: t(key) }))
@@ -185,7 +190,7 @@
 			v-else
 			class="border-line bg-card mx-4 mt-10 mb-12 flex w-[calc(100%-2rem)] flex-col gap-6 rounded-[20px] border p-8"
 			:class="
-				state === 'setup' && step === 'place'
+				state === 'setup' && (step === 'start' || step === 'place')
 					? 'max-w-[560px]'
 					: 'max-w-[480px]'
 			"

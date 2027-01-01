@@ -11,6 +11,7 @@ import {
 	openPopup,
 	readRecoveryKey,
 	wirelock,
+	startSetup,
 } from './helpers';
 import { LOGIN_PASSWORD, Line, ServerAccount, ServerOrg } from './server';
 
@@ -672,8 +673,9 @@ test('offers the code of the first start once WireLock is open', async () => {
 	const line = await Line.open();
 	lines.push(line);
 	const page = await launch();
+	await startSetup(page);
 	await page
-		.getByRole('radio', { name: 'WireLock-Server' })
+		.getByRole('radio', { name: 'Eigener Server' })
 		.check({ force: true });
 	await button(page, 'Weiter').click();
 	await field(page, 'Server-Adresse').fill(line.origin);

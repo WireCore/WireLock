@@ -4,7 +4,7 @@ import type { Rights } from '../utils/rights';
 export type SavingMethod = 'browsercloud' | 'local' | 'server';
 
 // Of `SetupView`; the recovery key follows
-export type SetupStep = 'place' | 'server' | 'password';
+export type SetupStep = 'start' | 'place' | 'server' | 'password';
 
 interface Stored {
 	id: string;

@@ -47,6 +47,10 @@ const side = (name: string) =>
 		.filter({ has: text(name) });
 const search = (root: Page = page) =>
 	root.getByRole('searchbox', { name: 'Suchen' });
+// The search of the full page: a button in the header, which opens a dialog
+const quick = () => page.locator('[data-search]');
+const typed = () => dialog().getByRole('combobox');
+const hits = () => dialog().getByRole('option');
 const rows = (root: Page = page) => root.locator('li button[data-row]');
 const row = (title: string, root: Page = page) =>
 	rows(root).filter({ has: text(title, root) });
@@ -155,41 +159,34 @@ test.afterEach(async () => {
 	await rm(userDataDir, { recursive: true, force: true });
 });
 
-test('searches every vault and folder of the full page', async () => {
+test('searches every vault and folder of the full page in a dialog', async () => {
 	await side('Work').click();
-	await search().fill('web');
+	await quick().click();
+	// What is typed here is private
+	await expect(typed()).toHaveAttribute('autocomplete', 'off');
+	await expect(typed()).toHaveAttribute('spellcheck', 'false');
+	await typed().fill('web');
+	// The trash is not searched
+	await expect(hits()).toHaveCount(3);
+	await expect(hits().filter({ hasText: 'Papierkorb' })).toHaveCount(0);
+	await typed().fill('müller.de');
+	await expect(hits()).toHaveCount(1);
+	await typed().fill('nirgends');
+	await expect(dialog().getByText('Nichts gefunden')).toBeVisible();
+	await typed().fill('strasse');
+	await expect(hits()).toContainText(['Umzug']);
+	await typed().press('Enter');
+	await expect(dialog()).toHaveCount(0);
+	await expect(heading('Umzug')).toBeVisible();
 
-	await expect(heading('Suche')).toBeVisible();
-	await expect(rows()).toHaveCount(3);
-	await expect(row('Web Crypto')).toContainText('Privat / Docs');
-	await expect(row('Umzug')).toContainText('Work / Ohne Ordner');
-	await expect(count('3 Treffer')).toHaveCount(1);
-	// The trash is not searched, and the folder is left
-	await expect(row('Web im Papierkorb')).toHaveCount(0);
-	await expect(side('Work')).not.toHaveAttribute('aria-current', 'true');
-	await search().press('Enter');
-	expect(page.url()).toBe(`chrome-extension://${extensionId}/app.html`);
-
-	// A kind narrows the result; a folder, vault or view ends the search
-	await side('Notizen').click();
-	await expect(rows()).toHaveCount(1);
-	await expect(search()).toHaveValue('web');
-	await side('Docs').click();
-	await expect(search()).toHaveValue('');
-	await expect(heading('Docs')).toBeVisible();
-	await search().fill('müller.de');
-	await expect(row('Müller')).toBeVisible();
-	await expect(rows()).toHaveCount(1);
+	// The shortcut opens it empty, also from another view
 	await side('Papierkorb').click();
-	await expect(search()).toHaveValue('');
-	// Typing returns to the list
-	await search().fill('strasse');
-	await expect(row('Umzug')).toBeVisible();
-
-	await search().press('Escape');
-	await expect(search()).toHaveValue('');
-	await expect(heading('Alle Einträge')).toBeVisible();
-	await expect(rows()).toHaveCount(4);
+	await page.keyboard.press('Control+k');
+	await expect(typed()).toHaveValue('');
+	await typed().fill('Web Crypto');
+	await hits().first().click();
+	await expect(heading('Web Crypto')).toBeVisible();
+	await expect(row('Web Crypto')).toBeVisible();
 });
 
 test('filters by all chosen tags on the full page', async () => {
@@ -216,7 +213,7 @@ test('filters by all chosen tags on the full page', async () => {
 	await expect(toggle('Krypto')).toHaveAttribute('aria-pressed', 'false');
 	await button('Filter aufheben').press('Enter');
 	await expect(text('Mit allen Tags:')).toHaveCount(0);
-	await expect(search()).toBeFocused();
+	await expect(quick()).toBeFocused();
 	await expect(rows()).toHaveCount(4);
 
 	// A tag which is gone leaves the filter
@@ -229,50 +226,31 @@ test('filters by all chosen tags on the full page', async () => {
 	await expect(text('Mit allen Tags:')).toHaveCount(0);
 });
 
-test('says when nothing is found and empties search and filter', async () => {
+test('says when nothing is found and empties the filter', async () => {
+	await side('Notizen').click();
 	await toggle('Doku').click();
-	await search().fill('nirgends');
 
 	await expect(heading('Nichts gefunden')).toBeVisible();
-	await expect(text(LOCAL_ONLY)).toBeVisible();
-	await button('Suche und Filter leeren').press('Enter');
-
-	await expect(search()).toHaveValue('');
-	await expect(search()).toBeFocused();
-	await expect(toggle('Doku')).toHaveAttribute('aria-pressed', 'false');
-	await expect(rows()).toHaveCount(4);
-
-	// A chosen kind is named, and left along with search and filter
-	await side('Notizen').click();
-	await search().fill('müller');
 	await expect(
 		text(`${LOCAL_ONLY} Gerade wird nur in Notizen gesucht.`)
 	).toBeVisible();
 	await button('Suche und Filter leeren').press('Enter');
+
+	await expect(quick()).toBeFocused();
+	await expect(toggle('Doku')).toHaveAttribute('aria-pressed', 'false');
 	await expect(heading('Alle Einträge')).toBeVisible();
 	await expect(rows()).toHaveCount(4);
 });
 
-test('keeps the search while results are changed and deleted', async () => {
-	await search().fill('web');
+test('keeps the filter while results are deleted', async () => {
+	await toggle('Doku').click();
 	await row('Web Crypto').click();
 	const detail = page.getByRole('complementary');
-	await button('Bearbeiten', detail).click();
-	await field('Titel', detail).fill('Anders');
-	await field('Adresse', detail).fill('https://other.example/');
-	await button('Speichern', detail).click();
-
-	// It does not match any more: on to the next one
-	await expect(row('Anders')).toHaveCount(0);
-	await expect(row('Worker')).toBeFocused();
-	await expect(search()).toHaveValue('web');
-
 	await button('Löschen', detail).click();
-	await expect(row('Worker')).toHaveCount(0);
-	await expect(row('Umzug')).toBeFocused();
-	await button('Rückgängig').click();
 	await expect(row('Worker')).toBeFocused();
-	await expect(search()).toHaveValue('web');
+	await button('Rückgängig').click();
+	await expect(row('Web Crypto')).toBeFocused();
+	await expect(toggle('Doku')).toHaveAttribute('aria-pressed', 'true');
 });
 
 const many = async (count: number) => {
@@ -300,13 +278,6 @@ test('renders every list in steps', async () => {
 	// Another list starts at the top again
 	await side('Lesezeichen').click();
 	await expect(rows()).toHaveCount(100);
-	await search().fill('seite');
-	await expect(rows()).toHaveCount(100);
-	await expect(count('250 Treffer')).toHaveCount(1);
-	await button('Weitere anzeigen (150)').click();
-	await expect(rows()).toHaveCount(200);
-	await search().fill('');
-	await expect(rows()).toHaveCount(100);
 });
 
 test('shows a row beyond the limit which gets the focus', async () => {
@@ -327,17 +298,12 @@ test('shows a row beyond the limit which gets the focus', async () => {
 
 test('selects the neighbour of a deleted entry', async () => {
 	const detail = page.getByRole('complementary');
-	for (const word of ['', 'web']) {
-		await search().fill(word);
-		await row('Worker').click();
-		await button('Löschen', detail).click();
-		await expect(row('Worker')).toHaveCount(0);
-		await expect(heading('Umzug')).toBeVisible();
-		await button('Rückgängig').click();
-		await expect(heading('Worker')).toBeVisible();
-		// The next round shows one of its own
-		await expect(button('Rückgängig')).toHaveCount(0);
-	}
+	await row('Worker').click();
+	await button('Löschen', detail).click();
+	await expect(row('Worker')).toHaveCount(0);
+	await expect(heading('Umzug')).toBeVisible();
+	await button('Rückgängig').click();
+	await expect(heading('Worker')).toBeVisible();
 });
 
 test('selects the neighbour also after deleting for good', async () => {
@@ -363,24 +329,17 @@ test('selects the neighbour also after deleting for good', async () => {
 
 test('keeps the focus in the narrow dialog when a result goes', async () => {
 	await page.setViewportSize({ width: 900, height: 800 });
-	await search().fill('web');
+	await toggle('Doku').click();
 	await row('Web Crypto').click();
-	await button('Bearbeiten', dialog()).click();
-	await field('Titel', dialog()).fill('Anders');
-	await field('Adresse', dialog()).fill('https://other.example/');
-	await button('Speichern', dialog()).click();
-	await expect(dialog()).toHaveCount(0);
-	await expect(row('Worker')).toBeFocused();
-	await row('Worker').click();
 	await button('Löschen', dialog()).click();
-	await expect(row('Umzug')).toBeFocused();
+	await expect(row('Worker')).toBeFocused();
 });
 
 test('drops a non-result from the detail when editing ends', async () => {
 	const detail = page.getByRole('complementary');
 	await row('Müller').click();
 	await button('Bearbeiten', detail).click();
-	await search().fill('web');
+	await toggle('Doku').click();
 	await button('Abbrechen', detail).click();
 	await expect(heading('Web Crypto')).toBeVisible();
 	await expect(row('Web Crypto')).toBeFocused();
@@ -401,20 +360,23 @@ test('says the count inside the drawer and marks the tags view', async () => {
 test('shows a result next to the results', async () => {
 	const detail = page.getByRole('complementary');
 	await row('Müller').click();
-	await search().fill('web');
+	await toggle('Doku').click();
 	await expect(heading('Web Crypto')).toBeVisible();
 	await expect(text('Müller', detail)).toHaveCount(0);
 });
 
-test('forgets the search when it locks', async () => {
-	await search().fill('web');
+test('forgets the filter and the search when it locks', async () => {
+	await quick().click();
+	await typed().fill('web');
+	await typed().press('Escape');
 	await toggle('Doku').click();
 	await button('Sperren').click();
 	await field('Master-Passwort').fill('correct horse battery');
 	await field('Master-Passwort').press('Enter');
 
-	await expect(search()).toHaveValue('');
 	await expect(toggle('Doku')).toHaveAttribute('aria-pressed', 'false');
+	await quick().click();
+	await expect(typed()).toHaveValue('');
 });
 
 test('searches and filters in the popup', async () => {

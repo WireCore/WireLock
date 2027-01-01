@@ -1,6 +1,10 @@
 import { createApp, h, type Component } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { LocaleProvider, registerLocale } from '@wirecore/wirelayer-vue';
+import {
+	LocaleProvider,
+	RecipesProvider,
+	registerLocale,
+} from '@wirecore/wirelayer-vue';
 import { de as wirelayerDe } from '@wirecore/wirelayer-vue/locales/de';
 import de from '../locales/de.json';
 import en from '../locales/en.json';
@@ -36,15 +40,26 @@ export async function mountApp(root: Component): Promise<void> {
 	// WireLayer's built-in texts: only English is there without registering
 	registerLocale('de', wirelayerDe);
 
+	// The title of a dialog stands in the row of its close button
+	const recipes = { dialog: { defaultVariants: { titleInHeader: true } } };
 	createApp({
 		render: () =>
 			h(
-				LocaleProvider,
+				RecipesProvider,
+				{ recipes },
 				{
-					locale:
-						i18n.global.locale.value === 'de' ? 'de-DE' : 'en-US',
-				},
-				{ default: () => h(root) }
+					default: () =>
+						h(
+							LocaleProvider,
+							{
+								locale:
+									i18n.global.locale.value === 'de'
+										? 'de-DE'
+										: 'en-US',
+							},
+							{ default: () => h(root) }
+						),
+				}
 			),
 	})
 		.use(i18n)

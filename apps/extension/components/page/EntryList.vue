@@ -140,11 +140,11 @@
 			class="py-24"
 		>
 			<template #actions>
-				<Button @click="emit('import')">
-					{{ t('page.fromBrowser') }}
-				</Button>
-				<Button variant="outline" @click="emit('new')">
+				<Button @click="emit('new')">
 					{{ t('page.createEntry') }}
+				</Button>
+				<Button variant="outline" @click="emit('import')">
+					{{ t('page.fromBrowser') }}
 				</Button>
 			</template>
 		</EmptyState>

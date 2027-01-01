@@ -38,6 +38,15 @@
 		"movedText": "The old entry disappears once the server has the new one."
 	},
 	"setup": {
+		"locationExisting": "Where are your entries?",
+		"cloudText": "Hosted by WireCore. For several devices and teams. You sign in with your WireCloud account.",
+		"cloud": "WireCloud",
+		"startStep": "Start",
+		"startTitle": "What do you want to do?",
+		"startNew": "Start fresh",
+		"startNewText": "You create your first vault.",
+		"startExisting": "I already use WireLock",
+		"startExistingText": "Sign in and open your vaults on the server.",
 		"vaultName": "Private",
 		"steps": "Setup",
 		"location": "Storage",
@@ -56,8 +65,8 @@
 		"back": "Back",
 		"besideText": "The vault which is already here stays unchanged and keeps its own password. Pick another one for the new vault, best a long sentence that you use nowhere else.",
 		"passwordUsed": "This password already opens a vault. Pick another one or unlock with it.",
-		"server": "WireLock server",
-		"serverText": "For several devices, with your own server.",
+		"server": "Own server",
+		"serverText": "For several devices and teams, on a server which you or your company run.",
 		"sameAsLogin": "This is your login password. Pick another one here: the server must never know the master password.",
 		"notLogin": "Pick another one than your login password: the server must never know the master password.",
 		"deleted": "Your vault was deleted",
@@ -741,7 +750,7 @@
 		"view": "View in WireCloud",
 		"setUp": "Set up in WireCloud",
 		"ownServer": "Use your own server",
-		"other": "Use another account",
+		"other": "Sign in with another WireCloud account",
 		"expired": "Your sign-in through WireCloud is valid for at most 12 hours. Your entries stay usable on this device, but are no longer synced."
 	},
 	"account": {

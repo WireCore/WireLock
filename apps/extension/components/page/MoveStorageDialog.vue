@@ -1,7 +1,13 @@
 <script lang="ts" setup>
 	import { computed, ref, shallowRef, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { ChevronRight, Cloud, Monitor, Server } from '@lucide/vue';
+	import {
+		Building2,
+		ChevronRight,
+		Cloud,
+		Monitor,
+		Server,
+	} from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -32,7 +38,7 @@
 	import { moveFailureOf, type MovePhase } from '@@/utils/moveFailures';
 	import { StorageError } from '@@/utils/records';
 	import { report } from '@@/utils/report';
-	import { hostOf } from '@@/utils/server';
+	import { CLOUD_SERVER, hostOf } from '@@/utils/server';
 	import { UNREACHABLE, type Failure } from '@@/utils/serverErrors';
 	import type { Source } from '@@/utils/serverMove';
 	import { notify } from '@@/utils/toast';
@@ -65,6 +71,7 @@
 	const { sharedCount: shared } = useItems();
 
 	const PLACES = {
+		hosted: { icon: Building2, label: 'setup.cloud' },
 		server: { icon: Server, label: 'setup.server' },
 		local: { icon: Monitor, label: 'setup.local' },
 		browsercloud: { icon: Cloud, label: 'setup.browsercloud' },
@@ -73,7 +80,9 @@
 	const isFromServer = props.savingMethod === 'server';
 	// Deleted on the server: what is here can only stay in this browser
 	const isStopped = computed(() => isFromServer && !!status.value.stopped);
-	const target = ref<SavingMethod>(
+	// `hosted`: the server of WireCloud, whose address is known
+	type Target = SavingMethod | 'hosted';
+	const target = ref<Target>(
 		props.deleteOnly ??
 			(props.savingMethod === 'browsercloud' || isStopped.value
 				? 'local'
@@ -81,13 +90,22 @@
 	);
 	watch(isStopped, (value) => value && (target.value = 'local'));
 	const targets = computed(() =>
-		(['server', 'local', 'browsercloud'] as const)
-			.filter((method) => method !== props.savingMethod)
+		(['hosted', 'server', 'local', 'browsercloud'] as const)
+			.filter(
+				(method) =>
+					method !== props.savingMethod &&
+					!(method === 'hosted' && isFromServer)
+			)
 			// eslint-disable-next-line security/detect-object-injection -- a name of the list above
 			.map((value) => ({ value, label: t(PLACES[value].label) }))
 	);
 	const places = computed(() =>
-		[props.savingMethod, target.value].map((method) => ({
+		[
+			isFromServer && login.value?.origin === CLOUD_SERVER
+				? ('hosted' as const)
+				: props.savingMethod,
+			target.value,
+		].map((method) => ({
 			// eslint-disable-next-line security/detect-object-injection -- one of three names
 			icon: PLACES[method].icon,
 			// eslint-disable-next-line security/detect-object-injection -- one of three names
@@ -103,7 +121,9 @@
 	// Not with the login which is there
 	const isOther = ref(false);
 	function toServer(other = false) {
-		isOther.value = other;
+		isOther.value =
+			other ||
+			(target.value === 'hosted' && login.value?.origin !== CLOUD_SERVER);
 		phase.value = 'login';
 	}
 	const isBusy = computed(
@@ -211,7 +231,8 @@
 	}
 	async function move() {
 		if (busy.value) return;
-		if (target.value === 'server') return toServer();
+		if (target.value === 'server' || target.value === 'hosted')
+			return toServer();
 		occupied.value = deleted.value = failed.value = false;
 		reason.value = undefined;
 		differing.value = [];
@@ -328,6 +349,7 @@
 				:from="savingMethod as Source"
 				:resume="resume"
 				:other="isOther"
+				:hosted="target === 'hosted'"
 				@close="open = false"
 				@undo="emit('undo')"
 			/>
@@ -450,7 +472,7 @@
 						{{ t('move.leaves') }}
 					</template>
 				</p>
-				<template v-if="target === 'server'">
+				<template v-if="target === 'server' || target === 'hosted'">
 					<Alert v-if="savingMethod === 'browsercloud'" status="info">
 						{{ t('serverMove.devices') }}
 					</Alert>
@@ -458,7 +480,11 @@
 						{{ t('serverMove.onlyOpen') }}
 					</Alert>
 					<p
-						v-if="login?.token"
+						v-if="
+							login?.token &&
+							(target === 'server' ||
+								login.origin === CLOUD_SERVER)
+						"
 						class="flex flex-wrap items-center gap-x-3 wrap-anywhere"
 					>
 						{{

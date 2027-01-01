@@ -12,6 +12,7 @@ import {
 	openPopup,
 	readRecoveryKey,
 	setUpVault,
+	startSetup,
 } from './helpers';
 import {
 	LOGIN_PASSWORD,
@@ -67,8 +68,9 @@ const stored = () =>
 	);
 
 async function connect(origin = line.origin) {
+	await startSetup(page);
 	await page
-		.getByRole('radio', { name: 'WireLock-Server' })
+		.getByRole('radio', { name: 'Eigener Server' })
 		.check({ force: true });
 	await button('Weiter').click();
 	await field('Server-Adresse').fill(origin);
@@ -141,12 +143,14 @@ async function tabTo(
 test('makes the first account by keyboard', async () => {
 	await showEmptyServer();
 	const { keyboard } = page;
-	await expect(page.getByRole('radio')).toHaveCount(3);
+	await startSetup(page);
+	await expect(page.getByRole('radio')).toHaveCount(4);
 	await tabTo(page, 'radio', 'Nur in diesem Browser');
 	await keyboard.press('ArrowDown');
 	await keyboard.press('ArrowDown');
+	await keyboard.press('ArrowDown');
 	await expect(
-		page.getByRole('radio', { name: 'WireLock-Server' })
+		page.getByRole('radio', { name: 'Eigener Server' })
 	).toBeChecked();
 	await tabTo(page, 'button', 'Weiter');
 	await keyboard.press('Enter');
@@ -428,6 +432,7 @@ test('keeps no login when another place is chosen', async () => {
 	await connect();
 	await logIn(email);
 	await button('Zurück').click();
+	await button('Zurück').click();
 	await setUpVault(page);
 	await expect.poll(stored).not.toHaveProperty('srv:session');
 	expect(await stored()).toMatchObject({ savingMethod: 'local' });
@@ -640,12 +645,14 @@ test('compares with the login password which was sent', async () => {
 test('compares also if the master password was typed first', async () => {
 	const email = newEmail();
 	await signIn(line.origin, 'sign-up', email);
+	await startSetup(page);
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })
 		.check({ force: true });
 	await button('Weiter').click();
 	await field('Master-Passwort').fill(LOGIN_PASSWORD);
 	await field('Wiederholen').fill(LOGIN_PASSWORD);
+	await button('Zurück').click();
 	await button('Zurück').click();
 	await connect();
 	await logIn(email);

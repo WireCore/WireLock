@@ -6,8 +6,9 @@
 	import { vFocus } from '@@/utils/focus';
 
 	// `focus`: nothing above says what happened
-	defineProps<{ focus: boolean }>();
-	const emit = defineEmits<{ submit: []; other: [] }>();
+	// `again`: the vault is there, and its place not to choose
+	defineProps<{ focus: boolean; again?: boolean }>();
+	const emit = defineEmits<{ submit: []; other: []; leave: [] }>();
 
 	const { t } = useI18n();
 </script>
@@ -19,6 +20,9 @@
 		</Button>
 		<Button variant="text" @click="emit('other')">
 			{{ t('cloud.other') }}
+		</Button>
+		<Button v-if="!again" variant="text" @click="emit('leave')">
+			{{ t('setup.back') }}
 		</Button>
 	</div>
 </template>

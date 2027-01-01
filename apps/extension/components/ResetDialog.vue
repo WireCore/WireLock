@@ -97,7 +97,6 @@
 			:description="description"
 			:close-label="t('common.close')"
 			size="lg"
-			title-position="header"
 			:closable="!busy"
 		>
 			<form class="flex flex-col gap-5" @submit.prevent="reset">

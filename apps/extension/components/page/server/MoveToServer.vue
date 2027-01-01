@@ -31,6 +31,7 @@
 		from: Source;
 		resume?: boolean;
 		other?: boolean;
+		hosted?: boolean;
 	}>();
 	const phase = defineModel<MovePhase>('phase', { required: true });
 	const emit = defineEmits<{
@@ -220,6 +221,7 @@
 		v-if="phase === 'login'"
 		again
 		not-master
+		:hosted="hosted"
 		@signed-in="run"
 		@leave="emit('close')"
 	/>

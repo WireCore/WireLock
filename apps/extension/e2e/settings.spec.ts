@@ -737,7 +737,7 @@ test('tells of other vaults with the same password and how to open them', async 
 	);
 	// A second device which has not received them sets up its own
 	await page.evaluate(() => chrome.storage.sync.clear());
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	await vault('browsercloud');
 	await addBookmark('Second');
 	await toSettings();
@@ -1075,7 +1075,7 @@ test('resets the vault and leads to the setup', async () => {
 	await page.waitForFunction(() => 'release' in window);
 	await release();
 
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	expect(await vaultKeys('local')).toEqual([]);
 	expect(await stored('sync')).toEqual(other);
 	await expect(page).toHaveURL(/app\.html$/);

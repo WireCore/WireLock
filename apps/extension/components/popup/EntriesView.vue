@@ -803,21 +803,33 @@
 					</Button>
 				</div>
 
-				<SearchField
-					v-if="!folder && stored.length > 0"
-					v-model="query"
-					v-no-spellcheck
-					autocomplete="off"
-					:label="t('search.label')"
-					:placeholder="t('search.placeholder')"
-					:clear-label="t('search.empty')"
-					class="shrink-0 px-2.5 pt-2.5 pb-1"
-				/>
 				<div
-					v-if="
-						!folder &&
-						(vaults.length > 1 || choices.length > 0 || searching)
-					"
+					v-if="!folder && (stored.length > 0 || choices.length > 0)"
+					class="flex shrink-0 items-center gap-1.5 px-2.5 pt-2.5 pb-1"
+				>
+					<SearchField
+						v-if="stored.length > 0"
+						v-model="query"
+						v-no-spellcheck
+						autocomplete="off"
+						:label="t('search.label')"
+						:placeholder="t('search.placeholder')"
+						:clear-label="t('search.empty')"
+						class="min-w-0 flex-1"
+					/>
+					<IconButton
+						v-if="choices.length > 0"
+						:icon="SlidersHorizontal"
+						:label="t('search.filterTitle')"
+						variant="outline"
+						size="sm"
+						class="ml-auto shrink-0"
+						data-row="filter"
+						@click="showFilter"
+					/>
+				</div>
+				<div
+					v-if="!folder && (vaults.length > 1 || searching)"
 					class="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5"
 				>
 					<ChipGroup
@@ -842,16 +854,6 @@
 					<span v-if="searching" class="text-muted px-1 text-xs">
 						{{ t('search.count', { n: rows.length }, rows.length) }}
 					</span>
-					<IconButton
-						v-if="choices.length > 0"
-						:icon="SlidersHorizontal"
-						:label="t('search.filterTitle')"
-						variant="outline"
-						size="sm"
-						class="ml-auto shrink-0"
-						data-row="filter"
-						@click="showFilter"
-					/>
 				</div>
 				<ActiveTags
 					v-if="!folder"

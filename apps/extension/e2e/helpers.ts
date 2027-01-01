@@ -124,6 +124,16 @@ export async function openApp(
 	return page;
 }
 
+// The first question of the setup
+export async function startSetup(
+	page: Page,
+	path: 'new' | 'existing' = 'new'
+): Promise<void> {
+	const name = path === 'new' ? 'Neu anfangen' : 'Ich nutze WireLock schon';
+	await page.getByRole('radio', { name }).check({ force: true });
+	await page.getByRole('button', { name: 'Weiter' }).click();
+}
+
 // The setup of the German full page up to the recovery key
 export async function setUpVault(
 	page: Page,
@@ -131,6 +141,7 @@ export async function setUpVault(
 ): Promise<string> {
 	const location =
 		method === 'local' ? 'Nur in diesem Browser' : 'Browsercloud';
+	await startSetup(page);
 	await page.getByRole('radio', { name: location }).check({ force: true });
 	await page.getByRole('button', { name: 'Weiter' }).click();
 	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);

@@ -32,6 +32,9 @@ export interface Login {
 	left?: Omit<Login, 'left'>;
 }
 
+// The server which WireCore runs in WireCloud. A build for another one changes it here
+export const CLOUD_SERVER = 'https://wirelock.wirecore.net';
+
 export const loginItem = storage.defineItem<Login>('local:srv:session');
 
 // Whose login it is, also after a new address in WireCloud

@@ -10,12 +10,7 @@
 		watch,
 	} from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import {
-		Dialog,
-		DialogContent,
-		SearchField,
-		Toaster,
-	} from '@wirecore/wirelayer-vue';
+	import { Dialog, DialogContent, Toaster } from '@wirecore/wirelayer-vue';
 	import ConflictsView from '@@/components/page/ConflictsView.vue';
 	import DiscardDialog from '@@/components/page/DiscardDialog.vue';
 	import DuplicatesView from '@@/components/page/DuplicatesView.vue';
@@ -49,12 +44,12 @@
 		type Section,
 	} from '@@/composables/usePageView';
 	import { useAnnounced } from '@@/composables/useSearch';
+	import QuickSearch from '@@/components/page/QuickSearch.vue';
 	import { useServer } from '@@/composables/useServer';
 	import { useUnsaved } from '@@/composables/useUnsaved';
 	import { askBookmarks } from '@@/utils/browserBookmarks';
 	import { ASK_FROM, openLinks } from '@@/utils/links';
 	import { report } from '@@/utils/report';
-	import { vNoSpellcheck } from '@@/utils/spellcheck';
 	import {
 		notify,
 		notifyMoved,
@@ -185,7 +180,7 @@
 		more();
 		void focus(rowOf(first));
 	}
-	const focusSearch = () => focus('[role="search"] input');
+	const focusSearch = () => focus('[data-search]');
 	function clearSearch() {
 		if (busy.value) return;
 		clear();
@@ -595,15 +590,7 @@
 			@left="focus('h1')"
 		>
 			<template #search>
-				<SearchField
-					v-model="query"
-					v-no-spellcheck
-					autocomplete="off"
-					:disabled="busy"
-					:label="t('search.label')"
-					:placeholder="t('search.placeholder')"
-					:clear-label="t('search.empty')"
-				/>
+				<QuickSearch :disabled="busy" @pick="showEntry" />
 				<p role="status" class="sr-only">{{ counted }}</p>
 			</template>
 			<template #sidebar>

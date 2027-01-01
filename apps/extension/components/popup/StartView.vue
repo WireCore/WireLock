@@ -29,9 +29,6 @@
 			<Button block @click="openPage('setup')">{{
 				t('welcome.setUp')
 			}}</Button>
-			<Button block variant="text" @click="openPage('signin')">
-				{{ t('server.haveAccount') }}
-			</Button>
 		</div>
 	</main>
 </template>

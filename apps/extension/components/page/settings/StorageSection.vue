@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 	import { computed, onUnmounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Cloud, Monitor, Server } from '@lucide/vue';
+	import { Building2, Cloud, Monitor, Server } from '@lucide/vue';
 	import { Alert, Badge, Button } from '@wirecore/wirelayer-vue';
 	import SettingsRow from './SettingsRow.vue';
 	import SettingsSection from './SettingsSection.vue';
@@ -14,7 +14,7 @@
 	import { useStorageMove } from '@@/composables/useStorageMove';
 	import { useSyncNotice } from '@@/composables/useSyncNotice';
 	import { report } from '@@/utils/report';
-	import { hostOf } from '@@/utils/server';
+	import { CLOUD_SERVER, hostOf } from '@@/utils/server';
 	import { MOVE, readBefore } from '@@/utils/serverArea';
 	import type { Source } from '@@/utils/serverMove';
 	import { isVaultData } from '@@/utils/vault';
@@ -52,8 +52,9 @@
 					text: t('settings.cloudText'),
 				},
 				server: {
-					icon: Server,
-					title: t('setup.server'),
+					...(login.value?.origin === CLOUD_SERVER
+						? { icon: Building2, title: t('setup.cloud') }
+						: { icon: Server, title: t('setup.server') }),
 					text: hostOf(login.value?.origin ?? ''),
 				},
 			})[props.savingMethod]

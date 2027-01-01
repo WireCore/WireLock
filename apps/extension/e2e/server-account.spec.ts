@@ -8,6 +8,7 @@ import {
 	launchExtension,
 	openApp,
 	openPopup,
+	startSetup,
 } from './helpers';
 import {
 	LOGIN_PASSWORD,
@@ -639,7 +640,7 @@ test.describe('signing out', () => {
 		await expect(inDialog('Abbrechen')).toBeFocused();
 		await inDialog('Abmelden').click();
 		await expect(
-			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+			page.getByRole('heading', { name: 'Was möchtest du tun?' })
 		).toBeVisible();
 		await expect.poll(isEmpty).toBe(true);
 		// The app asks for it only after the copy is gone
@@ -710,8 +711,9 @@ test.describe('signing out', () => {
 		await page.goto(page.url().replace(/#.*$/, ''));
 		await page.reload();
 		account.line.mend();
+		await startSetup(page);
 		await page
-			.getByRole('radio', { name: 'WireLock-Server' })
+			.getByRole('radio', { name: 'Eigener Server' })
 			.check({ force: true });
 		await button('Weiter').click();
 		await page.getByLabel('Server-Adresse').fill(account.line.origin);
@@ -789,7 +791,7 @@ test.describe('signing out', () => {
 		expect(await isEmpty()).toBe(false);
 		await inDialog('Trotzdem abmelden').click();
 		await expect(
-			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+			page.getByRole('heading', { name: 'Was möchtest du tun?' })
 		).toBeVisible();
 		await expect.poll(isEmpty).toBe(true);
 	});
@@ -833,7 +835,7 @@ test.describe('signing out', () => {
 		await expect.poll(() => stored('passkeys')).toEqual([]);
 		// Not that the login has expired
 		await expect(
-			page.getByRole('heading', { name: /Wo sollen deine Einträge/ })
+			page.getByRole('heading', { name: 'Was möchtest du tun?' })
 		).toBeVisible();
 	});
 
@@ -1126,7 +1128,7 @@ test.describe('notices', () => {
 			await drop.click();
 			await inDialog('Auf diesem Gerät löschen').click();
 			await expect(
-				page.getByRole('radio', { name: 'Nur in diesem Browser' })
+				page.getByRole('radio', { name: 'Neu anfangen' })
 			).toBeVisible();
 		});
 	});
@@ -1155,5 +1157,5 @@ test('says that the vault was deleted on another device', async () => {
 	await expect(page.getByText('Dein Tresor wurde gelöscht')).toBeVisible();
 	const popup = await openPopup(context, extensionId);
 	await expect(popup.getByText('Dein Tresor wurde gelöscht')).toBeVisible();
-	await expect(button('Ich habe schon ein Konto', popup)).toBeVisible();
+	await expect(button('Einrichten', popup)).toBeVisible();
 });

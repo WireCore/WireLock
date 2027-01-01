@@ -15,6 +15,7 @@ import {
 	openPopup,
 	readRecoveryKey,
 	seed,
+	startSetup,
 } from './helpers';
 import { LOGIN_PASSWORD, Line, signIn } from './server';
 
@@ -511,8 +512,9 @@ for (const kind of ['chromium', 'firefox'] as const)
 		const connect = async () => {
 			const email = `${crypto.randomUUID()}@example.com`;
 			await signIn(line.origin, 'sign-up', email);
+			await startSetup(page);
 			await page
-				.getByRole('radio', { name: 'WireLock-Server' })
+				.getByRole('radio', { name: 'Eigener Server' })
 				.check({ force: true });
 			await button('Weiter').click();
 			await field('Server-Adresse').fill(line.origin);

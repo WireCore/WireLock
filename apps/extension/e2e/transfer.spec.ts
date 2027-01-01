@@ -387,17 +387,16 @@ test('blocks search, tags and the address while it writes', async () => {
 	await choose('two.html', file(2));
 	await holdWrites();
 	await button('2 Einträge importieren').click();
-	const search = page.getByRole('searchbox', { name: 'Suchen' });
+	const search = page.locator('[data-search]');
 	const tag = page
 		.getByRole('group', { name: 'Nach Tags filtern, mehrere möglich' })
 		.getByRole('button', { name: 'Arbeit' });
-	await search.click({ force: true });
-	await page.keyboard.type('Seite');
+	await page.keyboard.press('Control+k');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await tag.click({ force: true });
 	await page.evaluate(() => (location.hash = '#settings'));
 	await expect(heading('Import und Export')).toBeVisible();
 	await expect(search).toBeDisabled();
-	await expect(search).toHaveValue('');
 	await expect(tag).toBeDisabled();
 	await expect(page).toHaveURL(/#transfer$/);
 
@@ -423,7 +422,7 @@ test('works again after locking while it writes', async () => {
 	await page.getByLabel('Master-Passwort', { exact: true }).fill(PASSWORD);
 	await button('Entsperren').click();
 	await expect(heading('Import und Export')).toBeVisible();
-	await expect(page.getByRole('searchbox', { name: 'Suchen' })).toBeEnabled();
+	await expect(page.locator('[data-search]')).toBeEnabled();
 	await button('Einstellungen').click();
 	await expect(heading('Einstellungen')).toBeVisible();
 	await button(/^Alle Einträge/).click();
@@ -1266,7 +1265,7 @@ test('keeps the restore dialog when there is no room', async () => {
 	).toBe(before);
 
 	await button('Schließen', dialog()).click();
-	await expect(page.getByRole('searchbox', { name: 'Suchen' })).toBeEnabled();
+	await expect(page.locator('[data-search]')).toBeEnabled();
 });
 
 test('says when this device has no room for a backup', async () => {

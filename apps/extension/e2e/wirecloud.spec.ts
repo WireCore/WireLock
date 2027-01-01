@@ -13,6 +13,7 @@ import {
 	openPopup,
 	passEnded,
 	readRecoveryKey,
+	startSetup,
 } from './helpers';
 import { Line, ageSessions, endToken, signIn, sql } from './server';
 
@@ -107,8 +108,9 @@ const askForSync = () =>
 	);
 
 async function connect() {
+	await startSetup(page);
 	await page
-		.getByRole('radio', { name: 'WireLock-Server' })
+		.getByRole('radio', { name: 'Eigener Server' })
 		.check({ force: true });
 	await button('Weiter').click();
 	await page.getByLabel('Server-Adresse').fill(line.origin);
@@ -270,7 +272,7 @@ test('moves the vault of this browser to the server', async () => {
 	await addBookmark('Aus dem Browser');
 	await openSettings();
 	await button('Umziehen').click();
-	await dialog().getByLabel('Ziel').selectOption('WireLock-Server');
+	await dialog().getByLabel('Ziel').selectOption('Eigener Server');
 	await inDialog('Umziehen').click();
 	await dialog().getByLabel('Server-Adresse').fill(line.origin);
 	await inDialog('Weiter').click();
@@ -281,7 +283,7 @@ test('moves the vault of this browser to the server', async () => {
 	expect(await token()).toBeNull();
 
 	await button('Umziehen').click();
-	await dialog().getByLabel('Ziel').selectOption('WireLock-Server');
+	await dialog().getByLabel('Ziel').selectOption('Eigener Server');
 	await inDialog('Umziehen').click();
 	await enter();
 	await expect(page.getByText('Deine Tresore sind umgezogen')).toBeVisible();
@@ -315,7 +317,7 @@ test.describe('while the window is open', () => {
 
 	test('asks which account, also in the window after that', async () => {
 		await asks(false);
-		const first = await openWindow('Anderes Konto verwenden');
+		const first = await openWindow('Mit anderem WireCloud-Konto anmelden');
 		const second = await openWindow('Fenster noch einmal öffnen');
 		await expect.poll(() => first.isClosed()).toBe(true);
 		await signInAt(second);
@@ -499,7 +501,7 @@ test.describe('a refusal', () => {
 			);
 			person = newPerson();
 			await asks(false);
-			await goesOn('Anderes Konto verwenden');
+			await goesOn('Mit anderem WireCloud-Konto anmelden');
 			expect((await login())?.email).toBe(person.email);
 		});
 
@@ -517,7 +519,7 @@ test.describe('a refusal', () => {
 		await enter();
 		person = newPerson();
 		await asks(false);
-		await goesOn('Anderes Konto verwenden');
+		await goesOn('Mit anderem WireCloud-Konto anmelden');
 	});
 
 	test('without a second factor', async () => {
@@ -564,7 +566,7 @@ test('does not move after the dialog was closed', async () => {
 	await addBookmark('Bleibt hier');
 	await openSettings();
 	await button('Umziehen').click();
-	await dialog().getByLabel('Ziel').selectOption('WireLock-Server');
+	await dialog().getByLabel('Ziel').selectOption('Eigener Server');
 	await inDialog('Umziehen').click();
 	await dialog().getByLabel('Server-Adresse').fill(line.origin);
 	await inDialog('Weiter').click();
@@ -737,9 +739,13 @@ test.describe('with a vault from the server', () => {
 		// It goes on with the form, so not before that is filled in
 		const word = dialog().getByLabel('Tippe zur Bestätigung: zurücksetzen');
 		await word.fill('');
-		await expect(inDialog('Anderes Konto verwenden')).toBeDisabled();
+		await expect(
+			inDialog('Mit anderem WireCloud-Konto anmelden')
+		).toBeDisabled();
 		await word.fill('zurücksetzen');
-		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await signInAt(
+			await openWindow('Mit anderem WireCloud-Konto anmelden')
+		);
 		await expect(dialog()).toBeHidden();
 		expect(await copy()).toEqual({});
 	});
@@ -781,7 +787,7 @@ test.describe('with a vault from the server', () => {
 		await expect(dialog()).toContainText('wieder über WireCloud an');
 		await expect(dialog()).not.toContainText('Login-Passwort');
 		await inDialog('Abmelden').click();
-		await expect(heading('Wo sollen deine Einträge liegen?')).toBeVisible();
+		await expect(heading('Was möchtest du tun?')).toBeVisible();
 	});
 
 	test('leaves members, roles and invitations to WireCloud', async () => {
@@ -1241,7 +1247,9 @@ test.describe('with a vault from the server', () => {
 		await expect(inDialog('Auf diesem Gerät abmelden')).toBeVisible();
 
 		await welcome();
-		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await signInAt(
+			await openWindow('Mit anderem WireCloud-Konto anmelden')
+		);
 		await expect(dialog()).toBeHidden();
 		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
 		for (const title of ['Vorher', 'Danach'])
@@ -1276,7 +1284,9 @@ test.describe('with a vault from the server', () => {
 		expect([await login(), await copy()]).toEqual(before);
 
 		await welcome();
-		await signInAt(await openWindow('Anderes Konto verwenden'));
+		await signInAt(
+			await openWindow('Mit anderem WireCloud-Konto anmelden')
+		);
 		await expect(dialog()).toBeHidden();
 		await expect(page.getByText('Synchron', { exact: true })).toBeVisible();
 		await expect(row('Meins')).toBeVisible();

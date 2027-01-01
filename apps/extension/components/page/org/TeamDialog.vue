@@ -360,7 +360,6 @@
 			:close-label="t('common.close')"
 			:closable="!busy"
 			size="lg"
-			title-position="header"
 			class="wrap-anywhere"
 		>
 			<form

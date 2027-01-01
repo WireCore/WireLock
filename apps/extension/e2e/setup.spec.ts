@@ -10,6 +10,7 @@ import {
 	openPopup,
 	readRecoveryKey,
 	setUpVault,
+	startSetup,
 } from './helpers';
 
 // The page's extension API, only used inside `evaluate`.
@@ -71,6 +72,7 @@ async function recover(key: string) {
 test('sets up a local vault in three steps', async () => {
 	await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
 	await expect(button('Weiter')).toBeDisabled();
+	await startSetup(page);
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })
 		.check({ force: true });
@@ -144,6 +146,7 @@ test('forgets a failed setup when the step changes', async () => {
 	await page.evaluate(() => {
 		chrome.storage.local.set = () => Promise.reject(new Error('full'));
 	});
+	await startSetup(page);
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })
 		.check({ force: true });
@@ -170,6 +173,7 @@ test('says that the browser cloud is full and can set up locally', async () => {
 			await sync.set({ [`item:${i}`]: 'x'.repeat(7_750) });
 	});
 	const before = await stored('sync');
+	await startSetup(page);
 	const choose = async (place: string) => {
 		await page.getByRole('radio', { name: place }).check({ force: true });
 		await button('Weiter').click();
@@ -189,6 +193,7 @@ test('says that the browser cloud is full and can set up locally', async () => {
 });
 
 test('stores nothing when the setup is left after the first step', async () => {
+	await startSetup(page);
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })
 		.check({ force: true });
@@ -196,7 +201,7 @@ test('stores nothing when the setup is left after the first step', async () => {
 	await field('Master-Passwort').fill(PASSWORD);
 	await page.reload();
 
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	expect(await stored('local')).toEqual({});
 	expect(await stored('sync')).toEqual({});
 	expect(await stored('session')).toEqual({});
@@ -208,6 +213,7 @@ test('asks to unlock a vault that is already there', async () => {
 	await page.evaluate(() => chrome.storage.local.remove('savingMethod'));
 	await page.reload();
 
+	await startSetup(page);
 	await page.getByRole('radio', { name: 'Browsercloud' }).check({
 		force: true,
 	});
@@ -224,7 +230,7 @@ test('asks to unlock a vault that is already there', async () => {
 	await button('Ich habe auch den Recovery-Key nicht mehr').click();
 	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
 	await button('Endgültig zurücksetzen').click();
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 });
 
 const NEW_VAULT = 'Neuen Tresor anlegen';
@@ -331,9 +337,7 @@ test('leads from the locked popup to a new vault', async () => {
 test('sets up nothing beside an open vault', async () => {
 	const other = await openApp(context, extensionId, 'setup');
 	// Nothing is there yet: the first setup
-	await expect(
-		other.getByText('Wo sollen deine Einträge liegen?')
-	).toBeVisible();
+	await expect(other.getByText('Was möchtest du tun?')).toBeVisible();
 	await other.close();
 
 	await createVault(page);
@@ -437,7 +441,7 @@ test('resets the vault only after the word is typed', async () => {
 	await field('Tippe zur Bestätigung: zurücksetzen').fill('zurücksetzen');
 	await confirm.click();
 
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	expect(await vaultKeys()).toEqual([]);
 	expect(page.url()).not.toContain('#recover');
 });
@@ -472,6 +476,7 @@ test('hides the master password without a password field', async () => {
 		});
 	});
 	await page.reload();
+	await startSetup(page);
 	await page
 		.getByRole('radio', { name: 'Nur in diesem Browser' })
 		.check({ force: true });
@@ -631,14 +636,26 @@ test('leads from the popup to the step which its button names', async () => {
 	};
 	const address = () => page.getByLabel('Server-Adresse', { exact: true });
 
-	await press('Ich habe schon ein Konto');
+	await press('Einrichten');
+	await startSetup(page, 'existing');
+	// Only the places which another device can have used
+	await expect(page.getByRole('radio')).toHaveCount(2);
+	await page
+		.getByRole('radio', { name: 'Eigener Server' })
+		.check({ force: true });
+	await button('Weiter').click();
 	await expect(address()).toBeVisible();
+	await button('Anderen Speicherort wählen').click();
+	await button('Zurück').click();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 
 	// In the same tab
-	await press('Einrichten');
+	await startSetup(page);
 	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
-	await press('Ich habe schon ein Konto');
-	await expect(address()).toBeVisible();
+	await button('Zurück').click();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
+	await press('Einrichten');
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	expect(page.url()).not.toContain('#');
 	expect(
 		context.pages().filter((p) => p.url().includes('/app.html'))
@@ -766,13 +783,13 @@ test('offers a retry when the storage cannot be read', async () => {
 	await repair();
 	await button('Erneut versuchen').click();
 
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 });
 
 test('falls back to the system settings when a preference cannot be read', async () => {
 	await breakStorage(['language', 'colorMode']);
 
-	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
+	await expect(text('Was möchtest du tun?')).toBeVisible();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'de');
 });
 
@@ -781,6 +798,10 @@ test('sets up in English without German texts', async () => {
 	await start('en-US');
 	page = await openApp(context, extensionId);
 
+	await page
+		.getByRole('radio', { name: 'Start fresh' })
+		.check({ force: true });
+	await button('Continue').click();
 	await page
 		.getByRole('radio', { name: 'Only in this browser' })
 		.check({ force: true });
@@ -791,4 +812,31 @@ test('sets up in English without German texts', async () => {
 	await expect(page.locator('body')).not.toContainText(
 		/Speicherort|Weiter|Zurück|Wiederholen|Passwort/
 	);
+});
+
+test('signs in at WireCloud without an address, and goes back', async () => {
+	await page.evaluate(() => {
+		const asked: string[] = [];
+		Object.assign(window, { asked });
+		chrome.permissions.request = (({ origins }: { origins: string[] }) => {
+			asked.push(...origins);
+			return Promise.resolve(false);
+		}) as typeof chrome.permissions.request;
+	});
+	await startSetup(page);
+	await page.getByRole('radio', { name: 'WireCloud' }).check({ force: true });
+	await button('Weiter').click();
+	await expect(field('Server-Adresse')).toHaveCount(0);
+
+	// The click asks the browser for the one address of the hosted server
+	await page
+		.getByRole('button', { name: 'Mit WireCloud anmelden', exact: true })
+		.click();
+	await expect(page.getByRole('alert')).toBeVisible();
+	expect(await page.evaluate('window.asked')).toEqual([
+		'https://wirelock.wirecore.net/*',
+	]);
+
+	await button('Zurück').click();
+	await expect(text('Wo sollen deine Einträge liegen?')).toBeVisible();
 });

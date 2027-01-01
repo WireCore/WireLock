@@ -147,12 +147,7 @@
 		@removed="emit('changed', true)"
 	/>
 	<Dialog v-else v-model:open="open">
-		<DialogContent
-			:title="name"
-			:close-label="t('common.close')"
-			size="lg"
-			title-position="header"
-		>
+		<DialogContent :title="name" :close-label="t('common.close')" size="lg">
 			<form ref="form" class="flex flex-col gap-5" @submit.prevent="save">
 				<p v-if="member.name" class="text-muted wrap-anywhere">
 					{{ member.email }}

@@ -34,7 +34,7 @@ You choose the place. In all three, what you save is encrypted.
 - **Only in this browser:** on your device.
 - **Browser cloud:** in the sync storage of your browser. The maker of the browser, for example Google or
   Microsoft, keeps the encrypted data and syncs it through your browser account.
-- **WireLock server:** on the server whose address you enter, with an encrypted copy on each of your
+- **WireLock server:** on the server of WireCloud or the one whose address you enter, with an encrypted copy on each of your
   devices.
 
 After you unlock, the key is in the memory of the browser until WireLock locks.
@@ -68,7 +68,9 @@ There are no content scripts, and WireLock loads no code from the internet.
 
 ### Your server
 
-Only if you choose _WireLock server_. The browser asks you first for access to this one address. WireLock
+Only if you choose _WireCloud_ or _Own server_. _WireCloud_ is the server which WireCore runs, at
+`https://wirelock.wirecore.net`; with _Own server_ you enter the address. The browser asks you first for
+access to this one address. WireLock
 then signs you in and syncs changes, also at regular times in the background and while it is locked. The
 server gets your entries only encrypted. It never gets the master password or the recovery key.
 

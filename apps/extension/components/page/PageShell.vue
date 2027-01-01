@@ -123,10 +123,12 @@
 					data-menu
 					@click="drawer = true"
 				/>
-				<div v-if="!small" class="max-w-md min-w-0 flex-1">
+				<!-- The search in the middle, what is right of it keeps its width -->
+				<span v-if="!small" class="flex-1 basis-0" />
+				<div v-if="!small" class="w-full max-w-[420px] min-w-0">
 					<slot name="search" />
 				</div>
-				<span class="flex-1" />
+				<span class="flex-1 basis-0" />
 				<span
 					class="flex items-center gap-2 text-[13px] whitespace-nowrap"
 				>
